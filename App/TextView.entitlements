@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Template only: NOT referenced by project.yml. The unsigned CI build and LiveContainer installs
+  run without it, and CloudSyncEntitlementProbe keeps iCloud off there.
+  For a signed build: enable iCloud (CloudKit + iCloud Documents) and Push Notifications for the
+  App ID with container iCloud.com.local.textview, then set
+  CODE_SIGN_ENTITLEMENTS = App/TextView.entitlements. CKSyncEngine needs push (aps-environment)
+  plus the remote-notification background mode; use "production" for App Store/TestFlight
+  builds (Xcode rewrites it from the distribution profile).
+  Enable App Groups for the app and both extension App IDs with group.com.local.textview.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.local.textview</string>
+	</array>
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.local.textview</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+		<string>CloudDocuments</string>
+	</array>
+	<key>com.apple.developer.ubiquity-container-identifiers</key>
+	<array>
+		<string>iCloud.com.local.textview</string>
+	</array>
+</dict>
+</plist>

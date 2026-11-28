@@ -1,0 +1,304 @@
+import CoreML
+import Foundation
+import Observation
+import UniformTypeIdentifiers
+
+/// What a user-imported Core ML model is used for. No model ships with the app.
+enum OnDemandMLModelKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case panelSegmentation, superResolution
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .panelSegmentation: return String(localized: "만화 컷 감지")
+        case .superResolution: return String(localized: "만화 AI 선명화")
+        }
+    }
+
+    var importHint: String {
+        switch self {
+        case .panelSegmentation:
+            return String(localized: "사각형 감지로 컷을 두 개 이상 찾지 못한 쪽에만 써요. 컷 상자(물체 감지)나 컷 마스크(세그멘테이션)를 내는 이미지 입력 모델이 필요해요.")
+        case .superResolution:
+            return String(localized: "이미지를 받아 정수 배율(2×, 4× 등)로 키운 이미지를 내는 모델이 필요해요. 쪽을 타일로 나눠 돌린 뒤 이음새 없이 합쳐요.")
+        }
+    }
+}
+
+/// An installed model: a compiled `.mlmodelc` in the app's model folder.
+struct OnDemandMLModel: Codable, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let kind: OnDemandMLModelKind
+    var displayName: String
+    let byteCount: Int64
+    let importedAt: Date
+    /// Super-resolution only: the image feature names, the fixed input tile size and the
+    /// integer upscale factor, read from the model description at import.
+    var inputName: String?
+    var outputName: String?
+    var tileWidth: Int?
+    var tileHeight: Int?
+    var scale: Int?
+}
+
+enum OnDemandMLModelError: LocalizedError {
+    case unsupportedFile, storageUnavailable, compileFailed, needsImageInput, invalidSuperResolution
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedFile: return String(localized: "Core ML 모델(.mlmodel, .mlpackage, .mlmodelc)만 가져올 수 있어요.")
+        case .storageUnavailable: return String(localized: "모델을 저장할 공간을 준비하지 못했어요. 저장 공간을 확인해 주세요.")
+        case .compileFailed: return String(localized: "모델을 이 기기에서 쓸 수 있게 변환하지 못했어요. 파일이 손상되었거나 지원하지 않는 형식이에요.")
+        case .needsImageInput: return String(localized: "이미지를 입력으로 받는 모델이 아니에요.")
+        case .invalidSuperResolution: return String(localized: "선명화 모델은 고정 크기 이미지를 받아 정수 배율로 키운 이미지를 내야 해요.")
+        }
+    }
+}
+
+/// A loaded model, shared by the services that run it. Every use of the `MLModel` goes through
+/// one lock, so the super-resolution lanes never run predictions on it at the same time (the
+/// lanes still overlap cropping, blending and encoding). Created where the model is loaded, so
+/// only this wrapper ever crosses an isolation boundary.
+final class LoadedMLModel: @unchecked Sendable {
+    let info: OnDemandMLModel
+    private let model: MLModel
+    private let lock = NSLock()
+
+    init(info: OnDemandMLModel, model: MLModel) {
+        self.info = info
+        self.model = model
+    }
+
+    /// Loads the compiled model at `url` off any actor and wraps it before returning.
+    nonisolated static func load(_ info: OnDemandMLModel, at url: URL) async throws -> LoadedMLModel {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .all
+        let model = try await MLModel.load(contentsOf: url, configuration: configuration)
+        return LoadedMLModel(info: info, model: model)
+    }
+
+    /// Runs `body` with exclusive use of the model; call it from a worker thread.
+    func withExclusiveModel<T>(_ body: (MLModel) throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(model)
+    }
+}
+
+/// Imports, lists and deletes user-supplied Core ML models in `Application Support/MLModels`
+/// (excluded from backup: the user can import them again). Models are never downloaded.
+@MainActor
+@Observable
+final class OnDemandMLModelStore {
+    static let shared = OnDemandMLModelStore()
+
+    /// File types the importer offers; packages and compiled models are directories.
+    static let importTypes: [UTType] = {
+        var types = ["mlmodel", "mlpackage", "mlmodelc"].compactMap { UTType(filenameExtension: $0) }
+        types += [.package, .folder, .item]
+        var seen = Set<String>()
+        return types.filter { seen.insert($0.identifier).inserted }
+    }()
+
+    private(set) var models: [OnDemandMLModel] = []
+    private(set) var importingKind: OnDemandMLModelKind?
+    var lastError: String?
+
+    private init() {
+        models = (try? Self.readManifest()) ?? []
+    }
+
+    var totalBytes: Int64 { models.reduce(0) { $0 + $1.byteCount } }
+
+    /// The most recently imported model of `kind`.
+    func installed(_ kind: OnDemandMLModelKind) -> OnDemandMLModel? {
+        models.filter { $0.kind == kind }.max { $0.importedAt < $1.importedAt }
+    }
+
+    func hasModel(_ kind: OnDemandMLModelKind) -> Bool { installed(kind) != nil }
+
+    /// Loads the installed model of `kind`; nil when none is installed or it cannot load.
+    func loadedModel(_ kind: OnDemandMLModelKind) async -> LoadedMLModel? {
+        guard let info = installed(kind), let url = try? Self.compiledURL(for: info.id) else { return nil }
+        return try? await OnDemandMLModelLoader.shared.model(for: info, at: url)
+    }
+
+    func importModel(from url: URL, kind: OnDemandMLModelKind) async {
+        guard importingKind == nil else { return }
+        importingKind = kind
+        lastError = nil
+        defer { importingKind = nil }
+        do {
+            let model = try await Self.install(from: url, kind: kind)
+            let updated = models + [model]
+            do {
+                try Self.writeManifest(updated)
+            } catch {
+                if let directory = try? Self.modelDirectory(for: model.id) {
+                    try? FileManager.default.removeItem(at: directory)
+                }
+                throw error
+            }
+            models = updated
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? OnDemandMLModelError.compileFailed.errorDescription
+        }
+    }
+
+    func delete(_ model: OnDemandMLModel) {
+        models.removeAll { $0.id == model.id }
+        try? Self.writeManifest(models)
+        if let directory = try? Self.modelDirectory(for: model.id) { try? FileManager.default.removeItem(at: directory) }
+        Task { await OnDemandMLModelLoader.shared.evict(model.id) }
+    }
+
+    // MARK: Storage
+
+    nonisolated static func rootDirectory() throws -> URL {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
+        var directory = support.appendingPathComponent("MLModels", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        return directory
+    }
+
+    private nonisolated static func modelDirectory(for id: UUID) throws -> URL {
+        try rootDirectory().appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    nonisolated static func compiledURL(for id: UUID) throws -> URL {
+        try modelDirectory(for: id).appendingPathComponent("Model.mlmodelc", isDirectory: true)
+    }
+
+    private nonisolated static func manifestURL() throws -> URL {
+        try rootDirectory().appendingPathComponent("models.json")
+    }
+
+    private nonisolated static func readManifest() throws -> [OnDemandMLModel] {
+        let data = try Data(contentsOf: manifestURL())
+        let models = try JSONDecoder().decode([OnDemandMLModel].self, from: data)
+        // A model whose files are gone (deleted folder, restored device) is not listed.
+        return models.filter { model in
+            (try? compiledURL(for: model.id)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+    }
+
+    private nonisolated static func writeManifest(_ models: [OnDemandMLModel]) throws {
+        try JSONEncoder().encode(models).write(to: manifestURL(), options: .atomic)
+    }
+
+    /// Copies (and when needed compiles) the model off the main actor, then validates it.
+    private nonisolated static func install(from source: URL, kind: OnDemandMLModelKind) async throws -> OnDemandMLModel {
+        let accessing = source.startAccessingSecurityScopedResource()
+        defer { if accessing { source.stopAccessingSecurityScopedResource() } }
+        let fileExtension = source.pathExtension.lowercased()
+        guard ["mlmodel", "mlpackage", "mlmodelc"].contains(fileExtension) else { throw OnDemandMLModelError.unsupportedFile }
+        let id = UUID()
+        let files = FileManager.default
+        let directory: URL
+        do {
+            directory = try modelDirectory(for: id)
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            throw OnDemandMLModelError.storageUnavailable
+        }
+        do {
+            let destination = try compiledURL(for: id)
+            if fileExtension == "mlmodelc" {
+                try files.copyItem(at: source, to: destination)
+            } else {
+                // Compile from a private copy: the picked file's access ends when this returns.
+                let staged = directory.appendingPathComponent("Source.\(fileExtension)")
+                try files.copyItem(at: source, to: staged)
+                defer { try? files.removeItem(at: staged) }
+                let compiled: URL
+                do { compiled = try await MLModel.compileModel(at: staged) } catch { throw OnDemandMLModelError.compileFailed }
+                try files.moveItem(at: compiled, to: destination)
+            }
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = .all
+            let model: MLModel
+            do { model = try await MLModel.load(contentsOf: destination, configuration: configuration) } catch {
+                throw OnDemandMLModelError.compileFailed
+            }
+            var info = OnDemandMLModel(
+                id: id, kind: kind, displayName: source.deletingPathExtension().lastPathComponent,
+                byteCount: directorySize(destination), importedAt: Date()
+            )
+            try describe(model.modelDescription, kind: kind, into: &info)
+            return info
+        } catch {
+            try? files.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    /// Checks the model's features for its kind and records what super-resolution needs.
+    private nonisolated static func describe(_ description: MLModelDescription, kind: OnDemandMLModelKind, into info: inout OnDemandMLModel) throws {
+        let imageInputs = description.inputDescriptionsByName.filter { $0.value.type == .image }
+        guard let input = imageInputs.min(by: { $0.key < $1.key }) else { throw OnDemandMLModelError.needsImageInput }
+        guard kind == .superResolution else { return }
+        guard imageInputs.count == 1, description.inputDescriptionsByName.count == 1,
+              let inputConstraint = input.value.imageConstraint,
+              let output = description.outputDescriptionsByName.filter({ $0.value.type == .image }).min(by: { $0.key < $1.key }),
+              let outputConstraint = output.value.imageConstraint,
+              inputConstraint.pixelsWide >= 32, inputConstraint.pixelsHigh >= 32,
+              outputConstraint.pixelsWide % inputConstraint.pixelsWide == 0,
+              outputConstraint.pixelsHigh % inputConstraint.pixelsHigh == 0 else {
+            throw OnDemandMLModelError.invalidSuperResolution
+        }
+        let scale = outputConstraint.pixelsWide / inputConstraint.pixelsWide
+        guard scale >= 2, scale <= 8, outputConstraint.pixelsHigh / inputConstraint.pixelsHigh == scale else {
+            throw OnDemandMLModelError.invalidSuperResolution
+        }
+        info.inputName = input.key
+        info.outputName = output.key
+        info.tileWidth = inputConstraint.pixelsWide
+        info.tileHeight = inputConstraint.pixelsHigh
+        info.scale = scale
+    }
+
+    nonisolated static func directorySize(_ url: URL) -> Int64 {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in enumerator {
+            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+}
+
+/// Keeps at most one loaded model per kind; dropped on memory warnings.
+actor OnDemandMLModelLoader {
+    static let shared = OnDemandMLModelLoader()
+
+    private var loaded: [OnDemandMLModelKind: LoadedMLModel] = [:]
+    private var evictionGeneration: UInt64 = 0
+
+    func model(for info: OnDemandMLModel, at url: URL) async throws -> LoadedMLModel {
+        if let cached = loaded[info.kind], cached.info.id == info.id { return cached }
+        let generation = evictionGeneration
+        let result = try await LoadedMLModel.load(info, at: url)
+        if evictionGeneration == generation {
+            loaded[info.kind] = result
+        }
+        return result
+    }
+
+    func evict(_ id: UUID) {
+        evictionGeneration &+= 1
+        loaded = loaded.filter { $0.value.info.id != id }
+    }
+
+    func evictAll() {
+        evictionGeneration &+= 1
+        loaded.removeAll()
+    }
+}

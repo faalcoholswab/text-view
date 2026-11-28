@@ -1,0 +1,318 @@
+import Foundation
+
+public struct TextChapter: Identifiable, Sendable, Hashable {
+    public let title: String
+    /// Absolute offset at the start of the source line, after any BOM.
+    public let byteOffset: UInt64
+    /// Zero for numbered or decorated headings, or the Markdown level minus one.
+    public let depth: Int
+    public var id: UInt64 { byteOffset }
+}
+
+/// One detection pass: the chapters, and the `re:` rules it stopped using because they were too slow.
+public struct TextChapterDetection: Sendable, Hashable {
+    public let chapters: [TextChapter]
+    /// Dropped rules as entered, `re:` included, in rule order.
+    public let slowRules: [String]
+
+    public init(chapters: [TextChapter], slowRules: [String]) {
+        self.chapters = chapters
+        self.slowRules = slowRules
+    }
+}
+
+public struct TextChapterRules: Sendable, Hashable {
+    public static let none = Self(parsing: "")
+    /// Time one `re:` rule may spend over a whole scan before the scan drops it.
+    public static let defaultRegexScanBudget: Duration = .milliseconds(250)
+
+    private struct UserRegex: Sendable, Hashable {
+        let entry: String
+        let regex: NSRegularExpression
+    }
+
+    private let prefixes: [String]
+    private let regexes: [UserRegex]
+
+    /// Commas and newlines separate entries. Plain entries match case-insensitive
+    /// prefixes; `re:` entries search the trimmed line using ICU regex syntax.
+    /// Empty entries and invalid patterns are ignored.
+    public init(parsing raw: String) {
+        var prefixes: [String] = []
+        var regexes: [UserRegex] = []
+        for fragment in raw.split(whereSeparator: { $0 == "," || $0.isNewline }) {
+            let entry = fragment.trimmingCharacters(in: .whitespaces)
+            if entry.hasPrefix("re:") {
+                let pattern = entry.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                if !pattern.isEmpty, let regex = try? NSRegularExpression(pattern: pattern) {
+                    regexes.append(UserRegex(entry: "re:" + pattern, regex: regex))
+                }
+            } else if !entry.isEmpty {
+                prefixes.append(entry)
+            }
+        }
+        self.prefixes = prefixes
+        self.regexes = regexes
+    }
+
+    /// Time each `re:` rule has used in one scan. A rule over the limit is skipped for the rest of
+    /// that scan, so a slow pattern costs a bounded time per scan rather than up to 5 ms per line.
+    final class Budget {
+        let limit: Duration
+        fileprivate var spent: [Duration]
+        fileprivate var dropped: [Bool]
+
+        init(rules: TextChapterRules, limit: Duration) {
+            self.limit = limit
+            spent = Array(repeating: .zero, count: rules.regexes.count)
+            dropped = Array(repeating: false, count: rules.regexes.count)
+        }
+    }
+
+    func droppedRules(in budget: Budget) -> [String] {
+        zip(regexes, budget.dropped).compactMap { $1 ? $0.entry : nil }
+    }
+
+    /// The detector checks the UTF-16 line cap before evaluating user rules.
+    fileprivate func matches(_ line: String, range: NSRange, budget: Budget?) -> Bool {
+        if prefixes.contains(where: { line.range(of: $0, options: [.anchored, .caseInsensitive]) != nil }) {
+            return true
+        }
+        guard !regexes.isEmpty else { return false }
+
+        let clock = ContinuousClock()
+        for (index, rule) in regexes.enumerated() {
+            if let budget, budget.dropped[index] { continue }
+            // Short inputs can still backtrack heavily. Stop cooperatively
+            // at Foundation's progress callbacks, including on cancellation.
+            let start = clock.now
+            var deadline = start + .milliseconds(5)
+            if let budget { deadline = min(deadline, start + (budget.limit - budget.spent[index])) }
+            var matched = false
+            rule.regex.enumerateMatches(in: line, options: .reportProgress, range: range) { result, _, stop in
+                matched = result != nil
+                if matched || Task.isCancelled || clock.now >= deadline {
+                    stop.pointee = true
+                }
+            }
+            if let budget {
+                budget.spent[index] += clock.now - start
+                if budget.spent[index] >= budget.limit { budget.dropped[index] = true }
+            }
+            if matched { return true }
+            if Task.isCancelled { return false }
+        }
+        return false
+    }
+}
+
+public enum TextChapterDetector {
+    private static let maxLineUnits = 120
+    private static let quotes = Set("\"'“”‘’«»‹›「」『』〈〉《》―—")
+    private static let sentenceEnd = Set(".!?。！？…")
+    private static let titleDelimiters = Set(".:：-–—、")
+    private static let continuationPunctuation = Set(",;:，、；：)]}）")
+    struct Heading {
+        enum Layout { case explicit, compact, needsBlank }
+        let title: String
+        var depth = 0
+        var layout: Layout = .explicit
+    }
+    private static let ordinal = #"(?:[0-9０-９]{1,6}|[零〇一二兩两三四五六七八九十百千萬万]{1,10})"#
+    private static let word = #"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth)"#
+    private static let headingBoundary = #"(?=$|[\s.:：\-–—、])"#
+
+    private enum OrdinalMarker: String {
+        case unmarked = "", hangul = "제", han = "第"
+    }
+
+    // Index units by what they count, and require a marker for units commonly used as prose counters.
+    private static let unitMarkers: [Unicode.Scalar: Set<OrdinalMarker>] = [
+        // Episodes and installments
+        "화": [.unmarked, .hangul], "회": [.hangul], "편": [.hangul],
+        "話": [.han], "话": [.han], "回": [.han],
+        // Chapters and sections
+        "장": [.unmarked, .hangul], "절": [.hangul],
+        "章": [.han], "節": [.han], "节": [.han],
+        // Volumes, parts, and acts
+        "권": [.hangul], "부": [.hangul], "막": [.hangul],
+        "卷": [.han], "巻": [.han], "部": [.han],
+    ]
+    private static let unitHeading = try! NSRegularExpression(
+        pattern: #"^(?:([제第])\s*)?"# + ordinal + #"\s*(.)"# + headingBoundary
+    )
+
+    private static func unitHeadingPrefix(in line: String, range: NSRange) -> Range<String.Index>? {
+        guard let match = unitHeading.firstMatch(in: line, range: range),
+              let unitRange = Range(match.range(at: 2), in: line),
+              let unit = line[unitRange].unicodeScalars.first else { return nil }
+        let marker = Range(match.range(at: 1), in: line)
+            .flatMap { OrdinalMarker(rawValue: String(line[$0])) } ?? .unmarked
+        guard unitMarkers[unit]?.contains(marker) == true else { return nil }
+        return Range(match.range, in: line)
+    }
+
+    private static let englishOrBracketed = try! NSRegularExpression(
+        pattern: #"^(?:\[\s*"# + ordinal + #"\s*화\s*\]|"#
+            + #"((?:(?:ep|ch|vol)(?:\.\s*|\s+)|episode\s+)[0-9０-９]{1,6}|(?:chapter|part|book)\s+"#
+            + #"(?:[0-9]{1,6}(?:st|nd|rd|th)?|[ivxlcdm]{1,10}|"#
+            + word + #"(?:[ -](?:and[ -])?"# + word + #"){0,5})))"# + headingBoundary,
+        options: [.caseInsensitive]
+    )
+    private static let special = try! NSRegularExpression(
+        pattern: #"^(?:(?:prologue|epilogue)(?=$|\s*[:：.\-–—])|(?:외전|번외|프롤로그|에필로그)"#
+            + headingBoundary + ")", options: [.caseInsensitive]
+    )
+    private static let markdown = try! NSRegularExpression(pattern: #"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$"#)
+    private static let decorated = try! NSRegularExpression(pattern: #"^={3,}\s*([^=].*?)\s*={3,}$"#)
+
+    /// Streams one snapshot with bounded line buffering. Pass the viewer's
+    /// encoding when chapter offsets must match an already-open document.
+    /// Cancellation throws without publishing partial results.
+    public static func detect(
+        fileURL: URL, encodingOverride: TextEncodingKind? = nil,
+        chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
+        rules: TextChapterRules = .none
+    ) async throws -> [TextChapter] {
+        try await detection(fileURL: fileURL, encodingOverride: encodingOverride, chunkSize: chunkSize, rules: rules)
+            .chapters
+    }
+
+    /// Like `detect`, and also names the `re:` rules dropped after using `regexBudget` of time in
+    /// this scan; chapters they matched before that stay in the result.
+    public static func detection(
+        fileURL: URL, encodingOverride: TextEncodingKind? = nil,
+        chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
+        rules: TextChapterRules = .none,
+        regexBudget: Duration = TextChapterRules.defaultRegexScanBudget
+    ) async throws -> TextChapterDetection {
+        let loader = try FileTextChunkLoader(fileURL: fileURL, encodingOverride: encodingOverride, chunkSize: chunkSize)
+        let budget = TextChapterRules.Budget(rules: rules, limit: regexBudget)
+        do {
+            let chapters = try await scan(loader, rules: rules, budget: budget)
+            await loader.close()
+            try Task.checkCancellation()
+            return TextChapterDetection(chapters: chapters, slowRules: rules.droppedRules(in: budget))
+        } catch {
+            await loader.close()
+            throw error
+        }
+    }
+
+    private static func scan(
+        _ loader: FileTextChunkLoader, rules: TextChapterRules, budget: TextChapterRules.Budget
+    ) async throws -> [TextChapter] {
+        var chunk = try await loader.chunk(at: 0)
+        var chapters: [TextChapter] = []
+        var line: [UInt16] = []
+        var lineOffset = chunk.byteRange.lowerBound
+        var overlong = false
+        var previousBlank = true
+        var pending: (heading: Heading, offset: UInt64, precededByBlank: Bool)?
+        var trailingCR = false
+
+        func append(_ units: ArraySlice<UInt16>) {
+            guard !overlong else { return }
+            let available = maxLineUnits - line.count
+            line.append(contentsOf: units.prefix(available))
+            overlong = units.count > available
+        }
+
+        func resolvePending(followedByBlank: Bool, continuesSentence: Bool) {
+            guard let pending else { return }
+            let heading = pending.heading
+            if heading.layout == .explicit || (!continuesSentence
+                && (heading.layout == .compact || pending.precededByBlank || followedByBlank)) {
+                chapters.append(TextChapter(title: heading.title, byteOffset: pending.offset, depth: heading.depth))
+            }
+        }
+
+        func finishLine(nextOffset: UInt64) {
+            let raw = String(decoding: line, as: UTF16.self)
+            let first = raw.first { !$0.isWhitespace }
+            let isBlank = first == nil && !overlong
+            let continuesSentence = first.map { $0.isLowercase || continuationPunctuation.contains($0) } ?? false
+            resolvePending(followedByBlank: isBlank, continuesSentence: continuesSentence)
+            if !overlong, !isBlank, let heading = heading(in: raw, rules: rules, budget: budget) {
+                pending = (heading, lineOffset, previousBlank)
+            } else {
+                pending = nil
+            }
+            previousBlank = isBlank
+            line.removeAll(keepingCapacity: true)
+            overlong = false
+            lineOffset = nextOffset
+        }
+
+        while !chunk.byteRange.isEmpty {
+            try Task.checkCancellation()
+            let units = Array(chunk.text.utf16)
+            var cursor = 0
+            var starts = chunk.lineStarts.dropFirst()
+            if trailingCR, units.first == 0x0A {
+                // A split CRLF advances the byte offset, not the blank-line context.
+                cursor = 1
+                lineOffset = starts.first?.byteOffset ?? chunk.byteRange.upperBound
+                starts = starts.dropFirst()
+            }
+            for (index, start) in starts.enumerated() {
+                if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+                append(units[cursor..<start.utf16Offset].dropLast(
+                    TextLineBreak.width(endingAt: start.utf16Offset, in: units, from: cursor)
+                ))
+                finishLine(nextOffset: start.byteOffset)
+                cursor = start.utf16Offset
+            }
+            let tailBreak = TextLineBreak.width(endingAt: units.count, in: units, from: cursor)
+            append(units[cursor..<(units.count - tailBreak)])
+            if tailBreak > 0 {
+                finishLine(nextOffset: chunk.byteRange.upperBound)
+            }
+            trailingCR = units.last == 0x0D
+            guard let next = try await loader.chunk(after: chunk) else { break }
+            chunk = next
+        }
+        if !line.isEmpty || overlong { finishLine(nextOffset: chunk.byteRange.upperBound) }
+        resolvePending(followedByBlank: true, continuesSentence: false)
+        return chapters
+    }
+
+    static func heading(
+        in raw: String, rules: TextChapterRules = .none, budget: TextChapterRules.Budget? = nil
+    ) -> Heading? {
+        guard raw.utf16.count <= maxLineUnits else { return nil }
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        guard let first = line.first, !quotes.contains(first),
+              !line.unicodeScalars.contains(where: { $0.value == 0xFFFD || ($0.value < 0x20 && $0.value != 0x09) }) else {
+            return nil
+        }
+        let full = NSRange(line.startIndex..<line.endIndex, in: line)
+        if first == "#", let match = markdown.firstMatch(in: line, range: full),
+           let titleRange = Range(match.range(at: 2), in: line) {
+            let title = line[titleRange].trimmingCharacters(in: .whitespaces)
+            return title.contains(where: { $0 != "#" && !$0.isWhitespace })
+                ? Heading(title: title, depth: match.range(at: 1).length - 1) : nil
+        }
+        if first == "=", let match = decorated.firstMatch(in: line, range: full),
+           let titleRange = Range(match.range(at: 1), in: line) {
+            let title = line[titleRange].trimmingCharacters(in: .whitespaces)
+            return title.isEmpty ? nil : Heading(title: title)
+        }
+        if rules.matches(line, range: full, budget: budget) { return Heading(title: line) }
+
+        let numberMatch = englishOrBracketed.firstMatch(in: line, range: full)
+        guard let prefix = unitHeadingPrefix(in: line, range: full)
+                ?? numberMatch.flatMap({ Range($0.range, in: line) })
+                ?? special.firstMatch(in: line, range: full).flatMap({ Range($0.range, in: line) }) else { return nil }
+        let suffix = line[prefix.upperBound...].trimmingCharacters(in: .whitespaces)
+        if let first = suffix.first, let last = suffix.last, !titleDelimiters.contains(first) {
+            guard !sentenceEnd.contains(last) else { return nil }
+            // After an English ordinal, lowercase text usually continues the
+            // sentence. Cased subtitles can still use a delimiter explicitly.
+            if let numberMatch, numberMatch.range(at: 1).location != NSNotFound, first.isLowercase { return nil }
+            let compact = suffix.count <= 32 && suffix.split(whereSeparator: \.isWhitespace).count <= 5
+            return Heading(title: line, layout: compact ? .compact : .needsBlank)
+        }
+        return Heading(title: line)
+    }
+}

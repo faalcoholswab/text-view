@@ -1,0 +1,1166 @@
+import ArchiveKit
+import Combine
+import DesignSystem
+import Foundation
+import MonetizationKit
+import ReaderCore
+import SwiftUI
+import UIKit
+
+/// Reader for EPUB books and single HTML documents, one chapter at a time.
+@MainActor
+struct EPUBViewerView: View {
+    let library: LibrarySession
+    let settings: ViewerSettingsStore
+    let model: EPUBViewerViewModel
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var textScale = 1.0
+    @State private var sheet: Sheet?
+    @State private var sheetVisible = false
+    @State private var zoomVisible = false
+    @State private var keyFocusRevision = 0
+    @State private var nativeKeyFocus = ReaderNativeKeyFocus()
+    @State private var chrome = ReaderChromeController()
+    @State private var scrubbing = false
+    @State private var showLoadingIndicator = false
+    @State private var speechBarHeight: CGFloat = 0
+    @State private var bookmarks: [Bookmark] = []
+    @State private var annotations = ReaderAnnotations()
+    @State private var annotationSelection: ReaderAnnotationSelection?
+    @State private var clearSelectionRevision = 0
+    @State private var rsvpSession: RSVPSession?
+    @State private var rsvpTask: Task<Void, Never>?
+    @State private var showsTranslation = false
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @State private var upgrade: ProFeature?
+
+    /// Reading is never gated; only starting smooth auto-scroll, RSVP or translation is Pro.
+    /// Translation is a new action and always follows the resolved entitlement.
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
+
+    private enum Sheet: String, Identifiable {
+        case navigation, search, settings
+        var id: String { rawValue }
+    }
+
+    private var isMissingPremiumVoiceAlert: Bool {
+        guard let notice = model.session.notice, let premiumNotice = model.speech.missingPremiumVoiceNotice else { return false }
+        return notice == premiumNotice
+    }
+
+    private struct RSVPSession: Identifiable {
+        let id = UUID()
+        let text: String
+        let offset: Int
+    }
+
+    init(model: EPUBViewerViewModel, library: LibrarySession, settings: ViewerSettingsStore) {
+        self.model = model
+        self.library = library
+        self.settings = settings
+    }
+
+    var body: some View {
+        let palette = settings.value.palette
+        readerSurface(palette)
+            .background(palette.background.ignoresSafeArea())
+            .tint(palette.accent)
+            .environment(\.colorScheme, palette.isDark ? .dark : .light)
+            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+            .readerBookmarks(library: library, bookID: model.selection.id) { bookmarks = $0 }
+            .readerAnnotationActions(annotations, book: model.selection.book, library: library)
+            .opensReaderAnnotation(bookID: model.selection.id, when: model.canJumpToSavedLocation) { model.go(to: $0) }
+            .onChange(of: needsChrome) { _, needed in
+                if needed { chrome.show() }
+            }
+            // Observed in a child, so a page turn does not re-evaluate this whole body.
+            .background {
+                EPUBPageTurnObserver(model: model) { old, new in
+                    // A spoken page turn should not dismiss the playback controls.
+                    if old.count == new.count, old.index != new.index, !chromeBlocked, !model.speech.isActive,
+                       settings.value.reader.autoHideChrome, scenePhase == .active {
+                        chrome.hide()
+                    }
+                }
+            }
+        .overlay {
+            if let zoom = model.zoom {
+                ZoomableImageSheet(item: zoom, close: model.dismissZoom)
+                    .transition(.opacity)
+                    .onAppear { zoomVisible = true }
+                    .onDisappear { zoomVisible = false }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.zoom?.id)
+        .task {
+            if !Task.isCancelled { model.start(mode: settings.value.epubRenderMode) }
+        }
+        .onChange(of: settings.value.epubRenderMode) { _, mode in model.setRenderMode(mode) }
+        .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
+        .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive || phase == .background { model.flushProgress() }
+        }
+        .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+            model.setAutoScrollSuspended(suspended)
+        }
+        .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
+            model.autoScroll.setSpeed(speed)
+        }
+        .onChange(of: settings.value.readingMode) { _, mode in
+            if mode == .paged { model.stopAutoScroll() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.didReceiveMemoryWarning()
+        }
+        .onDisappear { rsvpTask?.cancel(); model.close() }
+        .sheet(item: $sheet, onDismiss: {
+            sheetVisible = false
+            keyFocusRevision += 1
+        }) { presentation in
+            Group {
+                switch presentation {
+                case .navigation:
+                    navigationSheet
+                case .search:
+                    EPUBSearchPanel(model: model) { result in
+                        sheet = nil
+                        model.open(result)
+                    }
+                    .navigationTitle("본문 검색")
+                case .settings:
+                    settingsSheet
+                }
+            }
+            .readerSheetChrome { sheet = nil }
+            .onAppear { sheetVisible = true }
+        }
+        .alert(
+            isMissingPremiumVoiceAlert ? LocalizedStringKey("프리미엄 음성 필요") : LocalizedStringKey("읽기 기록"),
+            isPresented: Binding(
+            get: { model.session.notice != nil && sheet == nil && !showsTranslation },
+            set: {
+                if !$0 {
+                    model.session.notice = nil
+                    model.speech.clearMissingPremiumVoiceNotice()
+                }
+            }
+        )) {
+            if isMissingPremiumVoiceAlert,
+               let url = URL(string: UIApplication.openSettingsURLString) {
+                Button("iOS 설정 열기") {
+                    model.speech.clearMissingPremiumVoiceNotice()
+                    openURL(url)
+                }
+            }
+            Button("확인", role: .cancel) {
+                model.speech.clearMissingPremiumVoiceNotice()
+            }
+        } message: {
+            Text(model.session.notice ?? "")
+        }
+        .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
+            RSVPReaderOverlay(
+                text: session.text, startingUTF16Offset: session.offset, palette: palette,
+                settings: Binding(get: { settings.value.rsvp }, set: { settings.value.rsvp = $0 })
+            ) { exitOffset in
+                model.commitRSVPExit(utf16Offset: exitOffset)
+            }
+        }
+        .obstructsReading(when: presentationActive)
+        .readerInputs(commandHandler, settings: settings)
+        .bookTranslation(isPresented: $showsTranslation) { .epub(model) }
+        .onChange(of: showsTranslation) { wasPresented, isPresented in
+            if wasPresented && !isPresented { keyFocusRevision += 1 }
+        }
+        .proUpgradeSheet($upgrade)
+        .onChange(of: upgrade) { previous, current in
+            if previous != nil && current == nil { keyFocusRevision += 1 }
+        }
+    }
+
+    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
+    private var commandHandler: ReaderCommandHandler {
+        ReaderCommandHandler(
+            turn: { step in
+                guard pageKeysEnabled, !presentationActive, !scrubbing else { return false }
+                return model.turnPage(step)
+            },
+            toggleAutoScroll: {
+                guard showsAutoScroll, !presentationActive, canToggleAutoScroll,
+                      model.hasAutoScroll || pro.allows(.smoothAutoScroll) else { return false }
+                setAutoScrollEnabled(!model.hasAutoScroll)
+                return true
+            },
+            toggleTTS: {
+                guard !presentationActive,
+                      model.speech.isActive || (model.canNavigate && model.chapterStatus == .shown) else { return false }
+                model.startReadAloud(focus: nativeKeyFocus)
+                return true
+            },
+            addBookmark: {
+                guard !presentationActive, model.canNavigate, model.chapterStatus == .shown else { return false }
+                model.addBookmark()
+                return true
+            },
+            rightToLeft: { rightToLeft },
+            status: {
+                ReaderCommandStatusInputs(
+                    title: model.selection.book.title, progress: model.book == nil ? nil : model.bookFraction,
+                    isSecretVault: model.selection.book.isSecretVault, isSpeaking: model.speech.isSpeaking,
+                    isSpeechActive: model.speech.isActive, isAutoScrolling: model.hasAutoScroll
+                )
+            }
+        )
+    }
+
+    private var navigationSheet: some View {
+        ReaderNavigationSheet(
+            library: library, book: model.selection.book, annotations: annotations,
+            jumpToBookmark: { bookmark in
+                sheet = nil
+                model.jump(to: bookmark)
+            },
+            removeBookmark: { model.session.deleteBookmark($0) },
+            jumpToAnnotation: { annotation in
+                sheet = nil
+                model.go(to: annotation)
+            }
+        ) {
+            EPUBContentsList(rows: model.book?.toc ?? [], currentChapter: model.shownChapter) { row in
+                guard model.canJumpToSavedLocation else { return }
+                sheet = nil
+                if model.showsRawMarkdown { model.setShowsRawMarkdown(false) }
+                model.open(row)
+            }
+        }
+    }
+
+    private var settingsSheet: some View {
+        Form {
+            ViewerSettingsFields(store: settings, showsReadingMode: true, format: model.selection.book.format)
+        }
+        .navigationTitle("보기 설정")
+    }
+
+    private var pageKeysEnabled: Bool {
+        scenePhase == .active && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown
+    }
+
+    private var rightToLeft: Bool { settings.value.text.writingDirection.turnsPagesRightToLeft }
+
+    private var chapterFailed: Bool {
+        if case .failed = model.chapterStatus { return true }
+        return false
+    }
+
+    /// Errors and raw Markdown keep the bars up, so closing, retrying and toggling stay within reach.
+    private var needsChrome: Bool {
+        model.loadError != nil || chapterFailed || model.showsRawMarkdown
+    }
+
+    /// Something presented over the page: it stops reading time and keeps the bars.
+    private var presentationActive: Bool {
+        chrome.isMoreMenuPresented || hasOtherPresentation
+    }
+
+    private var hasOtherPresentation: Bool {
+        sheet != nil || sheetVisible || model.zoom != nil || zoomVisible
+            || rsvpSession != nil || model.session.notice != nil || annotations.hasPresentation || showsTranslation
+            || upgrade != nil
+    }
+
+    private var chromeBlocked: Bool {
+        presentationActive || model.book == nil || scrubbing || needsChrome || annotationSelection != nil
+    }
+
+    private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
+    private var autoScrollSuspended: Bool {
+        chrome.isMoreMenuPresented || autoScrollStartBlocked
+    }
+    private var autoScrollStartBlocked: Bool {
+        scenePhase != .active || hasOtherPresentation || scrubbing || needsChrome || annotationSelection != nil
+            || model.speech.isActive
+    }
+
+    private func close() {
+        model.close()
+        dismiss()
+    }
+
+    /// Transient chrome doesn't resize the page. The persistent speech bar reserves its measured height.
+    private func readerSurface(_ palette: ReaderPalette) -> some View {
+        GeometryReader { proxy in
+            let safe = proxy.safeAreaInsets
+            let footer = settings.value.reader.showStatusFooter
+                ? ReaderStatusFooter.bottomGap(safeBottom: safe.bottom, dynamicTypeSize: dynamicTypeSize)
+                    + ReaderStatusFooter.height(for: dynamicTypeSize)
+                : 0
+            let topInset = max(safe.top, 20)
+            let bottomInset = model.speech.isActive ? safe.bottom + speechBarHeight : max(safe.bottom, footer)
+            let screen = CGSize(width: proxy.size.width, height: proxy.size.height + safe.top + safe.bottom)
+            // The web view's frame in the surface's coordinate space, the rect WebKit's own tap
+            // classification sees as its viewport.
+            let viewport = CGRect(
+                x: 0, y: topInset, width: screen.width,
+                height: max(0, screen.height - topInset - bottomInset)
+            )
+            ZStack {
+                content(palette)
+                    .readerReadingGuide(
+                        enabled: settings.value.reader.readingGuideEnabled,
+                        dimming: settings.value.reader.readingGuideDimming, palette: palette,
+                        onTap: { handleSurfaceTap($0, viewport: viewport, safeTop: safe.top) }
+                    )
+                    .ttsDimOverlay(active: model.speech.isSpeaking && settings.value.reader.speechDimScreen)
+                    .readerKeyCommands(
+                        enabled: pageKeysEnabled && (!model.speech.isActive || model.speech.allowsManualPageTurn),
+                        focusRevision: keyFocusRevision,
+                        direction: rightToLeft ? .rightToLeft : .leftToRight
+                    ) { step in
+                        !nativeKeyFocus.ownsKeys && model.turnPage(step)
+                    }
+                    .padding(.top, topInset)
+                    .padding(.bottom, bottomInset)
+                    .ignoresSafeArea(.container, edges: .vertical)
+                    .coordinateSpace(.named(ReaderSurfaceCoordinateSpace.name))
+                if !chrome.isVisible {
+                    edgeStrips(top: topInset, bottom: bottomInset, viewport: viewport, safeTop: safe.top)
+                }
+                chromeLayer(palette, safeBottom: safe.bottom)
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+        .onPreferenceChange(EPUBSpeechBarHeightKey.self) { [height = $speechBarHeight] in
+            height.wrappedValue = $0
+        }
+    }
+
+    /// The strips above and below the page belong to the app, not the book; with the bars hidden a
+    /// tap there acts as the selected tap layout says for the nearest spot of the page.
+    private func edgeStrips(top: CGFloat, bottom: CGFloat, viewport: CGRect, safeTop: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            edgeStrip(viewport: viewport, safeTop: safeTop).frame(height: top)
+            Spacer(minLength: 0).allowsHitTesting(false)
+            edgeStrip(viewport: viewport, safeTop: safeTop).frame(height: bottom)
+        }
+        .ignoresSafeArea(.container, edges: .vertical)
+        .coordinateSpace(.named(ReaderSurfaceCoordinateSpace.name))
+    }
+
+    private func edgeStrip(viewport: CGRect, safeTop: CGFloat) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(SpatialTapGesture(coordinateSpace: NamedCoordinateSpace.named(ReaderSurfaceCoordinateSpace.name))
+                .onEnded { handleSurfaceTap($0.location, viewport: viewport, safeTop: safeTop) })
+            .accessibilityHidden(true)
+    }
+
+    /// Native taps outside the book's own page (the edge strips and the reading guide's grip), in
+    /// `ReaderSurfaceCoordinateSpace`. They are classified against `viewport`, the web view's frame,
+    /// with points outside it clamped onto its edge, exactly as `zoneAt` in `EPUBWebView` classifies
+    /// WebKit's taps, so one screen point always does one thing. One exception: with the bars hidden,
+    /// the middle third of the status-bar area always shows them, an escape a book cannot cover with
+    /// its own links or fixed-layout content under the top-bottom and all-next layouts.
+    private func handleSurfaceTap(_ point: CGPoint, viewport: CGRect, safeTop: CGFloat) {
+        guard pageKeysEnabled, model.loadError == nil else { return }
+        if model.interruptAutoScrollDwell() {
+            chrome.show()
+            return
+        }
+        if model.hasAutoScroll || (model.speech.isActive && !model.speech.allowsManualPageTurn) {
+            chrome.toggle()
+            return
+        }
+        if !chrome.isVisible, point.y < safeTop, point.x > viewport.width / 3, point.x < viewport.width * 2 / 3 {
+            chrome.show()
+            return
+        }
+        let inPage = CGPoint(
+            x: min(max(point.x - viewport.minX, 0), viewport.width),
+            y: min(max(point.y - viewport.minY, 0), viewport.height)
+        )
+        let reader = settings.value.reader
+        switch ReaderTapZone.classify(
+            inPage, in: viewport.size, reversed: reader.reverseTapZones != rightToLeft, layout: reader.tapZoneLayout
+        ) {
+        case .toggleChrome: chrome.toggle()
+        case .previous: model.turnPage(-1)
+        case .next: model.turnPage(1)
+        }
+    }
+
+    private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if chrome.isVisible && !model.hidesChromeForAutoScroll && model.book != nil && !model.showsRawMarkdown {
+                EPUBReaderProgressControls(
+                    model: model, paged: settings.value.readingMode == .paged,
+                    showsQuickNavigation: settings.value.reader.showQuickNavigationButtons,
+                    bookmarks: bookmarks, palette: palette, scrubbing: $scrubbing,
+                    noteInteraction: { [chrome] in chrome.noteInteraction() }
+                )
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+            if model.speech.isActive {
+                TTSControlBar(reader: model.speech, palette: palette)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: EPUBSpeechBarHeightKey.self, value: proxy.size.height)
+                        }
+                    }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .top) {
+            topBar(palette)
+                .readerTopBarVisibility(chrome.isVisible && !model.hidesChromeForAutoScroll)
+        }
+        .overlay(alignment: .bottom) {
+            if model.autoScroll.isActive {
+                SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) {
+                    settings.value.autoScroll.pointsPerSecond = $0
+                }
+                .padding(.horizontal, ReadingSpacing.compact)
+                .padding(.bottom, ReadingSpacing.compact)
+            } else if settings.value.reader.showStatusFooter && !chrome.isVisible && !model.speech.isActive
+                        && model.book != nil && !model.showsRawMarkdown {
+                EPUBReaderStatusFooter(model: model, palette: palette)
+                    .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
+                        safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
+                    ))
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var readAloudAccessibilityValue: String {
+        guard model.speech.isActive else { return String(localized: "꺼짐") }
+        return model.speech.isPaused ? String(localized: "일시 정지됨") : String(localized: "재생 중")
+    }
+
+    private var readAloudAccessibilityHint: String {
+        model.speech.isActive
+            ? String(localized: "현재 본문을 음성으로 읽어 주고 있어요.")
+            : String(localized: "지금 보이는 위치부터 음성으로 읽어 줘요.")
+    }
+
+    private var canToggleAutoScroll: Bool {
+        model.hasAutoScroll || canStartAutoScroll
+    }
+
+    private var canStartAutoScroll: Bool {
+        !model.hasAutoScroll && showsAutoScroll && model.canAutoScroll && !autoScrollStartBlocked
+            && !ReaderPowerPolicy.shared.critical
+    }
+
+    private var canStartRSVP: Bool {
+        model.canNavigate && model.chapterStatus == .shown
+    }
+
+    private var moreMenuActions: [ReaderMenuAction] {
+        var actions: [ReaderMenuAction] = []
+        if horizontalSizeClass != .regular {
+            actions.append(bookmarkToggle.menuAction)
+            actions.append(readAloudAction)
+        }
+        if showsAutoScroll {
+            let enable = !model.hasAutoScroll
+            actions.append(ReaderMenuAction(
+                title: enable ? String(localized: "자동 스크롤 시작") : String(localized: "자동 스크롤 중지"),
+                systemImage: "arrow.down.to.line", isEnabled: !enable || canStartAutoScroll
+            ) {
+                setAutoScrollEnabled(enable)
+            })
+        }
+        actions.append(ReaderMenuAction(
+            title: String(localized: "빠르게 읽기"), systemImage: "bolt", isEnabled: canStartRSVP, action: openRSVP
+        ))
+        actions.append(ReaderMenuAction(
+            title: String(localized: "AI 번역"), systemImage: "character.bubble", isEnabled: canStartRSVP,
+            hint: String(localized: "지금 읽는 부분을 번역해 원문과 함께 보여 줘요.")
+        ) {
+            chrome.noteInteraction()
+            pro.run(.onDeviceAI) { showsTranslation = true }
+        })
+        if model.isMarkdownBook && model.book != nil {
+            let raw = model.showsRawMarkdown
+            actions.append(ReaderMenuAction(
+                title: raw ? String(localized: "서식 보기") : String(localized: "원문 보기"),
+                systemImage: raw ? "doc.richtext" : "doc.plaintext",
+                hint: raw ? String(localized: "렌더링된 Markdown 화면으로 돌아가요.")
+                    : String(localized: "Markdown 원문 텍스트를 표시해요.")
+            ) {
+                model.setShowsRawMarkdown(!raw)
+                chrome.noteInteraction()
+            })
+        }
+        return actions
+    }
+
+    private var bookmarkToggle: ReaderBookmarkToggle {
+        ReaderBookmarkToggle(position: model.location.packed, bookmarks: bookmarks, isEnabled: canStartRSVP) { intent in
+            guard canStartRSVP,
+                  let action = intent.revalidated(currentPosition: model.location.packed, bookmarks: bookmarks) else { return }
+            chrome.noteInteraction()
+            switch action {
+            case .add: model.addBookmark()
+            case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
+            }
+        }
+    }
+
+    private var readAloudAction: ReaderMenuAction {
+        let active = model.speech.isActive
+        let intent = ReaderSpeechIntent(isActive: active, isPaused: model.speech.isPaused)
+        return ReaderMenuAction(
+            title: String(localized: "읽어 주기"),
+            systemImage: active ? "speaker.wave.2.fill" : "speaker.wave.2",
+            isEnabled: active || canStartRSVP, hint: readAloudAccessibilityHint,
+            speechIntent: intent
+        ) {
+            guard intent.canPerform(isActive: model.speech.isActive, isPaused: model.speech.isPaused),
+                  intent != .start || canStartRSVP else { return }
+            switch intent {
+            case .start: model.startReadAloud(focus: nativeKeyFocus)
+            case .pause: model.speech.pause()
+            case .resume: model.speech.resume()
+            }
+            chrome.noteInteraction()
+        }
+    }
+
+    private var readAloudButton: some View {
+        let item = readAloudAction
+        return Button(action: item.action) {
+            ReaderTopBarIcon(title: "읽어 주기", systemImage: item.systemImage)
+        }
+        .disabled(!item.isEnabled)
+        .accessibilityValue(readAloudAccessibilityValue)
+        .accessibilityHint(readAloudAccessibilityHint)
+    }
+
+    private func topBar(_ palette: ReaderPalette) -> some View {
+        ReaderTopBar(title: model.selection.book.title, palette: palette, close: close) {
+            Button {
+                sheet = .search
+            } label: {
+                ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+            }
+            .disabled(!model.canNavigate)
+            .accessibilityHint("책 본문에서 낱말을 검색해요.")
+            Button {
+                sheet = .navigation
+            } label: {
+                ReaderTopBarIcon(title: "목차·기록", systemImage: "list.bullet")
+            }
+            if horizontalSizeClass == .regular {
+                bookmarkToggle
+                readAloudButton
+            }
+            Button {
+                sheet = .settings
+            } label: {
+                ReaderTopBarIcon(title: "보기 설정", systemImage: "textformat.size")
+            }
+            .accessibilityHint("글꼴, 글자 크기, 테마와 표시 방식을 바꿔요.")
+            ReaderMoreMenu(palette: palette, chrome: chrome, actions: moreMenuActions)
+        }
+    }
+
+    private func setAutoScrollEnabled(_ enable: Bool) {
+        guard enable else {
+            model.stopAutoScroll()
+            chrome.noteInteraction()
+            return
+        }
+        guard canStartAutoScroll else { return }
+        chrome.noteInteraction()
+        pro.run(.smoothAutoScroll) {
+            model.setAutoScrollSuspended(false)
+            _ = model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
+        }
+    }
+
+    private func openRSVP() {
+        chrome.noteInteraction()
+        guard pro.allows(.rsvp) else {
+            pro.present(.rsvp)
+            return
+        }
+        rsvpTask?.cancel()
+        rsvpTask = Task {
+            guard let loaded = await model.prepareRSVP(focus: nativeKeyFocus), !Task.isCancelled else { return }
+            rsvpSession = RSVPSession(text: loaded.text, offset: loaded.offset)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ palette: ReaderPalette) -> some View {
+        if let error = model.loadError {
+            ScrollView {
+                VStack(spacing: ReadingSpacing.item) {
+                    EmptyState(title: "책을 열 수 없어요", message: LocalizedStringKey(error), systemImage: "book.closed")
+                    Button("다시 시도", action: model.retry)
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        .accessibilityHint("책을 다시 불러와요.")
+                }
+                .foregroundStyle(palette.text)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+                .padding(ReadingSpacing.gutter)
+            }
+            .frame(maxHeight: .infinity)
+        } else if let book = model.book {
+            EPUBWebView(
+                model: model, server: book.server,
+                style: EPUBReaderStyle(settings: settings.value, textScale: textScale, reduceMotion: reduceMotion),
+                background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
+                annotations: annotations.entries, clearSelectionRevision: clearSelectionRevision,
+                onAnnotationSelection: { annotationSelection = $0 },
+                onAnnotationTap: { if !presentationActive { annotations.edit(id: $0) } },
+                onChapterTurn: { step in
+                    guard pageKeysEnabled, !model.speech.isActive || model.speech.allowsManualPageTurn else { return false }
+                    return model.turnChapter(step)
+                },
+                onToggleChrome: { if model.interruptAutoScrollDwell() { chrome.show() } else { chrome.toggle() } }
+            )
+            .id(ObjectIdentifier(book.server))
+            .allowsHitTesting(!model.showsRawMarkdown && (!model.speech.isActive || model.speech.allowsManualPageTurn))
+            .accessibilityHidden(model.showsRawMarkdown)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if model.speech.isActive && !model.speech.allowsManualPageTurn && !model.showsRawMarkdown {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { chrome.toggle() }
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if !model.showsRawMarkdown { chapterOverlay(palette) }
+            }
+            .overlay(alignment: .bottom) {
+                if let selection = annotationSelection, !model.speech.isActive, !presentationActive, !model.showsRawMarkdown {
+                    AnnotationSelectionMenu(
+                        canAnnotate: library.canWrite,
+                        highlight: { color in
+                            clearAnnotationSelection()
+                            annotations.highlight(selection, color: color, book: model.selection.book, library: library)
+                        },
+                        note: {
+                            clearAnnotationSelection()
+                            annotations.draft = AnnotationDraft(selection)
+                        },
+                        lookup: {
+                            clearAnnotationSelection()
+                            annotations.lookUp(selection.text)
+                        },
+                        cancel: clearAnnotationSelection
+                    )
+                }
+            }
+            .overlay {
+                if model.showsRawMarkdown {
+                    RawMarkdownSourceView(
+                        text: model.rawMarkdownSource,
+                        isLoading: model.isLoadingRawMarkdown,
+                        error: model.rawMarkdownError,
+                        palette: palette,
+                        fontSize: settings.value.text.fontSize,
+                        lineHeightMultiple: settings.value.text.lineHeightMultiple,
+                        reload: { model.reloadRawMarkdown() },
+                        closeRaw: { model.setShowsRawMarkdown(false) }
+                    )
+                }
+            }
+        } else {
+            ProgressView("책을 여는 중…")
+                .foregroundStyle(palette.text)
+                .frame(maxHeight: .infinity)
+                .accessibilityLabel("책을 여는 중이에요")
+        }
+    }
+
+    private func clearAnnotationSelection() {
+        annotationSelection = nil
+        clearSelectionRevision &+= 1
+    }
+
+    @ViewBuilder
+    private func chapterOverlay(_ palette: ReaderPalette) -> some View {
+        switch model.chapterStatus {
+        case .shown:
+            EmptyView()
+        case .loading:
+            Group {
+                if showLoadingIndicator {
+                    ProgressView("불러오는 중…")
+                        .padding(ReadingSpacing.item)
+                        .background(palette.background, in: Capsule())
+                        .foregroundStyle(palette.text)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, ReadingSpacing.item)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("장을 불러오는 중이에요")
+                }
+            }
+            .task(id: model.display?.token) {
+                showLoadingIndicator = false
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled, model.chapterStatus == .loading {
+                    showLoadingIndicator = true
+                }
+            }
+            .onDisappear { showLoadingIndicator = false }
+        case let .failed(message):
+            ScrollView {
+                VStack(spacing: ReadingSpacing.item) {
+                    EmptyState(title: "이 장을 표시할 수 없어요", message: LocalizedStringKey(message), systemImage: "doc.badge.ellipsis")
+                    Button("다시 시도", action: model.reloadChapter)
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        .accessibilityHint("이 장을 다시 불러와요.")
+                    if model.textFallbackOffered {
+                        // The setting change reloads the same chapter as text only.
+                        Button {
+                            settings.value.epubRenderMode = .textOnly
+                        } label: {
+                            Text("글자만 보기로 읽기")
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityHint("서식을 단순화해 글자만 표시해요.")
+                    }
+                }
+                .foregroundStyle(palette.text)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+                .padding(ReadingSpacing.gutter)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background)
+        }
+    }
+
+}
+
+/// One slider row and one summary line, as in the page viewers; the jump buttons beside the
+/// slider are optional. The dragged position lives here, so scrubbing redraws only this bar,
+/// and the reader moves once, on release.
+@MainActor
+private struct EPUBReaderProgressControls: View {
+    let model: EPUBViewerViewModel
+    let paged: Bool
+    let showsQuickNavigation: Bool
+    let bookmarks: [Bookmark]
+    let palette: ReaderPalette
+    @Binding var scrubbing: Bool
+    let noteInteraction: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var scrubFraction = 0.0
+
+    var body: some View {
+        let count = model.book?.chapterCount ?? 0
+        let position = positionDescription(count: count)
+        let quick = quickNavigationShown
+        return VStack(spacing: 2) {
+            HStack(spacing: ReadingSpacing.compact) {
+                if quick { quickJumpButton(step: -1, palette: palette) }
+                bookSlider(position)
+                if quick { quickJumpButton(step: 1, palette: palette) }
+            }
+            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            positionSummary(position, palette: palette)
+        }
+        .padding(.horizontal, ReadingSpacing.item)
+        .padding(.vertical, ReadingSpacing.tight)
+        .foregroundStyle(palette.text)
+        .readerHUDSurface(palette, edge: .bottom, speechActive: model.speech.isActive)
+        .onDisappear { scrubbing = false }
+    }
+
+    private var quickNavigationShown: Bool {
+        guard showsQuickNavigation, let book = model.book else { return false }
+        return book.sectionStarts.count > 1 || !bookmarks.isEmpty
+    }
+
+    /// What the summary line and the slider's spoken value say: the shown position, or while
+    /// scrubbing the position the slider points at.
+    private struct PositionDescription {
+        let title: String
+        let metrics: String
+        let spoken: String
+    }
+
+    private func positionDescription(count: Int) -> PositionDescription {
+        let chapter: Int
+        let bookPage: EPUBPageState?
+        let fraction: Double
+        let title: String
+        if scrubbing {
+            let target = EPUBLocation(bookFraction: scrubFraction, chapterCount: count)
+            let titles = model.book?.server.chapterTitles ?? []
+            chapter = target.chapterIndex
+            bookPage = model.estimatedBookPage(for: target)
+            fraction = scrubFraction
+            title = titles.indices.contains(chapter) ? titles[chapter] : ""
+        } else {
+            chapter = model.shownChapter ?? 0
+            bookPage = model.bookPage
+            fraction = model.bookFraction
+            title = model.currentChapterTitle
+        }
+        let percent = Int((fraction * 100).rounded(.down))
+        var metrics: [String] = []
+        var spoken: [String] = []
+        if let bookPage, bookPage.count > 0 {
+            metrics.append(String(localized: "\(bookPage.index + 1) / \(bookPage.count)쪽"))
+            spoken.append(String(localized: "전체 \(bookPage.count)쪽 중 \(bookPage.index + 1)쪽"))
+        }
+        metrics.append(String(localized: "\(chapter + 1) / \(count)장"))
+        spoken.append(String(localized: "전체 \(count)장 중 \(chapter + 1)장"))
+        metrics.append("\(percent)%")
+        spoken.append("\(percent)%")
+        if !title.isEmpty { spoken.insert(title, at: 0) }
+        return PositionDescription(
+            title: title, metrics: metrics.joined(separator: " · "), spoken: spoken.joined(separator: ", ")
+        )
+    }
+
+    /// The whole book, chapter progress included. The move happens on release, so a long book does
+    /// not load every chapter passed on the way; inside the shown chapter it only turns pages.
+    private func bookSlider(_ position: PositionDescription) -> some View {
+        Slider(
+            value: Binding(
+                get: { scrubbing ? scrubFraction : model.bookFraction },
+                set: { value in
+                    if scrubbing {
+                        scrubFraction = value
+                    } else {
+                        model.go(toBookFraction: value)
+                        noteInteraction()
+                    }
+                }
+            ),
+            in: 0...1,
+            onEditingChanged: { editing in
+                if editing { scrubFraction = model.bookFraction }
+                scrubbing = editing
+                if !editing { model.go(toBookFraction: scrubFraction) }
+            }
+        )
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+        .disabled(!model.canNavigate)
+        .accessibilityLabel("읽는 위치")
+        .accessibilityValue(Text(verbatim: position.spoken))
+        .accessibilityHint(paged ? "위아래로 쓸어 한 쪽씩 이동해요." : "위아래로 쓸어 한 화면씩 이동해요.")
+        // Small default steps can round back to the shown page and be dropped; turn whole pages instead.
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.adjustPosition(1)
+            case .decrement: model.adjustPosition(-1)
+            @unknown default: return
+            }
+            noteInteraction()
+        }
+    }
+
+    /// The slider speaks the same position, so VoiceOver skips this line.
+    private func positionSummary(_ position: PositionDescription, palette: ReaderPalette) -> some View {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let layout = large
+            ? AnyLayout(VStackLayout(spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: ReadingSpacing.tight))
+        return layout {
+            if !position.title.isEmpty {
+                Text(position.title)
+                    .lineLimit(large ? nil : 1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.center)
+            }
+            Text(verbatim: position.metrics)
+                .monospacedDigit()
+                .lineLimit(large ? nil : 1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: !large, vertical: true)
+                .layoutPriority(1)
+        }
+        .font(ReadingTypography.label)
+        .foregroundStyle(palette.secondary)
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    /// Jumps to the nearest chapter start or saved bookmark before or after the reading position.
+    private func quickJumpButton(step: Int, palette: ReaderPalette) -> some View {
+        let jump = model.quickJump(step: step, bookmarks: bookmarks)
+        return Button {
+            guard let jump else { return }
+            model.open(jump)
+            noteInteraction()
+        } label: {
+            Image(systemName: step < 0 ? "chevron.backward.to.line" : "chevron.forward.to.line")
+        }
+        .buttonStyle(ReaderHUDIconButtonStyle(palette: palette))
+        .foregroundStyle(palette.accent)
+        .disabled(jump == nil || !model.canNavigate)
+        .accessibilityLabel(step < 0 ? "이전 장이나 책갈피" : "다음 장이나 책갈피")
+        .accessibilityHint(quickJumpHint(jump, step: step))
+    }
+
+    private func quickJumpHint(_ jump: EPUBQuickJump?, step: Int) -> String {
+        guard let jump else {
+            return step < 0 ? String(localized: "앞쪽에는 이동할 장이나 책갈피가 없어요.") : String(localized: "뒤쪽에는 이동할 장이나 책갈피가 없어요.")
+        }
+        let titles = model.book?.server.chapterTitles ?? []
+        let chapter = jump.location.chapterIndex
+        let title = titles.indices.contains(chapter) ? titles[chapter] : String(localized: "\(chapter + 1)번째 장")
+        return jump.bookmark != nil ? String(localized: "‘\(title)’에 있는 책갈피로 이동해요.") : String(localized: "‘\(title)’의 처음으로 이동해요.")
+    }
+}
+
+/// The footer reads the position itself, so a page turn redraws only this line rather than the whole reader.
+@MainActor
+private struct EPUBReaderStatusFooter: View {
+    let model: EPUBViewerViewModel
+    let palette: ReaderPalette
+
+    var body: some View {
+        ReaderStatusFooter(text: text, palette: palette)
+    }
+
+    private var text: String {
+        let count = model.book?.chapterCount ?? 0
+        let chapter = (model.shownChapter ?? 0) + 1
+        let percent = Int((model.bookFraction * 100).rounded(.down))
+        if let bookPage = model.bookPage, bookPage.count > 0 {
+            return String(localized: "\(bookPage.index + 1) / \(bookPage.count)쪽 · \(chapter) / \(count)장 · \(percent)%")
+        }
+        return String(localized: "\(chapter) / \(count)장 · \(percent)%")
+    }
+}
+
+/// Reports page changes of the shown chapter; only this empty view depends on the page.
+@MainActor
+private struct EPUBPageTurnObserver: View {
+    let model: EPUBViewerViewModel
+    let changed: (EPUBPageState, EPUBPageState) -> Void
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: model.page) { old, new in changed(old, new) }
+    }
+}
+
+/// Table of contents rows (navigation document, NCX, or reading order), indented by depth.
+@MainActor
+private struct EPUBContentsList: View {
+    let rows: [EPUBTOCRow]
+    let currentChapter: Int?
+    let jump: (EPUBTOCRow) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let maxDepth = dynamicTypeSize.isAccessibilitySize ? 3 : 6
+        let indentStep = dynamicTypeSize.isAccessibilitySize ? ReadingSpacing.tight * 2 : ReadingSpacing.item
+        ScrollViewReader { proxy in
+            List(rows) { row in
+                let isCurrent = row.chapterIndex != nil && row.chapterIndex == currentChapter
+                Button {
+                    jump(row)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: ReadingSpacing.item) {
+                        Text(row.title)
+                            .fontWeight(isCurrent ? .semibold : .regular)
+                            .foregroundStyle(row.chapterIndex == nil ? ReadingColor.muted : ReadingColor.text)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if isCurrent {
+                            Image(systemName: "book")
+                                .foregroundStyle(ReadingColor.accent)
+                                .accessibilityLabel("읽는 중")
+                        }
+                    }
+                    .padding(.leading, CGFloat(min(row.depth, maxDepth)) * indentStep)
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                .disabled(row.chapterIndex == nil)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .accessibilityHint(row.chapterIndex == nil ? "이동할 수 없는 항목이에요." : "눌러서 이 장으로 이동해요.")
+                .id(row.id)
+            }
+            .onAppear {
+                if let current = rows.first(where: { $0.chapterIndex != nil && $0.chapterIndex == currentChapter }) {
+                    proxy.scrollTo(current.id, anchor: .center)
+                }
+            }
+        }
+        .overlay {
+            if rows.isEmpty {
+                EmptyState(
+                    title: "목차가 없어요",
+                    message: "이 책에는 목차 정보가 들어 있지 않아요.",
+                    systemImage: "list.bullet.indent"
+                )
+                .padding(ReadingSpacing.gutter)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct EPUBSpeechBarHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// In-book search: results grouped by chapter, newest query only; closing the sheet stops a running search.
+@MainActor
+private struct EPUBSearchPanel: View {
+    let model: EPUBViewerViewModel
+    let open: (EPUBSearchResult) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var query = ""
+
+    var body: some View {
+        List {
+            if model.isSearching {
+                HStack(spacing: ReadingSpacing.item) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    Text("찾는 중…")
+                        .foregroundStyle(ReadingColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("책 안에서 찾는 중이에요")
+            } else if let message = model.searchMessage {
+                Text(message)
+                    .foregroundStyle(ReadingColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
+            }
+            ForEach(model.searchGroups) { group in
+                Section(group.title) {
+                    ForEach(group.results) { result in
+                        Button {
+                            open(result)
+                        } label: {
+                            Text(highlighted(result.snippet))
+                                .foregroundStyle(ReadingColor.text)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityHint("눌러서 해당 위치로 이동해요.")
+                    }
+                }
+            }
+        }
+        .overlay {
+            if model.searchGroups.isEmpty && !model.isSearching && model.searchMessage == nil {
+                EmptyState(
+                    title: "본문 검색",
+                    message: "찾을 낱말을 입력하고 키보드의 검색 버튼을 눌러 주세요.",
+                    systemImage: "magnifyingglass"
+                )
+                .padding(ReadingSpacing.gutter)
+                .allowsHitTesting(false)
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "찾을 낱말")
+        .onSubmit(of: .search) { model.search(query) }
+        .onAppear { query = model.searchQuery }
+        .onDisappear { model.cancelSearch() }
+    }
+
+    private func highlighted(_ snippet: String) -> AttributedString {
+        var text = AttributedString(snippet)
+        let needle = model.searchQuery
+        if !needle.isEmpty, let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[range].font = ReadingTypography.body.bold()
+            text[range].foregroundColor = ReadingColor.accent
+        }
+        return text
+    }
+}
+
+/// Selectable monospaced source view for Markdown books.
+@MainActor
+private struct RawMarkdownSourceView: View {
+    let text: String?
+    let isLoading: Bool
+    let error: String?
+    let palette: ReaderPalette
+    let fontSize: Double
+    let lineHeightMultiple: Double
+    let reload: () -> Void
+    let closeRaw: () -> Void
+
+    var body: some View {
+        Group {
+            if let error {
+                ScrollView {
+                    VStack(spacing: ReadingSpacing.item) {
+                        EmptyState(
+                            title: "원문을 불러올 수 없어요",
+                            message: LocalizedStringKey(error),
+                            systemImage: "doc.plaintext"
+                        )
+                        HStack(spacing: ReadingSpacing.compact) {
+                            Button("다시 시도", action: reload)
+                                .buttonStyle(.bordered)
+                                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                            Button("서식 보기", action: closeRaw)
+                                .buttonStyle(.borderedProminent)
+                                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        }
+                    }
+                    .foregroundStyle(palette.text)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                    .padding(ReadingSpacing.gutter)
+                }
+            } else if let text {
+                ScrollView {
+                    Text(verbatim: text)
+                        .font(.system(size: CGFloat(fontSize), design: .monospaced))
+                        .lineSpacing(CGFloat(max(0, (lineHeightMultiple - 1) * fontSize)))
+                        .foregroundStyle(palette.text)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, ReadingSpacing.gutter)
+                        .padding(.vertical, ReadingSpacing.item)
+                }
+            } else if isLoading {
+                ProgressView("원문을 불러오는 중…")
+                    .foregroundStyle(palette.text)
+            } else {
+                EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.background)
+    }
+}

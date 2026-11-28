@@ -1,0 +1,1588 @@
+import Foundation
+import ReaderCore
+
+/// The app script, injected per document into `WKContentWorld.defaultClient`. Book markup cannot
+/// run script (`allowsContentJavaScript` is off) and cannot see this world's functions or its
+/// message handler; the script only reads the shared DOM, applies the app style, restores and
+/// reports the scroll position, and forwards image taps and chapter-turn keys.
+enum EPUBBridgeScript {
+    static func source(token: Int, style: EPUBReaderStyle, target: EPUBScrollTarget, pageKeys: [String: Bool]) -> String {
+        var config: [String: Any] = [
+            "token": token, "css": style.css, "target": targetObject(target), "pageKeys": pageKeys,
+            "layout": style.layout.object, "colors": style.colors.object
+        ]
+        config["family"] = style.customFontFamily
+        let json = (try? JSONSerialization.data(withJSONObject: config)).flatMap { String(data: $0, encoding: .utf8) }
+            ?? "{\"token\":\(token),\"css\":\"\",\"target\":{}}"
+        return template.replacingOccurrences(of: "__TV_CONFIG__", with: json)
+    }
+
+    static func targetObject(_ target: EPUBScrollTarget) -> [String: Any] {
+        switch target {
+        case let .progress(progress): return ["progress": progress.isFinite ? min(max(progress, 0), 1) : 0]
+        case let .fragment(fragment): return ["fragment": fragment]
+        case let .annotation(start, end, quote, context):
+            return ["annotation": annotationObject(start: start, end: end, quote: quote, context: context)]
+        case let .text(query, occurrence, expectedCount):
+            var object: [String: Any] = ["query": query, "occurrence": max(occurrence, 0)]
+            if let expectedCount { object["expected"] = expectedCount }
+            return object
+        }
+    }
+
+    static func annotationObject(start: Int, end: Int, quote: String, context: EPUBQuoteContext?) -> [String: Any] {
+        var value: [String: Any] = ["start": start, "end": end, "quote": quote]
+        if let context {
+            value["context"] = [
+                "occurrence": context.occurrence, "occurrenceCount": context.occurrenceCount,
+                "fingerprint": context.fingerprint, "prefix": context.prefix, "suffix": context.suffix,
+                "contextIsUnique": context.contextIsUnique
+            ] as [String: Any]
+        }
+        return value
+    }
+
+    private static let template = #"""
+    (() => {
+      'use strict';
+      if (window.__tvBridge) { return; }
+      window.__tvBridge = true;
+      const cfg = __TV_CONFIG__;
+      const XHTML = 'http://www.w3.org/1999/xhtml';
+      const SVG = 'http://www.w3.org/2000/svg';
+      const XLINK = 'http://www.w3.org/1999/xlink';
+      // The same element classes as ArchiveKit's EPUBTextExtractor, which builds the search index.
+      const SKIPPED = new Set(['script', 'style', 'head', 'template', 'noscript', 'iframe', 'title', 'object',
+        'embed', 'audio', 'video', 'canvas', 'select', 'button', 'math']);
+      const BLOCKS = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'dd', 'details',
+        'dialog', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4',
+        'h5', 'h6', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section',
+        'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
+      let token = cfg.token;
+      let target = cfg.target || {};
+      let pageKeys = cfg.pageKeys || {};
+      let layout = cfg.layout || {};
+      // `currentPage` increases in reading order, regardless of the sign of scrollLeft.
+      let pageCount = 1;
+      let currentPage = 0;
+      let pageEnd = null;
+      let pageStep = 1;
+      let pageLimit = 0;
+      let baseCSS = cfg.css;
+      // The theme colors, as custom properties in a style element of their own (see colorCSS).
+      let colors = cfg.colors || null;
+      let colorStyle = null;
+      let relayoutFrame = 0;
+      let preserveViewport = false;
+      let imageRelayoutTimer = 0;
+      let laidOutScrollWidth = 0;
+      let laidOutBodyScrollWidth = 0;
+      let savedAnchor = null;
+      let pendingSpeechReveal = null;
+      let chapterTurnPosted = false;
+      // Until then a scroll is still the momentum of the reader's own drag.
+      let flingUntil = 0;
+      // Whether the book's text runs right to left, before pagination normalizes the root.
+      let bookRTL = false;
+      // Whether slides are on and the chapter positions something `fixed` (see hasFixedContent).
+      let fixedContent = false;
+      let fixedContentDirty = true;
+      let lastProgress = typeof target.progress === 'number' ? target.progress : 0;
+      let userUntil = 0;
+      let manualMovePending = false;
+      let manualMoveToken = 0;
+      // A manual move stays open, absorbing the rest of its gesture, until nothing has scrolled
+      // for MOVE_SETTLE_MS with no finger down; then `manualMoveSettled` tells the app where it landed.
+      const MOVE_SETTLE_MS = 250;
+      const MOVE_TOUCH_HOLD_MS = 2000;
+      let manualMoveSettling = false;
+      let manualMoveSettleTimer = 0;
+      let touchesDown = 0;
+      let lastTouchAt = 0;
+      let manualScrolling = false;
+      // Touch, wheel, and key inputs are numbered. `speechInput` is the newest one a read-aloud
+      // session has already accounted for: the input that stopped it, or the last one before it started.
+      let inputSerial = 0;
+      let speechInput = -1;
+      let interacted = false;
+      let timer = 0;
+      let style = null;
+      let missed = false;
+      let appliedFamily = null;
+      const originalStyles = new Map();
+      let documentLoaded = false;
+      let visibilityFrame = 0;
+      let fullyVisibleToken = null;
+
+      const post = (message) => {
+        try { window.webkit.messageHandlers.tvReader.postMessage(message); } catch (e) {}
+      };
+      // Check the key's target here, before WebKit runs its default action or focus changes again.
+      document.addEventListener('keydown', (event) => {
+        if (!event.isTrusted || event.defaultPrevented || event.isComposing ||
+            event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && event.key !== ' ')) { return; }
+        let step;
+        switch (event.key) {
+          case 'ArrowLeft': step = layout.verticalWriting ? 1 : -1; break;
+          case 'ArrowRight': step = layout.verticalWriting ? -1 : 1; break;
+          case 'ArrowUp': case 'ArrowDown':
+            if (!isPaged() || !verticalWriting() || !inlineScrollLimit()) { return; }
+            break;
+          case 'PageUp': step = -1; break;
+          case 'PageDown': step = 1; break;
+          case ' ': step = event.shiftKey ? -1 : 1; break;
+          default: return;
+        }
+        if (event.composedPath().some(node => node instanceof Element && (node.isContentEditable ||
+            node.matches('input,textarea,select,button,iframe,object,embed')))) { return; }
+        event.preventDefault();
+        if (step === undefined) {
+          if (panInline(scroller().scrollTop + (event.key === 'ArrowUp' ? -1 : 1) * window.innerHeight * 0.85)) {
+            post({ type: 'keyTurn', token });
+          }
+          return;
+        }
+        if (!event.repeat) { turn(step, true); }
+      }, { capture: true });
+      const scroller = () => document.scrollingElement || document.documentElement;
+      const isProgressTarget = () => !target.fragment && !target.query && !target.annotation;
+
+      // A standalone SVG chapter has no head or body; its style element is an SVG one.
+      const isSVGRoot = () => !!document.documentElement && document.documentElement.namespaceURI === SVG;
+      const wantsPages = () => !!layout.paged && !isSVGRoot();
+      const isPaged = () => wantsPages() && !!document.body;
+      const verticalWriting = () => !!layout.verticalWriting && !isSVGRoot();
+      const pageWidth = () => Math.max(1, window.innerWidth);
+      const inlineScrollLimit = () => Math.max(0, scroller().scrollHeight - window.innerHeight);
+      const clampInlineScroll = (y) => Math.min(inlineScrollLimit(), Math.max(0, y));
+      const scrollSpan = () => verticalWriting() ? pageWidth() : window.innerHeight;
+      const maxScroll = () => Math.max(0, verticalWriting()
+        ? scroller().scrollWidth - pageWidth() : scroller().scrollHeight - window.innerHeight);
+      // vertical-rl starts at the right edge (zero) and WebKit scrolls left into negative X.
+      const clampDistance = (distance) => Math.min(maxScroll(), Math.max(0, distance));
+      const scrollDistance = () => clampDistance(verticalWriting() ? -scroller().scrollLeft : scroller().scrollTop);
+      const moveAlongFlow = (distance, animated, y = scroller().scrollTop) => {
+        const next = clampDistance(distance);
+        if (verticalWriting()) { moveTo(-next, clampInlineScroll(y), animated); } else { moveTo(0, next, animated); }
+      };
+      // Lines stay at most 760px long, as in scroll mode; the side margin grows on wide screens.
+      const pageSide = () => Math.max(Number(layout.side) || 0, (pageWidth() - 760) / 2);
+      const verticalSide = () => Math.min(Math.max(0, Number(layout.side) || 0), pageWidth() / 4);
+      const verticalInset = () => Math.min(
+        Math.max(Number(layout.vertical) || 0, (window.innerHeight - 760) / 2), window.innerHeight / 4);
+
+      const measured = () => {
+        if (isPaged()) { return pageCount > 1 ? currentPage / (pageCount - 1) : 0; }
+        const max = maxScroll();
+        return max <= 0 ? 0 : scrollDistance() / max;
+      };
+      const scrollToProgress = (p) => {
+        const clamped = Math.min(1, Math.max(0, p));
+        if (isPaged()) { showPage(Math.round(clamped * (pageCount - 1)), false, 0); return; }
+        moveAlongFlow(Math.round(clamped * maxScroll()), false, 0);
+      };
+
+      // Column width plus gap is exactly the viewport width, so page k's column starts at
+      // k * innerWidth + side with no rounding drift; the body is one viewport tall.
+      function pageCSS() {
+        const w = pageWidth();
+        const h = Math.max(1, window.innerHeight);
+        const vertical = Math.max(0, Number(layout.vertical) || 0);
+        const slide = layout.animated && !fixedContent && wantsPages() ? 'body { will-change: transform; }' : '';
+        if (verticalWriting()) {
+          const side = verticalSide();
+          const inset = verticalInset();
+          // Multicol overflow advances along the inline axis (down in vertical-rl). Use natural
+          // block overflow instead: new text lines extend left, and each page samples that strip.
+          return `
+    html { width: ${w}px !important; height: ${h}px !important; margin: 0 !important; padding: 0 !important;
+    overflow-x: auto !important; overflow-y: auto !important; scroll-behavior: auto !important; }
+    body { box-sizing: border-box !important; width: ${w}px !important; height: ${h}px !important;
+    min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
+    margin: 0 !important; padding: ${inset}px ${side}px !important; overflow: visible !important;
+    column-count: auto !important; column-width: auto !important; }
+    img, svg, video, canvas { max-width: ${Math.max(1, w - 2 * side)}px !important;
+    max-height: ${Math.max(1, h - 2 * inset)}px !important; object-fit: contain; }
+    ${slide}`;
+        }
+        const side = pageSide();
+        const room = Math.max(40, h - 2 * vertical - 8);
+        // Pages always advance to the right; right-to-left text keeps its direction inside them.
+        // The zero-specificity rule yields to any direction the book sets on a block itself.
+        const rtl = bookRTL ? ':where(body > *:not([dir])) { direction: rtl; }' : '';
+        return rtl + `
+    html { width: ${w}px !important; height: ${h}px !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+    body { box-sizing: border-box !important; width: ${w}px !important; min-width: 0 !important; max-width: none !important; \
+    height: ${h}px !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; \
+    padding: ${vertical}px ${side}px !important; overflow: visible !important; column-count: auto !important; \
+    column-width: ${Math.max(1, w - 2 * side)}px !important; column-gap: ${2 * side}px !important; column-fill: auto !important; }
+    img, svg, video, canvas { max-width: 100% !important; max-height: ${room}px !important; object-fit: contain; }
+    img, svg, figure, table, pre, video { break-inside: avoid; }
+    ${slide}`;
+      }
+
+      function mayFixPosition(style) {
+        const value = style?.getPropertyValue('position');
+        return !!value && (/^fixed$/i.test(value) || value.includes('('));
+      }
+
+      function rulesMayFixPosition(rules) {
+        if (!rules) { return true; }
+        for (const rule of rules) {
+          if (mayFixPosition(rule.style)) { return true; }
+          if (rule.type === CSSRule.IMPORT_RULE && rulesMayFixPosition(rule.styleSheet?.cssRules)) { return true; }
+          if (rule.cssRules && rulesMayFixPosition(rule.cssRules)) { return true; }
+        }
+        return false;
+      }
+
+      function mayHaveFixedContent() {
+        try {
+          for (const sheet of document.styleSheets) {
+            if (rulesMayFixPosition(sheet.cssRules)) { return true; }
+          }
+        } catch (e) {
+          // An unreadable stylesheet cannot rule out fixed boxes.
+          return true;
+        }
+        for (const element of document.querySelectorAll('[style]')) {
+          if (mayFixPosition(element.style)) { return true; }
+        }
+        return false;
+      }
+
+      // `will-change: transform` makes the body the containing block of `position: fixed`
+      // descendants, which would move them off the viewport; such chapters turn instantly. That
+      // includes fixed ::before / ::after boxes, also those of html and body themselves. One pass in
+      // document order that stops at the first fixed box.
+      function hasFixedContent() {
+        const body = document.body;
+        if (!body || !mayHaveFixedContent()) { return false; }
+        const fixed = (element, pseudo) => getComputedStyle(element, pseudo).position === 'fixed';
+        const fixedPseudo = (element) => fixed(element, '::before') || fixed(element, '::after');
+        if (document.documentElement && fixedPseudo(document.documentElement)) { return true; }
+        if (fixedPseudo(body)) { return true; }
+        for (const element of body.getElementsByTagName('*')) {
+          if (fixed(element, null) || fixedPseudo(element)) { return true; }
+        }
+        return false;
+      }
+
+      // Hex values from the app's palette; a change rewrites only this rule, which repaints the
+      // chapter without a new layout.
+      function colorCSS() {
+        if (!colors) { return ''; }
+        return `:root { color-scheme: ${colors.dark ? 'dark' : 'light'}; --tv-bg: ${colors.background} !important; \
+    --tv-text: ${colors.text} !important; --tv-secondary: ${colors.secondary} !important; \
+    --tv-accent: ${colors.accent} !important; --tv-highlight: ${colors.highlight} !important; }`;
+      }
+
+      function writeStyle() {
+        const parent = document.head || document.documentElement;
+        if (!parent) { return; }
+        if (!style) {
+          style = document.createElementNS(isSVGRoot() ? SVG : XHTML, 'style');
+          colorStyle = document.createElementNS(isSVGRoot() ? SVG : XHTML, 'style');
+        }
+        const css = baseCSS + (wantsPages() || verticalWriting() ? pageCSS() : '');
+        if (style.textContent !== css) { style.textContent = css; }
+        if (parent.lastElementChild !== style) { parent.appendChild(style); }
+        const palette = colorCSS();
+        if (colorStyle.textContent !== palette) { colorStyle.textContent = palette; }
+        if (colorStyle.nextSibling !== style) { parent.insertBefore(colorStyle, style); }
+      }
+
+      function applyStyle(css) {
+        baseCSS = css;
+        writeStyle();
+      }
+
+      // A paged turn is a push: the scroll position jumps to the new page and the body, which
+      // holds every column, starts translated back to where the old page was and eases to zero,
+      // so the old page and the new one move together on the compositor. The body keeps its own
+      // layer while turns animate (`will-change` in pageCSS), so a turn neither creates nor drops
+      // a layer, which would repaint the page at the start and end of every slide. Chapters with
+      // fixed-position content keep no such layer and turn instantly instead.
+      const SLIDE_MS = 280;
+      let slideTimer = 0;
+      let slideStyles = null;
+      function clearSlideTransform() {
+        if (slideTimer) { clearTimeout(slideTimer); slideTimer = 0; }
+        if (!slideStyles) { return; }
+        const [body, properties] = slideStyles;
+        for (const [property, value, priority] of properties) {
+          if (value) { body.style.setProperty(property, value, priority); }
+          else { body.style.removeProperty(property); }
+        }
+        slideStyles = null;
+      }
+
+      // How far the body is drawn from its place right now; nonzero only during a slide.
+      function slideOffset() {
+        const target = document.body;
+        if (!slideTimer || !target || !target.style.transform) { return 0; }
+        const current = getComputedStyle(target).transform;
+        if (!current || current === 'none') { return 0; }
+        try { return new DOMMatrixReadOnly(current).m41 || 0; } catch (e) { return 0; }
+      }
+
+      function moveTo(x, y, animated, onCommit) {
+        // A turn during a slide continues from what is on screen, so quick turns never queue or jump.
+        const inFlight = animated ? slideOffset() : 0;
+        clearSlideTransform();
+        const element = scroller();
+        const fromX = element.scrollLeft;
+        const fromY = element.scrollTop;
+        if (!animated || isPaged()) {
+          scrollInstantly(x, y);
+          onCommit?.();
+          const start = x - fromX + inFlight;
+          const body = document.body;
+          if (!animated || fixedContent || !body || Math.abs(y - fromY) >= 1 || Math.abs(start) < 1) { return; }
+          const target = body;
+          slideStyles = [target, ['transition', 'transform'].map(property =>
+            [property, target.style.getPropertyValue(property), target.style.getPropertyPriority(property)])];
+          target.style.transition = 'none';
+          target.style.transform = 'translate3d(' + start + 'px, 0, 0)';
+          void target.offsetWidth;
+          target.style.transition = 'transform ' + SLIDE_MS + 'ms cubic-bezier(0.2, 0.8, 0.3, 1)';
+          target.style.transform = 'translate3d(0, 0, 0)';
+          slideTimer = setTimeout(() => {
+            slideTimer = 0;
+            clearSlideTransform();
+          }, SLIDE_MS + 40);
+          return;
+        }
+        window.scrollTo({ left: x, top: y, behavior: 'smooth' });
+      }
+
+      function scrollInstantly(x, y) {
+        // Numeric scrollTo inherits the book's scroll-behavior; hit tests need the new viewport now.
+        window.scrollTo({ left: x, top: y, behavior: 'instant' });
+      }
+
+      function showPage(index, animated, y = scroller().scrollTop, onCommit) {
+        currentPage = Math.min(Math.max(0, Math.round(index) || 0), pageCount - 1);
+        const distance = Math.min(currentPage * pageStep, pageLimit);
+        moveTo(verticalWriting() ? -distance : distance, verticalWriting() ? clampInlineScroll(y) : 0, animated, onCommit);
+      }
+
+      // Inline book declarations (including !important) can otherwise change the axis/origin.
+      // Restore only the overridden properties before reading the book's own direction.
+      const flowOverrides = [];
+      function overrideFlow(element, property, value) {
+        flowOverrides.push([element, property, element.style.getPropertyValue(property), element.style.getPropertyPriority(property)]);
+        element.style.setProperty(property, value, 'important');
+      }
+      function restoreRootFlow() {
+        for (const [element, property, value, priority] of flowOverrides) {
+          if (value) { element.style.setProperty(property, value, priority); }
+          else { element.style.removeProperty(property); }
+        }
+        flowOverrides.length = 0;
+      }
+      function applyRootFlow() {
+        if (!document.body || isSVGRoot()) { return; }
+        const vertical = verticalWriting();
+        for (const element of [document.documentElement, document.body]) {
+          overrideFlow(element, 'writing-mode', vertical ? 'vertical-rl' : 'horizontal-tb');
+          if (vertical) { overrideFlow(element, 'text-orientation', 'mixed'); }
+          if (vertical || (isPaged() && bookRTL)) { overrideFlow(element, 'direction', 'ltr'); }
+        }
+        if (vertical) {
+          // Normalize prose, not inline typography (ruby, text-combine-upright, etc.) or artwork.
+          const exempt = 'svg,math,[role="img"],img,picture,video,audio,canvas,object,embed,iframe,ruby,input,textarea,select,button';
+          const block = /^(?:block|flow-root|list-item|flex|grid|-webkit-box|table(?:-row|-row-group|-header-group|-footer-group|-cell|-caption)?)(?: |$)/;
+          const overrides = Array.from(document.body.querySelectorAll('*')).filter(element => {
+            if (element.namespaceURI !== XHTML || element.closest(exempt)) { return false; }
+            const computed = getComputedStyle(element);
+            return computed.writingMode !== 'vertical-rl' && block.test(computed.display);
+          });
+          for (const element of overrides) { overrideFlow(element, 'writing-mode', 'vertical-rl'); }
+        }
+      }
+
+      // Horizontal multicol needs an end marker to extend the last page through its margin.
+      // The vertical strip instead clamps the last step to its real overflow, never a blank page.
+      function layoutPages() {
+        restoreRootFlow();
+        bookRTL = !!document.body && (wantsPages() || verticalWriting()) &&
+          getComputedStyle(document.body).direction === 'rtl';
+        if (fixedContentDirty && layout.animated && isPaged()) {
+          fixedContent = hasFixedContent();
+          fixedContentDirty = false;
+        }
+        writeStyle();
+        applyRootFlow();
+        if (pageEnd && (!isPaged() || verticalWriting())) { pageEnd.remove(); pageEnd = null; }
+        if (!isPaged()) {
+          pageCount = 1;
+          currentPage = 0;
+          if (verticalWriting() && document.body) {
+            laidOutScrollWidth = scroller().scrollWidth;
+            laidOutBodyScrollWidth = document.body.scrollWidth;
+          }
+          return;
+        }
+        const w = pageWidth();
+        if (verticalWriting()) {
+          // One line of overlap keeps the glyphs at a viewport seam readable on one of its pages.
+          const line = parseFloat(getComputedStyle(document.body).lineHeight) || 0;
+          pageStep = Math.max(1, w - Math.min(w / 2, Math.ceil(line)));
+          pageLimit = maxScroll();
+          pageCount = Math.ceil(pageLimit / pageStep) + 1;
+        } else {
+          if (!pageEnd) {
+            pageEnd = document.createElementNS(XHTML, 'div');
+            pageEnd.setAttribute('aria-hidden', 'true');
+            pageEnd.style.cssText = 'position:absolute;top:0;width:1px;height:1px;margin:0;padding:0;border:0;visibility:hidden;pointer-events:none;';
+            document.documentElement.appendChild(pageEnd);
+          }
+          pageEnd.style.display = 'none';
+          pageCount = Math.max(1, Math.round(scroller().scrollWidth / w));
+          pageStep = w;
+          pageLimit = (pageCount - 1) * w;
+          pageEnd.style.left = (pageCount * w - 1) + 'px';
+          pageEnd.style.display = 'block';
+        }
+        currentPage = Math.min(currentPage, pageCount - 1);
+        laidOutScrollWidth = scroller().scrollWidth;
+        // The end marker can mask changes to the width of the columns themselves.
+        laidOutBodyScrollWidth = document.body.scrollWidth;
+      }
+
+      const firstRect = (item) => {
+        const rects = item.getClientRects();
+        return rects.length ? rects[0] : item.getBoundingClientRect();
+      };
+
+      // Leading edge of a rect in logical coordinates, measured from the viewport's reading edge.
+      const blockStart = (rect) => verticalWriting() ? pageWidth() - rect.right : rect.top;
+      function reveal(rect, inset = scrollSpan() / 3) {
+        let y = scroller().scrollTop;
+        if (verticalWriting() && (rect.top < 0 || rect.bottom > window.innerHeight)) {
+          y += rect.top - verticalInset();
+        }
+        if (isPaged()) {
+          const leading = verticalWriting()
+            ? blockStart(rect) - scroller().scrollLeft : rect.left + scroller().scrollLeft;
+          showPage(verticalWriting() && leading + 1 >= pageLimit
+            ? pageCount - 1 : Math.floor((leading + 1) / pageStep), false, y);
+          return;
+        }
+        moveAlongFlow(scrollDistance() + blockStart(rect) - inset, false, y);
+      }
+
+      // A visible DOM character is independent of page count, font metrics and scroll axis.
+      function viewportAnchor() {
+        if (!document.caretRangeFromPoint || isSVGRoot()) { return null; }
+        const w = pageWidth(), h = window.innerHeight;
+        const vertical = verticalWriting();
+        const side = vertical ? w - verticalSide() - 4 : Math.min(w - 2, pageSide() + 4);
+        const top = vertical ? verticalInset() + 8 : Math.max(0, Number(layout.vertical) || 0) + 8;
+        const xs = [side, vertical ? w * 2 / 3 : w / 3, w / 2];
+        const ys = [top, h / 3, h / 2];
+        for (const block of vertical ? xs : ys) {
+          for (const inline of vertical ? ys : xs) {
+            const range = document.caretRangeFromPoint(vertical ? block : inline, vertical ? inline : block);
+            const node = range?.startContainer;
+            if (!node || node.nodeType !== 3 || !node.length) { continue; }
+            let start = Math.min(range.startOffset, node.length - 1);
+            if (/[\uDC00-\uDFFF]/.test(node.data[start]) && start > 0) { start--; }
+            range.setStart(node, start);
+            range.setEnd(node, start + (node.data.codePointAt(start) > 0xFFFF ? 2 : 1));
+            const rect = firstRect(range);
+            if (rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= w &&
+                rect.top >= 0 && rect.bottom <= h) { return range; }
+          }
+        }
+        return null;
+      }
+
+      const canKeepViewport = () => interacted || (isProgressTarget() && lastProgress > 0 && lastProgress < 1);
+      function restoreAfterLayout(anchor, keepPageIndex) {
+        // Ignore scroll events from the new layout even during the previous gesture's grace period.
+        userUntil = 0;
+        const rect = anchor?.startContainer.isConnected ? firstRect(anchor) : null;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          reveal(rect, verticalWriting() ? verticalSide() : Math.max(0, Number(layout.vertical) || 0));
+        } else if (interacted && keepPageIndex && isPaged()) {
+          showPage(currentPage, false);
+        } else if (interacted || isProgressTarget()) {
+          scrollToProgress(lastProgress);
+        } else {
+          applyTarget();
+        }
+        const speechMoved = flushSpeechReveal();
+        window.__tvSpeech?.refresh();
+        if (speechMoved || interacted || rect || !isProgressTarget()) {
+          if (timer) { clearTimeout(timer); timer = 0; }
+          report(false);
+        }
+        else { reportPages(); }
+      }
+
+      const scheduleRelayout = (keepViewport = false) => {
+        preserveViewport ||= keepViewport;
+        if (relayoutFrame) { return; }
+        relayoutFrame = requestAnimationFrame(() => {
+          relayoutFrame = 0;
+          clearSlideTransform();
+          const anchor = (interacted || (preserveViewport && canKeepViewport())) ? savedAnchor : null;
+          preserveViewport = false;
+          layoutPages();
+          restoreAfterLayout(anchor, true);
+          checkFullVisibility();
+        });
+      };
+
+      function scheduleImageRelayout() {
+        if (imageRelayoutTimer) { clearTimeout(imageRelayoutTimer); }
+        imageRelayoutTimer = setTimeout(() => {
+          imageRelayoutTimer = 0;
+          if ((isPaged() || verticalWriting()) && (scroller().scrollWidth !== laidOutScrollWidth ||
+              document.body.scrollWidth !== laidOutBodyScrollWidth)) {
+            scheduleRelayout();
+          }
+          checkFullVisibility();
+        }, 120);
+      }
+
+      // The report reads the page through hit testing, so it waits for a running slide to land.
+      const scheduleReport = () => {
+        interacted = true;
+        lastProgress = measured();
+        if (timer) { clearTimeout(timer); }
+        timer = setTimeout(() => { timer = 0; report(false); }, slideTimer ? SLIDE_MS + 60 : 220);
+      };
+
+      function acceptManualMove() {
+        // More of the same gesture, its momentum, or a smooth scroll still running: one move.
+        if (manualMovePending || manualMoveSettling) { scheduleManualMoveSettled(); return; }
+        // Follow calls already queued in WebKit must not undo the move before Swift stops speech.
+        manualMovePending = true;
+        manualMoveSettling = true;
+        pendingSpeechReveal = null;
+        window.__tvSpeech?.clear();
+        post({ type: 'manualMove', token, moveToken: ++manualMoveToken });
+        scheduleManualMoveSettled();
+      }
+
+      // Debounced on every scroll and touch change while a move is open.
+      function scheduleManualMoveSettled() {
+        if (manualMoveSettleTimer) { clearTimeout(manualMoveSettleTimer); }
+        manualMoveSettleTimer = setTimeout(() => {
+          manualMoveSettleTimer = 0;
+          if (!manualMoveSettling) { return; }
+          // A finger resting still for a while (or a touch end WebKit never delivered) no longer holds it open.
+          const touching = touchesDown > 0 && Date.now() - lastTouchAt < MOVE_TOUCH_HOLD_MS;
+          if (touching || slideTimer || relayoutFrame) { scheduleManualMoveSettled(); return; }
+          manualMoveSettling = false;
+          post({ type: 'manualMoveSettled', token, moveToken: manualMoveToken });
+        }, MOVE_SETTLE_MS);
+      }
+
+      function cancelManualMoveSettle() {
+        if (manualMoveSettleTimer) { clearTimeout(manualMoveSettleTimer); manualMoveSettleTimer = 0; }
+        manualMoveSettling = false;
+      }
+
+      function manualMoveAllowed() {
+        return !window.__tvSpeech || !!layout.allowManualPageTurn;
+      }
+
+      // UIKit disables native panning for paged chapters; expose only the inline (Y) overflow
+      // here, without moving to a different X page. Continuous chapters have native panning.
+      function panInline(y) {
+        if (!manualMoveAllowed()) { return false; }
+        const next = clampInlineScroll(y);
+        if (next === scroller().scrollTop) { return false; }
+        acceptManualMove();
+        clearSlideTransform();
+        scrollInstantly(scroller().scrollLeft, next);
+        savedAnchor = viewportAnchor();
+        scheduleReport();
+        return true;
+      }
+
+      // One page (paged) or most of one screen (scroll) in `step`'s direction; past the
+      // chapter's edge the app opens the adjacent chapter, once per document request.
+      function turn(step, keyboard = false) {
+        if (window.__tvSpeech && !manualMoveAllowed()) { return; }
+        cancelLongPress();
+        if (isPaged()) {
+          const next = currentPage + step;
+          if (next >= 0 && next < pageCount) {
+            acceptManualMove();
+            // Hit-test the destination before the body is translated for the visual slide.
+            showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
+            scheduleReport();
+            if (keyboard) { post({ type: 'keyTurn', token }); }
+            return;
+          }
+        } else if (!isSVGRoot()) {
+          const distance = scrollDistance();
+          const max = maxScroll();
+          if (step > 0 ? distance < max - 0.5 : distance > 0.5) {
+            acceptManualMove();
+            manualScrolling = true;
+            speechInput = inputSerial;
+            userUntil = Date.now() + 900;
+            moveAlongFlow(distance + step * scrollSpan() * 0.85, !!layout.smooth);
+            savedAnchor = null;
+            scheduleReport();
+            if (keyboard) { post({ type: 'keyTurn', token }); }
+            return;
+          }
+        }
+        if (chapterTurnPosted || !pageKeys[step < 0 ? 'previous' : 'next']) { return; }
+        chapterTurnPosted = true;
+        post({ type: 'chapterTurn', token, step, keyboard });
+      }
+
+      const hasSelection = () => {
+        const selection = window.getSelection();
+        return !!selection && !selection.isCollapsed && selection.toString().length > 0;
+      };
+
+      // The same zones as ReaderCore's TapZoneLayout.action. leftRight: the bottom strip and right
+      // side turn forward, the left side back, the middle toggles the reader controls. topBottom:
+      // outside the center box the upper half turns back, the lower half forward. allNext:
+      // everything outside the center box turns forward. `reversed` swaps back and forward,
+      // except for the bottom strip and allNext.
+      function zoneAt(x, y) {
+        const finite = (value) => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+        const nx = finite(x / pageWidth());
+        const ny = finite(y / Math.max(1, window.innerHeight));
+        const center = nx > 0.33 && nx < 0.67 && ny > 0.30 && ny < 0.70;
+        switch (layout.tapLayout) {
+          case 'topBottom':
+            if (center) { return 0; }
+            return (ny < 0.5) !== !!layout.reversed ? -1 : 1;
+          case 'allNext':
+            return center ? 0 : 1;
+          default:
+            if (ny >= 0.78) { return 1; }
+            if (nx >= 0.67) { return layout.reversed ? -1 : 1; }
+            if (nx <= 0.33) { return layout.reversed ? 1 : -1; }
+            return 0;
+        }
+      }
+
+      function resetBookFontOverrides() {
+        for (const [element, original] of originalStyles) {
+          if (original === null) { element.removeAttribute('style'); }
+          else { element.setAttribute('style', original); }
+        }
+        originalStyles.clear();
+      }
+
+      function applyReaderFont(family) {
+        if (family === appliedFamily) { return; }
+        if (!document.body) {
+          if (!family) {
+            resetBookFontOverrides();
+            appliedFamily = null;
+          }
+          return;
+        }
+        if (!family) {
+          resetBookFontOverrides();
+        } else {
+          if (!appliedFamily) {
+            const preserved = new Set();
+            const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+            for (let node = text.nextNode(); node; node = text.nextNode()) {
+              const element = node.parentElement;
+              if (!element || element.namespaceURI !== XHTML || !/\S/.test(node.data) || preserved.has(element)) { continue; }
+              // Leave code, drawings, pseudo-elements and private-use icon glyphs to the book.
+              if (element.closest('svg, math, pre, code, kbd, samp, script, style, textarea, [role="img"], [aria-hidden="true"]') ||
+                  /\p{Co}/u.test(node.data)) {
+                preserved.add(element);
+                originalStyles.delete(element);
+              } else if (!originalStyles.has(element)) {
+                originalStyles.set(element, element.getAttribute('style'));
+              }
+            }
+          }
+          // Inline important beats both stylesheet and inline book declarations. Keep the original
+          // attribute verbatim so resetting also restores shorthands, priorities, and missing styles.
+          for (const element of originalStyles.keys()) {
+            element.style.removeProperty('font-family');
+            element.style.setProperty('font-family', family, 'important');
+          }
+        }
+        appliedFamily = family;
+      }
+
+      function checkFullVisibility() {
+        const awaitingLayout = () => relayoutFrame || ((isPaged() || verticalWriting()) && imageRelayoutTimer);
+        if (!documentLoaded || visibilityFrame || awaitingLayout() ||
+            fullyVisibleToken === token || document.visibilityState !== 'visible') { return; }
+        const requestedToken = token;
+        // Wait beyond the first layout: a restore request or the DOM-ready height alone proves nothing.
+        visibilityFrame = requestAnimationFrame(() => {
+          visibilityFrame = requestAnimationFrame(() => {
+            visibilityFrame = 0;
+            if (requestedToken !== token) { checkFullVisibility(); return; }
+            if (awaitingLayout()) { return; }
+            if (document.visibilityState !== 'visible' || window.innerWidth <= 0 || window.innerHeight <= 0) { return; }
+            const fits = (!isPaged() || pageCount <= 1) && inlineScrollLimit() === 0 &&
+              scroller().scrollWidth <= pageWidth();
+            if (document.fonts.status === 'loading') { document.fonts.ready.then(checkFullVisibility); return; }
+            if (!fits) { return; }
+            for (const image of document.getElementsByTagName('img')) {
+              if (!image.complete && image.getClientRects().length) { return; }
+            }
+            fullyVisibleToken = token;
+            post({ type: 'fullyVisible', token });
+          });
+        });
+      }
+
+      function visibleText(anchor) {
+        if (verticalWriting() && anchor) {
+          const text = anchor.startContainer.data.slice(anchor.startOffset).replace(/\s+/g, ' ').trim();
+          if (text) { return text.slice(0, 160); }
+        }
+        if (!document.caretRangeFromPoint) { return ''; }
+        const xs = [window.innerWidth / 2, Math.min(48, window.innerWidth / 4)];
+        for (const y of [32, 96, 160]) {
+          for (const x of xs) {
+            const range = document.caretRangeFromPoint(x, y);
+            const node = range ? range.startContainer : null;
+            const element = node ? (node.nodeType === 3 ? node.parentElement : node) : null;
+            if (!element || element === document.body || element === document.documentElement) { continue; }
+            const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text) { return text.slice(0, 160); }
+          }
+        }
+        return '';
+      }
+
+      // The chapter text exactly as the search index sees it: block elements and <br> end a
+      // paragraph, paragraphs are joined by "\n", collapsible spaces fold into one, and <pre>
+      // line breaks end a paragraph. Every UTF-16 unit remembers the text node it came from.
+      const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\u00a0';
+      function textIndex() {
+        const chars = [];
+        const nodes = [];
+        const offsets = [];
+        let paragraphs = 0;
+        let empty = true;
+        let pending = null;
+        let pre = 0;
+        const breakParagraph = () => {
+          pending = null;
+          if (!empty) { paragraphs += 1; empty = true; }
+        };
+        const append = (node) => {
+          const value = node.nodeValue || '';
+          for (let i = 0; i < value.length; i += 1) {
+            const c = value[i];
+            if (pre > 0 && c === '\n') {
+              breakParagraph();
+            } else if (isSpace(c)) {
+              if (empty) { pending = null; } else if (!pending) { pending = [node, i]; }
+            } else {
+              if (empty && paragraphs > 0) { chars.push('\n'); nodes.push(null); offsets.push(0); }
+              if (pending) { chars.push(' '); nodes.push(pending[0]); offsets.push(pending[1]); }
+              pending = null;
+              chars.push(c); nodes.push(node); offsets.push(i);
+              empty = false;
+            }
+          }
+        };
+        const walk = (parent) => {
+          for (let child = parent.firstChild; child; child = child.nextSibling) {
+            const type = child.nodeType;
+            if (type === 3 || type === 4) { append(child); continue; }
+            if (type !== 1 || child === style) { continue; }
+            const name = String(child.localName || '').toLowerCase();
+            if (SKIPPED.has(name)) { continue; }
+            const block = name === 'br' || BLOCKS.has(name);
+            if (block) { breakParagraph(); }
+            if (name === 'pre') { pre += 1; }
+            walk(child);
+            if (name === 'pre') { pre -= 1; }
+            if (block) { breakParagraph(); }
+          }
+        };
+        walk(document);
+        return { text: chars.join(''), nodes, offsets };
+      }
+
+      // Book markup cannot mutate the DOM. Cache the same paragraph/UTF-16 map that search
+      // uses: neither the speech painter nor our markers wrap or split any text node.
+      let annotationIndex = null;
+      let annotationRanges = [];
+      let annotationStyle = null;
+      let annotationMarkers = [];
+      let annotationFrame = 0;
+      let searchSelection = null;
+      const annotationColors = {
+        yellow: 'rgba(255,201,41,.32)', green: 'rgba(56,209,105,.32)', blue: 'rgba(69,168,255,.32)',
+        pink: 'rgba(255,97,161,.32)', purple: 'rgba(173,112,255,.32)'
+      };
+      const supportsHighlight = !!window.CSS?.highlights && typeof Highlight === 'function';
+      const annotationMap = () => annotationIndex || (annotationIndex = textIndex());
+
+      const quoteContextLimit = 32;
+
+      function* quoteMatches(text, quote) {
+        for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) { yield at; }
+      }
+
+      // Cache a fingerprint of the exact indexed text. An ordinal is only authoritative
+      // in the extraction it came from, not just wherever the quote has the same match count.
+      function annotationFingerprint(index) {
+        if (index.fingerprint === undefined) {
+          let a = 0x811c9dc5, b = 0x9e3779b9;
+          for (let i = 0; i < index.text.length; i += 1) {
+            const unit = index.text.charCodeAt(i);
+            a = Math.imul(a ^ unit, 0x01000193);
+            b = Math.imul(b ^ unit, 0x85ebca77);
+          }
+          index.fingerprint = `${index.text.length}:${a >>> 0}:${b >>> 0}`;
+        }
+        return index.fingerprint;
+      }
+
+      function captureQuoteContext(index, start, end, quote) {
+        let left = Math.max(0, start - quoteContextLimit);
+        let right = Math.min(index.text.length, end + quoteContextLimit);
+        // Do not split a surrogate pair when sending the context through the bridge.
+        if (left < start && /[\uDC00-\uDFFF]/.test(index.text[left])) { left += 1; }
+        if (right > end && /[\uD800-\uDBFF]/.test(index.text[right - 1])) { right -= 1; }
+        const prefix = index.text.slice(left, start), suffix = index.text.slice(end, right);
+        let occurrence = -1, occurrenceCount = 0, contextCount = 0;
+        for (const at of quoteMatches(index.text, quote)) {
+          if (at === start) { occurrence = occurrenceCount; }
+          if (matchesQuoteContext(index.text, at, at + quote.length, prefix, suffix)) { contextCount += 1; }
+          occurrenceCount += 1;
+        }
+        return {
+          occurrence, occurrenceCount, fingerprint: annotationFingerprint(index),
+          prefix, suffix, contextIsUnique: contextCount === 1
+        };
+      }
+
+      function matchesQuoteContext(text, at, after, prefix, suffix) {
+        return (prefix ? text.endsWith(prefix, at) : at === 0)
+          && (suffix ? text.startsWith(suffix, after) : after === text.length);
+      }
+
+      function annotationOffset(index, { start, end, quote, context }) {
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end || !quote) {
+          return -1;
+        }
+        const text = index.text;
+        if (!context) {
+          // Legacy annotations only have the interval and quote.
+          if (end <= text.length && text.slice(start, end) === quote) { return start; }
+          const first = text.indexOf(quote);
+          return first >= 0 && text.indexOf(quote, first + 1) < 0 ? first : -1;
+        }
+        const { occurrenceCount, fingerprint, prefix, suffix, contextIsUnique } = context;
+        if (fingerprint === annotationFingerprint(index)) {
+          // The saved interval already picks the occurrence in this exact extraction.
+          return end <= text.length && text.slice(start, end) === quote
+            && matchesQuoteContext(text, start, end, prefix, suffix) ? start : -1;
+        }
+        let count = 0, only = -1, contextual = -1, contextCount = 0;
+        for (const at of quoteMatches(text, quote)) {
+          const after = at + quote.length;
+          if (matchesQuoteContext(text, at, after, prefix, suffix)) {
+            contextual = at;
+            contextCount += 1;
+          }
+          only = at;
+          count += 1;
+        }
+        if (contextIsUnique && contextCount === 1) { return contextual; }
+        // A repeated passage cannot be inferred from position or count in a changed extraction.
+        return count === 1 && occurrenceCount === 1 ? only : -1;
+      }
+
+      function annotationRange(index, annotation) {
+        let start = annotationOffset(index, annotation);
+        if (start < 0) { return null; }
+        let end = start + annotation.quote.length;
+        while (start < end && !index.nodes[start]) { start += 1; }
+        while (end > start && !index.nodes[end - 1]) { end -= 1; }
+        if (start === end) { return null; }
+        const range = document.createRange();
+        range.setStart(index.nodes[start], index.offsets[start]);
+        range.setEnd(index.nodes[end - 1], index.offsets[end - 1] + 1);
+        return { range, start, end };
+      }
+
+      // Collects client rects per text-node piece so multi-paragraph fallback ranges never paint or
+      // hit-test intermediate block boxes or embedded images.
+      function annotationClientRects(start, end) {
+        const index = annotationMap();
+        const rects = [];
+        let node = null;
+        let firstOffset = 0;
+        let lastOffset = 0;
+        const flush = () => {
+          if (!node) { return; }
+          const piece = document.createRange();
+          piece.setStart(node, firstOffset);
+          piece.setEnd(node, Math.min(lastOffset + 1, (node.nodeValue || '').length));
+          for (const rect of piece.getClientRects()) { rects.push(rect); }
+          node = null;
+        };
+        for (let i = start; i < end; i += 1) {
+          const itemNode = index.nodes[i];
+          if (!itemNode) { flush(); continue; }
+          const itemOffset = index.offsets[i];
+          if (itemNode !== node) {
+            flush();
+            node = itemNode;
+            firstOffset = itemOffset;
+            lastOffset = itemOffset;
+          } else {
+            lastOffset = itemOffset;
+          }
+        }
+        flush();
+        return rects;
+      }
+
+      // Empty, out-of-flow inline markers don't change chapter text, line breaks, or live
+      // DOM Ranges held by search, selection handles, or the speech bridge.
+      function refreshAnnotationMarkers() {
+        if (supportsHighlight || annotationFrame) { return; }
+        if (!annotationRanges.length && !annotationMarkers.length) { return; }
+        annotationFrame = requestAnimationFrame(() => {
+          annotationFrame = 0;
+          while (annotationMarkers.length) { annotationMarkers.pop().remove(); }
+          for (const { start, end, color } of annotationRanges) {
+            for (const rect of annotationClientRects(start, end)) {
+              if (rect.width <= 0 || rect.height <= 0 || rect.right <= 0 || rect.bottom <= 0 ||
+                  rect.left >= innerWidth || rect.top >= innerHeight) { continue; }
+              const marker = document.createElementNS(XHTML, 'span');
+              marker.setAttribute('aria-hidden', 'true');
+              marker.style.cssText = `all:initial!important;position:fixed!important;pointer-events:none!important;z-index:2147483646!important;
+                display:inline-block!important;left:${rect.left}px!important;top:${rect.top}px!important;
+                width:${rect.width}px!important;height:${rect.height}px!important;background:${annotationColors[color]}!important`;
+              document.documentElement.appendChild(marker);
+              annotationMarkers.push(marker);
+            }
+          }
+        });
+      }
+
+      window.__tvAnnotations = (values, displayToken) => {
+        if (displayToken !== token) { return; }
+        annotationRanges = [];
+        if (values.length && !annotationStyle && supportsHighlight) {
+          annotationStyle = document.createElementNS(XHTML, 'style');
+          annotationStyle.textContent = Object.entries(annotationColors).map(([name, color]) =>
+            `::highlight(tv-annotation-${name}) { background-color: ${color}; }`).join('\n');
+          (document.head || document.documentElement).appendChild(annotationStyle);
+        }
+        for (const value of values) {
+          if (!Object.hasOwn(annotationColors, value.color)) { continue; }
+          const resolved = annotationRange(annotationMap(), value);
+          if (resolved) {
+            annotationRanges.push({
+              id: value.id, color: value.color, range: resolved.range, start: resolved.start, end: resolved.end
+            });
+          }
+        }
+        if (supportsHighlight) {
+          for (const color of Object.keys(annotationColors)) {
+            const key = 'tv-annotation-' + color;
+            const ranges = annotationRanges.filter(item => item.color === color).map(item => item.range);
+            CSS.highlights.delete(key);
+            if (ranges.length) {
+              const fill = new Highlight();
+              // Default-priority speech remains above stored annotations.
+              fill.priority = -1;
+              for (const range of ranges) { fill.add(range); }
+              CSS.highlights.set(key, fill);
+            }
+          }
+        }
+        refreshAnnotationMarkers();
+      };
+
+      function annotationAt(x, y) {
+        for (let i = annotationRanges.length - 1; i >= 0; i -= 1) {
+          const { id, start, end } = annotationRanges[i];
+          if (annotationClientRects(start, end).some(rect =>
+              rect.width > 0 && rect.height > 0 && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom)) {
+            post({ type: 'annotationTap', token, id });
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function annotationBoundary(index, range, start) {
+        const point = range.cloneRange();
+        point.collapse(start);
+        let low = 0, high = index.nodes.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          // A synthetic paragraph break has no DOM node and sorts with the next unit.
+          const unit = index.nodes[mid] ? mid : mid + 1;
+          if (unit < index.nodes.length && point.comparePoint(index.nodes[unit], index.offsets[unit]) < 0) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+        return low;
+      }
+
+      window.__tvClearAnnotationSelection = (displayToken) => {
+        if (displayToken === token) { window.getSelection()?.removeAllRanges(); }
+      };
+      document.addEventListener('selectionchange', () => {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || !selection.rangeCount) {
+          searchSelection = null;
+          post({ type: 'annotationSelection', token });
+          return;
+        }
+        const range = selection.getRangeAt(0);
+        if (searchSelection && range.compareBoundaryPoints(Range.START_TO_START, searchSelection) === 0 &&
+            range.compareBoundaryPoints(Range.END_TO_END, searchSelection) === 0) { return; }
+        searchSelection = null;
+        const index = annotationMap();
+        let start = annotationBoundary(index, range, true);
+        let end = annotationBoundary(index, range, false);
+        while (start < end && /\s/.test(index.text[start])) { start += 1; }
+        while (end > start && /\s/.test(index.text[end - 1])) { end -= 1; }
+        const text = index.text.slice(start, end);
+        if (text && text.length <= 32000) {
+          const context = captureQuoteContext(index, start, end, text);
+          post({ type: 'annotationSelection', token, start, end, text, context });
+        }
+        else { post({ type: 'annotationSelection', token }); }
+      });
+
+      // Lowercases code point by code point, keeping each one's length so indexes stay aligned.
+      const folded = (text) => {
+        let out = '';
+        for (const c of text) {
+          const lower = c.toLowerCase();
+          out += lower.length === c.length ? lower : c;
+        }
+        return out;
+      };
+
+      // NFC, as the search index is normalized, applied per run of a base character and the
+      // marks (or Hangul vowel and final jamo) that may compose with it, so every unit of the
+      // normalized text maps back to the first and last source unit of its run.
+      const RUN = /[^\p{M}\u1160-\u11FF][\p{M}\u1160-\u11FF]*|[\p{M}\u1160-\u11FF]+/gsu;
+      function normalized(text) {
+        let out = '';
+        const starts = [];
+        const ends = [];
+        for (const match of text.matchAll(RUN)) {
+          const piece = match[0].normalize('NFC');
+          const start = match.index;
+          const end = start + match[0].length - 1;
+          for (let i = 0; i < piece.length; i += 1) { starts.push(start); ends.push(end); }
+          out += piece;
+        }
+        return { text: out, starts, ends };
+      }
+
+      // Selects the occurrence-th match (0-based, non-overlapping, as the search engine counts).
+      // When the chapter holds a different number of matches than the search reported, the
+      // occurrence cannot be trusted, and a match that cannot be found leaves the reader in place.
+      function findText(query, occurrence, expected) {
+        const needle = folded(String(query).trim().normalize('NFC'));
+        if (!needle || !document.documentElement) { return false; }
+        const index = textIndex();
+        const source = normalized(index.text);
+        const haystack = folded(source.text);
+        let position = -1;
+        let count = 0;
+        for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
+          if (count === occurrence) { position = at; }
+          count += 1;
+        }
+        if (position < 0 || (typeof expected === 'number' && count !== expected)) { return false; }
+        let first = source.starts[position];
+        let last = source.ends[position + needle.length - 1];
+        while (first <= last && !index.nodes[first]) { first += 1; }
+        while (last >= first && !index.nodes[last]) { last -= 1; }
+        if (first > last) { return false; }
+        const endNode = index.nodes[last];
+        const range = document.createRange();
+        range.setStart(index.nodes[first], index.offsets[first]);
+        range.setEnd(endNode, Math.min(index.offsets[last] + 1, (endNode.nodeValue || '').length));
+        reveal(firstRect(range));
+        const selection = window.getSelection();
+        if (selection) {
+          searchSelection = range.cloneRange();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        return true;
+      }
+
+      // A standalone copy of an inline drawing for the zoom view: the outermost <svg>, its image
+      // references made absolute (they still point into this book), and its laid-out size kept
+      // when it declares none. Too large a drawing yields nothing.
+      function serializeSVG(element) {
+        let root = element;
+        for (let up = root.parentElement ? root.parentElement.closest('svg') : null; up;
+             up = up.parentElement ? up.parentElement.closest('svg') : null) { root = up; }
+        const copy = root.cloneNode(true);
+        for (const node of copy.querySelectorAll('image, use, feImage')) {
+          for (const [space, name] of [[XLINK, 'href'], [null, 'href']]) {
+            const raw = space ? node.getAttributeNS(space, name) : node.getAttribute(name);
+            if (!raw || raw.startsWith('#')) { continue; }
+            try {
+              const absolute = new URL(raw, document.baseURI).href;
+              if (space) { node.setAttributeNS(space, 'xlink:href', absolute); } else { node.setAttribute(name, absolute); }
+            } catch (e) {}
+          }
+        }
+        const rect = root.getBoundingClientRect();
+        if (!copy.getAttribute('width') && rect.width > 0) { copy.setAttribute('width', String(Math.round(rect.width))); }
+        if (!copy.getAttribute('height') && rect.height > 0) { copy.setAttribute('height', String(Math.round(rect.height))); }
+        // XMLSerializer declares the SVG and XLink namespaces itself.
+        let markup = '';
+        try { markup = new XMLSerializer().serializeToString(copy); } catch (e) { return ''; }
+        return markup.length > 4000000 ? '' : markup;
+      }
+
+      function applyTarget() {
+        missed = false;
+        if (target.annotation) {
+          const resolved = annotationRange(annotationMap(), target.annotation);
+          if (resolved) { reveal(firstRect(resolved.range)); return; }
+          missed = true;
+          scrollToProgress(0);
+          return;
+        }
+        if (target.fragment) {
+          const element = document.getElementById(target.fragment) || document.getElementsByName(target.fragment)[0];
+          if (element) {
+            if (isPaged() || verticalWriting()) { reveal(firstRect(element), 0); }
+            else { element.scrollIntoView({ block: 'start' }); }
+            return;
+          }
+        }
+        if (target.query) {
+          if (findText(target.query, target.occurrence || 0, target.expected)) { return; }
+          // Never another occurrence: the chapter top, and the app tells the reader.
+          missed = true;
+          scrollToProgress(0);
+          return;
+        }
+        scrollToProgress(lastProgress);
+      }
+
+      // A standalone SVG chapter in paged mode is one page.
+      const reportedPageCount = () => (!layout.paged ? 0 : (isPaged() ? pageCount : 1));
+      const reportPages = () => {
+        post({ type: 'pages', token, pageIndex: currentPage, pageCount: reportedPageCount() });
+      };
+
+      // A requested progress is reported as requested, so restoring never rewrites a saved
+      // position before images are laid out; any other position is measured. A page count of
+      // 0 means the chapter scrolls.
+      function report(ready) {
+        refreshAnnotationMarkers();
+        if (!(ready && isProgressTarget() && !interacted)) { lastProgress = measured(); }
+        savedAnchor = viewportAnchor();
+        post({
+          type: 'position', token, progress: lastProgress, text: visibleText(savedAnchor), ready, missed: ready && missed,
+          pageIndex: currentPage, pageCount: reportedPageCount()
+        });
+      }
+
+      function settle() {
+        if (relayoutFrame) { cancelAnimationFrame(relayoutFrame); relayoutFrame = 0; }
+        preserveViewport = false;
+        layoutPages();
+        applyTarget();
+        flushSpeechReveal();
+        window.__tvSpeech?.refresh();
+        report(true);
+        checkFullVisibility();
+      }
+
+      // Scrolling counts as reading only right after a touch, wheel, or key; layout shifts and
+      // programmatic scrolls are not reported.
+      // A tap alone (one that only shows the controls) moves nothing, so it does not count;
+      // paged chapters move only through `turn`, which marks the interaction itself.
+      const markUser = () => {
+        if (Date.now() > userUntil) { manualScrolling = false; }
+        inputSerial += 1;
+        userUntil = Date.now() + 900;
+        if (!layout.paged) { interacted = true; }
+      };
+      for (const type of ['touchmove', 'wheel', 'keydown']) {
+        window.addEventListener(type, markUser, { capture: true, passive: true });
+      }
+      document.addEventListener('wheel', (event) => {
+        if (!isPaged() || !verticalWriting() || !inlineScrollLimit() || event.ctrlKey ||
+            Math.abs(event.deltaY) <= Math.abs(event.deltaX)) { return; }
+        const unit = event.deltaMode === 2 ? window.innerHeight : event.deltaMode === 1 ? 16 : 1;
+        if (panInline(scroller().scrollTop + event.deltaY * unit) && event.cancelable) { event.preventDefault(); }
+      }, { passive: false });
+      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        document.addEventListener(type, (event) => {
+          touchesDown = event.touches.length;
+          lastTouchAt = Date.now();
+          if (manualMoveSettling) { scheduleManualMoveSettled(); }
+        }, { capture: true, passive: true });
+      }
+      window.addEventListener('scroll', () => {
+        if (manualMoveSettling) { scheduleManualMoveSettled(); }
+        refreshAnnotationMarkers();
+        cancelLongPress();
+        // Only a drag along the reading axis can start a fling.
+        if (touch && touch.movedAlongFlow) { touch.scrolled = true; }
+        if (Date.now() < flingUntil) { flingUntil = Date.now() + 150; }
+        if (window.__tvAutoScroll) {
+          lastProgress = measured();
+          savedAnchor = null;
+          interacted = true;
+          if (!timer) { timer = setTimeout(() => { timer = 0; report(false); }, 200); }
+          return;
+        }
+        // Paged turns report themselves once they land.
+        if (isPaged() || relayoutFrame || Date.now() > userUntil) { return; }
+        // Read-aloud restarted during the previous gesture's grace period stops only on input
+        // newer than its start; momentum from an earlier drag does not count.
+        if (!manualScrolling || (window.__tvSpeech && inputSerial !== speechInput)) {
+          manualScrolling = true;
+          speechInput = inputSerial;
+          if (manualMoveAllowed()) { acceptManualMove(); }
+        }
+        savedAnchor = null;
+        lastProgress = measured();
+        userUntil = Date.now() + 900;
+        if (!timer) { timer = setTimeout(() => { timer = 0; report(false); }, 200); }
+      }, { passive: true });
+      window.addEventListener('resize', () => {
+        checkFullVisibility();
+        // Viewport media queries can change which fixed rules apply.
+        fixedContentDirty = true;
+        scheduleRelayout(true);
+      });
+      document.addEventListener('DOMContentLoaded', () => {
+        fixedContentDirty = true;
+        applyStyle(cfg.css);
+        applyReaderFont(cfg.family || null);
+        settle();
+      });
+      window.addEventListener('load', () => {
+        documentLoaded = true;
+        fixedContentDirty = true;
+        if (cfg.family && !appliedFamily) { applyReaderFont(cfg.family); }
+        if (!interacted && !preserveViewport) { settle(); }
+        else { scheduleRelayout(); checkFullVisibility(); }
+      });
+      document.addEventListener('visibilitychange', checkFullVisibility);
+      for (const type of ['load', 'error']) {
+        document.addEventListener(type, (event) => {
+          const resource = event.target;
+          if (resource.localName === 'img' || resource.localName === 'image') {
+            scheduleImageRelayout();
+            return;
+          }
+          if (resource.matches?.('link[rel~="stylesheet" i]')) { fixedContentDirty = true; }
+          if (isPaged() || verticalWriting()) { scheduleRelayout(); }
+          checkFullVisibility();
+        }, true);
+      }
+      if (document.fonts && document.fonts.addEventListener) {
+        document.fonts.addEventListener('loadingdone', () => {
+          if (!isPaged() && !verticalWriting()) { return; }
+          fixedContentDirty = true;
+          scheduleRelayout();
+        });
+      }
+
+      // The zoom view for a picture: the whole chapter when it is a standalone SVG, an inline
+      // drawing, or an image. Pictures inside links belong to the link. Returns whether it opened.
+      const zoomMode = () => (layout.imageZoom === 'tap' || layout.imageZoom === 'off') ? layout.imageZoom : 'longPress';
+      function openZoom(origin, longPress) {
+        if (!origin || !origin.closest || origin.closest('a')) { return false; }
+        if (isSVGRoot()) {
+          post({ type: 'image', token, src: String(document.URL), longPress });
+          return true;
+        }
+        const inline = origin.closest('svg');
+        if (inline) {
+          const markup = serializeSVG(inline);
+          if (markup) { post({ type: 'svg', token, markup, longPress }); }
+          return !!markup;
+        }
+        const element = origin.closest('img, image');
+        if (!element) { return false; }
+        let source = typeof element.currentSrc === 'string' && element.currentSrc ? element.currentSrc
+          : (typeof element.src === 'string' ? element.src : '');
+        if (!source) {
+          const raw = element.getAttributeNS(XLINK, 'href') || element.getAttribute('href');
+          if (raw) { try { source = new URL(raw, document.baseURI).href; } catch (e) {} }
+        }
+        if (!source) { return false; }
+        post({ type: 'image', token, src: String(source), longPress });
+        return true;
+      }
+      const isPicture = (origin) => isSVGRoot() || (!!origin && !!origin.closest && !!origin.closest('img, image, svg')
+        && !origin.closest('a'));
+
+      // Long-press zoom: one finger held still on a picture for 450 ms opens it; the touch then
+      // neither turns the page nor toggles the controls, and its click is swallowed.
+      let longPressTimer = 0;
+      // The released long-press touch, whose own click on the same target is swallowed.
+      let suppressedClick = null;
+      const cancelLongPress = () => {
+        if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = 0; }
+      };
+
+      // Taps and horizontal swipes turn pages; the middle of the page toggles the reader controls.
+      // Links, form controls, and text selection keep their own behavior. Pictures open in the
+      // zoom view as the reader chose: on a long press (default), on a tap in the middle, or never.
+      let touch = null;
+      const interactiveTarget = (node) => {
+        const origin = node?.nodeType === 1 ? node : node?.parentElement;
+        return origin?.closest('a, button, input, textarea, select, label, summary, video, audio, [contenteditable]');
+      };
+      document.addEventListener('touchstart', (event) => {
+        cancelLongPress();
+        // New input: a click a finished long press may have left behind is no longer pending.
+        suppressedClick = null;
+        if (event.touches.length !== 1) { touch = null; return; }
+        const point = event.touches[0];
+        touch = {
+          x: point.clientX, y: point.clientY, time: Date.now(), moved: false, target: event.target,
+          // A tap that stops a fling only stops it.
+          stopsScroll: !layout.paged && Date.now() < flingUntil
+        };
+        const node = event.target;
+        const origin = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        if (zoomMode() === 'longPress' && isPicture(origin)) {
+          const held = touch;
+          longPressTimer = setTimeout(() => {
+            longPressTimer = 0;
+            // The setting may have changed while the finger was down.
+            if (touch !== held || held.moved || hasSelection() || zoomMode() !== 'longPress') { return; }
+            if (openZoom(origin, true)) { held.zoomed = true; }
+          }, 450);
+        }
+      }, { capture: true, passive: true });
+      document.addEventListener('touchmove', (event) => {
+        if (!touch) { return; }
+        if (event.touches.length !== 1) { cancelLongPress(); touch = null; return; }
+        const point = event.touches[0];
+        const dx = Math.abs(point.clientX - touch.x);
+        const dy = Math.abs(point.clientY - touch.y);
+        // A hold ends once the finger has travelled 10 px in any direction.
+        if (dx * dx + dy * dy >= 100) { cancelLongPress(); }
+        if (dx >= 12 || dy >= 12) { touch.moved = true; }
+        if ((verticalWriting() ? dx : dy) >= 12) { touch.movedAlongFlow = true; }
+        if (!touch.inlinePan && isPaged() && verticalWriting() && inlineScrollLimit() &&
+            dy >= 12 && dy > dx * 1.4 && !touch.zoomed && !hasSelection() && !interactiveTarget(touch.target)) {
+          touch.inlinePan = true;
+          touch.inlineStart = scroller().scrollTop;
+        }
+        if (touch.inlinePan) {
+          if (event.cancelable) { event.preventDefault(); }
+          panInline(touch.inlineStart + touch.y - point.clientY);
+        }
+      }, { capture: true, passive: false });
+      document.addEventListener('touchcancel', () => { cancelLongPress(); touch = null; }, { capture: true, passive: true });
+      // The page's own callout and menu never appear over a picture the reader holds.
+      document.addEventListener('contextmenu', (event) => {
+        const origin = event.target;
+        if (isPicture(origin && origin.nodeType === 1 ? origin : null)) { event.preventDefault(); }
+      }, true);
+      document.addEventListener('touchend', (event) => {
+        cancelLongPress();
+        const start = touch;
+        touch = null;
+        if (start?.inlinePan) {
+          if (event.cancelable) { event.preventDefault(); }
+          return;
+        }
+        if (start && start.zoomed) {
+          if (event.cancelable) { event.preventDefault(); }
+          // WebKit may still synthesize a click on the held picture right after release.
+          suppressedClick = { target: start.target, until: Date.now() + 600 };
+          return;
+        }
+        if (!start || event.touches.length > 0 || event.changedTouches.length !== 1 || hasSelection()) { return; }
+        const point = event.changedTouches[0];
+        const dx = point.clientX - start.x;
+        const dy = point.clientY - start.y;
+        const elapsed = Date.now() - start.time;
+        // A drag that scrolled the text may keep it moving after the finger lifts.
+        if (!layout.paged && start.moved && start.scrolled) { flingUntil = Date.now() + 150; }
+        const node = start.target;
+        const origin = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        if (interactiveTarget(node)) { return; }
+        if (layout.paged && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.4 && elapsed < 800) {
+          if (event.cancelable) { event.preventDefault(); }
+          turn((dx < 0) !== !!layout.verticalWriting ? 1 : -1);
+          return;
+        }
+        if (start.moved || start.stopsScroll || Math.abs(dx) >= 12 || Math.abs(dy) >= 12 || elapsed >= 450) { return; }
+        if (annotationAt(point.clientX, point.clientY)) {
+          if (event.cancelable) { event.preventDefault(); }
+          return;
+        }
+        const zone = zoneAt(point.clientX, point.clientY);
+        if (zone === 0) {
+          // In tap mode the click that follows opens the picture instead.
+          if (zoomMode() === 'tap' && isPicture(origin)) { return; }
+          if (event.cancelable) { event.preventDefault(); }
+          post({ type: 'toggleChrome', token });
+          return;
+        }
+        if (event.cancelable) { event.preventDefault(); }
+        turn(zone);
+      }, { capture: true, passive: false });
+
+      document.addEventListener('click', (event) => {
+        // The click a long press leaves behind does nothing.
+        const pending = suppressedClick;
+        suppressedClick = null;
+        if (pending && Date.now() < pending.until && event.target && pending.target &&
+            (event.target === pending.target || (pending.target.contains && pending.target.contains(event.target)))) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (!hasSelection() && !interactiveTarget(event.target) && annotationAt(event.clientX, event.clientY)) {
+          event.preventDefault();
+          return;
+        }
+        if (zoomMode() !== 'tap') { return; }
+        const origin = event.target;
+        if (openZoom(origin && origin.nodeType === 1 ? origin : null, false)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }, true);
+
+      window.__tvColors = (nextColors) => {
+        colors = nextColors || null;
+        writeStyle();
+      };
+      window.__tvApply = (css, family, nextLayout, nextColors) => {
+        if (nextColors) { colors = nextColors; }
+        clearSlideTransform();
+        // A hold that began under another zoom setting never opens.
+        cancelLongPress();
+        const anchor = canKeepViewport() ? (savedAnchor || viewportAnchor()) : null;
+        const sameFlow = !!nextLayout && !!nextLayout.paged === !!layout.paged &&
+          !!nextLayout.verticalWriting === !!layout.verticalWriting;
+        // The position the reader moved to, measured in the outgoing layout before it changes.
+        if (interacted) { lastProgress = measured(); }
+        if (relayoutFrame) { cancelAnimationFrame(relayoutFrame); relayoutFrame = 0; }
+        preserveViewport = false;
+        if (timer) { clearTimeout(timer); timer = 0; }
+        restoreRootFlow();
+        if (nextLayout) { layout = nextLayout; }
+        fixedContentDirty = true;
+        baseCSS = css;
+        cfg.family = family || null;
+        applyReaderFont(family);
+        layoutPages();
+        restoreAfterLayout(anchor, sameFlow);
+        checkFullVisibility();
+      };
+      window.__tvSetAutoScroll = (active) => {
+        window.__tvAutoScroll = !!active;
+      };
+      window.__tvTurn = (step) => { turn(step < 0 ? -1 : 1); };
+      window.__tvSpeechDidStart = () => { speechInput = inputSerial; };
+      window.__tvCanFollowSpeech = (displayToken) => displayToken === token && !manualMovePending && !manualMoveSettling;
+      window.__tvAcknowledgeManualMove = (displayToken, moveToken) => {
+        if (displayToken === token && (moveToken == null || moveToken === manualMoveToken)) {
+          // A snapshot may have finished installing while the manual signal was in flight.
+          window.__tvSpeech?.clear();
+          manualMovePending = false;
+        }
+      };
+      window.__tvRectAhead = (rect) => verticalWriting() ? rect.right <= 0
+        : (isPaged() ? rect.left >= pageWidth() : rect.top >= window.innerHeight);
+      function flushSpeechReveal() {
+        const pending = pendingSpeechReveal;
+        pendingSpeechReveal = null;
+        if (!pending || pending.displayToken !== token || pending.snapshot !== window.__tvSpeech ||
+            manualMovePending || !pending.range.startContainer.isConnected || !pending.range.endContainer.isConnected) { return false; }
+        const rects = Array.from(pending.range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
+        if (!rects.length || rects.some(rect => rect.bottom > 1 && rect.right > 1 &&
+            rect.top < window.innerHeight - 1 && rect.left < pageWidth() - 1)) { return false; }
+        userUntil = 0;
+        reveal(rects[0]);
+        interacted = true;
+        savedAnchor = viewportAnchor();
+        return true;
+      }
+      window.__tvRevealSpeech = (range, displayToken, snapshot) => {
+        if (displayToken !== token || snapshot !== window.__tvSpeech || manualMovePending) { return; }
+        // Retain only the newest range; a viewport rect would be stale after layout.
+        pendingSpeechReveal = {range, displayToken, snapshot};
+        if (!relayoutFrame && flushSpeechReveal()) { scheduleReport(); }
+      };
+      window.__tvRevealRSVP = (range, displayToken) => {
+        if (displayToken !== token || !range.startContainer.isConnected || !range.endContainer.isConnected) { return false; }
+        const rect = firstRect(range);
+        if (!rect || rect.width <= 0 || rect.height <= 0) { return false; }
+        userUntil = 0;
+        reveal(rect);
+        interacted = true;
+        savedAnchor = viewportAnchor();
+        if (timer) { clearTimeout(timer); timer = 0; }
+        report(false);
+        return true;
+      };
+      window.__tvSetPageKeys = (displayToken, availability) => {
+        if (displayToken === token) { pageKeys = availability; }
+      };
+      window.__tvGo = (next, nextToken, availability) => {
+        // A report still pending from the previous request must not speak for this one.
+        if (timer) { clearTimeout(timer); timer = 0; }
+        clearSlideTransform();
+        pendingSpeechReveal = null;
+        // A scripted jump ends the gesture in progress and is no fling: the next tap counts.
+        flingUntil = 0;
+        cancelLongPress();
+        touch = null;
+        token = nextToken;
+        window.getSelection()?.removeAllRanges();
+        searchSelection = null;
+        pageKeys = availability;
+        target = next || {};
+        interacted = false;
+        userUntil = 0;
+        manualMovePending = false;
+        cancelManualMoveSettle();
+        manualScrolling = false;
+        fullyVisibleToken = null;
+        chapterTurnPosted = false;
+        savedAnchor = null;
+        lastProgress = typeof target.progress === 'number' ? target.progress : 0;
+        settle();
+        return true;
+      };
+      // The current position for the app when the reader leaves; null when nothing was scrolled
+      // since the last confirmed report.
+      window.__tvSample = () => {
+        if (timer) { clearTimeout(timer); timer = 0; }
+        if (!interacted) { return null; }
+        lastProgress = measured();
+        return { token, progress: lastProgress, text: visibleText(savedAnchor || viewportAnchor()) };
+      };
+
+      applyStyle(cfg.css);
+    })();
+    """#
+}

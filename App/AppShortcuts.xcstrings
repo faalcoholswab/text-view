@@ -1,0 +1,30 @@
+{
+  "sourceLanguage": "ko",
+  "strings": {
+    "${applicationName}에서 최근 책 이어서 읽기": {
+      "localizations": {
+        "ko": {"stringSet": {"state": "translated", "values": ["${applicationName}에서 최근 책 이어서 읽기"]}},
+        "en": {"stringSet": {"state": "translated", "values": ["Resume reading my last book in ${applicationName}"]}},
+        "ja": {"stringSet": {"state": "translated", "values": ["${applicationName}で前回の本の続きを読む"]}},
+        "zh-Hans": {"stringSet": {"state": "translated", "values": ["在 ${applicationName} 继续阅读上一本书"]}}
+      }
+    },
+    "${applicationName}에서 읽어 주기 시작": {
+      "localizations": {
+        "ko": {"stringSet": {"state": "translated", "values": ["${applicationName}에서 읽어 주기 시작"]}},
+        "en": {"stringSet": {"state": "translated", "values": ["Start reading aloud in ${applicationName}"]}},
+        "ja": {"stringSet": {"state": "translated", "values": ["${applicationName}で読み上げを始める"]}},
+        "zh-Hans": {"stringSet": {"state": "translated", "values": ["在 ${applicationName} 开始朗读"]}}
+      }
+    },
+    "${applicationName}에서 오늘 읽은 시간 확인": {
+      "localizations": {
+        "ko": {"stringSet": {"state": "translated", "values": ["${applicationName}에서 오늘 읽은 시간 확인"]}},
+        "en": {"stringSet": {"state": "translated", "values": ["Check today’s reading time in ${applicationName}"]}},
+        "ja": {"stringSet": {"state": "translated", "values": ["${applicationName}で今日の読書時間を確認する"]}},
+        "zh-Hans": {"stringSet": {"state": "translated", "values": ["在 ${applicationName} 查看今天的阅读时长"]}}
+      }
+    }
+  },
+  "version": "1.0"
+}

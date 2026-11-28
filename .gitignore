@@ -1,0 +1,20 @@
+# XcodeGen outputs
+/TextView.xcodeproj/
+/App/Info.plist
+
+# Xcode, SwiftPM and IPA outputs
+build/
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.dSYM/
+*.ipa
+Payload/
+
+# macOS metadata
+.DS_Store
+._*
+__MACOSX/

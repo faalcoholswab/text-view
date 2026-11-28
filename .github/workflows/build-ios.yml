@@ -1,0 +1,222 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    # Branch pushes only: a version tag points at a commit whose branch push was already built.
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR supersedes a build still waiting for a macOS runner.
+concurrency:
+  group: ios-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Print Xcode version
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          xcodegen generate
+
+      - name: Build unsigned iOS app
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project TextView.xcodeproj \
+            -scheme TextView \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/build/DerivedData/Build/Products/Release-iphoneos/TextView.app"
+          test -d "$app"
+          test -x "$app/TextView"
+          test -f "$app/Info.plist"
+
+          stage="$(mktemp -d "$RUNNER_TEMP/textview-package.XXXXXX")"
+          trap 'rm -rf -- "$stage"' EXIT
+          mkdir -p "$stage/Payload/TextView.app"
+          rsync -a \
+            --exclude='_CodeSignature' \
+            --exclude='embedded.mobileprovision' \
+            --exclude='.DS_Store' \
+            --exclude='__MACOSX' \
+            --exclude='._*' \
+            --exclude='*.dSYM' \
+            "$app/" "$stage/Payload/TextView.app/"
+
+          # Zip from inside the staging dir so the archive root is the conventional Payload/.
+          (
+            cd "$stage"
+            zip -q -r -y -X TextView-unsigned.ipa Payload
+          )
+          mv "$stage/TextView-unsigned.ipa" "$GITHUB_WORKSPACE/build/TextView-unsigned.ipa"
+
+      - name: Verify IPA size budget
+        run: |
+          set -euo pipefail
+          ipa="$GITHUB_WORKSPACE/build/TextView-unsigned.ipa"
+          # Release KPI: the base download stays under 25 MiB (ML models are on-demand, never bundled).
+          limit=26214400
+          size="$(stat -f%z "$ipa")"
+          printf 'IPA size: %d bytes (limit %d bytes)\n' "$size" "$limit"
+          if [ "$size" -ge "$limit" ]; then
+            printf 'IPA exceeds the 25 MiB size budget: %d >= %d bytes\n' "$size" "$limit" >&2
+            exit 1
+          fi
+
+      - name: Verify IPA structure, metadata and architecture
+        run: |
+          set -euo pipefail
+          ipa="$GITHUB_WORKSPACE/build/TextView-unsigned.ipa"
+          bundle="Payload/TextView.app"
+          inspect="$(mktemp -d "$RUNNER_TEMP/textview-verify.XXXXXX")"
+          trap 'rm -rf -- "$inspect"' EXIT
+
+          unzip -tq "$ipa"
+          unzip -Z1 "$ipa" > "$inspect/entries"
+          entry_count=0
+          while IFS= read -r entry; do
+            case "$entry" in
+              "Payload/"|"$bundle/"*) ;;
+              *) printf 'Out-of-bundle IPA entry: %s\n' "$entry" >&2; exit 1 ;;
+            esac
+            case "/$entry/" in
+              */../*|*/_CodeSignature/*|*/embedded.mobileprovision/*|*/.DS_Store/*|*/__MACOSX/*|*/._*/*|*/*.dSYM/*)
+                printf 'Forbidden IPA entry: %s\n' "$entry" >&2
+                exit 1
+                ;;
+            esac
+            entry_count=$((entry_count + 1))
+          done < "$inspect/entries"
+          test "$entry_count" -gt 0
+
+          unzip -q "$ipa" "$bundle/Info.plist" "$bundle/TextView" -d "$inspect"
+          plist="$inspect/$bundle/Info.plist"
+          executable="$inspect/$bundle/TextView"
+          test -x "$executable"
+          plutil -lint "$plist"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+          display_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")"
+          test "$bundle_id" = "com.local.textview"
+          test "$display_name" = "Text View"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = "TextView"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist")" = "17.0"
+          xcrun lipo "$executable" -verify_arch arm64
+          # A simulator slice is also arm64; require a device (IOS) build with iOS 17.0 minimum.
+          xcrun vtool -arch arm64 -show-build "$executable" > "$inspect/build-version"
+          cat "$inspect/build-version"
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' "$inspect/build-version"
+          grep -Eq '^[[:space:]]*minos[[:space:]]+17\.0[[:space:]]*$' "$inspect/build-version"
+
+          # Verify every required (non-weak) @rpath/ dynamic framework dependency is embedded in Frameworks/ with arm64.
+          # Weak back-deployment libs (e.g. @rpath/libswift_Concurrency.dylib from iOS 13 packages) are provided by iOS 17+.
+          verify_rpath() {
+            local bin="$1" dep rel expected
+            while IFS= read -r dep; do
+              [ -n "$dep" ] || continue
+              rel="${dep#@rpath/}"
+              expected="$bundle/Frameworks/$rel"
+              if ! grep -Fxq "$expected" "$inspect/entries"; then
+                printf 'Missing @rpath dependency of %s: %s (expected %s)\n' "$bin" "$dep" "$expected" >&2
+                exit 1
+              fi
+              if [ ! -f "$inspect/$expected" ]; then
+                printf 'Verified embedded @rpath binary: %s\n' "$expected"
+                unzip -q "$ipa" "$expected" -d "$inspect"
+                xcrun lipo "$inspect/$expected" -verify_arch arm64
+                verify_rpath "$inspect/$expected"
+              fi
+            done < <(xcrun otool -L "$bin" | tail -n +2 | grep -v ', weak)$' | awk '{print $1}' | grep '^@rpath/' || true)
+          }
+          verify_rpath "$executable"
+
+          verify_extension() {
+            local name="$1" id="$2" extension_point="$3" appex bin info
+            appex="$bundle/PlugIns/$name.appex"
+            bin="$inspect/$appex/$name"
+            info="$inspect/$appex/Info.plist"
+            unzip -q "$ipa" "$appex/Info.plist" "$appex/$name" -d "$inspect"
+            test -x "$bin"
+            plutil -lint "$info"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = "$id"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")" = "$name"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$info")" = "17.0"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$info")" = "$extension_point"
+            for field in CFBundleShortVersionString CFBundleVersion; do
+              test "$(/usr/libexec/PlistBuddy -c "Print :$field" "$info")" = \
+                "$(/usr/libexec/PlistBuddy -c "Print :$field" "$plist")"
+            done
+            xcrun lipo "$bin" -verify_arch arm64
+            xcrun vtool -arch arm64 -show-build "$bin" > "$inspect/$name-build-version"
+            grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' "$inspect/$name-build-version"
+            grep -Eq '^[[:space:]]*minos[[:space:]]+17\.0[[:space:]]*$' "$inspect/$name-build-version"
+            verify_rpath "$bin"
+          }
+          verify_extension TextViewShareExtension com.local.textview.share com.apple.share-services
+          verify_extension TextViewWidgets com.local.textview.widgets com.apple.widgetkit-extension
+
+          # Release resources: privacy manifest, legal notices, compiled String Catalogs in their owning bundles.
+          require_entry() {
+            if ! grep -Fxq "$1" "$inspect/entries"; then
+              printf 'Missing release resource: %s\n' "$1" >&2
+              exit 1
+            fi
+          }
+          require_entry "$bundle/PrivacyInfo.xcprivacy"
+          unzip -q "$ipa" "$bundle/PrivacyInfo.xcprivacy" -d "$inspect"
+          plutil -lint "$inspect/$bundle/PrivacyInfo.xcprivacy"
+          require_entry "$bundle/LGPL-2.1.txt"
+          require_entry "$bundle/ThirdPartyNotices.txt"
+          for lang in en ja zh-Hans; do
+            for table in Localizable InfoPlist AppShortcuts; do
+              require_entry "$bundle/$lang.lproj/$table.strings"
+            done
+            require_entry "$bundle/PlugIns/TextViewShareExtension.appex/$lang.lproj/Localizable.strings"
+            require_entry "$bundle/PlugIns/TextViewWidgets.appex/$lang.lproj/Localizable.strings"
+          done
+          if grep -Eq '\.storekit$' "$inspect/entries"; then
+            printf 'A StoreKit configuration file must never ship in the IPA\n' >&2
+            exit 1
+          fi
+
+          file "$executable"
+          printf 'Verified %d entries: %s (%s)\n' "$entry_count" "$display_name" "$bundle_id"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: TextView-unsigned
+          path: build/TextView-unsigned.ipa
+          if-no-files-found: error

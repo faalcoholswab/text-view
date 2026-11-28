@@ -1,0 +1,24 @@
+{
+  "sourceLanguage": "ko",
+  "strings": {
+    "NSFaceIDUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "앱 잠금을 풀 때 Face ID로 본인을 확인해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Use Face ID to verify your identity when you unlock Text View."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Text Viewのロックを解除するときに、Face IDで本人確認を行います。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "解锁 Text View 时，使用面容 ID 验证你的身份。"}}
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "같은 Wi-Fi에 있는 컴퓨터의 브라우저에서 이 기기로 파일을 보내거나, 집이나 사무실의 NAS 원격 서재에 연결하거나, 같은 Wi-Fi의 다른 기기를 페이지 넘김 리모컨으로 쓸 때 사용해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Use your local network to receive files from a computer, connect to a NAS library, or turn pages with another device on the same Wi-Fi network."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "同じWi-Fi上のパソコンからファイルを受信したり、自宅や職場のNASライブラリに接続したり、同じWi-Fi上の別の端末をページめくりのリモコンとして使ったりするために、ローカルネットワークを使用します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用本地网络从同一 Wi-Fi 下的电脑接收文件、连接家中或办公室的 NAS 书库，或用同一 Wi-Fi 下的其他设备遥控翻页。"}}
+      }
+    }
+  },
+  "version": "1.0"
+}

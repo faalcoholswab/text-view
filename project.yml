@@ -1,0 +1,279 @@
+name: TextView
+
+options:
+  developmentLanguage: ko
+  # XcodeGen discovers knownRegions from the catalogs; there are no Base resources.
+  useBaseInternationalization: false
+  fileTypes:
+    xcprivacy:
+      buildPhase: resources
+    xcstrings:
+      buildPhase: resources
+
+settings:
+  base:
+    # Catalogs are reviewed in source control; don't add untranslated entries during CI builds.
+    SWIFT_EMIT_LOC_STRINGS: "NO"
+
+packages:
+  ReaderCore:
+    path: Packages/ReaderCore
+  TextEngine:
+    path: Packages/TextEngine
+  ArchiveKit:
+    path: Packages/ArchiveKit
+  RemoteKit:
+    path: Packages/RemoteKit
+  TransferKit:
+    path: Packages/TransferKit
+  DesignSystem:
+    path: Packages/DesignSystem
+  ReaderAIKit:
+    path: Packages/ReaderAIKit
+  MonetizationKit:
+    path: Packages/MonetizationKit
+  SwiftArchive:
+    url: https://github.com/matteo-pacini/libarchive-for-swift.git
+    exactVersion: "1.0.0"
+  AMSMB2:
+    url: https://github.com/amosavian/AMSMB2.git
+    exactVersion: "4.0.3"
+
+targets:
+  TextView:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+        excludes:
+          - TextView.entitlements
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.textview
+      MARKETING_VERSION: "0.1.0"
+      CURRENT_PROJECT_VERSION: "1"
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Text View
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSFaceIDUsageDescription: "앱 잠금을 풀 때 Face ID로 본인을 확인해요."
+        NSLocalNetworkUsageDescription: "같은 Wi-Fi에 있는 컴퓨터의 브라우저에서 이 기기로 파일을 보내거나, 집이나 사무실의 NAS 원격 서재에 연결하거나, 같은 Wi-Fi의 다른 기기를 페이지 넘김 리모컨으로 쓸 때 사용해요."
+        NSBonjourServices: [_smb._tcp, _textview-rc._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIBackgroundModes: [audio, remote-notification]
+        CADisableMinimumFrameDurationOnPhone: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 텍스트 문서
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.plain-text, com.local.textview.text, com.local.textview.smi]
+          - CFBundleTypeName: 만화 압축 파일
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.local.textview.cbz, public.zip-archive, com.local.textview.cbr, com.rarlab.rar-archive, com.local.textview.cb7, org.7-zip.7-zip-archive]
+          - CFBundleTypeName: PDF 문서
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: EPUB 전자책
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+          - CFBundleTypeName: HTML 문서
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.html]
+          - CFBundleTypeName: Markdown 문서
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [net.daringfireball.markdown]
+          - CFBundleTypeName: Kindle 전자책
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.local.textview.mobi, com.local.textview.azw3, com.local.textview.pdb]
+          - CFBundleTypeName: FB2 전자책
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.local.textview.fb2]
+          - CFBundleTypeName: Word 문서
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.openxmlformats.wordprocessingml.document]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.local.textview.backup
+            UTTypeDescription: Text View 전체 백업
+            UTTypeConformsTo: [public.data, public.archive, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [tvbackup]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.local.textview.cbz
+            UTTypeDescription: 만화 압축 파일 (CBZ)
+            UTTypeConformsTo: [public.data, public.archive, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [cbz]
+              public.mime-type: [application/vnd.comicbook+zip]
+          - UTTypeIdentifier: com.rarlab.rar-archive
+            UTTypeDescription: RAR 압축 파일
+            UTTypeConformsTo: [public.data, public.archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [rar]
+              public.mime-type: [application/vnd.rar, application/x-rar-compressed]
+          - UTTypeIdentifier: com.local.textview.cbr
+            UTTypeDescription: 만화 압축 파일 (CBR)
+            UTTypeConformsTo: [com.rarlab.rar-archive, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [cbr]
+              public.mime-type: [application/vnd.comicbook-rar]
+          - UTTypeIdentifier: org.7-zip.7-zip-archive
+            UTTypeDescription: 7-Zip 압축 파일
+            UTTypeConformsTo: [public.data, public.archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [7z]
+              public.mime-type: [application/x-7z-compressed]
+          - UTTypeIdentifier: com.local.textview.cb7
+            UTTypeDescription: 만화 압축 파일 (CB7)
+            UTTypeConformsTo: [org.7-zip.7-zip-archive, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [cb7]
+          - UTTypeIdentifier: com.local.textview.text
+            UTTypeDescription: TEXT 문서
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [text]
+          - UTTypeIdentifier: com.local.textview.smi
+            UTTypeDescription: SMI 자막 텍스트
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [smi]
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: Markdown 문서
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [md, markdown]
+              public.mime-type: [text/markdown]
+          - UTTypeIdentifier: com.local.textview.mobi
+            UTTypeDescription: Kindle 전자책 (MOBI)
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [mobi, prc]
+              public.mime-type: [application/x-mobipocket-ebook]
+          - UTTypeIdentifier: com.local.textview.azw3
+            UTTypeDescription: Kindle 전자책 (AZW3)
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [azw3, azw]
+              public.mime-type: [application/vnd.amazon.ebook]
+          - UTTypeIdentifier: com.local.textview.pdb
+            UTTypeDescription: Palm 전자책 (PDB)
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [pdb]
+          - UTTypeIdentifier: com.local.textview.fb2
+            UTTypeDescription: FictionBook 전자책 (FB2)
+            UTTypeConformsTo: [public.xml, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [fb2]
+              public.mime-type: [application/x-fictionbook+xml]
+          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document
+            UTTypeDescription: Word 문서 (DOCX)
+            UTTypeConformsTo: [public.data, public.composite-content, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [docx]
+              public.mime-type: [application/vnd.openxmlformats-officedocument.wordprocessingml.document]
+    dependencies:
+      - package: ReaderCore
+      - package: TextEngine
+      - package: ArchiveKit
+      - package: RemoteKit
+      - package: TransferKit
+      - package: DesignSystem
+      - package: ReaderAIKit
+      - package: MonetizationKit
+      - package: SwiftArchive
+        product: libarchive
+      - package: AMSMB2
+        product: AMSMB2
+        embed: true
+      - target: TextViewShareExtension
+        embed: true
+      - target: TextViewWidgets
+        embed: true
+
+  TextViewShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extensions/ShareExtension
+        excludes:
+          - Info.plist
+          - TextViewShareExtension.entitlements
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.textview.share
+      MARKETING_VERSION: "0.1.0"
+      CURRENT_PROJECT_VERSION: "1"
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      APPLICATION_EXTENSION_API_ONLY: "YES"
+      SKIP_INSTALL: "YES"
+      GENERATE_INFOPLIST_FILE: "NO"
+      INFOPLIST_FILE: Extensions/ShareExtension/Info.plist
+    dependencies:
+      - package: ReaderCore
+
+  TextViewWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extensions/Widgets
+        excludes:
+          - Info.plist
+          - TextViewWidgets.entitlements
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.textview.widgets
+      MARKETING_VERSION: "0.1.0"
+      CURRENT_PROJECT_VERSION: "1"
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      APPLICATION_EXTENSION_API_ONLY: "YES"
+      SKIP_INSTALL: "YES"
+      GENERATE_INFOPLIST_FILE: "NO"
+      INFOPLIST_FILE: Extensions/Widgets/Info.plist
+    dependencies:
+      - package: ReaderCore
+
+schemes:
+  TextView:
+    management:
+      shared: true
+    build:
+      targets:
+        TextView: all
+    run:
+      # Local StoreKit testing in Xcode only; the file is outside every target's sources, so it is never bundled.
+      storeKitConfiguration: Configuration/TextView.storekit
+      # DEBUG-only switch read by ProRuntimeProbe (off by default): tick it in the scheme to enforce StoreKit
+      # against the local configuration instead of the sideload default.
+      commandLineArguments:
+        "-TextViewStoreKitTesting": false

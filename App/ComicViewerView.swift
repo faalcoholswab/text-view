@@ -1,0 +1,953 @@
+import DesignSystem
+import Foundation
+import MonetizationKit
+import ReaderAIKit
+import ReaderCore
+import SwiftUI
+import UIKit
+
+@MainActor
+struct ComicViewerView: View {
+    let library: LibrarySession
+    let settings: ViewerSettingsStore
+    let model: ComicViewerViewModel
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var chrome = ReaderChromeController()
+    @State private var sheet: Sheet?
+    @State private var sheetVisible = false
+    @State private var bookmarks: [Bookmark] = []
+    @State private var isScrubbing = false
+    @State private var keyFocusRevision = 0
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @State private var upgrade: ProFeature?
+
+    /// Reading is never gated; layout and auto-scroll retain the reader session policy.
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
+    private var aiProAccess: ProAccessStore? { proAccess ?? ProAccessStore.current }
+    private var aiPro: ProGate { ProGate(store: aiProAccess, upgrade: $upgrade) }
+
+    private enum Sheet: String, Identifiable {
+        case bookmarks, settings
+        var id: String { rawValue }
+    }
+
+    private struct Viewport: Equatable {
+        let size: CGSize
+        let scale: CGFloat
+        let comic: ViewerSettings.Comic
+        let allowsSpreads: Bool
+    }
+
+    init(model: ComicViewerViewModel, library: LibrarySession, settings: ViewerSettingsStore) {
+        self.model = model
+        self.library = library
+        self.settings = settings
+    }
+
+    var body: some View {
+        let palette = settings.value.palette
+        let aiProAccess = self.aiProAccess
+        reader(palette, comic: settings.value.comic, behavior: settings.value.reader)
+        .overlay(alignment: .top) {
+            if model.panelInferenceDeferredForHeat {
+                ReaderStatusFooter(
+                    text: String(localized: "기기가 식을 때까지 새 컷을 찾지 않아요."),
+                    palette: palette, backed: true
+                )
+                .padding(.top, ReadingSpacing.tight)
+                .allowsHitTesting(false)
+            }
+        }
+        .background {
+            if let bookID = model.bookmarkBookID {
+                Color.clear.readerBookmarks(library: library, bookID: bookID) { bookmarks = $0 }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+        .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+        .task(id: aiProAccess.map { ObjectIdentifier($0) }) {
+            if !Task.isCancelled { model.start(proAccess: aiProAccess) }
+        }
+        .onChange(of: scenePhase, initial: true) { previous, phase in
+            model.setBackground(phase == .background)
+            guard previous != phase else { return }
+            if phase == .inactive || phase == .background { model.flushProgress() }
+        }
+        .onChange(of: model.loadError) { _, error in
+            if error != nil { chrome.show() }
+        }
+        .onChange(of: model.hasVisibleDecodeFailure) { _, failed in
+            if failed { chrome.show() }
+        }
+        .onChange(of: ReaderPowerPolicy.shared.assessment) { previous, current in
+            if previous.reduced != current.reduced || previous.critical != current.critical {
+                model.panelPowerDidChange()
+            }
+        }
+        .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+            model.autoScroll.setSuspended(suspended)
+        }
+        .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
+            model.autoScroll.setSpeed(speed)
+        }
+        .onDisappear { model.close() }
+        .sheet(item: $sheet, onDismiss: {
+            sheetVisible = false
+            keyFocusRevision += 1
+        }) { presentation in
+            Group {
+                switch presentation {
+                case .bookmarks:
+                    if let bookID = model.bookmarkBookID {
+                        BookmarkList(library: library, bookID: bookID) { bookmark in
+                            sheet = nil
+                            model.go(to: bookmark.pageIndex)
+                        } remove: { model.deleteBookmark($0) }
+                        .navigationTitle("책갈피")
+                    }
+                case .settings:
+                    ComicSettingsForm(store: settings)
+                        .navigationTitle("보기 설정")
+                }
+            }
+            .readerSheetChrome { sheet = nil }
+            .onAppear { sheetVisible = true }
+        }
+        .alert("읽기 기록", isPresented: Binding(
+            get: { model.sessionNotice != nil && sheet == nil && !sheetVisible },
+            set: { if !$0 { model.sessionNotice = nil } }
+        )) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(model.sessionNotice ?? "")
+        }
+        .obstructsReading(when: readerObstructed)
+        .readerInputs(commandHandler, settings: settings)
+        .proUpgradeSheet($upgrade)
+        .onChange(of: upgrade) { previous, current in
+            if previous != nil && current == nil { keyFocusRevision += 1 }
+        }
+    }
+
+    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
+    private var commandHandler: ReaderCommandHandler {
+        ReaderCommandHandler(
+            // Remote next/previous step panels too, like taps: one reading step either way.
+            turn: { step in readerInputEnabled && advance(step) },
+            toggleAutoScroll: {
+                guard model.layout == .vertical, readerInputEnabled else { return false }
+                if model.autoScroll.isActive {
+                    model.autoScroll.stop()
+                    return true
+                }
+                guard !autoScrollSuspended, model.canStartAutoScroll, !ReaderPowerPolicy.shared.critical,
+                      pro.allows(.smoothAutoScroll) else { return false }
+                model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
+                return true
+            },
+            toggleTTS: { false },
+            addBookmark: {
+                guard readerInputEnabled, model.bookmarkBookID != nil else { return false }
+                model.addBookmark()
+                return true
+            },
+            rightToLeft: { (model.layout ?? settings.value.comic.readingDirection) == .rightToLeft },
+            status: {
+                ReaderCommandStatusInputs(
+                    title: model.title,
+                    progress: model.pageCount > 0 ? Double(model.currentPage + 1) / Double(model.pageCount) : nil,
+                    // A streamed remote comic has no library entry and is never in the vault.
+                    isSecretVault: model.bookmarkBookID.map { library.treatsAsSecretVault(bookID: $0) } ?? false,
+                    isSpeaking: false, isSpeechActive: false, isAutoScrolling: model.autoScroll.isActive
+                )
+            }
+        )
+    }
+
+    private var readerObstructed: Bool {
+        chrome.isMoreMenuPresented || hasOtherPresentation
+    }
+
+    private var hasOtherPresentation: Bool {
+        sheet != nil || sheetVisible || model.sessionNotice != nil || upgrade != nil
+    }
+
+    private var readerInputEnabled: Bool {
+        !readerObstructed && !isScrubbing && model.canNavigate
+    }
+
+    private var autoScrollSuspended: Bool {
+        chrome.isMoreMenuPresented || autoScrollStartBlocked
+    }
+
+    private var autoScrollStartBlocked: Bool {
+        scenePhase != .active || hasOtherPresentation || isScrubbing || !model.canNavigate
+            || model.isPanLocked || model.hasVisibleDecodeFailure
+    }
+
+    private var chromeBlocked: Bool {
+        readerObstructed || model.isLoading || model.loadError != nil || isScrubbing
+            || model.hasVisibleDecodeFailure
+    }
+
+    private func reader(
+        _ palette: ReaderPalette, comic: ViewerSettings.Comic, behavior: ViewerSettings.ReaderBehavior
+    ) -> some View {
+        ZStack {
+            content(palette, comic: comic)
+                .readerKeyCommands(
+                    enabled: readerInputEnabled, focusRevision: keyFocusRevision,
+                    direction: model.layout ?? comic.readingDirection
+                ) { step in advance(step) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Keep artwork clear of landscape cutouts without resizing when the status bar toggles.
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+            chromeLayer(
+                palette, direction: model.layout ?? comic.readingDirection,
+                showsStatusFooter: behavior.showStatusFooter && model.pageCount > 0
+            )
+        }
+        .overlay(alignment: .bottom) {
+            if model.autoScroll.isActive {
+                SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) { speed in
+                    settings.value.autoScroll.pointsPerSecond = speed
+                }
+                .padding(.horizontal, ReadingSpacing.compact)
+                .padding(.bottom, ReadingSpacing.compact)
+            }
+        }
+        .background(palette.background.ignoresSafeArea())
+        .tint(palette.accent)
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
+    }
+
+    private func chromeLayer(
+        _ palette: ReaderPalette, direction: ComicReadingDirection, showsStatusFooter: Bool
+    ) -> some View {
+        ComicPositionChrome(
+            model: model, palette: palette, direction: direction, visible: chrome.isVisible && !model.autoScroll.isActive,
+            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive, go: go, scrubbingChanged: { isScrubbing = $0 }
+        )
+            .overlay(alignment: .top) {
+                topBar(palette)
+                    .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
+            }
+    }
+
+    private func topBar(_ palette: ReaderPalette) -> some View {
+        ReaderTopBar(title: model.title, palette: palette, close: {
+            model.close()
+            dismiss()
+        }) {
+            if model.bookmarkBookID != nil {
+                bookmarkToggle
+            }
+            Button {
+                sheet = .settings
+            } label: {
+                ReaderTopBarIcon(title: "보기 설정", systemImage: "slider.horizontal.3")
+            }
+            .accessibilityHint("읽기 동작, 넘기는 방향, 쪽 맞춤, 테마를 바꿔요.")
+            ReaderMoreMenu(palette: palette, chrome: chrome, actions: moreMenuActions)
+        }
+    }
+
+    private var bookmarkToggle: some View {
+        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: model.canNavigate) { intent in
+            guard model.canNavigate, model.bookmarkBookID != nil,
+                  let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
+            chrome.noteInteraction()
+            switch action {
+            case .add: model.addBookmark()
+            case let .remove(bookmarkID): model.deleteBookmark(bookmarkID)
+            }
+        }
+    }
+
+    private var bookmarkPosition: UInt64 { UInt64(clamping: model.currentPage) }
+
+    private var moreMenuActions: [ReaderMenuAction] {
+        var actions: [ReaderMenuAction] = []
+        if model.bookmarkBookID != nil {
+            actions.append(ReaderMenuAction(
+                title: String(localized: "책갈피 목록"), systemImage: "list.bullet",
+                hint: String(localized: "저장한 책갈피를 보고 그 쪽으로 이동해요.")
+            ) {
+                sheet = .bookmarks
+            })
+        }
+        if model.layout != .vertical {
+            actions.append(ComicPanelZoomAction(model: model, pro: aiPro, interacted: chrome.noteInteraction).menuAction)
+        }
+        actions.append(superResolutionAction)
+        if model.layout == .vertical {
+            actions.append(ReaderMenuAction(
+                title: String(localized: "자동 스크롤 시작"), systemImage: "arrow.down.to.line",
+                isEnabled: !autoScrollStartBlocked && model.canStartAutoScroll && !ReaderPowerPolicy.shared.critical
+            ) {
+                chrome.noteInteraction()
+                guard !model.autoScroll.isActive, !autoScrollSuspended, model.canStartAutoScroll,
+                      !ReaderPowerPolicy.shared.critical else { return }
+                pro.run(.smoothAutoScroll) {
+                    model.autoScroll.setSuspended(false)
+                    model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
+                }
+            })
+        }
+        return actions
+    }
+
+    private var superResolutionAction: ReaderMenuAction {
+        let preferences = AIPreferencesStore.shared
+        let enable = !model.isSuperResolutionEnabled
+        return ReaderMenuAction(
+            title: enable ? String(localized: "AI 선명화 켜기") : String(localized: "AI 선명화 끄기"),
+            systemImage: "sparkles", isLocked: enable && aiPro.isLocked(.onDeviceAI)
+        ) {
+            chrome.noteInteraction()
+            guard enable else {
+                preferences.value.superResolutionEnabled = false
+                return
+            }
+            guard !model.isSuperResolutionEnabled else { return }
+            aiPro.run(.onDeviceAI) { preferences.value.superResolutionEnabled = true }
+        }
+    }
+
+    private func go(_ page: Int) {
+        chrome.noteInteraction()
+        let slides = settings.value.reader.pageTransition == .slide && !reduceMotion
+            && model.slotDistance(to: page) == 1
+        withAnimation(slides ? .default : nil) { model.go(to: page) }
+    }
+
+    /// One reading step: the next or previous panel while panel zoom steps through the page,
+    /// otherwise (and past the page's first or last panel) a page turn.
+    private func advance(_ step: Int) -> Bool {
+        if model.stepPanel(forward: step > 0) {
+            chrome.noteInteraction()
+            return true
+        }
+        guard let target = model.page(atOffset: step) else {
+            model.clearPanelFocus()
+            return false
+        }
+        go(target)
+        return true
+    }
+
+    private func toggleChrome() {
+        guard readerInputEnabled else { return }
+        chrome.toggle()
+    }
+
+    private func handleTap(
+        _ location: CGPoint, viewport: CGSize, direction: ComicReadingDirection, allowsPageTurn: Bool
+    ) {
+        guard readerInputEnabled else { return }
+        let behavior = settings.value.reader
+        let reversed = (direction == .rightToLeft) != behavior.reverseTapZones
+        let zone = ReaderTapZone.classify(location, in: viewport, reversed: reversed, layout: behavior.tapZoneLayout)
+        switch zone {
+        case .toggleChrome:
+            toggleChrome()
+        case .previous, .next:
+            guard allowsPageTurn else { return }
+            _ = advance(zone == .next ? 1 : -1)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ palette: ReaderPalette, comic: ViewerSettings.Comic) -> some View {
+        if let error = model.loadError {
+            VStack(spacing: ReadingSpacing.item) {
+                EmptyState(title: "만화를 열 수 없어요", message: LocalizedStringKey(error), systemImage: "photo.on.rectangle.angled")
+                Button("다시 시도", action: model.retry)
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+                    .accessibilityHint("만화 파일을 다시 열어요.")
+            }
+            .foregroundStyle(palette.text)
+            .padding(ReadingSpacing.gutter)
+            .frame(maxHeight: .infinity)
+        } else if model.pageCount == 0 {
+            ProgressView("만화를 여는 중…")
+                .foregroundStyle(palette.text)
+                .frame(maxHeight: .infinity)
+        } else {
+            GeometryReader { proxy in
+                ZStack {
+                    // The model switches `layout` together with the jump that positions the new
+                    // scroll view, so each direction gets a fresh pager that is already aimed.
+                    // The same holds for spread layout changes (rotation), which bump the revision.
+                    if let layout = model.layout {
+                        ComicPager(
+                            model: model, viewport: proxy.size, direction: layout, fitMode: comic.fitMode,
+                            revision: model.pagerRevision,
+                            go: go, toggleChrome: toggleChrome,
+                            tapped: { location, allowsPageTurn in
+                                handleTap(location, viewport: proxy.size, direction: layout, allowsPageTurn: allowsPageTurn)
+                            }
+                        )
+                        .id(model.pagerRevision)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .onChange(
+                    of: Viewport(size: proxy.size, scale: displayScale, comic: comic, allowsSpreads: pro.allows(.twoPageSpread)),
+                    initial: true
+                ) { _, viewport in
+                    model.updateViewport(viewport.size, scale: viewport.scale, comic: viewport.comic, allowsSpreads: viewport.allowsSpreads)
+                }
+            }
+            .clipped()
+        }
+    }
+}
+
+@MainActor
+private struct ComicPositionChrome: View {
+    let model: ComicViewerViewModel
+    let palette: ReaderPalette
+    let direction: ComicReadingDirection
+    let visible: Bool
+    let showsStatusFooter: Bool
+    let go: (Int) -> Void
+    let scrubbingChanged: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .overlay(alignment: .bottom) {
+                if visible, model.pageCount > 0, model.slotCount > 0 {
+                    // The slider and buttons step through screens (spreads); saved progress stays a page.
+                    PageReaderControls(
+                        page: model.currentSlot, pageCount: model.slotCount, enabled: model.canNavigate,
+                        rightToLeft: direction == .rightToLeft, palette: palette,
+                        go: { slot in go(model.anchorPage(forSlot: slot)) },
+                        scrubbingChanged: scrubbingChanged,
+                        span: { slot in model.pageSpan(forSlot: slot) }
+                    )
+                    .padding(.vertical, ReadingSpacing.tight)
+                    .readerHUDSurface(palette, edge: .bottom)
+                    .onDisappear { scrubbingChanged(false) }
+                    .transition(.opacity)
+                } else if !visible, showsStatusFooter {
+                    statusFooter.transition(.opacity)
+                }
+            }
+    }
+
+    private var statusFooter: some View {
+        GeometryReader { proxy in
+            let safeBottom = proxy.safeAreaInsets.bottom
+            ReaderStatusFooter(text: model.statusFooterText, palette: palette, backed: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .offset(
+                    y: safeBottom - ReaderStatusFooter.bottomGap(
+                        safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
+                    )
+                )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+@MainActor
+private struct ComicPager: View {
+    let model: ComicViewerViewModel
+    let viewport: CGSize
+    let direction: ComicReadingDirection
+    let fitMode: ComicFitMode
+    /// The model's `pagerRevision` this pager was built for; its frame reports carry it.
+    let revision: Int
+    let go: (Int) -> Void
+    let toggleChrome: () -> Void
+    let tapped: (CGPoint, Bool) -> Void
+    /// Anchor pages of zoomed screens.
+    @State private var zoomedPages: Set<Int> = []
+
+    static let scrollSpace = "comicScroll"
+
+    var body: some View {
+        // Requests flow in through `scrollID`; the setter is only echoed. The reading position
+        // comes from the frames each page measures.
+        let position = Binding<Int?>(get: { model.scrollID }, set: { model.didReportPosition($0) })
+        switch direction {
+        case .vertical:
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(0..<model.pageCount, id: \.self) { index in screen(index, pages: [index], paged: false) }
+                }
+                .scrollTargetLayout()
+                .frame(width: viewport.width)
+                .frame(minHeight: viewport.height, alignment: .top)
+                .background { verticalBlankArea }
+                .background { SmoothAutoScrollAttachment(controller: model.autoScroll) }
+            }
+            .coordinateSpace(.named(Self.scrollSpace))
+            .scrollPosition(id: position, anchor: .top)
+            .scrollDisabled(model.isPanLocked)
+        case .leftToRight, .rightToLeft:
+            // Right-to-left reading lays screens out reversed, so the next one sits on the left.
+            // Each screen is one page or a spread, identified by its anchor page.
+            let slots = model.plan.slots
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        if direction == .rightToLeft {
+                            horizontalScreens(slots.reversed())
+                        } else {
+                            horizontalScreens(slots)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .coordinateSpace(.named(Self.scrollSpace))
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: position)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(model.isPanLocked)
+                // Screens regrouped around the current one move it while the binding still names
+                // it; the model then asks for an explicit scroll back to its anchor.
+                .onChange(of: model.scrollRequest) { _, request in
+                    guard let request, model.isActive(request) else { return }
+                    proxy.scrollTo(request.anchor, anchor: .leading)
+                }
+            }
+        }
+    }
+
+    private func horizontalScreens<Slots: RandomAccessCollection>(_ slots: Slots) -> some View
+    where Slots.Element == ComicSpreadSlot {
+        ForEach(slots, id: \.anchorPage) { slot in
+            screen(slot.anchorPage, pages: slot.pages, paged: true)
+        }
+    }
+
+    private var verticalBlankArea: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(Self.taps(doubleTap: {}, singleTap: { tapped($0, allowsPageTurn) }))
+            .accessibilityHidden(true)
+    }
+
+    private var allowsPageTurn: Bool {
+        !model.containsVisiblePage(in: zoomedPages)
+    }
+
+    static func taps(doubleTap: @escaping () -> Void, singleTap: @escaping (CGPoint) -> Void) -> some Gesture {
+        // Use viewport coordinates, not page coordinates, for partially visible vertical pages.
+        TapGesture(count: 2)
+            .exclusively(before: SpatialTapGesture(coordinateSpace: NamedCoordinateSpace.named(scrollSpace)))
+            .onEnded { result in
+                switch result {
+                case .first: doubleTap()
+                case let .second(tap): singleTap(tap.location)
+                }
+            }
+    }
+
+    /// One screen anchored at `index`, showing `pages` side by side in visual order.
+    private func screen(_ index: Int, pages: [Int], paged: Bool) -> some View {
+        let finalPage = model.pageCount - 1
+        let tracksFinalPage = pages.count == 2 && pages.contains(finalPage)
+        return ComicPageView(
+            index: index,
+            items: pages.map {
+                ComicPageItem(index: $0, image: model.displayImage(at: $0), pixelSize: model.displayPixelSize(at: $0))
+            },
+            viewport: viewport, fitMode: fitMode, paged: paged, isCurrent: index == model.currentUnit,
+            startsAtTrailing: direction == .rightToLeft,
+            trackedPage: tracksFinalPage ? finalPage : nil,
+            trackedPageFrame: { [revision] frame in
+                model.finalSpreadPageFrame(frame, screenPages: pages, revision: revision)
+            },
+            lockChanged: { model.setPanLocked($0, page: index) },
+            edgeSwipe: { towardLeft in
+                if let target = model.page(towardLeft: towardLeft, direction: direction) { go(target) }
+            },
+            toggleChrome: toggleChrome,
+            tapped: { location, unzoomed in tapped(location, unzoomed && allowsPageTurn) },
+            panelZoom: paged ? model.panelZoomRect(forScreen: index) : nil,
+            clearPanelFocus: { model.clearPanelFocus() },
+            zoomChanged: { zoomed in
+                guard zoomed != zoomedPages.contains(index) else { return }
+                if zoomed { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
+            }
+        )
+        .background {
+            PageFrameProbe(index: index, viewport: viewport) { [revision] index, frame in
+                model.pageFrame(index, frame: frame, revision: revision)
+            }
+        }
+        .onDisappear { [revision] in model.pageFrame(index, frame: nil, revision: revision) }
+    }
+}
+
+/// One page of a screen: what to draw and the source size of the drawn part.
+private struct ComicPageItem {
+    let index: Int
+    let image: ComicPageImage?
+    let pixelSize: CGSize?
+}
+
+/// Reports a page's frame in the scroll view's viewport while it intersects it, and nil once
+/// it leaves. GeometryReader keeps this exact on iOS 17, where lazy-stack appearance callbacks
+/// also fire for pages in the off-screen overscan.
+@MainActor
+private struct PageFrameProbe: View {
+    let index: Int
+    let viewport: CGSize
+    let report: (Int, CGRect?) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .named(ComicPager.scrollSpace))
+            let visible = frame.maxX > 0.5 && frame.minX < viewport.width - 0.5
+                && frame.maxY > 0.5 && frame.minY < viewport.height - 0.5
+            // Whole points: sub-point scrolling noise does not change what is on screen.
+            let measured: CGRect? = visible
+                ? CGRect(x: frame.minX.rounded(), y: frame.minY.rounded(),
+                         width: frame.width.rounded(), height: frame.height.rounded())
+                : nil
+            Color.clear
+                .onChange(of: measured, initial: true) { _, value in report(index, value) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One screen (a page, or a two-page spread zoomed as one picture) with pinch zoom. While it is
+/// larger than its frame, a drag pans it and the pager is disabled; dragging past a horizontal
+/// edge turns the page instead.
+@MainActor
+private struct ComicPageView: View {
+    /// The screen's anchor page.
+    let index: Int
+    /// Pages in visual left → right order, drawn at a common height.
+    let items: [ComicPageItem]
+    let viewport: CGSize
+    let fitMode: ComicFitMode
+    let paged: Bool
+    let isCurrent: Bool
+    let startsAtTrailing: Bool
+    let trackedPage: Int?
+    let trackedPageFrame: (CGRect?) -> Void
+    let lockChanged: (Bool) -> Void
+    let edgeSwipe: (Bool) -> Void
+    let toggleChrome: () -> Void
+    let tapped: (CGPoint, Bool) -> Void
+    /// The panel the screen is zoomed to while reading panel by panel (normalized to the image).
+    let panelZoom: AIRect?
+    let clearPanelFocus: () -> Void
+    let zoomChanged: (Bool) -> Void
+    @Environment(\.displayScale) private var displayScale
+    @State private var zoom: CGFloat = 1
+    @State private var zoomBase: CGFloat = 1
+    /// nil places the page at its reading start (top, and the leading edge for its direction).
+    @State private var offset: CGSize?
+    @State private var dragStart: CGSize?
+
+    private static let maxZoom: CGFloat = 4
+    private static let doubleTapZoom: CGFloat = 2.5
+    private static let edgeTurnDistance: CGFloat = 60
+    private var isZoomed: Bool { isReady && zoom > 1.01 }
+
+    var body: some View {
+        let base = baseSize
+        let frame = paged ? viewport : base
+        let content = CGSize(width: base.width * zoom, height: base.height * zoom)
+        let ready = isReady
+        let pannable = ready && (content.width > frame.width + 0.5 || content.height > frame.height + 0.5)
+        let widths = itemWidths(total: content.width)
+        ZStack {
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.index) { position, item in
+                    itemView(item)
+                        .frame(width: widths[position], height: content.height)
+                        .background {
+                            if item.index == trackedPage, case .ready? = item.image {
+                                GeometryReader { proxy in
+                                    let frame = proxy.frame(in: .named(ComicPager.scrollSpace))
+                                    Color.clear
+                                        .onChange(of: frame, initial: true) { _, value in trackedPageFrame(value) }
+                                }
+                                .onDisappear { trackedPageFrame(nil) }
+                            }
+                        }
+                }
+            }
+            .frame(width: content.width, height: content.height)
+            // A lone placeholder stays centred; a screen with a drawn page starts at its reading edge.
+            .offset(ready ? resolvedOffset(content: content, frame: frame) : .zero)
+        }
+        .frame(width: frame.width, height: frame.height)
+        .comicPanelZoom(ready ? panelZoom : nil, imageFrame: panelImageFrame(content: content, frame: frame), viewport: frame)
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(pan(content: content, frame: frame), including: pannable ? .all : .subviews)
+        .simultaneousGesture(pinchAndTaps(base: base, frame: frame))
+        .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            Button("읽기 메뉴 보기 또는 숨기기", action: toggleChrome)
+            if ready {
+                Button(isZoomed ? "원래 크기로 보기" : "확대하기") {
+                    toggleZoom(base: base, frame: frame)
+                }
+            }
+        }
+        .onAppear { zoomChanged(isZoomed) }
+        .onDisappear { zoomChanged(false) }
+        .onChange(of: isZoomed) { _, value in zoomChanged(value) }
+        .onChange(of: ready) { _, ready in
+            if !ready { resetZoom() }
+        }
+        .onChange(of: pannable, initial: true) { _, value in
+            if isCurrent { lockChanged(value) }
+        }
+        .onChange(of: isCurrent) { _, current in
+            if current {
+                lockChanged(pannable)
+            } else {
+                resetZoom()
+            }
+        }
+        .onChange(of: base) { _, _ in resetZoom() }
+        // Panel zoom works on the unzoomed page; a pinch zoom would compound it.
+        .onChange(of: panelZoom) { _, panel in
+            if panel != nil { resetZoom() }
+        }
+    }
+
+    /// Where the drawn page sits inside the screen frame.
+    private func panelImageFrame(content: CGSize, frame: CGSize) -> CGRect {
+        let offset = resolvedOffset(content: content, frame: frame)
+        return CGRect(
+            x: (frame.width - content.width) / 2 + offset.width, y: (frame.height - content.height) / 2 + offset.height,
+            width: content.width, height: content.height
+        )
+    }
+
+    private func pinchAndTaps(base: CGSize, frame: CGSize) -> some Gesture {
+        let taps = ComicPager.taps(
+            doubleTap: { if isReady { toggleZoom(base: base, frame: frame) } },
+            singleTap: { tapped($0, !isZoomed) }
+        )
+        // A recognized pinch wins over taps; a double tap wins over a single tap.
+        return magnify(base: base, frame: frame).exclusively(before: taps)
+    }
+
+    @ViewBuilder
+    private func itemView(_ item: ComicPageItem) -> some View {
+        switch item.image {
+        case let .ready(page)?:
+            Image(uiImage: page.image)
+                .resizable()
+                .interpolation(.high)
+                .accessibilityLabel(Text("\(item.index + 1)쪽"))
+                .accessibilityValue(isZoomed ? "확대됨" : "")
+        case .failed?, .remoteUnavailable?:
+            VStack(spacing: ReadingSpacing.item) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(ReadingTypography.symbol)
+                    .accessibilityHidden(true)
+                Text("\(item.index + 1)쪽을 표시할 수 없어요")
+                    .font(ReadingTypography.body)
+                Text("이미지가 손상되었거나 너무 커요.")
+                    .font(ReadingTypography.label)
+            }
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(ReadingSpacing.gutter)
+            .accessibilityElement(children: .combine)
+        case nil:
+            ProgressView()
+                .accessibilityLabel(Text("\(item.index + 1)쪽을 불러오는 중이에요"))
+        }
+    }
+
+    /// At least one page is drawn, so zoom and pan work; a failed or loading spread partner keeps
+    /// its own placeholder in its half of the screen.
+    private var isReady: Bool {
+        items.contains { item in
+            if case .ready? = item.image { return true }
+            return false
+        }
+    }
+
+    /// Each page's width ÷ height; a page whose size is not known yet borrows its partner's shape.
+    private var aspects: [CGFloat]? {
+        let known = items.map { item -> CGFloat? in
+            guard let size = item.pixelSize, size.width > 0, size.height > 0 else { return nil }
+            return size.width / size.height
+        }
+        let shapes = known.compactMap { $0 }
+        guard !shapes.isEmpty else { return nil }
+        let fallback = shapes.reduce(0, +) / CGFloat(shapes.count)
+        return known.map { $0 ?? fallback }
+    }
+
+    private func itemWidths(total: CGFloat) -> [CGFloat] {
+        guard let aspects else {
+            return Array(repeating: total / CGFloat(max(items.count, 1)), count: items.count)
+        }
+        let sum = aspects.reduce(0, +)
+        return aspects.map { total * $0 / sum }
+    }
+
+    /// The screen's source size in points: its pages side by side at the tallest page's height.
+    private var nativeSize: CGSize? {
+        guard let aspects else { return nil }
+        let heights = items.compactMap { item -> CGFloat? in
+            guard let size = item.pixelSize, size.width > 0, size.height > 0 else { return nil }
+            return size.height
+        }
+        guard let height = heights.max() else { return nil }
+        let width = aspects.reduce(0) { $0 + $1 * height }
+        return CGSize(width: width / displayScale, height: height / displayScale)
+    }
+
+    private var baseSize: CGSize {
+        guard let native = nativeSize, viewport.width > 0, viewport.height > 0 else {
+            return paged ? viewport : CGSize(width: viewport.width, height: max(viewport.height * 0.8, 1))
+        }
+        let scale: CGFloat
+        switch fitMode {
+        case .fitScreen: scale = min(viewport.width / native.width, viewport.height / native.height)
+        case .fitWidth: scale = viewport.width / native.width
+        case .original: scale = paged ? 1 : min(1, viewport.width / native.width)
+        }
+        return CGSize(width: max(native.width * scale, 1), height: max(native.height * scale, 1))
+    }
+
+    private func limits(content: CGSize, frame: CGSize) -> CGSize {
+        CGSize(width: max(0, (content.width - frame.width) / 2), height: max(0, (content.height - frame.height) / 2))
+    }
+
+    private func clamp(_ value: CGSize, content: CGSize, frame: CGSize) -> CGSize {
+        let limit = limits(content: content, frame: frame)
+        return CGSize(
+            width: min(max(value.width, -limit.width), limit.width),
+            height: min(max(value.height, -limit.height), limit.height)
+        )
+    }
+
+    private func resolvedOffset(content: CGSize, frame: CGSize) -> CGSize {
+        if let offset { return clamp(offset, content: content, frame: frame) }
+        let limit = limits(content: content, frame: frame)
+        return CGSize(width: startsAtTrailing ? -limit.width : limit.width, height: limit.height)
+    }
+
+    private func pan(content: CGSize, frame: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                let start = dragStart ?? resolvedOffset(content: content, frame: frame)
+                if dragStart == nil { dragStart = start }
+                let next = clamp(start + value.translation, content: content, frame: frame)
+                if offset != next { offset = next }
+            }
+            .onEnded { value in
+                let start = dragStart ?? resolvedOffset(content: content, frame: frame)
+                dragStart = nil
+                let proposed = start + value.translation
+                let limited = clamp(proposed, content: content, frame: frame)
+                offset = limited
+                let overshoot = proposed.width - limited.width
+                if paged, abs(overshoot) > Self.edgeTurnDistance,
+                   abs(value.translation.width) > abs(value.translation.height) {
+                    edgeSwipe(overshoot > 0)
+                }
+            }
+    }
+
+    private func magnify(base: CGSize, frame: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                guard isReady else { return }
+                let next = min(max(zoomBase * value.magnification, 1), Self.maxZoom)
+                if next > 1.01, panelZoom != nil { clearPanelFocus() }
+                rescale(to: next, base: base, frame: frame)
+            }
+            .onEnded { _ in
+                guard isReady else { return }
+                if zoom < 1.01 { resetZoom() } else { zoomBase = zoom }
+            }
+    }
+
+    private func toggleZoom(base: CGSize, frame: CGSize) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if isZoomed {
+                resetZoom()
+            } else {
+                if panelZoom != nil { clearPanelFocus() }
+                rescale(to: Self.doubleTapZoom, base: base, frame: frame)
+                zoomBase = zoom
+            }
+        }
+    }
+
+    /// Scales the current offset with the zoom so the point under the viewport centre stays put.
+    private func rescale(to next: CGFloat, base: CGSize, frame: CGSize) {
+        let content = CGSize(width: base.width * zoom, height: base.height * zoom)
+        let current = resolvedOffset(content: content, frame: frame)
+        let ratio = next / zoom
+        if zoom != next { zoom = next }
+        let scaled = CGSize(width: current.width * ratio, height: current.height * ratio)
+        if offset != scaled { offset = scaled }
+    }
+
+    private func resetZoom() {
+        zoom = 1
+        zoomBase = 1
+        offset = nil
+        dragStart = nil
+    }
+}
+
+private func + (lhs: CGSize, rhs: CGSize) -> CGSize {
+    CGSize(width: lhs.width + rhs.width, height: lhs.height + rhs.height)
+}
+
+@MainActor
+private struct ComicSettingsForm: View {
+    @Bindable var store: ViewerSettingsStore
+
+    var body: some View {
+        Form {
+            ViewerSettingsFields(store: store, format: .comicArchive)
+            Section {
+                EmptyView()
+            } footer: {
+                Text("두 손가락으로 벌려 확대하고, 두 번 탭하면 확대·원래 크기를 바꿀 수 있어요. 확대한 쪽은 끌어서 움직이고, 가장자리에서 더 끌면 다음 쪽으로 넘어가요.")
+            }
+        }
+    }
+}
+
+extension ComicReadingDirection {
+    var koreanName: String {
+        switch self {
+        case .leftToRight: return String(localized: "왼쪽에서 오른쪽으로")
+        case .rightToLeft: return String(localized: "오른쪽부터 읽기")
+        case .vertical: return String(localized: "세로 스크롤 (웹툰)")
+        }
+    }
+}
+
+extension ComicFitMode {
+    var koreanName: String {
+        switch self {
+        case .fitWidth: return String(localized: "폭 맞춤")
+        case .fitScreen: return String(localized: "화면 맞춤")
+        case .original: return String(localized: "원본 크기")
+        }
+    }
+}

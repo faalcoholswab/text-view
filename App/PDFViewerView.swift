@@ -1,0 +1,1322 @@
+import Combine
+import DesignSystem
+import Foundation
+import MonetizationKit
+import PDFKit
+import ReaderCore
+import SwiftUI
+import UIKit
+
+@MainActor
+struct PDFViewerView: View {
+    let library: LibrarySession
+    let settings: ViewerSettingsStore
+    let model: PDFViewerViewModel
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var sheet: Sheet?
+    @State private var sheetVisible = false
+    @State private var bookmarks: [Bookmark] = []
+    @State private var hasManualZoom = false
+    @State private var scrubbing = false
+    @State private var thumbnailScrubbing = false
+    @State private var voiceOverEnabled = UIAccessibility.isVoiceOverRunning
+    @State private var chrome = ReaderChromeController()
+    @State private var keyFocusRevision = 0
+    @State private var nativeKeyFocus = ReaderNativeKeyFocus()
+    @State private var annotations = ReaderAnnotations()
+    @State private var annotationSelection: PDFLiveReaderSelection?
+    @State private var clearSelectionRevision = 0
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @State private var upgrade: ProFeature?
+
+    /// Reading is never gated. Auto-scroll uses the reader session policy; OCR is a new action.
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
+
+    private enum Sheet: String, Identifiable {
+        case search, navigation, settings, ocrReflow
+        var id: String { rawValue }
+    }
+
+    init(model: PDFViewerViewModel, library: LibrarySession, settings: ViewerSettingsStore) {
+        self.model = model
+        self.library = library
+        self.settings = settings
+    }
+
+    var body: some View {
+        let palette = settings.value.palette
+        let behavior = settings.value.reader
+        readingSurface(palette)
+        .readerChrome(
+            chrome, autoHide: behavior.autoHideChrome,
+            blocked: readingObstructed || isScrubbing || model.document == nil
+                || scenePhase != .active || voiceOverEnabled
+        )
+        .readerKeepsScreenAwake(behavior.keepScreenAwake)
+        .readerBookmarks(library: library, bookID: model.selection.id) { bookmarks = $0 }
+        .readerAnnotationActions(annotations, book: model.selection.book, library: library)
+        .opensReaderAnnotation(bookID: model.selection.id, when: model.canNavigate) { model.go(to: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+            voiceOverEnabled = UIAccessibility.isVoiceOverRunning
+            if voiceOverEnabled { chrome.show() }
+        }
+        .task {
+            if !Task.isCancelled { model.start() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive || phase == .background { model.flushProgress() }
+        }
+        .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+            model.autoScroll.setSuspended(suspended)
+        }
+        .onChange(of: showsAutoScroll) { _, continuous in
+            if !continuous { model.autoScroll.stop() }
+        }
+        .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
+            model.autoScroll.setSpeed(speed)
+        }
+        .onDisappear { model.close() }
+        .sheet(item: $sheet, onDismiss: {
+            model.search.reset()
+            sheetVisible = false
+            keyFocusRevision += 1
+        }) { presentation in
+            sheetContent(presentation)
+                .readerSheetChrome {
+                    if presentation == .search { model.search.reset() }
+                    sheet = nil
+                }
+                .onAppear { sheetVisible = true }
+        }
+        .alert("읽기 기록", isPresented: Binding(
+            get: { model.session.notice != nil && sheet == nil },
+            set: { if !$0 { model.session.notice = nil } }
+        )) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(model.session.notice ?? "")
+        }
+        .obstructsReading(when: readingObstructed)
+        .readerInputs(commandHandler, settings: settings)
+        .proUpgradeSheet($upgrade)
+        .onChange(of: upgrade) { previous, current in
+            if previous != nil && current == nil { keyFocusRevision += 1 }
+        }
+    }
+
+    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
+    private var commandHandler: ReaderCommandHandler {
+        ReaderCommandHandler(
+            turn: { step in pageKeysEnabled && !isScrubbing && turnPage(step) },
+            toggleAutoScroll: {
+                guard showsAutoScroll, !readingObstructed else { return false }
+                if model.autoScroll.isActive {
+                    model.autoScroll.stop()
+                    return true
+                }
+                guard canStartAutoScroll, pro.allows(.smoothAutoScroll) else { return false }
+                return startAutoScroll()
+            },
+            toggleTTS: { false },
+            addBookmark: {
+                guard !readingObstructed, model.canNavigate else { return false }
+                model.addBookmark()
+                return true
+            },
+            rightToLeft: { false },
+            status: {
+                ReaderCommandStatusInputs(
+                    title: model.selection.book.title,
+                    progress: model.pageCount > 0 ? Double(model.currentPage + 1) / Double(model.pageCount) : nil,
+                    isSecretVault: model.selection.book.isSecretVault, isSpeaking: false, isSpeechActive: false,
+                    isAutoScrolling: model.autoScroll.isActive
+                )
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func readingSurface(_ palette: ReaderPalette) -> some View {
+        let showsBottomChrome = chrome.isVisible && model.canNavigate && !model.autoScroll.isActive
+        ZStack {
+            // Lay out the controls first at their intrinsic height so PDFKit's
+            // bounds already exclude the bar when it fits or reveals a result.
+            VStack(spacing: 0) {
+                content(palette, showsBottomChrome: showsBottomChrome)
+                    .readerKeyCommands(enabled: pageKeysEnabled, focusRevision: keyFocusRevision) { step in
+                        !nativeKeyFocus.ownsKeys && turnPage(step)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showsBottomChrome {
+                    bottomChrome(palette)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .animation(nil, value: showsBottomChrome)
+
+            Color.clear
+                .allowsHitTesting(false)
+                .readerStatusFooter(
+                    !chrome.isVisible && !model.autoScroll.isActive ? model.statusText : "", palette: palette,
+                    enabled: settings.value.reader.showStatusFooter && model.canNavigate && !model.autoScroll.isActive,
+                    chromeVisible: chrome.isVisible, reservesSpace: false, backed: true
+                )
+                .overlay(alignment: .top) {
+                    topBar(palette)
+                        .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
+                }
+                .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22), value: chrome.isVisible)
+        }
+        .overlay(alignment: .bottom) {
+            if model.autoScroll.isActive {
+                SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) { speed in
+                    settings.value.autoScroll.pointsPerSecond = speed
+                }
+                .padding(.horizontal, ReadingSpacing.compact)
+                .padding(.bottom, ReadingSpacing.compact)
+            }
+        }
+        .background(palette.background.ignoresSafeArea())
+        .tint(palette.accent)
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
+    }
+
+    private func bottomChrome(_ palette: ReaderPalette) -> some View {
+        PDFBottomChrome(
+            model: model, palette: palette,
+            showsThumbnails: settings.value.pdf.showsThumbnails,
+            thumbnailsObscured: readingObstructed,
+            go: { page in
+                chrome.noteInteraction()
+                model.go(to: page)
+            },
+            scrubbingChanged: { scrubbing = $0 },
+            thumbnailScrubbingChanged: { thumbnailScrubbing = $0 }
+        )
+    }
+
+    private func topBar(_ palette: ReaderPalette) -> some View {
+        VStack(alignment: .trailing, spacing: ReadingSpacing.tight) {
+            ReaderTopBar(title: model.selection.book.title, palette: palette) {
+                model.close()
+                dismiss()
+            } actions: {
+                Button {
+                    present(.search)
+                } label: {
+                    ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+                }
+                .disabled(!model.canNavigate || model.document?.documentURL == nil)
+                .accessibilityHint("PDF 본문에서 낱말을 검색해요.")
+                Button {
+                    present(.navigation)
+                } label: {
+                    ReaderTopBarIcon(title: "목차·기록", systemImage: "list.bullet")
+                }
+                if horizontalSizeClass == .regular {
+                    bookmarkToggle
+                }
+                Button {
+                    present(.settings)
+                } label: {
+                    ReaderTopBarIcon(title: "보기 설정", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("테마와 넘김, 메뉴 표시를 바꿔요.")
+                ReaderMoreMenu(palette: palette, chrome: chrome, actions: moreMenuActions)
+            }
+            // Keep the temporary fit action off the four-slot row so the title never shrinks.
+            if hasManualZoom && model.canNavigate {
+                zoomResetPill(palette)
+                    .padding(.trailing, ReadingSpacing.item)
+            }
+        }
+    }
+
+    private func zoomResetPill(_ palette: ReaderPalette) -> some View {
+        Button {
+            chrome.noteInteraction()
+            model.resetFit()
+        } label: {
+            Text("맞춤")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, ReadingSpacing.item)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(palette.chromeBackground, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.accent)
+        .accessibilityLabel("맞춤 배율로 돌아가기")
+        .accessibilityValue(Text(verbatim: model.zoomScale?.formatted(.percent.precision(.fractionLength(0))) ?? ""))
+        .accessibilityHint("보기 설정의 맞춤 배율을 적용해요.")
+    }
+
+    private var bookmarkToggle: ReaderBookmarkToggle {
+        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: model.canNavigate) { intent in
+            guard model.canNavigate,
+                  let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
+            chrome.noteInteraction()
+            switch action {
+            case .add: model.addBookmark()
+            case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
+            }
+        }
+    }
+
+    private var bookmarkPosition: UInt64 { UInt64(clamping: model.currentPage) }
+
+    private var moreMenuActions: [ReaderMenuAction] {
+        var actions: [ReaderMenuAction] = []
+        if horizontalSizeClass != .regular { actions.append(bookmarkToggle.menuAction) }
+        actions.append(ReaderMenuAction(
+            title: String(localized: "OCR 리플로우"), systemImage: "text.viewfinder",
+            isEnabled: canOpenOCR, isLocked: pro.isLocked(.pdfOCRReflow),
+            hint: String(localized: "현재 쪽의 글자를 인식해 읽기 쉬운 본문으로 표시해요.")
+        ) {
+            guard canOpenOCR else { return }
+            chrome.noteInteraction()
+            pro.run(.pdfOCRReflow) { present(.ocrReflow) }
+        })
+        if showsAutoScroll {
+            actions.append(ReaderMenuAction(
+                title: String(localized: "자동 스크롤 시작"), systemImage: "arrow.down.to.line",
+                isEnabled: canStartAutoScroll, hint: String(localized: "연속 보기 화면을 자동으로 아래로 스크롤해요.")
+            ) {
+                chrome.noteInteraction()
+                guard canStartAutoScroll else { return }
+                pro.run(.smoothAutoScroll) { _ = startAutoScroll() }
+            })
+        }
+        return actions
+    }
+
+    private var canOpenOCR: Bool {
+        model.canNavigate && model.document?.documentURL != nil && library.canPresent(model.selection.book)
+    }
+
+    private var canStartAutoScroll: Bool {
+        showsAutoScroll && !model.autoScroll.isActive && model.canNavigate && model.autoScroll.isAttached
+            && !autoScrollStartBlocked && !ReaderPowerPolicy.shared.critical
+    }
+
+    private func startAutoScroll() -> Bool {
+        model.autoScroll.setSuspended(false)
+        return model.autoScroll.start(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
+    }
+
+    private func present(_ presentation: Sheet) {
+        chrome.show()
+        sheet = presentation
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ presentation: Sheet) -> some View {
+        switch presentation {
+        case .search:
+            if let url = model.document?.documentURL {
+                PDFSearchSheet(controller: model.search, fileURL: url) { hit in
+                    sheet = nil
+                    model.go(to: hit)
+                }
+            }
+        case .navigation:
+            navigationSheet
+        case .settings:
+            PDFViewerSettingsSheet(store: settings)
+        case .ocrReflow:
+            PDFOCRReflowSheet(model: model, settings: settings, library: library)
+        }
+    }
+
+    private var navigationSheet: some View {
+        ReaderNavigationSheet(
+            library: library, book: model.selection.book, annotations: annotations,
+            jumpToBookmark: { bookmark in
+                sheet = nil
+                model.go(to: bookmark.pageIndex)
+            },
+            removeBookmark: { model.session.deleteBookmark($0) },
+            jumpToAnnotation: { annotation in
+                sheet = nil
+                model.go(to: annotation)
+            }
+        ) {
+            PDFOutlineList(rows: model.outline) { page in
+                sheet = nil
+                model.go(to: page)
+            }
+        }
+    }
+
+    private var showsAutoScroll: Bool {
+        settings.value.pdf.displayMode.isContinuous
+    }
+
+    private var autoScrollSuspended: Bool {
+        chrome.isMoreMenuPresented || autoScrollStartBlocked
+    }
+
+    private var autoScrollStartBlocked: Bool {
+        scenePhase != .active || hasOtherPresentation || isScrubbing || annotationSelection != nil || !showsAutoScroll
+    }
+
+    private var readingObstructed: Bool {
+        chrome.isMoreMenuPresented || hasOtherPresentation
+    }
+
+    private var hasOtherPresentation: Bool {
+        sheet != nil || sheetVisible || model.session.notice != nil || annotations.hasPresentation || upgrade != nil
+    }
+
+    private var pageKeysEnabled: Bool {
+        scenePhase == .active && !readingObstructed && annotationSelection == nil
+    }
+
+    private func canTurnPage(_ step: Int) -> Bool {
+        model.canNavigate && (0..<model.pageCount).contains(model.currentPage + step)
+    }
+
+    private func turnPage(_ step: Int) -> Bool {
+        guard canTurnPage(step) else { return false }
+        chrome.noteInteraction()
+        model.go(to: model.currentPage + step)
+        return true
+    }
+
+    private var readerTapsEnabled: Bool {
+        pageKeysEnabled && !isScrubbing && !voiceOverEnabled
+    }
+
+    private var isScrubbing: Bool { scrubbing || thumbnailScrubbing }
+
+    private func handleReaderTap(_ location: CGPoint, _ size: CGSize) {
+        guard readerTapsEnabled, !model.autoScroll.isActive else { return }
+        let behavior = settings.value.reader
+        switch ReaderTapZone.classify(location, in: size, reversed: behavior.reverseTapZones, layout: behavior.tapZoneLayout) {
+        case .previous:
+            _ = turnPage(-1)
+        case .next:
+            _ = turnPage(1)
+        case .toggleChrome:
+            chrome.toggle()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ palette: ReaderPalette, showsBottomChrome: Bool) -> some View {
+        if let error = model.loadError {
+            VStack(spacing: ReadingSpacing.item) {
+                EmptyState(title: "PDF를 열 수 없어요", message: LocalizedStringKey(error), systemImage: "doc.badge.ellipsis")
+                Button("다시 시도", action: model.retry)
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+                    .accessibilityHint("PDF 파일을 다시 열어요.")
+            }
+            .foregroundStyle(palette.text)
+            .padding(ReadingSpacing.gutter)
+            .frame(maxHeight: .infinity)
+        } else if model.document == nil {
+            ProgressView("PDF를 여는 중…")
+                .foregroundStyle(palette.text)
+                .frame(maxHeight: .infinity)
+        } else {
+            GeometryReader { proxy in
+                let inset = showsBottomChrome ? nil : footerInset(safeBottom: proxy.safeAreaInsets.bottom)
+                pdfView(palette, footerInset: inset, keepsBottomSafeArea: showsBottomChrome || inset != nil)
+            }
+        }
+    }
+
+    /// With the mini footer on, the page stops above it (the bottom safe area plus any extra room
+    /// the footer needs), so the footer never covers document text.
+    private func footerInset(safeBottom: CGFloat) -> CGFloat? {
+        guard settings.value.reader.showStatusFooter else { return nil }
+        return ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
+    }
+
+    private func pdfView(_ palette: ReaderPalette, footerInset: CGFloat?, keepsBottomSafeArea: Bool) -> some View {
+        PDFKitView(
+            model: model, background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
+            layout: PDFPageLayout(display: settings.value.pdf.displayMode, fit: settings.value.pdf.fitMode),
+            pageKeys: ReaderNativePageKeys(enabled: { pageKeysEnabled }, canTurn: canTurnPage, turn: turnPage),
+            annotations: annotations.entries, clearSelectionRevision: clearSelectionRevision,
+            onManualZoomChanged: { hasManualZoom = $0 },
+            onAnnotationSelection: { annotationSelection = $0 },
+            onAnnotationTap: { if !readingObstructed { annotations.edit(id: $0) } },
+            onTap: handleReaderTap,
+            onChromeTap: {
+                if readerTapsEnabled { chrome.toggle() }
+            }
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("PDF 읽기")
+        .accessibilityAction(named: Text("메뉴 보기")) {
+            if pageKeysEnabled && !isScrubbing { chrome.show() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if let selection = annotationSelection, !readingObstructed {
+                AnnotationSelectionMenu(
+                    canAnnotate: library.canWrite && selection.passage != nil,
+                    highlight: { color in
+                        guard let passage = selection.passage else { return }
+                        clearAnnotationSelection()
+                        annotations.highlight(passage, color: color, book: model.selection.book, library: library)
+                    },
+                    note: {
+                        guard let passage = selection.passage else { return }
+                        clearAnnotationSelection()
+                        annotations.draft = AnnotationDraft(passage)
+                    },
+                    lookup: {
+                        clearAnnotationSelection()
+                        annotations.lookUp(selection.text)
+                    },
+                    cancel: clearAnnotationSelection
+                )
+                .safeAreaPadding(.bottom, 8)
+            }
+        }
+        .padding(.bottom, footerInset ?? 0)
+        // Never extend the PDF behind either bottom bar.
+        .ignoresSafeArea(.container, edges: keepsBottomSafeArea ? Edge.Set.top : Edge.Set.all)
+    }
+
+    private func clearAnnotationSelection() {
+        annotationSelection = nil
+        clearSelectionRevision &+= 1
+    }
+}
+
+private struct PDFLiveReaderSelection: Equatable {
+    let text: String
+    let passage: ReaderAnnotationSelection?
+}
+
+@MainActor
+private struct PDFBottomChrome: View {
+    let model: PDFViewerViewModel
+    let palette: ReaderPalette
+    let showsThumbnails: Bool
+    let thumbnailsObscured: Bool
+    let go: (Int) -> Void
+    let scrubbingChanged: (Bool) -> Void
+    let thumbnailScrubbingChanged: (Bool) -> Void
+
+    var body: some View {
+        let thumbnailURL = showsThumbnails ? model.document?.documentURL : nil
+        VStack(spacing: ReadingSpacing.tight) {
+            if let url = thumbnailURL {
+                PDFThumbnailBar(
+                    page: model.currentPage, pageCount: model.pageCount,
+                    palette: palette, loader: model.thumbnails, isObscured: thumbnailsObscured, go: go,
+                    scrubbingChanged: thumbnailScrubbingChanged
+                )
+                .id(url)
+            }
+            PageReaderControls(
+                page: model.currentPage, pageCount: model.pageCount, enabled: model.canNavigate,
+                rightToLeft: false, palette: palette, go: go, scrubbingChanged: scrubbingChanged,
+                showsSlider: thumbnailURL == nil
+            )
+        }
+        .padding(.vertical, ReadingSpacing.tight)
+        .readerHUDSurface(palette, edge: .bottom)
+    }
+}
+
+@MainActor
+private struct PDFViewerSettingsSheet: View {
+    @Bindable var store: ViewerSettingsStore
+
+    var body: some View {
+        Form {
+            ViewerSettingsFields(store: store, format: .pdf)
+        }
+        .navigationTitle("보기 설정")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor
+private struct PDFOutlineList: View {
+    let rows: [PDFOutlineRow]
+    let jump: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let indentStep = dynamicTypeSize.isAccessibilitySize ? ReadingSpacing.compact : ReadingSpacing.item
+        List(rows) { row in
+            Button {
+                if let page = row.pageIndex { jump(page) }
+            } label: {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                            Text(row.title)
+                                .foregroundStyle(row.pageIndex == nil ? ReadingColor.muted : ReadingColor.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let page = row.pageIndex {
+                                Text("\(page + 1)쪽")
+                                    .font(ReadingTypography.label.monospacedDigit())
+                                    .foregroundStyle(ReadingColor.muted)
+                            }
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: ReadingSpacing.item) {
+                            Text(row.title)
+                                .foregroundStyle(row.pageIndex == nil ? ReadingColor.muted : ReadingColor.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if let page = row.pageIndex {
+                                Text(verbatim: "\(page + 1)")
+                                    .font(ReadingTypography.label.monospacedDigit())
+                                    .foregroundStyle(ReadingColor.muted)
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, CGFloat(min(row.level, 6)) * indentStep)
+                .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: row.pageIndex.map { String(localized: "\(row.title), \($0 + 1)쪽") } ?? row.title))
+                .accessibilityValue(row.pageIndex == nil ? "이동할 쪽 없음" : "")
+            }
+            .disabled(row.pageIndex == nil)
+        }
+        .overlay {
+            if rows.isEmpty {
+                EmptyState(
+                    title: "목차가 없어요",
+                    message: "이 PDF에는 목차 정보가 들어 있지 않아요.",
+                    systemImage: "list.bullet.indent"
+                )
+                .padding(ReadingSpacing.gutter)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Reports layout passes so a page request can wait until the view has a real size.
+@MainActor
+final class ReaderPDFView: PDFView {
+    var onLayout: (@MainActor () -> Void)?
+    var pageKeys: ReaderNativePageKeys?
+
+    private var activePageKeys: ReaderNativePageKeys? {
+        guard let pageKeys, pageKeys.ownsInput(in: self) else { return nil }
+        return pageKeys
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard let activePageKeys else { return super.keyCommands }
+        return activePageKeys.commands(action: #selector(turnReaderPage(_:))) + (super.keyCommands ?? [])
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(turnReaderPage(_:)) { return activePageKeys?.allows(sender) ?? false }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc private func turnReaderPage(_ command: UIKeyCommand) { activePageKeys?.perform(command) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
+private struct PDFPageLayout: Equatable {
+    let display: ViewerSettings.PDF.DisplayMode
+    let fit: ViewerSettings.PDF.FitMode
+
+    var kitMode: PDFDisplayMode {
+        switch display {
+        case .singleContinuous: return .singlePageContinuous
+        case .singlePage: return .singlePage
+        case .twoUpContinuous: return .twoUpContinuous
+        case .twoUp: return .twoUp
+        }
+    }
+}
+
+/// The only bridge to PDFKit. The view model owns all state: this view applies its page
+/// requests and reports pages the reader scrolls to.
+@MainActor
+private struct PDFKitView: UIViewRepresentable {
+    let model: PDFViewerViewModel
+    let background: UIColor
+    let nativeKeyFocus: ReaderNativeKeyFocus
+    let layout: PDFPageLayout
+    let pageKeys: ReaderNativePageKeys
+    let annotations: [BookAnnotation]
+    let clearSelectionRevision: Int
+    let onManualZoomChanged: (Bool) -> Void
+    let onAnnotationSelection: (PDFLiveReaderSelection?) -> Void
+    let onAnnotationTap: (UUID) -> Void
+    let onTap: (CGPoint, CGSize) -> Void
+    let onChromeTap: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(model: model, layout: layout, onTap: onTap, onChromeTap: onChromeTap)
+    }
+
+    func makeUIView(context: Context) -> ReaderPDFView {
+        let view = ReaderPDFView()
+        view.pageKeys = pageKeys
+        nativeKeyFocus.surface = view
+        view.displayMode = layout.kitMode
+        view.displayDirection = .vertical
+        view.displaysAsBook = false
+        view.displaysPageBreaks = true
+        // The coordinator computes the fit on resize/settings changes, so PDFKit
+        // doesn't refit (and lose the user's pinch scale) on unrelated layouts.
+        view.autoScales = false
+        view.backgroundColor = background
+        context.coordinator.attach(view)
+        return view
+    }
+
+    func updateUIView(_ view: ReaderPDFView, context: Context) {
+        if view.backgroundColor != background { view.backgroundColor = background }
+        view.pageKeys = pageKeys
+        if context.coordinator.model !== model {
+            context.coordinator.detachAutoScroll()
+            context.coordinator.model = model
+        }
+        context.coordinator.layout = layout
+        context.coordinator.onTap = onTap
+        context.coordinator.onChromeTap = onChromeTap
+        context.coordinator.onManualZoomChanged = onManualZoomChanged
+        context.coordinator.onAnnotationSelection = onAnnotationSelection
+        context.coordinator.onAnnotationTap = onAnnotationTap
+        context.coordinator.syncAnnotations(annotations, clearRevision: clearSelectionRevision, in: view)
+        context.coordinator.sync(view)
+    }
+
+    static func dismantleUIView(_ view: ReaderPDFView, coordinator: Coordinator) {
+        view.pageKeys = nil
+        coordinator.detach(view)
+    }
+
+    /// Applies page requests until they are measured on screen, then reports the position as
+    /// the viewport moves, whatever moved it (touch, trackpad, pointer wheel, or relayout).
+    /// While a request is pending, movement only re-applies it, so programmatic jumps are never
+    /// reported as reading. `PDFView.currentPage` is the page under the viewport's midpoint in
+    /// continuous mode, so positions are measured near the top edge instead, matching where
+    /// `go(to:)` places a page. In a spread, that measurement identifies a physical page.
+    /// That end rule means a page landed at the end measures as the last page on the very next
+    /// layout, so reports start only once the viewport leaves its arrival state (`Baseline`).
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, PDFViewDelegate {
+        var model: PDFViewerViewModel
+        var layout: PDFPageLayout
+        var onTap: (CGPoint, CGSize) -> Void
+        var onChromeTap: @MainActor () -> Void
+        var onManualZoomChanged: (Bool) -> Void = { _ in }
+        var onAnnotationSelection: (PDFLiveReaderSelection?) -> Void = { _ in }
+        var onAnnotationTap: (UUID) -> Void = { _ in }
+        private let annotationOverlay = PDFReaderAnnotationOverlay()
+        private var annotationClearRevision = 0
+        private var selectionReportQueued = false
+        private weak var view: ReaderPDFView?
+        private weak var readerTap: UITapGestureRecognizer?
+        private weak var chromeTap: UITapGestureRecognizer?
+        private var syncedRequest: PDFPageRequest?
+        private var fittedLayout: PDFPageLayout?
+        private var fittedSize = CGSize.zero
+        private var fittedResetRevision: Int?
+        private var fittedAnchor: Int?
+        private var fittedGeometry: SpreadGeometry?
+        private var fittedScale: CGFloat?
+        private var hasManualZoom = false
+        private var reportedManualZoom: Bool?
+        private var applyingFit = false
+        private var measurementQueued = false
+        private var lastPage: PDFPage?
+        private var searchSelection: PDFSelection?
+        /// The request being applied; it stays pending through layout until its page is measured.
+        private var pending: PDFPageRequest?
+        private var attempts = 0
+        /// The request that last landed or was given up on; positions are reported against it.
+        private var settled: PDFPageRequest?
+        /// The page last reported, so continuous offset changes report only actual page changes.
+        private var reported: Int?
+        /// The viewport when `settled` arrived; nil once it has moved away.
+        private var baseline: Baseline?
+
+        /// What the viewport measured on arrival, and where it was scrolled to.
+        private struct Baseline {
+            let page: Int?
+            let offset: CGPoint?
+        }
+
+        private struct SpreadGeometry: Equatable {
+            let size: CGSize
+            let pageCount: Int
+        }
+        private weak var observedScrollView: UIScrollView?
+        private var offsetObservation: NSKeyValueObservation?
+        private weak var leasedScrollView: UIScrollView?
+        private var autoScrollLease: UUID?
+        private var autoScrollToken: Task<Void, Never>?
+
+        private static let maxApplyAttempts = 4
+        private static let observed: [Notification.Name] = [
+            .PDFViewPageChanged, .PDFViewVisiblePagesChanged, .PDFViewScaleChanged, .PDFViewSelectionChanged
+        ]
+
+        init(
+            model: PDFViewerViewModel, layout: PDFPageLayout, onTap: @escaping (CGPoint, CGSize) -> Void,
+            onChromeTap: @escaping @MainActor () -> Void
+        ) {
+            self.model = model
+            self.layout = layout
+            self.onTap = onTap
+            self.onChromeTap = onChromeTap
+        }
+
+        /// Links to web pages or other apps in an untrusted PDF are never opened, matching the
+        /// EPUB reader; links to pages inside the document are handled by PDFKit as before.
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            // An external link must not replace a pending reading-position or bookmark error.
+            if model.session.notice == nil {
+                model.session.notice = String(localized: "PDF 밖의 주소로 연결되는 링크는 열지 않아요.")
+            }
+        }
+
+        private func makeTap(touches: Int, action: Selector) -> UITapGestureRecognizer {
+            let tap = UITapGestureRecognizer(target: self, action: action)
+            tap.numberOfTouchesRequired = touches
+            tap.delegate = self
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            return tap
+        }
+
+        func attach(_ view: ReaderPDFView) {
+            self.view = view
+            view.delegate = self
+            let tap = makeTap(touches: 1, action: #selector(readerTapped(_:)))
+            let twoFingerTap = makeTap(touches: 2, action: #selector(chromeTapped(_:)))
+            view.addGestureRecognizer(tap)
+            view.addGestureRecognizer(twoFingerTap)
+            // A two-finger tap must never also trigger a page turn.
+            tap.require(toFail: twoFingerTap)
+            readerTap = tap
+            chromeTap = twoFingerTap
+            view.onLayout = { [weak self, weak view] in
+                guard let self, let view else { return }
+                observeScrolling(in: view)
+                queueMeasurement(in: view)
+            }
+            for name in Self.observed {
+                NotificationCenter.default.addObserver(self, selector: #selector(notified(_:)), name: name, object: view)
+            }
+            sync(view)
+        }
+
+        func detach(_ view: ReaderPDFView) {
+            detachAutoScroll()
+            if let readerTap { view.removeGestureRecognizer(readerTap) }
+            if let chromeTap { view.removeGestureRecognizer(chromeTap) }
+            readerTap = nil
+            chromeTap = nil
+            for name in Self.observed {
+                NotificationCenter.default.removeObserver(self, name: name, object: view)
+            }
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            observedScrollView = nil
+            view.onLayout = nil
+            view.delegate = nil
+            annotationOverlay.removeAll(from: view)
+            view.document = nil
+            syncedRequest = nil
+            fittedLayout = nil
+            fittedSize = .zero
+            fittedResetRevision = nil
+            fittedAnchor = nil
+            fittedGeometry = nil
+            fittedScale = nil
+            hasManualZoom = false
+            measurementQueued = false
+            lastPage = nil
+            searchSelection = nil
+            pending = nil
+            settled = nil
+            reported = nil
+            baseline = nil
+            self.view = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Two fingers provide a menu route even over a page-sized link or active selection.
+            if gestureRecognizer === chromeTap { return true }
+            guard let view, view.currentSelection == nil else { return false }
+            var target = touch.view
+            while let candidate = target, candidate !== view {
+                if candidate is UIControl || candidate is UITextView { return false }
+                target = candidate.superview
+            }
+            return !hitsInteractiveAnnotation(at: touch.location(in: view), in: view)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // PDFKit can recreate its page views and gestures. Let UIKit resolve precedence for each touch.
+            guard let view, let otherView = otherGestureRecognizer.view,
+                  otherView === view || otherView.isDescendant(of: view) else { return false }
+            if let tap = otherGestureRecognizer as? UITapGestureRecognizer {
+                return tap.numberOfTapsRequired > 1
+            }
+            return otherGestureRecognizer is UIPanGestureRecognizer
+                || otherGestureRecognizer is UIPinchGestureRecognizer
+                || otherGestureRecognizer is UILongPressGestureRecognizer
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        private func hitsInteractiveAnnotation(at location: CGPoint, in view: PDFView) -> Bool {
+            guard let page = view.page(for: location, nearest: false) else { return false }
+            let point = view.convert(location, to: page)
+            // A passive markup annotation can cover an interactive annotation at the same point.
+            return page.annotations.contains { annotation in
+                guard annotation.shouldDisplay, annotation.bounds.contains(point) else { return false }
+                switch annotation.type {
+                case "Link", "/Link", "Widget", "/Widget", "Text", "/Text", "Popup", "/Popup":
+                    return true
+                default:
+                    return annotation.action != nil
+                }
+            }
+        }
+
+        @objc private func readerTapped(_ tap: UITapGestureRecognizer) {
+            guard tap.state == .ended, let view, view.currentSelection == nil else { return }
+            let location = tap.location(in: view)
+            guard view.bounds.contains(location), !hitsInteractiveAnnotation(at: location, in: view) else { return }
+            if let annotation = annotationOverlay.id(at: location, in: view) {
+                onAnnotationTap(annotation)
+                return
+            }
+            onTap(
+                CGPoint(x: location.x - view.bounds.minX, y: location.y - view.bounds.minY),
+                view.bounds.size
+            )
+        }
+
+        @objc private func chromeTapped(_ tap: UITapGestureRecognizer) {
+            if tap.state == .ended { onChromeTap() }
+        }
+
+        func sync(_ view: ReaderPDFView) {
+            syncAutoScroll(in: view)
+            let document = model.document
+            let request = model.pageRequest
+            let documentChanged = view.document !== document
+            guard documentChanged || request != syncedRequest || layout != fittedLayout
+                || model.fitResetRevision != fittedResetRevision else { return }
+            syncedRequest = request
+            if documentChanged {
+                // Releasing or replacing the document invalidates any page already applied.
+                pending = nil
+                settled = nil
+                reported = nil
+                baseline = nil
+                lastPage = nil
+                fittedLayout = nil
+                fittedAnchor = nil
+                fittedGeometry = nil
+                fittedScale = nil
+                hasManualZoom = false
+                searchSelection = nil
+                annotationOverlay.removeAll(from: view)
+                view.highlightedSelections = nil
+                view.document = document
+            }
+            queueMeasurement(in: view)
+        }
+
+        @objc private func notified(_ notification: Notification) {
+            guard let view else { return }
+            if notification.name == .PDFViewSelectionChanged {
+                queueSelectionReport(in: view)
+                return
+            }
+            if notification.name == .PDFViewScaleChanged,
+               !applyingFit, fittedLayout == layout, fittedSize == view.bounds.size,
+               let fittedScale {
+                hasManualZoom = abs(view.scaleFactor - fittedScale) > fittedScale * 0.001
+            }
+            queueMeasurement(in: view)
+        }
+
+        func syncAnnotations(_ values: [BookAnnotation], clearRevision: Int, in view: ReaderPDFView) {
+            if annotationOverlay.update(values) { queueMeasurement(in: view) }
+            if annotationClearRevision != clearRevision {
+                annotationClearRevision = clearRevision
+                view.clearSelection()
+            }
+        }
+
+        private func queueSelectionReport(in view: ReaderPDFView) {
+            guard !selectionReportQueued else { return }
+            selectionReportQueued = true
+            Task { @MainActor [weak self, weak view] in
+                guard let self, let view, self.view === view else { return }
+                selectionReportQueued = false
+                guard let selection = view.currentSelection, let raw = selection.string,
+                      let document = view.document else {
+                    onAnnotationSelection(nil)
+                    return
+                }
+                let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { onAnnotationSelection(nil); return }
+                onAnnotationSelection(PDFLiveReaderSelection(
+                    text: text, passage: PDFReaderAnchor.capture(selection, in: document)
+                ))
+            }
+        }
+
+        /// PDFKit can report the same movement through KVO, notifications and layout (even
+        /// synchronously inside `go(to:)`). Measure the latest viewport once, off that stack.
+        private func queueMeasurement(in view: ReaderPDFView) {
+            guard !measurementQueued else { return }
+            measurementQueued = true
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, self.view === view else { return }
+                measurementQueued = false
+                guard view.document === model.document else { return }
+                viewMoved(view)
+            }
+        }
+
+        /// PDFKit scrolls an internal scroll view without laying out the PDF view itself, so its
+        /// offset is observed directly; it is looked up again if PDFKit replaces it.
+        private func observeScrolling(in view: ReaderPDFView) {
+            syncAutoScroll(in: view)
+            guard let scrollView = Self.scrollView(in: view), scrollView !== observedScrollView else { return }
+            offsetObservation?.invalidate()
+            observedScrollView = scrollView
+            offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
+                // UIKit changes scroll offsets on the main thread.
+                MainActor.assumeIsolated {
+                    guard let self, let view = self.view else { return }
+                    self.queueMeasurement(in: view)
+                }
+            }
+        }
+
+        func detachAutoScroll() {
+            autoScrollToken?.cancel()
+            autoScrollToken = nil
+            leasedScrollView = nil
+            if let id = autoScrollLease {
+                let controller = model.autoScroll
+                Task { controller.detach(id) }
+            }
+            autoScrollLease = nil
+        }
+
+        private func syncAutoScroll(in view: ReaderPDFView) {
+            guard layout.display.isContinuous else {
+                detachAutoScroll()
+                return
+            }
+            let scrollView = Self.scrollView(in: view)
+            guard scrollView !== leasedScrollView || (scrollView != nil && autoScrollLease == nil && autoScrollToken == nil) else {
+                return
+            }
+            detachAutoScroll()
+            leasedScrollView = scrollView
+            guard let scrollView else { return }
+            let target = makeAutoScrollTarget(for: scrollView, in: view)
+            autoScrollToken = Task { @MainActor [weak self, weak view, weak scrollView] in
+                guard let self, !Task.isCancelled else { return }
+                autoScrollToken = nil
+                guard let view, let scrollView, self.view === view, layout.display.isContinuous,
+                      leasedScrollView === scrollView else { return }
+                autoScrollLease = model.autoScroll.attach(target)
+            }
+        }
+
+        private func makeAutoScrollTarget(for scrollView: UIScrollView, in view: ReaderPDFView) -> SmoothAutoScrollTarget {
+            let base = SmoothAutoScrollTarget.scrollView(scrollView)
+            return SmoothAutoScrollTarget(
+                interactionView: base.interactionView,
+                snapshot: { [weak self, weak view] in
+                    guard let snap = base.snapshot(), let self, let view else { return nil }
+                    let busy = self.pending != nil || self.model.pageRequest != self.settled
+                        || view.currentSelection != nil
+                    return SmoothAutoScrollTarget.Snapshot(
+                        offset: snap.offset, minimum: snap.minimum, maximum: snap.maximum,
+                        isInteracting: snap.isInteracting || busy
+                    )
+                },
+                setOffset: base.setOffset
+            )
+        }
+
+        private func viewMoved(_ view: ReaderPDFView) {
+            let waitingForJump = model.pageRequest != settled
+            let layoutChanged = fittedLayout != layout
+            let viewportChanged = fittedSize != view.bounds.size
+            let resetRequested = fittedResetRevision != model.fitResetRevision
+            // On resize, PDFKit may already have moved the viewport. Refit using
+            // the last focused page rather than saving an incidental resize position.
+            if !waitingForJump, !layoutChanged, !viewportChanged, !resetRequested {
+                reportPosition(in: view)
+            }
+            applyFitIfNeeded(in: view, reconfigure: layoutChanged || resetRequested, resized: viewportChanged)
+            if waitingForJump { applyPendingRequest(to: view) }
+            annotationOverlay.sync(in: view)
+            if view.document != nil { model.didZoom(to: view.scaleFactor) }
+            if reportedManualZoom != hasManualZoom {
+                reportedManualZoom = hasManualZoom
+                onManualZoomChanged(hasManualZoom)
+            }
+        }
+
+        private func applyFitIfNeeded(in view: ReaderPDFView, reconfigure: Bool, resized: Bool) {
+            let size = view.bounds.size
+            guard size.width > 0, size.height > 0, let document = view.document else { return }
+            guard !hasManualZoom || reconfigure || resized else { return }
+            let index = model.currentPage
+            let anchor = spreadAnchor(for: index)
+            guard reconfigure || resized || anchor != fittedAnchor else { return }
+            guard let page = document.page(at: index) else { return }
+            fittedAnchor = anchor
+            if reconfigure { hasManualZoom = false }
+            let geometry = spreadGeometry(at: index, page: page, box: view.displayBox, document: document)
+            guard reconfigure || resized || geometry != fittedGeometry else { return }
+
+            applyingFit = true
+            defer { applyingFit = false }
+            fittedLayout = layout
+            fittedSize = size
+            fittedResetRevision = model.fitResetRevision
+            fittedGeometry = geometry
+            let modeChanged = view.displayMode != layout.kitMode
+            if modeChanged {
+                view.displayMode = layout.kitMode
+                view.layoutDocumentView()
+            }
+
+            let previousScale = view.scaleFactor
+            if !hasManualZoom {
+                applyFitScale(geometry, in: view)
+            }
+            if view.scaleFactor != previousScale { view.layoutDocumentView() }
+            if model.pageRequest == settled {
+                let selection = baseline != nil ? searchSelection.flatMap { $0.pages.contains(page) ? $0 : nil } : nil
+                if modeChanged || reconfigure || !pageIsVisible(page, in: view) {
+                    reveal(page, selection: selection, in: view)
+                } else if let selection, resized || view.scaleFactor != previousScale {
+                    view.go(to: selection)
+                }
+                if modeChanged || reconfigure || resized || view.scaleFactor != previousScale {
+                    observeScrolling(in: view)
+                    baseline = Baseline(page: readingPage(in: view, document: document), offset: observedScrollView?.contentOffset)
+                }
+            } else if reconfigure || resized || view.scaleFactor != previousScale {
+                pending = nil
+            }
+        }
+
+        private func spreadGeometry(at index: Int, page: PDFPage, box: PDFDisplayBox, document: PDFDocument) -> SpreadGeometry {
+            func displayedSize(_ page: PDFPage) -> CGSize {
+                page.bounds(for: box).applying(page.transform(for: box)).size
+            }
+            let size = displayedSize(page)
+            let anchor = spreadAnchor(for: index)
+            let otherIndex = (anchor == index) ? anchor + 1 : anchor
+            guard layout.display.isTwoUp, otherIndex < document.pageCount,
+                  let companion = document.page(at: otherIndex) else {
+                return SpreadGeometry(size: size, pageCount: 1)
+            }
+            let otherSize = displayedSize(companion)
+            return SpreadGeometry(size: CGSize(width: size.width + otherSize.width,
+                                               height: max(size.height, otherSize.height)), pageCount: 2)
+        }
+
+        private func applyFitScale(_ geometry: SpreadGeometry, in view: PDFView) {
+            let margins = view.pageBreakMargins
+            let width = view.bounds.width - (margins.left + margins.right) * CGFloat(geometry.pageCount)
+            let height = view.bounds.height - margins.top - margins.bottom
+            let kitFit = view.scaleFactorForSizeToFit
+            let fallback = kitFit.isFinite && kitFit > 0 ? kitFit : 1
+            let measuredWidthFit = width / geometry.size.width
+            let measuredHeightFit = height / geometry.size.height
+            let widthFit = measuredWidthFit.isFinite && measuredWidthFit > 0 ? measuredWidthFit : fallback
+            let heightFit = measuredHeightFit.isFinite && measuredHeightFit > 0 ? measuredHeightFit : fallback
+            let pageFit = min(widthFit, heightFit)
+            let upper = max(widthFit * 5, 1)
+            if pageFit > view.maxScaleFactor { view.maxScaleFactor = upper }
+            view.minScaleFactor = pageFit
+            view.maxScaleFactor = upper
+            let target = layout.fit == .fitWidth ? widthFit : pageFit
+            if view.scaleFactor != target { view.scaleFactor = target }
+            fittedScale = view.scaleFactor
+        }
+
+        private func applyPendingRequest(to view: ReaderPDFView) {
+            guard let request = model.pageRequest, request != settled,
+                  let document = view.document, view.bounds.width > 0, view.bounds.height > 0,
+                  let page = document.page(at: request.index) else { return }
+            if pending != request {
+                pending = request
+                attempts = 0
+                searchSelection = request.searchRange.flatMap { page.selection(for: $0) }
+                view.highlightedSelections = request.showsSearchHighlight ? searchSelection.map { [$0] } : nil
+            } else if lands(on: page, in: view, document: document) {
+                finish(request, landed: true, in: view, document: document)
+                return
+            }
+            guard attempts < Self.maxApplyAttempts else {
+                // Layout keeps moving the page away; stop fighting it and adopt what is shown.
+                finish(request, landed: false, in: view, document: document)
+                return
+            }
+            attempts += 1
+            reveal(page, selection: searchSelection, in: view)
+            if pending == request, lands(on: page, in: view, document: document) {
+                finish(request, landed: true, in: view, document: document)
+            } else {
+                // A same-spread jump that did not scroll may not emit a notification.
+                queueMeasurement(in: view)
+            }
+        }
+
+        private func finish(_ request: PDFPageRequest, landed: Bool, in view: PDFView, document: PDFDocument) {
+            pending = nil
+            settled = request
+            let shown = readingPage(in: view, document: document)
+            reported = landed ? request.index : shown
+            baseline = Baseline(page: shown, offset: observedScrollView?.contentOffset)
+            if landed {
+                model.didLand(request)
+            } else {
+                model.didGiveUp(request, showing: shown)
+            }
+        }
+
+        private func reportPosition(in view: PDFView) {
+            guard let request = settled, request == model.pageRequest, let document = view.document,
+                  let index = readingPage(in: view, document: document) else { return }
+            if let start = baseline {
+                // Still the arrival viewport: its measurement is not a move by the reader.
+                guard index != start.page, moved(from: start) else { return }
+                baseline = nil
+            }
+            guard index != reported else { return }
+            reported = index
+            model.didScroll(to: index, after: request)
+        }
+
+        /// Without a known scroll view (or its arrival offset) only the measured page can tell.
+        private func moved(from start: Baseline) -> Bool {
+            guard let origin = start.offset, let offset = observedScrollView?.contentOffset else { return true }
+            return abs(offset.x - origin.x) > 1 || abs(offset.y - origin.y) > 1
+        }
+
+        private func reveal(_ page: PDFPage, selection: PDFSelection?, in view: PDFView) {
+            view.go(to: page)
+            if let selection {
+                view.go(to: selection)
+            } else if layout.display.isTwoUp, !pageIsVisible(page, in: view) {
+                // PDFKit can consider the spread current even with the requested half offscreen.
+                let box = page.bounds(for: view.displayBox)
+                view.go(to: CGRect(x: box.midX, y: box.midY, width: 1, height: 1), on: page)
+            }
+        }
+
+        private func lands(on page: PDFPage, in view: PDFView, document: PDFDocument) -> Bool {
+            guard pageIsVisible(page, in: view) else { return false }
+            if let searchSelection, searchSelection.pages.contains(page) {
+                let bounds = view.convert(searchSelection.bounds(for: page), from: page)
+                if !bounds.isEmpty { return bounds.intersects(view.bounds) }
+            }
+            let index = document.index(for: page)
+            guard let measured = readingPage(in: view, document: document) else { return false }
+            if measured == index { return true }
+            if layout.display.isTwoUp { return spreadAnchor(for: measured) == spreadAnchor(for: index) }
+            return layout.display.isContinuous && measured == document.pageCount - 1
+        }
+
+        private func spreadAnchor(for index: Int) -> Int {
+            layout.display.isTwoUp ? index - index % 2 : index
+        }
+
+        private func pageFrame(_ page: PDFPage, in view: PDFView) -> CGRect {
+            view.convert(page.bounds(for: view.displayBox), from: page)
+        }
+
+        private func pageIsVisible(_ page: PDFPage, in view: PDFView) -> Bool {
+            guard view.visiblePages.contains(page) else { return false }
+            let visible = view.bounds.intersection(pageFrame(page, in: view))
+            return !visible.isNull && visible.width > 1 && visible.height > 1
+        }
+
+        private func endVisible(in view: PDFView, document: PDFDocument) -> Bool {
+            let lastIndex = document.pageCount - 1
+            if lastPage == nil { lastPage = document.page(at: lastIndex) }
+            guard let last = lastPage else { return false }
+            let bottom = pageFrame(last, in: view).maxY
+            let anchor = spreadAnchor(for: lastIndex)
+            if anchor != lastIndex, let companion = document.page(at: anchor) {
+                // The shorter page can leave the viewport before the spread ends.
+                return max(bottom, pageFrame(companion, in: view).maxY) <= view.bounds.maxY + 1
+                    && (pageIsVisible(last, in: view) || pageIsVisible(companion, in: view))
+            }
+            return bottom <= view.bounds.maxY + 1 && pageIsVisible(last, in: view)
+        }
+
+        /// The spread anchor is for layout only. Progress follows the physical
+        /// page under the probe, including the right page when panning a spread.
+        private func readingPage(in view: PDFView, document: PDFDocument) -> Int? {
+            guard document.pageCount > 0 else { return nil }
+            if layout.display.isContinuous || layout.display.isTwoUp, endVisible(in: view, document: document) {
+                return document.pageCount - 1
+            }
+            let probe = CGPoint(x: view.bounds.midX, y: view.bounds.minY + min(24, view.bounds.height * 0.1))
+            if !layout.display.isContinuous, !layout.display.isTwoUp {
+                return view.currentPage.map { document.index(for: $0) }
+                    .flatMap { (0..<document.pageCount).contains($0) ? $0 : nil }
+            }
+
+            let currentRow = !layout.display.isContinuous
+                ? view.currentPage.map { spreadAnchor(for: document.index(for: $0)) } : nil
+            func visibleIndex(_ page: PDFPage) -> Int? {
+                let index = document.index(for: page)
+                guard (0..<document.pageCount).contains(index),
+                      currentRow == nil || spreadAnchor(for: index) == currentRow,
+                      pageIsVisible(page, in: view) else { return nil }
+                return index
+            }
+            if let page = view.page(for: probe, nearest: true), let index = visibleIndex(page) { return index }
+            return view.visiblePages.compactMap(visibleIndex).first
+        }
+
+        private static func scrollView(in view: UIView) -> UIScrollView? {
+            for subview in view.subviews {
+                if let scrollView = subview as? UIScrollView { return scrollView }
+                if let scrollView = scrollView(in: subview) { return scrollView }
+            }
+            return nil
+        }
+    }
+}

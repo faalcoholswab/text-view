@@ -1,0 +1,102 @@
+{
+  "sourceLanguage": "ko",
+  "strings": {
+    "%lld분 / %lld분": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld분 / %lld분"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%lld min / %lld min"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld分 / %lld分"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 分钟 / %lld 分钟"}}
+      }
+    },
+    "기록 없음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기록 없음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "No Activity"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "記録なし"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂无记录"}}
+      }
+    },
+    "독서 기록이 없어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "독서 기록이 없어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "No reading activity yet"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書記録はまだありません"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂无阅读记录"}}
+      }
+    },
+    "독서 목표 진행률": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "독서 목표 진행률"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading Goal Progress"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書目標の達成度"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读目标进度"}}
+      }
+    },
+    "독서 진행률": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "독서 진행률"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading Progress"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書の進み具合"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度"}}
+      }
+    },
+    "연속 %lld일": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "연속 %lld일"}},
+        "en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld day in a row"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld days in a row"}}}}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld日連続"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连续 %lld 天"}}
+      }
+    },
+    "오늘의 독서 목표": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "오늘의 독서 목표"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Today's Reading Goal"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今日の読書目標"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "今日阅读目标"}}
+      }
+    },
+    "오늘의 독서 목표·스트릭": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "오늘의 독서 목표·스트릭"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Daily Reading Goal & Streak"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今日の読書目標と連続記録"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "今日阅读目标与连续记录"}}
+      }
+    },
+    "오늘의 독서 시간과 연속으로 읽은 날을 확인해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "오늘의 독서 시간과 연속으로 읽은 날을 확인해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "See how long you read today and how many days in a row you've read."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今日の読書時間と、何日続けて読んだかを確認できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查看今天的阅读时长和连续阅读天数。"}}
+      }
+    },
+    "이어 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이어 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Continue Reading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "続きを読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续阅读"}}
+      }
+    },
+    "최근 책과 읽은 위치를 확인해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 책과 읽은 위치를 확인해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "See your last book and pick up where you left off."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近の本と読みかけの位置を確認できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查看最近读过的书和上次的阅读位置。"}}
+      }
+    },
+    "최근 책이 없어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 책이 없어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "No recent books"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近読んだ本はありません"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有最近读过的书"}}
+      }
+    }
+  },
+  "version": "1.0"
+}

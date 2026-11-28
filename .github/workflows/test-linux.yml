@@ -1,0 +1,62 @@
+name: Swift package tests
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "Packages/**"
+      - "Tests/RemoteStreamingIntegration/**"
+      - ".github/workflows/test-linux.yml"
+  # No path filter on PRs: branch protection requires swift-test and swift-test-darwin,
+  # and a skipped workflow would leave those checks pending on App-only PRs.
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-test:
+    runs-on: ubuntu-latest
+    container: swift:6.0-bookworm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run package tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path Packages/ReaderCore
+          swift test --package-path Packages/TextEngine
+          swift test --package-path Packages/ArchiveKit
+          swift test --package-path Packages/RemoteKit
+          swift test --package-path Packages/TransferKit
+          swift test --package-path Packages/DesignSystem
+          swift test --package-path Packages/ReaderAIKit
+          swift test --package-path Packages/MonetizationKit
+          swift test --package-path Tests/RemoteStreamingIntegration
+
+  swift-test-darwin:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run package tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path Packages/ReaderCore
+          swift test --package-path Packages/TextEngine
+          swift test --package-path Packages/ArchiveKit
+          swift test --package-path Packages/RemoteKit
+          swift test --package-path Packages/TransferKit
+          swift test --package-path Packages/DesignSystem
+          swift test --package-path Packages/ReaderAIKit
+          swift test --package-path Packages/MonetizationKit
+          swift test --package-path Tests/RemoteStreamingIntegration
