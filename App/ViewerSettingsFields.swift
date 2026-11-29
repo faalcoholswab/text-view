@@ -869,6 +869,7 @@ private struct ReaderPreviewAttributedText: UIViewRepresentable {
         paragraph.paragraphSpacing = CGFloat(settings.paragraphSpacing) * scale
         paragraph.firstLineHeadIndent = CGFloat(settings.firstLineIndent) * size
         paragraph.hyphenationFactor = settings.hyphenation ? 1 : 0
+        paragraph.lineBreakStrategy = .hangulWordPriority
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: textColor,

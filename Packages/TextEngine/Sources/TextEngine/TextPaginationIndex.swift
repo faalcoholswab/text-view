@@ -48,7 +48,7 @@ public struct TextPageTypesettingKey: Sendable, Hashable, Codable {
 /// is stable across launches and processes (unlike `Hasher`, which is seeded per process).
 public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
     /// Bump when the paginator's cutting rules change, so older indexes stop matching.
-    public static let formatVersion = 2
+    public static let formatVersion = 3
 
     /// The library book the file belongs to, so a book's indexes can be dropped together.
     public var documentID: String

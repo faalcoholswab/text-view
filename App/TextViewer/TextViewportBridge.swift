@@ -87,6 +87,8 @@ struct TextViewportStyle: Equatable {
         paragraph.paragraphSpacing = CGFloat(settings.paragraphSpacing)
         paragraph.firstLineHeadIndent = CGFloat(settings.firstLineIndent) * size
         paragraph.hyphenationFactor = settings.hyphenation ? 1 : 0
+        // TextKit's default breaks Hangul between any two syllables.
+        paragraph.lineBreakStrategy = .hangulWordPriority
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: text, .paragraphStyle: paragraph
         ]
