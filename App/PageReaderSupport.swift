@@ -633,22 +633,24 @@ private struct BookmarkQueryReader: View {
 extension View {
     /// Sheet chrome shared by the page viewers: a navigation stack with a bottom "완료" bar.
     func readerSheetChrome(done: @escaping () -> Void) -> some View {
-        NavigationStack { self }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    Divider()
-                    Button(action: done) {
-                        Text("완료")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ReadingColor.accent)
-                    .padding(.horizontal, ReadingSpacing.gutter)
-                    .padding(.vertical, ReadingSpacing.tight)
+        // Stacked below rather than a safe-area inset: an inset on a NavigationStack does not
+        // reach the lists inside it, so their last rows came to rest under the bar.
+        VStack(spacing: 0) {
+            NavigationStack { self }
+            VStack(spacing: 0) {
+                Divider()
+                Button(action: done) {
+                    Text("완료")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
+                        .contentShape(Rectangle())
                 }
-                .background(.bar)
+                .buttonStyle(.plain)
+                .foregroundStyle(ReadingColor.accent)
+                .padding(.horizontal, ReadingSpacing.gutter)
+                .padding(.vertical, ReadingSpacing.tight)
             }
+            .background(.bar)
+        }
     }
 }
