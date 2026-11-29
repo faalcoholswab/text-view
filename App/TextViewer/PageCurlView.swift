@@ -97,8 +97,8 @@ final class PageCurlView: UIView {
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, superview != nil else { return }
-                removeFromSuperview()
+                guard let self, self.superview != nil else { return }
+                self.removeFromSuperview()
                 completion()
             }
         }
