@@ -40,19 +40,27 @@ public struct TextChapterRules: Sendable, Hashable {
     public init(parsing raw: String) {
         var prefixes: [String] = []
         var regexes: [UserRegex] = []
-        for fragment in raw.split(whereSeparator: { $0 == "," || $0.isNewline }) {
-            let entry = fragment.trimmingCharacters(in: .whitespaces)
+        for entry in Self.entries(in: raw) {
             if entry.hasPrefix("re:") {
-                let pattern = entry.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                if !pattern.isEmpty, let regex = try? NSRegularExpression(pattern: pattern) {
-                    regexes.append(UserRegex(entry: "re:" + pattern, regex: regex))
+                if let regex = try? NSRegularExpression(pattern: String(entry.dropFirst(3))) {
+                    regexes.append(UserRegex(entry: entry, regex: regex))
                 }
-            } else if !entry.isEmpty {
+            } else {
                 prefixes.append(entry)
             }
         }
         self.prefixes = prefixes
         self.regexes = regexes
+    }
+
+    /// The entries `init(parsing:)` reads from `raw`, trimmed, with `re:` directly before its pattern.
+    public static func entries(in raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "," || $0.isNewline }).compactMap { fragment in
+            let entry = fragment.trimmingCharacters(in: .whitespaces)
+            guard entry.hasPrefix("re:") else { return entry.isEmpty ? nil : entry }
+            let pattern = entry.dropFirst(3).trimmingCharacters(in: .whitespaces)
+            return pattern.isEmpty ? nil : "re:" + pattern
+        }
     }
 
     /// Time each `re:` rule has used in one scan. A rule over the limit is skipped for the rest of

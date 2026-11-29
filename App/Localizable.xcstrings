@@ -9609,14 +9609,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "预计大小：约 %@（按压缩前的书籍文件计算）"}}
       }
     },
-    "예시 추가: %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "예시 추가: %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Add Example: %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "例を追加：%@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加示例：%@"}}
-      }
-    },
     "오늘 읽은 시간": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "오늘 읽은 시간"}},
@@ -13745,12 +13737,236 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加或替换"}}
       }
     },
-    "추가 키워드": {
+    "자주 쓰는 형식": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "추가 키워드"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Additional Keywords"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "追加のキーワード"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "补充关键词"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "자주 쓰는 형식"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Common Formats"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "よく使う形式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "常用格式"}}
+      }
+    },
+    "12. 장 제목": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "12. 장 제목"}},
+        "en": {"stringUnit": {"state": "translated", "value": "12. Chapter Title"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "12. 章タイトル"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "12. 章节标题"}}
+      }
+    },
+    "번호와 마침표로 시작하는 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "번호와 마침표로 시작하는 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Lines starting with a number and a period"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "番号とピリオドで始まる行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "以数字和句点开头的行"}}
+      }
+    },
+    "모든 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "All Lines"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有行"}}
+      }
+    },
+    "마침표 끝 빼기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "마침표 끝 빼기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skip Period Endings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "句点で終わる行を除く"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "排除句点结尾"}}
+      }
+    },
+    "괄호 번호 끝만": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "괄호 번호 끝만"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Only (2) Endings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "(2) で終わる行のみ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅限 (2) 结尾"}}
+      }
+    },
+    "본문에 ‘1. …’ 같은 번호 목록이 섞이면 ‘마침표 끝 빼기’를 고르세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "본문에 ‘1. …’ 같은 번호 목록이 섞이면 ‘마침표 끝 빼기’를 고르세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "If the text has numbered lists like “1. …”, choose “Skip Period Endings”."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本文に「1. …」のような番号付きリストがある場合は「句点で終わる行を除く」を選んでください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "如果正文中夹有“1. …”这样的编号列表，请选择“排除句点结尾”。"}}
+      }
+    },
+    "[12] 장 제목": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "[12] 장 제목"}},
+        "en": {"stringUnit": {"state": "translated", "value": "[12] Chapter Title"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "[12] 章タイトル"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "[12] 章节标题"}}
+      }
+    },
+    "대괄호 번호로 시작하는 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대괄호 번호로 시작하는 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Lines starting with a number in brackets"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "角かっこの番号で始まる行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "以方括号编号开头的行"}}
+      }
+    },
+    "#12 장 제목": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "#12 장 제목"}},
+        "en": {"stringUnit": {"state": "translated", "value": "#12 Chapter Title"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "#12 章タイトル"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "#12 章节标题"}}
+      }
+    },
+    "# 뒤에 번호가 붙은 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "# 뒤에 번호가 붙은 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Lines starting with # and a number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "# の後に番号が続く行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "以 # 加数字开头的行"}}
+      }
+    },
+    "번호만 있는 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "번호만 있는 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Lines with only a number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "番号だけの行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "只有数字的行"}}
+      }
+    },
+    "장 제목으로 형식 찾기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 제목으로 형식 찾기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Find Format from a Heading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章タイトルから形式を見つける"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "根据章节标题识别格式"}}
+      }
+    },
+    "장 제목 붙여넣기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 제목 붙여넣기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Paste a Chapter Heading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章タイトルを貼り付け"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "粘贴章节标题"}}
+      }
+    },
+    "책에 있는 장 제목을 그대로 붙여넣으세요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책에 있는 장 제목을 그대로 붙여넣으세요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Paste a heading exactly as it appears in the book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本にある章タイトルをそのまま貼り付けてください"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按原样粘贴书中的章节标题"}}
+      }
+    },
+    "여러 장 제목을 줄마다 하나씩 넣어도 돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "여러 장 제목을 줄마다 하나씩 넣어도 돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "You can enter several headings, one per line."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "複数の章タイトルを1行に1つずつ入れても構いません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "也可以每行输入一个章节标题。"}}
+      }
+    },
+    "형식 찾기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "형식 찾기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Find Format"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "形式を見つける"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "识别格式"}}
+      }
+    },
+    "규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Added to the rules. Tap “Apply” to update the contents."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールに追加しました。「適用」をタップすると目次に反映されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已加入规则。轻点“应用”后才会更新目录。"}}
+      }
+    },
+    "알아낸 형식만 규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "알아낸 형식만 규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Added only the formats that could be recognized. Tap “Apply” to update the contents."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "認識できた形式だけをルールに追加しました。「適用」をタップすると目次に反映されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅将识别出的格式加入了规则。轻点“应用”后才会更新目录。"}}
+      }
+    },
+    "이 형식은 규칙 없이도 자동으로 찾아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 형식은 규칙 없이도 자동으로 찾아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This format is found automatically without a rule."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この形式はルールがなくても自動で見つかります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此格式无需规则即可自动识别。"}}
+      }
+    },
+    "보통 자동으로 찾지만, 앞뒤 줄에 따라 빠질 수 있어요. 빠지면 아래에 장 제목의 시작 부분을 직접 적어 보세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "보통 자동으로 찾지만, 앞뒤 줄에 따라 빠질 수 있어요. 빠지면 아래에 장 제목의 시작 부분을 직접 적어 보세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This is usually found automatically, but the lines around it can cause it to be missed. If it is, enter the start of the heading below."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "通常は自動で見つかりますが、前後の行によっては漏れることがあります。漏れる場合は、下に章タイトルの先頭部分を直接入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通常会自动识别，但可能因前后的行而遗漏。如有遗漏，请在下方直接输入章节标题的开头部分。"}}
+      }
+    },
+    "번호나 기호가 없어 형식을 알 수 없어요. 아래에 장 제목의 시작 부분을 직접 적어 보세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "번호나 기호가 없어 형식을 알 수 없어요. 아래에 장 제목의 시작 부분을 직접 적어 보세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "There’s no number or symbol to recognize the format from. Enter the start of the heading below."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "番号や記号がないため形式がわかりません。下に章タイトルの先頭部分を直接入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有数字或符号，无法识别格式。请在下方直接输入章节标题的开头部分。"}}
+      }
+    },
+    "직접 입력": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 입력"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter Manually"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接入力"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "手动输入"}}
+      }
+    },
+    "변경 취소": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "변경 취소"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard Changes"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更を取り消す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "放弃更改"}}
+      }
+    },
+    "적용": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "적용"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Apply"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "適用"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "应用"}}
+      }
+    },
+    "최근 적용한 규칙": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 적용한 규칙"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Recently Applied Rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近適用したルール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最近应用的规则"}}
+      }
+    },
+    "규칙 없음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙 없음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "No Rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールなし"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无规则"}}
+      }
+    },
+    "되돌리기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "되돌리기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Restore"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "元に戻す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复"}}
+      }
+    },
+    "되돌리기: %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "되돌리기: %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Restore: %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "元に戻す：%@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复：%@"}}
       }
     },
     "추가일 순": {

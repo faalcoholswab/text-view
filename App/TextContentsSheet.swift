@@ -141,21 +141,188 @@ struct TextContentsSheet: View {
     }
 }
 
+/// Edits a draft of the TXT chapter rules; contents are rescanned only when the draft is applied.
 @MainActor
 struct TextChapterKeywordsEditor: View {
     @Binding private var keywords: String
-    private static let examples = ["Scene", "★", #"re:^ACT\s+"#]
+    @State private var draft: String
+    @State private var pastedHeading = ""
+    @State private var formatResult: FormatResult?
+    @AppStorage("text.chapterRuleHistory") private var history = TextChapterRuleHistory()
+
+    private static let numberedVariants: [TextChapterRulePreset] = [
+        .numberDot, .numberDotExceptPeriodEnd, .numberDotWithPartNumber,
+    ]
+
+    private enum FormatResult {
+        case added(partly: Bool), builtIn, builtInWhenSetApart, unrecognized
+    }
 
     init(keywords: Binding<String>) {
         _keywords = keywords
+        _draft = State(initialValue: keywords.wrappedValue)
     }
 
+    private var hasChanges: Bool { draft != keywords }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.item) {
+            presets
+            Divider()
+            formatFinder
+            Divider()
+            directInput
+            if !history.entries.isEmpty {
+                Divider()
+                recentRules
+            }
+            applyBar
+        }
+        .onChange(of: keywords) { old, new in
+            // Rules applied elsewhere replace a draft that has no edits of its own.
+            if draft == old { draft = new }
+        }
+    }
+
+    private var presets: some View {
+        let entries = TextChapterRules.entries(in: draft)
+        return VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            groupTitle("자주 쓰는 형식")
+            HStack(spacing: ReadingSpacing.item) {
+                presetLabel(Text("12. 장 제목"), detail: "번호와 마침표로 시작하는 줄")
+                Spacer(minLength: 0)
+                Picker("12. 장 제목", selection: numberedSelection(entries)) {
+                    Text("끄기").tag(TextChapterRulePreset?.none)
+                    Text("모든 줄").tag(TextChapterRulePreset?.some(.numberDot))
+                    Text("마침표 끝 빼기").tag(TextChapterRulePreset?.some(.numberDotExceptPeriodEnd))
+                    Text("괄호 번호 끝만").tag(TextChapterRulePreset?.some(.numberDotWithPartNumber))
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            Text("본문에 ‘1. …’ 같은 번호 목록이 섞이면 ‘마침표 끝 빼기’를 고르세요.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            presetToggle(.bracketedNumber, entries: entries, sample: Text("[12] 장 제목"), detail: "대괄호 번호로 시작하는 줄")
+            presetToggle(.hashNumber, entries: entries, sample: Text("#12 장 제목"), detail: "# 뒤에 번호가 붙은 줄")
+            presetToggle(.numberOnly, entries: entries, sample: Text(verbatim: "12"), detail: "번호만 있는 줄")
+        }
+    }
+
+    private func numberedSelection(_ entries: [String]) -> Binding<TextChapterRulePreset?> {
+        Binding(
+            get: { Self.numberedVariants.first { entries.contains($0.rule) } },
+            set: { chosen in
+                draft = TextChapterRules.editing(
+                    draft, adding: chosen.map { [$0.rule] } ?? [], removing: Self.numberedVariants.map(\.rule)
+                )
+            }
+        )
+    }
+
+    private func presetToggle(
+        _ preset: TextChapterRulePreset, entries: [String], sample: Text, detail: LocalizedStringKey
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { entries.contains(preset.rule) },
+            set: { on in
+                draft = TextChapterRules.editing(draft, adding: on ? [preset.rule] : [], removing: on ? [] : [preset.rule])
+            }
+        )) {
+            presetLabel(sample, detail: detail)
+        }
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+    }
+
+    private func presetLabel(_ sample: Text, detail: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            sample
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var formatFinder: some View {
         VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-            Text("추가 키워드")
-                .font(.subheadline.weight(.semibold))
-                .accessibilityHidden(true)
-            TextField("추가 키워드", text: $keywords, prompt: Text("장 제목의 시작 부분"), axis: .vertical)
+            groupTitle("장 제목으로 형식 찾기")
+            TextField(
+                "장 제목 붙여넣기", text: $pastedHeading,
+                prompt: Text("책에 있는 장 제목을 그대로 붙여넣으세요"), axis: .vertical
+            )
+            .lineLimit(1...3)
+            .textFieldStyle(.roundedBorder)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .accessibilityHint("여러 장 제목을 줄마다 하나씩 넣어도 돼요.")
+            Button("형식 찾기", action: findFormat)
+                .buttonStyle(.bordered)
+                .disabled(pastedHeading.allSatisfy(\.isWhitespace))
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+            if let formatResult {
+                Text(message(for: formatResult))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: pastedHeading) { formatResult = nil }
+    }
+
+    private func findFormat() {
+        var rules: [String] = []
+        var builtIn = false
+        var setApart = false
+        var unrecognized = false
+        for line in pastedHeading.split(whereSeparator: \.isNewline) where !line.allSatisfy(\.isWhitespace) {
+            switch TextChapterRules.suggestion(forHeading: String(line)) {
+            case .rule(let rule):
+                if !rules.contains(rule) { rules.append(rule) }
+            case .builtIn:
+                builtIn = true
+            case .builtInWhenSetApart:
+                setApart = true
+            case .unrecognized:
+                unrecognized = true
+            }
+        }
+        guard !rules.isEmpty else {
+            if unrecognized || !(builtIn || setApart) {
+                formatResult = .unrecognized
+            } else {
+                formatResult = setApart ? .builtInWhenSetApart : .builtIn
+            }
+            return
+        }
+        // Some headings end in a period, so only "모든 줄" finds them all; the filtered variant would hide that.
+        if rules.contains(TextChapterRulePreset.numberDot.rule) {
+            rules.removeAll { $0 == TextChapterRulePreset.numberDotExceptPeriodEnd.rule }
+        }
+        // A numbered preset replaces the other numbered ones, as choosing it in the menu does.
+        let numbered = Self.numberedVariants.map(\.rule)
+        let replaced = rules.contains { numbered.contains($0) } ? numbered.filter { !rules.contains($0) } : []
+        draft = TextChapterRules.editing(draft, adding: rules, removing: replaced)
+        formatResult = .added(partly: unrecognized || setApart)
+    }
+
+    private func message(for result: FormatResult) -> LocalizedStringKey {
+        switch result {
+        case .added(partly: false): return "규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요."
+        case .added(partly: true): return "알아낸 형식만 규칙에 넣었어요. ‘적용’을 눌러야 목차에 반영돼요."
+        case .builtIn: return "이 형식은 규칙 없이도 자동으로 찾아요."
+        case .builtInWhenSetApart:
+            return "보통 자동으로 찾지만, 앞뒤 줄에 따라 빠질 수 있어요. 빠지면 아래에 장 제목의 시작 부분을 직접 적어 보세요."
+        case .unrecognized: return "번호나 기호가 없어 형식을 알 수 없어요. 아래에 장 제목의 시작 부분을 직접 적어 보세요."
+        }
+    }
+
+    private var directInput: some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            groupTitle("직접 입력")
+            TextField("직접 입력", text: $draft, prompt: Text("장 제목의 시작 부분"), axis: .vertical)
                 .lineLimit(2...4)
                 .textFieldStyle(.roundedBorder)
                 .textInputAutocapitalization(.never)
@@ -165,25 +332,55 @@ struct TextChapterKeywordsEditor: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: ReadingSpacing.item) { exampleChips }
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) { exampleChips }
+        }
+    }
+
+    private var applyBar: some View {
+        HStack(spacing: ReadingSpacing.item) {
+            Spacer(minLength: 0)
+            if hasChanges {
+                Button("변경 취소") { draft = keywords }
+                    .buttonStyle(.borderless)
+            }
+            Button("적용") { apply(draft) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!hasChanges)
+        }
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+    }
+
+    private var recentRules: some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            groupTitle("최근 적용한 규칙")
+            ForEach(history.entries, id: \.self) { entry in
+                let summary = TextChapterRules.entries(in: entry).joined(separator: ", ")
+                let name = summary.isEmpty ? String(localized: "규칙 없음") : summary
+                HStack(spacing: ReadingSpacing.item) {
+                    Text(verbatim: name)
+                        .font(.footnote)
+                        .fontDesign(summary.isEmpty ? .default : .monospaced)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("되돌리기") { draft = entry }
+                        .buttonStyle(.borderless)
+                        .disabled(draft == entry)
+                        .accessibilityLabel(Text("되돌리기: \(name)"))
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
             }
         }
     }
 
-    private var exampleChips: some View {
-        ForEach(Self.examples, id: \.self) { example in
-            Button {
-                keywords += keywords.isEmpty || keywords.last?.isNewline == true ? example : "\n" + example
-            } label: {
-                Text(example)
-                    .font(.subheadline)
-                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .accessibilityLabel("예시 추가: \(example)")
-        }
+    private func groupTitle(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func apply(_ rules: String) {
+        let previous = keywords
+        keywords = rules
+        draft = keywords
+        history.record(replacing: previous, with: keywords)
     }
 }
