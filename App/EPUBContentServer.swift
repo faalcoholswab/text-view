@@ -46,19 +46,29 @@ final class HTMLBookDocument: @unchecked Sendable {
 
     /// TextEngine detects the encoding exactly as for plain text; the result is served as UTF-8.
     /// Also decodes Markdown sources (`ConvertedBookStore`, the raw source view).
-    static func decode(_ url: URL, encodingOverride: TextEncodingKind?) async throws -> String {
+    static func decode(
+        _ url: URL, encodingOverride: TextEncodingKind?, beforeChunk: (@Sendable () async throws -> Void)? = nil
+    ) async throws -> String {
         let loader = try FileTextChunkLoader(
             fileURL: url, encodingOverride: encodingOverride, chunkSize: FileTextChunkLoader.maximumChunkSize
         )
-        guard loader.fileSize <= HTMLDocumentLimits.maxBytes else { throw FileImportError.htmlTooLarge }
-        var chunk = try await loader.chunk(at: 0)
-        var text = chunk.text
-        while let next = try await loader.chunk(after: chunk) {
-            text += next.text
-            chunk = next
+        do {
+            guard loader.fileSize <= HTMLDocumentLimits.maxBytes else { throw FileImportError.htmlTooLarge }
+            try await beforeChunk?()
+            var chunk = try await loader.chunk(at: 0)
+            var text = chunk.text
+            while chunk.byteRange.upperBound < loader.fileSize {
+                try await beforeChunk?()
+                guard let next = try await loader.chunk(after: chunk) else { break }
+                text += next.text
+                chunk = next
+            }
+            await loader.close()
+            return text
+        } catch {
+            await loader.close()
+            throw error
         }
-        await loader.close()
-        return text
     }
 }
 
@@ -439,7 +449,7 @@ final class EPUBContentServer: Sendable {
             let title = chapterTitles.first ?? ""
             return try EPUBSearchEngine.search(
                 query, chapterCount: 1, chapterTitle: { _ in title },
-                chapterText: { _ in try EPUBTextExtractor.plainText(fromMarkup: markup) }
+                chapterText: { _ in try EPUBTextExtractor.plainText(fromMarkup: markup, maxCharacters: .max) }
             )
         }
     }

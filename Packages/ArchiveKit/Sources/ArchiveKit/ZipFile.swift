@@ -113,10 +113,12 @@ extension RandomAccessCollection where Element == UInt8, Index == Int {
 struct ZipExtraFields {
     let zip64: ArraySlice<UInt8>?
     let unicodePath: ArraySlice<UInt8>?
+    let unsupportedTag: UInt16?
 
-    init(_ extra: ArraySlice<UInt8>) throws {
+    init(_ extra: ArraySlice<UInt8>, rejectUnsupported: Bool = true) throws {
         var zip64: ArraySlice<UInt8>?
         var unicodePath: ArraySlice<UInt8>?
+        var unsupportedTag: UInt16?
         var index = extra.startIndex
         while index < extra.endIndex {
             guard extra.endIndex - index >= 4 else { throw ZipFileError.shortRead }
@@ -134,22 +136,38 @@ struct ZipExtraFields {
             case 0x756e:
                 // ASi Unix supplies a second file type and can declare a symlink
                 // or special file that contradicts the central attributes.
-                throw ZipFileError.unsupportedExtraField(tag)
+                if rejectUnsupported { throw ZipFileError.unsupportedExtraField(tag) }
+                unsupportedTag = tag
             default: break
             }
             index += length
         }
         self.zip64 = zip64
         self.unicodePath = unicodePath
+        self.unsupportedTag = unsupportedTag
     }
 }
 
-/// ZIP64 extra data contains only the values whose fixed fields are saturated, in field order.
+/// Central ZIP64 extra data contains only the values whose fixed fields are saturated, in field order.
 struct Zip64Values {
     var extra: ArraySlice<UInt8>
 
     init(_ extra: ArraySlice<UInt8>?) {
         self.extra = extra ?? []
+    }
+
+    static func localSizes(
+        uncompressed: UInt32, compressed: UInt32, extra: ArraySlice<UInt8>?
+    ) throws -> (uncompressed: UInt64, compressed: UInt64) {
+        guard uncompressed == .max || compressed == .max else {
+            return (UInt64(uncompressed), UInt64(compressed))
+        }
+        // The local layout reserves both size slots, even if only one fixed field is saturated.
+        guard let extra, extra.count >= 16 else { throw ZipFileError.shortRead }
+        return (
+            uncompressed == .max ? extra.zipUInt64(at: 0) : UInt64(uncompressed),
+            compressed == .max ? extra.zipUInt64(at: 8) : UInt64(compressed)
+        )
     }
 
     mutating func sizeOrOffset(_ value: UInt32) throws -> UInt64 {

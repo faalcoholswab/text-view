@@ -18,6 +18,8 @@ public enum ReaderRemoteProtocol {
     public static let pinKeyIdentity = "textview-rc/2"
     public static let maxPayloadLength = 4096
     public static let headerLength = 4
+    public static let maxReceiveBytes = 8 * 1024
+    static let maxFramesPerReceive = 64
     public static let pinLength = 4
     public static let maxConnections = 8
     public static let failuresPerPINRotation = 5
@@ -203,27 +205,41 @@ public struct ReaderRemoteFrameDecoder: Sendable {
 
     /// The payloads completed by `data`, in order.
     public mutating func append(_ data: Data) throws -> [Data] {
-        if let failure { throw failure }
-        buffer.append(data)
+        var cursor = data.startIndex
         var payloads: [Data] = []
-        while buffer.count >= ReaderRemoteProtocol.headerLength {
-            let start = buffer.startIndex
-            let length = (0..<ReaderRemoteProtocol.headerLength).reduce(0) { value, offset in
-                value << 8 | Int(buffer[start + offset])
-            }
-            guard length > 0 else { return try fail(.empty) }
-            guard length <= maxPayloadLength else { return try fail(.tooLarge(length)) }
-            let end = start + ReaderRemoteProtocol.headerLength + length
-            guard buffer.count >= ReaderRemoteProtocol.headerLength + length else { break }
-            payloads.append(Data(buffer[(start + ReaderRemoteProtocol.headerLength)..<end]))
-            buffer = Data(buffer[end...])
+        while let payload = try nextPayload(in: data, cursor: &cursor) {
+            payloads.append(payload)
         }
         return payloads
     }
 
-    private mutating func fail(_ error: ReaderRemoteFrameError) throws -> [Data] {
+    mutating func nextPayload(in data: Data, cursor: inout Data.Index) throws -> Data? {
+        if let failure { throw failure }
+        let headerLength = ReaderRemoteProtocol.headerLength
+        fillBuffer(to: headerLength, from: data, cursor: &cursor)
+        guard buffer.count >= headerLength else { return nil }
+        let length = buffer.prefix(headerLength).reduce(0) { $0 << 8 | Int($1) }
+        guard length > 0 else { throw fail(.empty) }
+        guard length <= maxPayloadLength else { throw fail(.tooLarge(length)) }
+        let frameLength = headerLength + length
+        fillBuffer(to: frameLength, from: data, cursor: &cursor)
+        guard buffer.count == frameLength else { return nil }
+        let payload = Data(buffer.dropFirst(headerLength))
+        buffer = Data()
+        return payload
+    }
+
+    private mutating func fillBuffer(to size: Int, from data: Data, cursor: inout Data.Index) {
+        let count = min(size - buffer.count, data.endIndex - cursor)
+        guard count > 0 else { return }
+        let end = cursor + count
+        buffer.append(data[cursor..<end])
+        cursor = end
+    }
+
+    private mutating func fail(_ error: ReaderRemoteFrameError) -> ReaderRemoteFrameError {
         failure = error
         buffer = Data()
-        throw error
+        return error
     }
 }

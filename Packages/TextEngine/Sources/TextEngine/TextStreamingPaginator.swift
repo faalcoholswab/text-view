@@ -24,16 +24,21 @@ public enum TextStreamingPaginator {
 
     /// - Parameter pace: Called after every page and every read of the file with the pages cut so
     ///   far; throttle, yield or throw for cancellation there.
+    /// - Parameter checkpoint: Called with a resumable prefix after each non-final page.
     public static func paginate<Fitter: TextPageFitting>(
         fileURL: URL, encoding: TextEncodingKind, reflow: TextReflow.Plan,
         fingerprint: TextPaginationFingerprint, fitter: Fitter,
         chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
+        resumeFrom: TextPaginationIndex? = nil,
+        checkpoint: ((TextPaginationIndex) throws -> Void)? = nil,
         pace: (Int) async throws -> Void = { _ in }
     ) async throws -> TextPaginationIndex {
         let loader = try FileTextChunkLoader(fileURL: fileURL, encodingOverride: encoding, chunkSize: chunkSize)
         do {
-            let stream = try await TextDisplayStream.open(loader: loader, reflow: reflow)
-            let index = try await cut(stream, loader: loader, fingerprint: fingerprint, fitter: fitter, pace: pace)
+            let index = try await cut(
+                loader, reflow: reflow, fingerprint: fingerprint, fitter: fitter,
+                resumeFrom: resumeFrom, checkpoint: checkpoint, pace: pace
+            )
             await loader.close()
             return index
         } catch {
@@ -43,16 +48,31 @@ public enum TextStreamingPaginator {
     }
 
     private static func cut<Fitter: TextPageFitting>(
-        _ stream: TextDisplayStream, loader: FileTextChunkLoader, fingerprint: TextPaginationFingerprint,
-        fitter: Fitter, pace: (Int) async throws -> Void
+        _ loader: FileTextChunkLoader, reflow: TextReflow.Plan, fingerprint: TextPaginationFingerprint,
+        fitter: Fitter, resumeFrom: TextPaginationIndex?, checkpoint: ((TextPaginationIndex) throws -> Void)?,
+        pace: (Int) async throws -> Void
     ) async throws -> TextPaginationIndex {
         let fileSize = loader.fileSize
-        var index = TextPaginationIndex(fingerprint: fingerprint, fileSize: fileSize)
         var pageStart = await loader.contentRange.lowerBound
+        var index = TextPaginationIndex(fingerprint: fingerprint, fileSize: fileSize, contentStartByteOffset: pageStart)
         var cursor = 0
         var beginsParagraph = true
         var estimate = initialPageEstimate
         var totalUnits = 0
+        let stream: TextDisplayStream
+        if let resumeFrom, resumeFrom.fingerprint == fingerprint, resumeFrom.fileSize == fileSize,
+           resumeFrom.pages.first?.startByteOffset == pageStart, let end = resumeFrom.pages.last?.endByteOffset,
+           end < fileSize, let units = resumeFrom.resumeUnits {
+            let reopened = try await TextDisplayStream.open(loader: loader, reflow: reflow, at: end)
+            stream = reopened.stream
+            beginsParagraph = reopened.beginsParagraph
+            pageStart = end
+            index = resumeFrom
+            totalUnits = units
+            estimate = max(64, totalUnits / index.pageCount)
+        } else {
+            stream = try await TextDisplayStream.open(loader: loader, reflow: reflow)
+        }
         func refill() async throws {
             try await stream.refill()
             try await pace(index.pageCount)
@@ -64,7 +84,7 @@ public enum TextStreamingPaginator {
                 try await refill()
                 continue
             }
-            var span = min(max(estimate * 2, 64), maximumSpanUnits)
+            var span = min(max(min(estimate, maximumSpanUnits) * 2, 64), maximumSpanUnits)
             var length: Int
             while true {
                 var spanEnd = Self.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
@@ -100,6 +120,10 @@ public enum TextStreamingPaginator {
             if cursor > dropConsumedAboveUnits {
                 stream.dropFirst(cursor)
                 cursor = 0
+            }
+            if let checkpoint, pageEnd < fileSize {
+                index.resumeUnits = totalUnits
+                try checkpoint(index)
             }
             try await pace(index.pageCount)
             if pageEnd >= fileSize { break }

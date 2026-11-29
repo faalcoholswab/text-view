@@ -33,7 +33,9 @@ public enum ArchiveFormatDetector {
         let length = Int(min(source.byteCount, 8))
         do {
             let prefix = try ZipInput(source).read(at: 0, count: length, before: source.byteCount)
-            return detect(prefix: prefix)
+            let format = detect(prefix: prefix)
+            if format == .zip, source.byteCount < UInt64(ZipDirectory.endRecordLength) { return nil }
+            return format
         } catch ZipFileError.shortRead {
             throw ArchiveOpenError.corruptedArchive
         } catch ZipFileError.unreadable {
@@ -50,12 +52,22 @@ public enum ArchiveFormatDetector {
     public static func isEPUB(fileURL: URL) throws -> Bool {
         let zip = try ZipArchiveReader(fileURL: fileURL, limits: .comicBook)
         let index = try EPUBArchiveIndex(archive: zip)
-        if index.existingPath("META-INF/container.xml") != nil { return true }
-        let mime = Data("application/epub+zip".utf8)
-        guard let marker = try zip.listEntries().first(where: { $0.kind == .file && $0.path == "mimetype" }) else {
-            return false
+        let hasContainer = index.existingPath("META-INF/container.xml") != nil
+        guard let marker = try zip.listEntries().first(where: { $0.kind == .file && $0.path == "mimetype" }),
+              zip.isStoredEntry(id: marker.id) else {
+            return hasContainer
         }
-        return try zip.matchesStoredEntry(id: marker.id, bytes: mime)
+        let epubType = "application/epub+zip"
+        if !hasContainer {
+            return (try? zip.matchesStoredEntry(id: marker.id, bytes: Data(epubType.utf8))) ?? false
+        }
+        // A bare media type has at most 127 bytes per component plus the slash.
+        guard let bytes = try? zip.readEntry(id: marker.id, maxOutputBytes: 255) else { return true }
+        let mediaType = String(decoding: bytes, as: UTF8.self)
+            .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)[0]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bareType = #"\A[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\z"#
+        return mediaType.lowercased() == epubType || mediaType.range(of: bareType, options: .regularExpression) == nil
     }
 }
 
@@ -170,7 +182,7 @@ public enum SevenZipHeaderPreflight {
                 throw ArchiveOpenError.corruptedArchive
             }
             let raw = try coder.decode(packed, count: Int(streams.unpackedBytes))
-            if let expected = streams.folderCRC, crc(raw[...]) != expected {
+            if let expected = streams.unpackedCRC, crc(raw[...]) != expected {
                 throw ArchiveOpenError.corruptedArchive
             }
             var decoded = Header(bytes: raw)
@@ -283,14 +295,14 @@ public enum SevenZipHeaderPreflight {
         mutating func streams(
             packedRegion: UInt64, entryLimit: UInt64, encodedCaps: (packed: UInt64, unpacked: UInt64)? = nil
         ) throws -> (packOffset: UInt64, packedBytes: UInt64, unpackedBytes: UInt64, coder: MetadataCoder?,
-                     packCRC: UInt32?, folderCRC: UInt32?) {
+                     packCRC: UInt32?, unpackedCRC: UInt32?) {
             let encoded = encodedCaps != nil
             var packOffset: UInt64 = 0
             var packedBytes: UInt64 = 0
             var unpackedBytes: UInt64 = 0
             var coder: MetadataCoder?
             var packCRC: UInt32?
-            var folderCRC: UInt32?
+            var unpackedCRC: UInt32?
             if tag == 0x06 {
                 _ = try byte()
                 packOffset = try number()
@@ -369,7 +381,7 @@ public enum SevenZipHeaderPreflight {
                 if tag == 0x0a {
                     _ = try byte()
                     let digest = try digests(count)
-                    if encoded, !digest.values.isEmpty { folderCRC = digest.values.zipUInt32(at: 0) }
+                    if encoded, !digest.values.isEmpty { unpackedCRC = digest.values.zipUInt32(at: 0) }
                     let defined = digest.bitmap
                     let bits = defined?.startIndex ?? 0
                     for i in folders.indices {
@@ -409,12 +421,13 @@ public enum SevenZipHeaderPreflight {
                 }
                 if tag == 0x0a {
                     _ = try byte()
-                    _ = try digests(neededDigests)
+                    let digest = try digests(neededDigests)
+                    if encoded, !digest.values.isEmpty { unpackedCRC = digest.values.zipUInt32(at: 0) }
                 }
                 try expect(0x00)
             }
             try expect(0x00)
-            return (packOffset, packedBytes, unpackedBytes, coder, packCRC, folderCRC)
+            return (packOffset, packedBytes, unpackedBytes, coder, packCRC, unpackedCRC)
         }
 
         private mutating func digests(_ count: UInt64) throws -> (bitmap: ArraySlice<UInt8>?, values: ArraySlice<UInt8>) {

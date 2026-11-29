@@ -107,13 +107,13 @@ struct MarkupTokenizer {
     }
 
     /// Throws `CancellationError` from inside long scans (text runs, comments, raw text, names).
-    mutating func next() throws -> MarkupToken? {
+    mutating func next(discardText: Bool = false) throws -> MarkupToken? {
         if let raw = pendingRawText {
             pendingRawText = nil
             if let text = try scanRawText(until: raw) { return .text(text) }
         }
         while index < bytes.count {
-            guard bytes[index] == Byte.lessThan else { return .text(try scanText()) }
+            guard bytes[index] == Byte.lessThan else { return .text(try scanText(discard: discardText)) }
             let next = byte(at: index + 1)
             if next == Byte.exclamation {
                 if hasPrefix("<!--", at: index) {
@@ -124,7 +124,7 @@ struct MarkupTokenizer {
                     if found == nil { reachedTruncatedMarkup = true }
                     let end = found ?? bytes.count
                     index = min(end + 3, bytes.count)
-                    return .text(String(decoding: bytes[start..<end], as: UTF8.self))
+                    return .text(discardText ? "" : String(decoding: bytes[start..<end], as: UTF8.self))
                 } else {
                     try skipDeclaration()
                 }
@@ -231,14 +231,14 @@ struct MarkupTokenizer {
         index = position
     }
 
-    private mutating func scanText() throws -> String {
+    private mutating func scanText(discard: Bool = false) throws -> String {
         let start = index
         while index < bytes.count, bytes[index] != Byte.lessThan {
             try Self.checkpoint(index)
             index += 1
         }
         try conformance?.checkReferences(bytes[start..<index], inAttribute: false)
-        return MarkupEntities.decode(bytes[start..<index])
+        return discard ? "" : MarkupEntities.decode(bytes[start..<index])
     }
 
     private mutating func scanRawText(until name: String) throws -> String? {
@@ -798,7 +798,7 @@ struct MarkupElement: Sendable {
     /// `XMLConformance` violation.
     static func parse(
         _ data: Data, html: Bool = false, strict: Bool = false, checksXMLConformance: Bool = false,
-        budget: Budget = .metadata
+        budget: Budget = .metadata, discardingTextIn: Set<String> = []
     ) throws -> MarkupElement {
         var tokenizer = MarkupTokenizer(
             data: data, rawTextElements: html ? ["script", "style"] : [], strict: strict,
@@ -815,7 +815,7 @@ struct MarkupElement: Sendable {
             open[element.localName, default: 1] -= 1
             stack[stack.count - 1].children.append(.element(element))
         }
-        while let token = try tokenizer.next() {
+        while let token = try tokenizer.next(discardText: discardingTextIn.contains(stack[stack.count - 1].localName)) {
             count += 1
             if count & 0xFFF == 0 { try Task.checkCancellation() }
             switch token {
@@ -852,7 +852,9 @@ struct MarkupElement: Sendable {
                 nodes += 1
                 textBytes += text.utf8.count
                 guard nodes <= budget.maxNodes, textBytes <= budget.maxTextBytes else { throw BudgetExceeded() }
-                stack[stack.count - 1].children.append(.text(text))
+                if !discardingTextIn.contains(stack[stack.count - 1].localName) {
+                    stack[stack.count - 1].children.append(.text(text))
+                }
             }
         }
         if strict, stack.count > 1 || tokenizer.reachedTruncatedMarkup { throw NotWellFormed() }

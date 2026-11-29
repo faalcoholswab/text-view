@@ -38,39 +38,39 @@ public enum MOBIParser {
         }
     }
 
+    public static func chapterSource(
+        fileURL: URL, limits: ConvertedBookLimits = .standard, checkpoint: @escaping () async throws -> Void
+    ) async throws -> ConvertedChapterSource {
+        try await chapterSource(source: ZipFile(url: fileURL), limits: limits, checkpoint: checkpoint)
+    }
+
+    static func chapterSource(
+        source: any RandomAccessByteSource, limits: ConvertedBookLimits = .standard,
+        checkpoint: @escaping () async throws -> Void
+    ) async throws -> ConvertedChapterSource {
+        guard source.byteCount <= limits.maxInputBytes else { throw ConvertedBookError.limitExceeded("파일 크기") }
+        try await checkpoint()
+        let database = try PalmDatabase(source: source)
+        switch database.typeCreator {
+        case "BOOKMOBI":
+            let book = try MOBIBook(database: database, limits: limits)
+            return try await book.chapterSource(checkpoint: checkpoint)
+        case "TEXtREAd":
+            let input = try palmDOCInput(database)
+            let text = try await decompressText(input, in: database, limits: limits, checkpoint: checkpoint)
+            let (paragraphs, ranges) = try palmDOCPlan(text, limits: limits)
+            return ConvertedChapterSource(count: ranges.count) { palmDOCChapter(paragraphs[ranges[$0]], index: $0) }
+        default:
+            throw ConvertedBookError.unsupported("PalmDB 형식 \(database.typeCreator)")
+        }
+    }
+
     // MARK: PalmDOC
 
     private static func palmDOC(_ database: PalmDatabase, limits: ConvertedBookLimits) throws -> ConvertedBook {
-        let header = try database.record(0)
-        guard header.count >= 16 else { throw ConvertedBookError.damaged("PalmDOC 헤더") }
-        let compression = header.uint16(at: 0)
-        let recordCount = Int(header.uint16(at: 8))
-        guard recordCount < database.count else { throw ConvertedBookError.damaged("PalmDOC 레코드 수") }
-        let bytes = try decompressText(
-            database, records: 1..<(1 + recordCount), compression: compression,
-            trailingFlags: 0, textLength: Int(header.uint32(at: 4)), limits: limits
-        )
-        let text = String(validatingUTF8Bytes: bytes) ?? ConvertedTextDecoding.decode(bytes, charset: "windows-1252") ?? ""
-        let paragraphs = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n")
-            .map { XHTMLText.collapsed(String($0)) }.filter { !$0.isEmpty }
-        guard !paragraphs.isEmpty else { throw ConvertedBookError.empty }
-        var chapters: [ConvertedBook.Chapter] = []
-        var body = ""
-        var first: String?
-        func flush() {
-            guard !body.isEmpty else { return }
-            chapters.append(ConvertedBook.Chapter(title: first ?? "\(chapters.count + 1)장", body: body))
-            body = ""
-            first = nil
-        }
-        let chapterBytes = max(64 * 1_024, limits.maxTextBytes / max(1, limits.maxChapters))
-        for paragraph in paragraphs {
-            if first == nil { first = XHTMLText.shortTitle(paragraph, limit: 40) }
-            body += "<p>" + XHTMLText.escape(paragraph) + "</p>\n"
-            if body.utf8.count >= chapterBytes { flush() }
-        }
-        flush()
-        guard chapters.count <= limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
+        let bytes = try decompressText(palmDOCInput(database), in: database, limits: limits)
+        let (paragraphs, ranges) = try palmDOCPlan(bytes, limits: limits)
+        let chapters = ranges.enumerated().map { palmDOCChapter(paragraphs[$1], index: $0) }
         let title = database.name.isEmpty ? (chapters.first?.title ?? "") : database.name
         return ConvertedBook(
             title: title, chapters: chapters,
@@ -78,28 +78,67 @@ public enum MOBIParser {
         )
     }
 
+    private static func palmDOCInput(_ database: PalmDatabase) throws -> TextInput {
+        let header = try database.record(0)
+        guard header.count >= 16 else { throw ConvertedBookError.damaged("PalmDOC 헤더") }
+        let compression = header.uint16(at: 0)
+        let recordCount = Int(header.uint16(at: 8))
+        guard recordCount < database.count else { throw ConvertedBookError.damaged("PalmDOC 레코드 수") }
+        return TextInput(records: 1..<(1 + recordCount), compression: compression,
+                         trailingFlags: 0, length: Int(header.uint32(at: 4)))
+    }
+
+    private static func palmDOCPlan(
+        _ bytes: [UInt8], limits: ConvertedBookLimits
+    ) throws -> ([String], [Range<Int>]) {
+        let text = String(validatingUTF8Bytes: bytes) ?? ConvertedTextDecoding.decode(bytes, charset: "windows-1252") ?? ""
+        let paragraphs = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n")
+            .map { XHTMLText.collapsed(String($0)) }.filter { !$0.isEmpty }
+        guard !paragraphs.isEmpty else { throw ConvertedBookError.empty }
+        let chapterBytes = max(64 * 1_024, limits.maxTextBytes / max(1, limits.maxChapters))
+        var ranges: [Range<Int>] = []
+        var start = 0, size = 0
+        for (index, paragraph) in paragraphs.enumerated() {
+            try Task.checkCancellation()
+            size += XHTMLText.escape(paragraph).utf8.count + 8
+            if size >= chapterBytes {
+                ranges.append(start..<(index + 1))
+                start = index + 1
+                size = 0
+            }
+        }
+        if start < paragraphs.count { ranges.append(start..<paragraphs.count) }
+        guard ranges.count <= limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
+        return (paragraphs, ranges)
+    }
+
+    private static func palmDOCChapter(_ paragraphs: ArraySlice<String>, index: Int) -> ConvertedBook.Chapter {
+        let title = paragraphs.first.map { XHTMLText.shortTitle($0, limit: 40) } ?? "\(index + 1)장"
+        return ConvertedBook.Chapter(title: title, body: paragraphs.map { "<p>" + XHTMLText.escape($0) + "</p>\n" }.joined())
+    }
+
     // MARK: Decompression
 
-    /// Text records `records` concatenated after removing trailing entries and decompressing,
-    /// stopping at `textLength` and within `limits.maxTextBytes`.
-    static func decompressText(
-        _ database: PalmDatabase, records: Range<Int>, compression: UInt16, trailingFlags: UInt16, textLength: Int,
-        limits: ConvertedBookLimits
-    ) throws -> [UInt8] {
-        switch compression {
+    fileprivate struct TextInput {
+        let records: Range<Int>
+        let compression: UInt16
+        let trailingFlags: UInt16
+        let length: Int
+
+        func capacity(limits: ConvertedBookLimits) throws -> Int {
+            switch compression {
         case 1, 2: break
         case 17480: throw ConvertedBookError.unsupported("HUFF/CDIC 압축")
         default: throw ConvertedBookError.unsupported("압축 방식 \(compression)")
+            }
+            guard length <= limits.maxTextBytes, limits.maxTextBytes > 0 else {
+                throw ConvertedBookError.limitExceeded("본문 크기")
+            }
+            return length > 0 ? length : limits.maxTextBytes
         }
-        guard textLength <= limits.maxTextBytes, limits.maxTextBytes > 0 else {
-            throw ConvertedBookError.limitExceeded("본문 크기")
-        }
-        let cap = textLength > 0 ? textLength : limits.maxTextBytes
-        var output: [UInt8] = []
-        output.reserveCapacity(min(cap, 16 * 1_024 * 1_024))
-        for index in records {
+
+        func append(_ index: Int, from database: PalmDatabase, to output: inout [UInt8], limit cap: Int) throws {
             try Task.checkCancellation()
-            guard output.count < cap else { break }
             var record = [UInt8](try database.record(index))
             record.removeLast(min(record.count, trailingEntriesSize(record, flags: trailingFlags)))
             if compression == 1 {
@@ -112,12 +151,43 @@ public enum MOBIParser {
                 }
             }
         }
-        if textLength > 0, output.count != textLength {
-            throw ConvertedBookError.damaged("PalmDOC 본문 길이")
+
+        func validate(_ count: Int, capacity: Int) throws {
+            if length > 0, count != length { throw ConvertedBookError.damaged("PalmDOC 본문 길이") }
+            if length == 0, count == capacity { throw ConvertedBookError.limitExceeded("본문 크기") }
         }
-        if textLength == 0, output.count == cap {
-            throw ConvertedBookError.limitExceeded("본문 크기")
+    }
+
+    fileprivate static func decompressText(
+        _ input: TextInput, in database: PalmDatabase, limits: ConvertedBookLimits
+    ) throws -> [UInt8] {
+        let capacity = try input.capacity(limits: limits)
+        var output: [UInt8] = []
+        output.reserveCapacity(min(capacity, 16 * 1_024 * 1_024))
+        for index in input.records {
+            guard output.count < capacity else { break }
+            try input.append(index, from: database, to: &output, limit: capacity)
         }
+        try input.validate(output.count, capacity: capacity)
+        return output
+    }
+
+    fileprivate static func decompressText(
+        _ input: TextInput, in database: PalmDatabase, limits: ConvertedBookLimits, checkpoint: () async throws -> Void
+    ) async throws -> [UInt8] {
+        let capacity = try input.capacity(limits: limits)
+        var output: [UInt8] = []
+        output.reserveCapacity(min(capacity, 16 * 1_024 * 1_024))
+        var nextCheckpoint = 0
+        for index in input.records {
+            guard output.count < capacity else { break }
+            if output.count >= nextCheckpoint {
+                try await checkpoint()
+                nextCheckpoint = output.count + 256 * 1_024
+            }
+            try input.append(index, from: database, to: &output, limit: capacity)
+        }
+        try input.validate(output.count, capacity: capacity)
         return output
     }
 
@@ -198,28 +268,42 @@ public enum PalmDOCLZ77 {
 
 /// A PalmDB container: header plus record list, every record bounds-checked.
 struct PalmDatabase {
-    let data: Data
+    private struct MemorySource: RandomAccessByteSource {
+        let data: Data
+        var byteCount: UInt64 { UInt64(data.count) }
+        func read(at offset: UInt64, count: Int) throws -> Data {
+            let start = data.startIndex + Int(offset)
+            return data.subdata(in: start..<(start + count))
+        }
+    }
+
+    private let input: ZipInput
     let name: String
     let typeCreator: String
     private let offsets: [Int]
 
     init(_ data: Data) throws {
-        guard data.count >= 78 else { throw ConvertedBookError.notRecognized }
-        self.data = data
-        let bytes = [UInt8](data.prefix(78))
+        try self.init(source: MemorySource(data: data))
+    }
+
+    init(source: any RandomAccessByteSource) throws {
+        let input = ZipInput(source)
+        guard input.byteCount >= 78 else { throw ConvertedBookError.notRecognized }
+        self.input = input
+        let bytes = try input.readBytes(at: 0, count: 78, before: input.byteCount)
         let nameBytes = bytes[0..<32].prefix { $0 != 0 }
         name = ConvertedTextDecoding.decode(Array(nameBytes), charset: "windows-1252").map(XHTMLText.collapsed) ?? ""
         typeCreator = String(decoding: bytes[60..<68], as: UTF8.self)
         let count = Int(UInt16(bytes[76]) << 8 | UInt16(bytes[77]))
-        guard count > 0, 78 + count * 8 <= data.count else { throw ConvertedBookError.damaged("PalmDB 레코드 목록") }
+        guard count > 0, UInt64(78 + count * 8) <= input.byteCount else { throw ConvertedBookError.damaged("PalmDB 레코드 목록") }
         var offsets: [Int] = []
         offsets.reserveCapacity(count)
-        let list = [UInt8](data[data.startIndex + 78 ..< data.startIndex + 78 + count * 8])
+        let list = try input.readBytes(at: 78, count: count * 8, before: input.byteCount)
         for index in 0..<count {
             let base = index * 8
             let offset = Int(UInt32(list[base]) << 24 | UInt32(list[base + 1]) << 16 | UInt32(list[base + 2]) << 8
                 | UInt32(list[base + 3]))
-            guard offset >= 78 + count * 8, offset <= data.count, offset >= (offsets.last ?? 0) else {
+            guard offset >= 78 + count * 8, UInt64(offset) <= input.byteCount, offset >= (offsets.last ?? 0) else {
                 throw ConvertedBookError.damaged("PalmDB 레코드 위치")
             }
             offsets.append(offset)
@@ -231,13 +315,12 @@ struct PalmDatabase {
 
     func record(_ index: Int) throws -> Data {
         let size = try recordSize(index)
-        let start = offsets[index]
-        return data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + size))
+        return try input.read(at: UInt64(offsets[index]), count: size, before: input.byteCount)
     }
 
     func recordSize(_ index: Int) throws -> Int {
         guard offsets.indices.contains(index) else { throw ConvertedBookError.damaged("PalmDB 레코드 \(index)") }
-        let end = index + 1 < offsets.count ? offsets[index + 1] : data.count
+        let end = index + 1 < offsets.count ? offsets[index + 1] : Int(input.byteCount)
         return end - offsets[index]
     }
 }
@@ -334,7 +417,7 @@ private struct MOBIBook {
         return database.name
     }
 
-    mutating func convert() throws -> ConvertedBook {
+    private func textInput() throws -> (MOBIParser.TextInput, isKF8: Bool) {
         let headerLength = Int(header.uint32(at: 20))
         let isKF8 = header.uint32(at: 36) >= 8
         if isKF8 {
@@ -348,18 +431,37 @@ private struct MOBIBook {
         let trailingFlags: UInt16 = headerLength >= 0xE4 && header.count >= 0xF4 ? header.uint16(at: 0xF2) : 0
         let recordCount = Int(header.uint16(at: 8))
         let textEnd = min(1 + recordCount, database.count, max(1, firstImageIndex))
-        let text = try MOBIParser.decompressText(
-            database, records: 1..<max(1, textEnd), compression: header.uint16(at: 0), trailingFlags: trailingFlags,
-            textLength: Int(header.uint32(at: 4)), limits: limits
+        let input = MOBIParser.TextInput(
+            records: 1..<max(1, textEnd), compression: header.uint16(at: 0), trailingFlags: trailingFlags,
+            length: Int(header.uint32(at: 4))
         )
+        return (input, isKF8)
+    }
+
+    mutating func convert() throws -> ConvertedBook {
+        let (input, isKF8) = try textInput()
+        let text = try MOBIParser.decompressText(input, in: database, limits: limits)
         var coverPath: String?
         if let offset = exth[201]?.first.map({ $0.uint32(at: 0) }), offset != 0xFFFF_FFFF {
             coverPath = image(recordIndex: Int(offset) + 1)
         }
-        var chapters = try isKF8 ? kf8Chapters(text) : mobi6Chapters(text)
-        guard !chapters.isEmpty else { throw ConvertedBookError.empty }
-        if chapters.count > limits.maxChapters { throw ConvertedBookError.limitExceeded("장 수") }
-        for index in chapters.indices where chapters[index].title.isEmpty { chapters[index].title = "\(index + 1)장" }
+        let (bytes, ranges) = try parts(text, isKF8: isKF8)
+        var plan = ChapterGroups()
+        for range in ranges {
+            try Task.checkCancellation()
+            try plan.append(parse(Data(decode(Array(bytes[range])).utf8)))
+        }
+        let groups = try plan.finish(limit: limits.maxChapters)
+        var chapterByID: [String: Int] = [:]
+        for (index, group) in groups.enumerated() {
+            for id in ConvertedHTMLSerializer.identifiers(in: group, maxDepth: limits.maxDepth) where chapterByID[id] == nil {
+                chapterByID[id] = index
+            }
+        }
+        var chapters: [ConvertedBook.Chapter] = []
+        for (index, group) in groups.enumerated() {
+            chapters.append(try chapter(group, index: index, resolvesFilepos: !isKF8, chapterByID: chapterByID))
+        }
         let authors = (exth[100] ?? []).map(string).filter { !$0.isEmpty }
         let language = exth[524]?.first.map(string).flatMap { $0.isEmpty ? nil : $0 }
         return ConvertedBook(
@@ -367,6 +469,28 @@ private struct MOBIBook {
             toc: chapters.enumerated().map { ConvertedBook.TOCEntry(title: $1.title, depth: 0, chapterIndex: $0) },
             resources: resources.resources, coverPath: coverPath
         )
+    }
+
+    func chapterSource(checkpoint: @escaping () async throws -> Void) async throws -> ConvertedChapterSource {
+        let (input, isKF8) = try textInput()
+        let text = try await MOBIParser.decompressText(input, in: database, limits: limits, checkpoint: checkpoint)
+        try await checkpoint()
+        let (bytes, ranges) = try parts(text, isKF8: isKF8)
+        var plan = ChapterGroups()
+        var parts = ranges.makeIterator()
+        var index = 0
+        var converter = self
+        return ConvertedChapterSource(next: {
+            while plan.groups.isEmpty {
+                guard let range = parts.next() else { return nil }
+                try await checkpoint()
+                try plan.append(parse(Data(decode(Array(bytes[range])).utf8)))
+            }
+            guard index < limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
+            defer { index += 1 }
+            let group = plan.groups.removeFirst()
+            return try converter.chapter(group, index: index, resolvesFilepos: false, chapterByID: [:], textOnly: true)
+        })
     }
 
     /// Package path of image record `recordIndex` (1-based from the first image record).
@@ -382,7 +506,8 @@ private struct MOBIBook {
 
     // MARK: MOBI 6
 
-    private mutating func mobi6Chapters(_ text: [UInt8]) throws -> [ConvertedBook.Chapter] {
+    private func parts(_ text: [UInt8], isKF8: Bool) throws -> ([UInt8], [Range<Int>]) {
+        if isKF8 { return kf8Parts(text) }
         let anchored = Self.insertingFileposAnchors(text)
         var ranges = Self.pageBreakRanges(anchored)
         guard limits.maxChapters > 0 else { throw ConvertedBookError.limitExceeded("장 수") }
@@ -392,13 +517,7 @@ private struct MOBIBook {
                 ranges[start].lowerBound..<ranges[min(start + group, ranges.count) - 1].upperBound
             }
         }
-        var parts: [[MarkupElement.Node]] = []
-        for range in ranges {
-            try Task.checkCancellation()
-            let markup = Data(decode(Array(anchored[range])).utf8)
-            parts.append(try parse(markup))
-        }
-        return try chapters(from: parts, resolvesFilepos: true)
+        return (anchored, ranges)
     }
 
     /// Inserts `<a id="fileposN"></a>` at every offset a `filepos` link targets (moved before a
@@ -481,7 +600,7 @@ private struct MOBIBook {
 
     // MARK: KF8
 
-    private mutating func kf8Chapters(_ text: [UInt8]) throws -> [ConvertedBook.Chapter] {
+    private func kf8Parts(_ text: [UInt8]) -> ([UInt8], [Range<Int>]) {
         var flow = text[...]
         let fdst = Int(header.uint32(at: 0xC0))
         if fdst > 0, fdst < database.count, let record = try? database.record(fdst),
@@ -503,13 +622,9 @@ private struct MOBIBook {
             }
         }
         if starts.first != 0 { starts.insert(0, at: 0) }
-        var parts: [[MarkupElement.Node]] = []
-        for (offset, start) in starts.enumerated() {
-            try Task.checkCancellation()
-            let end = offset + 1 < starts.count ? starts[offset + 1] : bytes.count
-            parts.append(try parse(Data(decode(Array(bytes[start..<end])).utf8)))
-        }
-        return try chapters(from: parts, resolvesFilepos: false)
+        return (bytes, starts.enumerated().map { offset, start in
+            start..<(offset + 1 < starts.count ? starts[offset + 1] : bytes.count)
+        })
     }
 
     /// Base-32 (0-9, A-V) record number in `kindle:embed:XXXX`.
@@ -536,19 +651,18 @@ private struct MOBIBook {
     /// Chapters from parsed parts: long parts are split between top-level blocks, parts without
     /// content are carried into the next one (their anchors still resolve), and links are
     /// resolved through the ids each chapter ends up holding.
-    private mutating func chapters(
-        from parts: [[MarkupElement.Node]], resolvesFilepos: Bool
-    ) throws -> [ConvertedBook.Chapter] {
-        let maxBytes = 512 * 1_024
+    private struct ChapterGroups {
         var groups: [[MarkupElement.Node]] = []
         var carried: [MarkupElement.Node] = []
-        for part in parts {
+
+        mutating func append(_ part: [MarkupElement.Node]) throws {
             var current = carried
             carried = []
             var size = 0
             for node in part {
+                try Task.checkCancellation()
                 let bytes = ConvertedHTMLSerializer.approximateBytes(node)
-                if size + bytes > maxBytes, ConvertedHTMLSerializer.hasContent(current) {
+                if size + bytes > 512 * 1_024, ConvertedHTMLSerializer.hasContent(current) {
                     groups.append(current)
                     current = []
                     size = 0
@@ -558,51 +672,49 @@ private struct MOBIBook {
             }
             if ConvertedHTMLSerializer.hasContent(current) { groups.append(current) } else { carried = current }
         }
-        if !carried.isEmpty, !groups.isEmpty { groups[groups.count - 1] += carried }
-        var chapterByID: [String: Int] = [:]
-        for (index, group) in groups.enumerated() {
-            for id in ConvertedHTMLSerializer.identifiers(in: group, maxDepth: limits.maxDepth) where chapterByID[id] == nil {
-                chapterByID[id] = index
-            }
+
+        mutating func finish(limit: Int) throws -> [[MarkupElement.Node]] {
+            guard !groups.isEmpty else { throw ConvertedBookError.empty }
+            guard groups.count <= limit else { throw ConvertedBookError.limitExceeded("장 수") }
+            if !carried.isEmpty { groups[groups.count - 1] += carried }
+            return groups
         }
-        let chapters = chapterByID
-        var result: [ConvertedBook.Chapter] = []
-        for group in groups {
-            try Task.checkCancellation()
-            var collected: [String: String] = [:]
-            collectImages(group, into: &collected)
-            let images = collected
-            let serializer = ConvertedHTMLSerializer(
-                image: { element in
-                    if let recindex = element.attribute("recindex") { return images["r" + recindex] }
-                    return element.attribute("src").flatMap { images["s" + $0] }
-                },
-                link: { element in
-                    if resolvesFilepos,
-                       let target = element.attribute("filepos").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
-                       let chapter = chapters["filepos\(target)"] {
-                        return ConvertedBook.chapterHref(chapter, fragment: "filepos\(target)")
-                    }
-                    let chapterByID = chapters
-                    guard let href = element.attribute("href")?.trimmingCharacters(in: .whitespaces) else { return nil }
-                    if href.hasPrefix("#"), let chapter = chapterByID[String(href.dropFirst())] {
-                        return ConvertedBook.chapterHref(chapter, fragment: String(href.dropFirst()))
-                    }
-                    let lower = href.lowercased()
-                    return lower.hasPrefix("http://") || lower.hasPrefix("https://") ? href : nil
-                },
-                maxDepth: limits.maxDepth
-            )
-            let body = serializer.serialize(group)
-            let title = ConvertedHTMLSerializer.firstHeading(in: group)
-                ?? XHTMLText.shortTitle(group.map { node -> String in
-                    if case let .element(element) = node { return element.textContent(limit: 256) }
-                    if case let .text(text) = node { return text }
-                    return ""
-                }.joined(separator: " "), limit: 40)
-            result.append(ConvertedBook.Chapter(title: title, body: body))
-        }
-        return result
+    }
+
+    private mutating func chapter(
+        _ group: [MarkupElement.Node], index: Int, resolvesFilepos: Bool, chapterByID: [String: Int], textOnly: Bool = false
+    ) throws -> ConvertedBook.Chapter {
+        try Task.checkCancellation()
+        var collected: [String: String] = [:]
+        if !textOnly { collectImages(group, into: &collected) }
+        let images = collected
+        let serializer = ConvertedHTMLSerializer(
+            image: { element in
+                if let recindex = element.attribute("recindex") { return images["r" + recindex] }
+                return element.attribute("src").flatMap { images["s" + $0] }
+            },
+            link: { element in
+                if resolvesFilepos,
+                   let target = element.attribute("filepos").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
+                   let chapter = chapterByID["filepos\(target)"] {
+                    return ConvertedBook.chapterHref(chapter, fragment: "filepos\(target)")
+                }
+                guard let href = element.attribute("href")?.trimmingCharacters(in: .whitespaces) else { return nil }
+                if href.hasPrefix("#"), let chapter = chapterByID[String(href.dropFirst())] {
+                    return ConvertedBook.chapterHref(chapter, fragment: String(href.dropFirst()))
+                }
+                let lower = href.lowercased()
+                return lower.hasPrefix("http://") || lower.hasPrefix("https://") ? href : nil
+            },
+            maxDepth: limits.maxDepth
+        )
+        let title = ConvertedHTMLSerializer.firstHeading(in: group)
+            ?? XHTMLText.shortTitle(group.map { node -> String in
+                if case let .element(element) = node { return element.textContent(limit: 256) }
+                if case let .text(text) = node { return text }
+                return ""
+            }.joined(separator: " "), limit: 40)
+        return ConvertedBook.Chapter(title: title.isEmpty ? "\(index + 1)장" : title, body: serializer.serialize(group))
     }
 
     /// Resolves the image records the nodes reference (`recindex` or `kindle:embed`) up front, so

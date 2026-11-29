@@ -614,13 +614,21 @@ struct TextViewerView: View {
         let paged = pagedReading
         let vertical = verticalWriting
         // A turn that had to load this window arrives with the turn's own transition and announcement.
-        let slides = paged && pageSlidesEnabled
+        let slides = paged && pageTurnAnimated
+        let curl = pageTurn == .curl
         let shownBottomCover = model.speech.isActive ? max(0, hudHeights.bottom - aboveSafeBottom) : progressCover
         let shownTopCover = max(0, frame.safeTop + hudHeights.top - textTop)
+        var textSettings = settings.value.text
+        // A spread kept from an earlier Pro period shows single pages again without Pro.
+        if !pro.allows(.twoPageSpread) { textSettings.pageSpread = .off }
         let style = TextViewportStyle(
-            settings: settings.value.text, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
+            settings: textSettings, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
             paged: paged,
-            text: UIColor(palette.text), tint: UIColor(palette.accent), highlight: UIColor(palette.highlight)
+            text: UIColor(palette.text), tint: UIColor(palette.accent), highlight: UIColor(palette.highlight),
+            paper: UIColor(palette.background),
+            landscape: TextSpreadLayout.isLandscape(
+                readerWidth: Double(frame.screen.width), readerHeight: Double(frame.screen.height)
+            )
         )
         // Vertical pages lie right to left, so a swipe toward the left goes back.
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
@@ -629,6 +637,7 @@ struct TextViewerView: View {
                 VerticalTextPageRepresentable(
                     handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID, opening: model.opening,
                     arrival: slides ? model.arrivalDirection : 0, announcesArrival: model.arrivalDirection != 0,
+                    hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
                     chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned, style: style,
@@ -638,12 +647,14 @@ struct TextViewerView: View {
                     onPage: { model.didPaginate($0, displayID: displayID) },
                     onTap: { handleTap(CGPoint(x: $0.x, y: $0.y + textTop), in: frame.screen) },
                     onSwipe: { towardLeft in _ = turn((towardLeft ? 1 : -1) * swipeSign) },
-                    onToggleChrome: toggleChrome, onTurn: turn
+                    onToggleChrome: toggleChrome, onTurn: turn,
+                    onSpeechSpread: { model.followSpeech(intoSpreadFrom: $0, displayID: displayID) }
                 )
             } else {
                 TextViewportRepresentable(
                     handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID, opening: model.opening,
                     arrival: slides ? model.arrivalDirection : 0, announcesArrival: paged && model.arrivalDirection != 0,
+                    hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
                     chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned, style: style,
@@ -665,7 +676,8 @@ struct TextViewerView: View {
                     onInteraction: { active in
                         if model.displayID == displayID { textInteraction = active }
                     },
-                    onToggleChrome: toggleChrome, onTurn: turn
+                    onToggleChrome: toggleChrome, onTurn: turn,
+                    onSpeechSpread: { model.followSpeech(intoSpreadFrom: $0, displayID: displayID) }
                 )
             }
         }
@@ -754,15 +766,15 @@ struct TextViewerView: View {
         guard model.displayID == displayID, !autoScrollSuspended, let view = viewport.view,
               view.displayID == displayID else { return }
         if let vertical = view as? VerticalTextPageView, vertical.canAutoAdvance,
-           vertical.step(1, animated: pageSlidesEnabled, revealingChrome: false) {
+           vertical.step(1, animated: pageTurnAnimated, revealingChrome: false) {
             _ = startAutoScroll()
         } else if model.canMoveForward {
             if let text = view as? TextViewport, let boundary = text.autoScrollBoundary() {
                 autoScrollCarryFrom = displayID
                 model.continueScrolling(1, top: boundary.top, end: boundary.end)
-            } else if view is VerticalTextPageView {
+            } else if let vertical = view as? VerticalTextPageView {
                 autoScrollCarryFrom = displayID
-                model.next()
+                model.next(from: vertical.windowBoundary)
             }
         }
     }
@@ -797,7 +809,7 @@ struct TextViewerView: View {
         guard model.canNavigate else { return false }
         stopAutoScroll()
         let paged = pagedReading
-        let animated = paged ? pageSlidesEnabled : !continuingSpeech && !reduceMotion && !ReaderPowerPolicy.shared.reduced
+        let animated = paged ? pageTurnAnimated : !continuingSpeech && !reduceMotion && !ReaderPowerPolicy.shared.reduced
         let view = model.anchors.isEmpty ? nil : viewport.view
         if !model.anchors.isEmpty {
             guard let view, view.displayID == model.displayID, !view.hasTextInteraction else { return false }
@@ -822,20 +834,28 @@ struct TextViewerView: View {
             }
         }
         guard step < 0 ? model.canMoveBack : model.canMoveForward else { return revealed }
-        // The adjacent window replaces this view; its first page pushes out a picture of this one,
-        // taken as it is on screen, so a turn during a running push continues from where it is.
+        // The adjacent window replaces this view; its first page pushes out (or curls away) a
+        // picture of this one, taken as it is on screen, so a turn during a running push continues
+        // from where it is.
         if let view, paged, animated {
-            viewport.outgoingPage = view.snapshotView(afterScreenUpdates: false)
+            viewport.outgoingPage = view.outgoingPicture(turning: step)
         }
         let preserve = continuingSpeech && model.restartReadAloud(afterDisplay: model.displayID)
-        if step < 0 { model.previous(preservingSpeech: preserve) }
-        else { model.next(preservingSpeech: preserve) }
+        // A spread the window cannot hold whole continues in a window starting (or ending) there.
+        let boundary = paged ? view?.windowBoundary : nil
+        if step < 0 { model.previous(preservingSpeech: preserve, endingAt: boundary) }
+        else { model.next(preservingSpeech: preserve, from: boundary) }
         return true
     }
 
-    private var pageSlidesEnabled: Bool {
-        settings.value.reader.pageTransition == .slide && !reduceMotion && !ReaderPowerPolicy.shared.reduced
+    /// The page turn transition in effect: none under Reduce Motion or reduced power.
+    private var pageTurn: ViewerSettings.ReaderBehavior.PageTransition {
+        settings.value.reader.pageTransition.resolved(
+            reduceMotion: reduceMotion, reducedPower: ReaderPowerPolicy.shared.reduced
+        )
     }
+
+    private var pageTurnAnimated: Bool { pageTurn != .instant }
 
     /// "107 / 365쪽 · 29%" while paging from the book's page index, "약 107 / 365쪽 · 29%" while the
     /// pages are still estimated, "29%" while scrolling; page numbers and percentage cover the whole file.

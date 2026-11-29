@@ -119,14 +119,21 @@ public struct EPUBChapter: Sendable, Hashable, Identifiable {
     public let isLinear: Bool
     /// First TOC title that targets this chapter.
     public let title: String?
+    /// The package lays this chapter out as fixed pages (`rendition:layout` pre-paginated, for
+    /// the whole book or on its itemref).
+    public let isPrePaginated: Bool
 
-    public init(index: Int, manifestID: String, path: String, mediaType: String, isLinear: Bool, title: String?) {
+    public init(
+        index: Int, manifestID: String, path: String, mediaType: String, isLinear: Bool, title: String?,
+        isPrePaginated: Bool = false
+    ) {
         self.index = index
         self.manifestID = manifestID
         self.path = path
         self.mediaType = mediaType
         self.isLinear = isLinear
         self.title = title
+        self.isPrePaginated = isPrePaginated
     }
 }
 

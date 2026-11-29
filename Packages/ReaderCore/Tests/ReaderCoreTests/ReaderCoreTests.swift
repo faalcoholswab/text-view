@@ -521,7 +521,7 @@ final class ReaderCoreTests: XCTestCase {
                 let json = try jsonObject(comic)
                 XCTAssertEqual(Set(json.keys), [
                     "readingDirection", "fitMode", "spreadMode", "coverPageAlone", "widePageAlone",
-                    "marginCropMode", "matchAdjacentCropScale",
+                    "marginCropMode", "matchAdjacentCropScale", "imageCorrection",
                 ])
             }
         }

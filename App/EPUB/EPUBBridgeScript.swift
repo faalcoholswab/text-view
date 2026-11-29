@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import ReaderCore
 
@@ -5,11 +6,54 @@ import ReaderCore
 /// run script (`allowsContentJavaScript` is off) and cannot see this world's functions or its
 /// message handler; the script only reads the shared DOM, applies the app style, restores and
 /// reports the scroll position, and forwards image taps and chapter-turn keys.
+/// The spread and curl part of the script's layout, beside `EPUBPageLayout`.
+struct EPUBPageTurn: Equatable {
+    /// The narrowest landscape viewport (CSS px) that shows two pages side by side; 0 never.
+    let spreadMinimumWidth: Double
+    /// A spread's outer margin and half its gutter (`TextSpreadLayout.spreadSide`).
+    let spreadSide: Double
+    /// Turns curl the page away (drawn by the app over the web view) instead of sliding.
+    let curl: Bool
+
+    /// `allowsSpread` is the Pro entitlement; spreads apply to paged horizontal text only.
+    @MainActor
+    init(settings: ViewerSettings, textScale: Double, allowsSpread: Bool, reduceMotion: Bool) {
+        let text = settings.text
+        // The same text size as the style's CSS.
+        let fontSize = max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1))
+        let spreads = allowsSpread && text.pageSpread == .automatic && settings.readingMode == .paged
+            && !text.writingDirection.turnsPagesRightToLeft
+        spreadMinimumWidth = spreads
+            ? TextSpreadLayout.minimumSpreadWidth(horizontalMargin: text.horizontalMargin, fontSize: fontSize) : 0
+        spreadSide = TextSpreadLayout.spreadSide(horizontalMargin: text.horizontalMargin, fontSize: fontSize)
+        curl = settings.reader.pageTransition.resolved(
+            reduceMotion: reduceMotion, reducedPower: ReaderPowerPolicy.shared.reduced
+        ) == .curl
+    }
+
+    /// Whether a viewport of `size` shows spreads, as the app script decides for any reflowable
+    /// chapter (a fixed-layout or SVG chapter alone stays single).
+    func showsSpread(in size: CGSize) -> Bool {
+        spreadMinimumWidth > 0 && size.width > size.height && Double(size.width) >= spreadMinimumWidth
+    }
+
+    /// `style`'s layout object with these keys added.
+    func layoutObject(_ style: EPUBReaderStyle) -> [String: Any] {
+        style.layout.object.merging([
+            "spreadMinimumWidth": spreadMinimumWidth, "spreadSide": spreadSide, "curl": curl
+        ]) { $1 }
+    }
+}
+
 enum EPUBBridgeScript {
-    static func source(token: Int, style: EPUBReaderStyle, target: EPUBScrollTarget, pageKeys: [String: Bool]) -> String {
+    static func source(
+        token: Int, style: EPUBReaderStyle, pageTurn: EPUBPageTurn, target: EPUBScrollTarget, pageKeys: [String: Bool],
+        prePaginated: Bool
+    ) -> String {
         var config: [String: Any] = [
             "token": token, "css": style.css, "target": targetObject(target), "pageKeys": pageKeys,
-            "layout": style.layout.object, "colors": style.colors.object
+            "prePaginated": prePaginated,
+            "layout": pageTurn.layoutObject(style), "colors": style.colors.object
         ]
         config["family"] = style.customFontFamily
         let json = (try? JSONSerialization.data(withJSONObject: config)).flatMap { String(data: $0, encoding: .utf8) }
@@ -58,6 +102,44 @@ enum EPUBBridgeScript {
         'dialog', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4',
         'h5', 'h6', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section',
         'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
+      // BEGIN spreadPaging (pure; Tests/EPUBSpreadPagingCheck.mjs runs this block)
+      // A paged chapter is `columns` columns shown `perScreen` (1, or 2 in a spread) per screen.
+      // Positions count columns, so a spread, a single page and a rotated layout reopen on the
+      // screen holding the same text; the last screen is always the chapter's end (1).
+      const spreadPaging = {
+        progress(screen, screens, columns, perScreen) {
+          if (screens <= 1) { return 0; }
+          if (screen >= screens - 1) { return 1; }
+          return Math.min(1, Math.max(0, screen) * perScreen / Math.max(1, columns - 1));
+        },
+        screen(progress, screens, columns, perScreen) {
+          const clamped = Math.min(1, Math.max(0, Number(progress) || 0));
+          const column = Math.round(clamped * Math.max(0, columns - 1));
+          return Math.min(Math.max(0, screens - 1), Math.floor(column / Math.max(1, perScreen)));
+        },
+        // A spread's last screen may hold a single column.
+        layout(scrollWidth, viewportWidth, perScreen) {
+          const columns = Math.max(1, Math.round(scrollWidth / (viewportWidth / perScreen)));
+          return { columns, screens: Math.ceil(columns / perScreen) };
+        },
+        // A fixed-layout (pre-paginated) chapter: the package says so, or one of the document's
+        // viewport metas sets a pixel page size. The server's own `width=device-width` tag never does.
+        isPrePaginated(packageSays, viewportContents) {
+          if (packageSays) { return true; }
+          return Array.from(viewportContents || []).some((value) => {
+            const content = String(value || '');
+            return /(^|[,;\s])width\s*=\s*\d/i.test(content) && /(^|[,;\s])height\s*=\s*\d/i.test(content);
+          });
+        },
+        // A paged chapter's end is on screen only once its layout is final: the document, its fonts
+        // and its visible images have loaded and no relayout is due, so late content can no longer
+        // add pages after the shown one.
+        showsEnd(state) {
+          return !!state.loaded && !state.relayoutDue && !state.fontsLoading && !state.imagesPending &&
+            (!state.paged || state.screen >= state.screens - 1);
+        },
+      };
+      // END spreadPaging
       let token = cfg.token;
       let target = cfg.target || {};
       let pageKeys = cfg.pageKeys || {};
@@ -65,6 +147,10 @@ enum EPUBBridgeScript {
       // `currentPage` increases in reading order, regardless of the sign of scrollLeft.
       let pageCount = 1;
       let currentPage = 0;
+      // Columns of the paged chapter and how many each screen shows (`spreadPaging`).
+      let columnCount = 1;
+      let screenColumns = 1;
+      let prePaginatedDocument = null;
       let pageEnd = null;
       let pageStep = 1;
       let pageLimit = 0;
@@ -165,25 +251,44 @@ enum EPUBBridgeScript {
         const next = clampDistance(distance);
         if (verticalWriting()) { moveTo(-next, clampInlineScroll(y), animated); } else { moveTo(0, next, animated); }
       };
+      // Settled once the head is parsed.
+      const prePaginated = () => {
+        if (prePaginatedDocument !== null) { return prePaginatedDocument; }
+        const metas = document.head ? document.head.querySelectorAll('meta[name="viewport" i]') : [];
+        const value = spreadPaging.isPrePaginated(!!cfg.prePaginated,
+          Array.from(metas, (meta) => meta.getAttribute('content')));
+        if (document.readyState !== 'loading') { prePaginatedDocument = value; }
+        return value;
+      };
+      // Two pages side by side (TextSpreadLayout): paged horizontal chapters in a landscape
+      // viewport at least `spreadMinimumWidth` wide; each screen is one spread. Fixed-layout
+      // documents keep their single pages.
+      const spread = () => wantsPages() && !verticalWriting() && Number(layout.spreadMinimumWidth) > 0 &&
+        window.innerWidth > window.innerHeight && window.innerWidth >= Number(layout.spreadMinimumWidth) &&
+        !prePaginated();
       // Lines stay at most 760px long, as in scroll mode; the side margin grows on wide screens.
-      const pageSide = () => Math.max(Number(layout.side) || 0, (pageWidth() - 760) / 2);
+      // A spread's margins and half its gutter are `spreadSide`, grown the same way per page.
+      const pageSide = () => spread()
+        ? Math.max(Number(layout.spreadSide) || 0, (pageWidth() / 2 - 760) / 2)
+        : Math.max(Number(layout.side) || 0, (pageWidth() - 760) / 2);
       const verticalSide = () => Math.min(Math.max(0, Number(layout.side) || 0), pageWidth() / 4);
       const verticalInset = () => Math.min(
         Math.max(Number(layout.vertical) || 0, (window.innerHeight - 760) / 2), window.innerHeight / 4);
 
       const measured = () => {
-        if (isPaged()) { return pageCount > 1 ? currentPage / (pageCount - 1) : 0; }
+        if (isPaged()) { return spreadPaging.progress(currentPage, pageCount, columnCount, screenColumns); }
         const max = maxScroll();
         return max <= 0 ? 0 : scrollDistance() / max;
       };
       const scrollToProgress = (p) => {
         const clamped = Math.min(1, Math.max(0, p));
-        if (isPaged()) { showPage(Math.round(clamped * (pageCount - 1)), false, 0); return; }
+        if (isPaged()) { showPage(spreadPaging.screen(clamped, pageCount, columnCount, screenColumns), false, 0); return; }
         moveAlongFlow(Math.round(clamped * maxScroll()), false, 0);
       };
 
       // Column width plus gap is exactly the viewport width, so page k's column starts at
-      // k * innerWidth + side with no rounding drift; the body is one viewport tall.
+      // k * innerWidth + side with no rounding drift; the body is one viewport tall. A spread
+      // has two columns per viewport, each half of it including the gap.
       function pageCSS() {
         const w = pageWidth();
         const h = Math.max(1, window.innerHeight);
@@ -210,12 +315,14 @@ enum EPUBBridgeScript {
         // Pages always advance to the right; right-to-left text keeps its direction inside them.
         // The zero-specificity rule yields to any direction the book sets on a block itself.
         const rtl = bookRTL ? ':where(body > *:not([dir])) { direction: rtl; }' : '';
+        const columns = spread() ? 'column-count: 2 !important; column-width: auto !important;'
+          : `column-count: auto !important; column-width: ${Math.max(1, w - 2 * side)}px !important;`;
         return rtl + `
     html { width: ${w}px !important; height: ${h}px !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; }
     body { box-sizing: border-box !important; width: ${w}px !important; min-width: 0 !important; max-width: none !important; \
     height: ${h}px !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; \
-    padding: ${vertical}px ${side}px !important; overflow: visible !important; column-count: auto !important; \
-    column-width: ${Math.max(1, w - 2 * side)}px !important; column-gap: ${2 * side}px !important; column-fill: auto !important; }
+    padding: ${vertical}px ${side}px !important; overflow: visible !important; ${columns} \
+    column-gap: ${2 * side}px !important; column-fill: auto !important; }
     img, svg, video, canvas { max-width: 100% !important; max-height: ${room}px !important; object-fit: contain; }
     img, svg, figure, table, pre, video { break-inside: avoid; }
     ${slide}`;
@@ -356,6 +463,28 @@ enum EPUBBridgeScript {
         window.scrollTo({ left: x, top: y, behavior: 'smooth' });
       }
 
+      // A curl turn (`layout.curl`): the app pictures the page as it is now, then the move runs, so
+      // the picture can peel away over the new page. A move waits at most CURL_WAIT_MS for the
+      // app; a newer turn, relayout or jump runs it at once, so turns never queue.
+      const CURL_WAIT_MS = 150;
+      let curlSerial = 0;
+      let pendingCurl = null;
+      function flushCurl() {
+        const pending = pendingCurl;
+        if (!pending) { return false; }
+        pendingCurl = null;
+        clearTimeout(pending.timer);
+        pending.move();
+        return true;
+      }
+      function curlTurn(step, move) {
+        flushCurl();
+        const id = ++curlSerial;
+        pendingCurl = { id, move, timer: setTimeout(() => { if (pendingCurl?.id === id) { flushCurl(); } }, CURL_WAIT_MS) };
+        post({ type: 'curl', token, step, id });
+      }
+      window.__tvCurlGo = (displayToken, id) => displayToken === token && pendingCurl?.id === id && flushCurl();
+
       function scrollInstantly(x, y) {
         // Numeric scrollTo inherits the book's scroll-behavior; hit tests need the new viewport now.
         window.scrollTo({ left: x, top: y, behavior: 'instant' });
@@ -415,6 +544,8 @@ enum EPUBBridgeScript {
         writeStyle();
         applyRootFlow();
         if (pageEnd && (!isPaged() || verticalWriting())) { pageEnd.remove(); pageEnd = null; }
+        columnCount = 1;
+        screenColumns = 1;
         if (!isPaged()) {
           pageCount = 1;
           currentPage = 0;
@@ -431,6 +562,7 @@ enum EPUBBridgeScript {
           pageStep = Math.max(1, w - Math.min(w / 2, Math.ceil(line)));
           pageLimit = maxScroll();
           pageCount = Math.ceil(pageLimit / pageStep) + 1;
+          columnCount = pageCount;
         } else {
           if (!pageEnd) {
             pageEnd = document.createElementNS(XHTML, 'div');
@@ -439,7 +571,11 @@ enum EPUBBridgeScript {
             document.documentElement.appendChild(pageEnd);
           }
           pageEnd.style.display = 'none';
-          pageCount = Math.max(1, Math.round(scroller().scrollWidth / w));
+          // The end marker extends a spread's last screen to a full one when it holds one column.
+          screenColumns = spread() ? 2 : 1;
+          const counts = spreadPaging.layout(scroller().scrollWidth, w, screenColumns);
+          columnCount = counts.columns;
+          pageCount = counts.screens;
           pageStep = w;
           pageLimit = (pageCount - 1) * w;
           pageEnd.style.left = (pageCount * w - 1) + 'px';
@@ -527,6 +663,9 @@ enum EPUBBridgeScript {
         if (relayoutFrame) { return; }
         relayoutFrame = requestAnimationFrame(() => {
           relayoutFrame = 0;
+          flushCurl();
+          // The app's curl picture shows the old layout.
+          post({ type: 'relayout', token });
           clearSlideTransform();
           const anchor = (interacted || (preserveViewport && canKeepViewport())) ? savedAnchor : null;
           preserveViewport = false;
@@ -543,6 +682,8 @@ enum EPUBBridgeScript {
           if ((isPaged() || verticalWriting()) && (scroller().scrollWidth !== laidOutScrollWidth ||
               document.body.scrollWidth !== laidOutBodyScrollWidth)) {
             scheduleRelayout();
+          } else {
+            checkLastPage();
           }
           checkFullVisibility();
         }, 120);
@@ -610,13 +751,17 @@ enum EPUBBridgeScript {
       function turn(step, keyboard = false) {
         if (window.__tvSpeech && !manualMoveAllowed()) { return; }
         cancelLongPress();
+        flushCurl();
         if (isPaged()) {
           const next = currentPage + step;
           if (next >= 0 && next < pageCount) {
             acceptManualMove();
-            // Hit-test the destination before the body is translated for the visual slide.
-            showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
-            scheduleReport();
+            const move = () => {
+              // Hit-test the destination before the body is translated for the visual slide.
+              showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
+              scheduleReport();
+            };
+            if (layout.curl) { curlTurn(step, move); } else { move(); }
             if (keyboard) { post({ type: 'keyTurn', token }); }
             return;
           }
@@ -764,10 +909,27 @@ enum EPUBBridgeScript {
       // paragraph, paragraphs are joined by "\n", collapsible spaces fold into one, and <pre>
       // line breaks end a paragraph. Every UTF-16 unit remembers the text node it came from.
       const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\u00a0';
-      function textIndex() {
+      function textIndex(map = true, bounds = null) {
         const chars = [];
         const nodes = [];
         const offsets = [];
+        let buffer = '';
+        let length = 0;
+        let first = null, last = null;
+        const emit = (c, node, offset) => {
+          if (bounds) {
+            if (node && length >= bounds[0] && length <= bounds[1]) {
+              const point = [node, offset];
+              if (!first) { first = point; }
+              last = point;
+            }
+          } else {
+            buffer += c;
+            if (buffer.length === 4096) { chars.push(buffer); buffer = ''; }
+            if (map) { nodes.push(node); offsets.push(offset); }
+          }
+          length += 1;
+        };
         let paragraphs = 0;
         let empty = true;
         let pending = null;
@@ -779,27 +941,29 @@ enum EPUBBridgeScript {
         const append = (node) => {
           const value = node.nodeValue || '';
           for (let i = 0; i < value.length; i += 1) {
+            if (bounds && length > bounds[1]) { return; }
             const c = value[i];
             if (pre > 0 && c === '\n') {
               breakParagraph();
             } else if (isSpace(c)) {
               if (empty) { pending = null; } else if (!pending) { pending = [node, i]; }
             } else {
-              if (empty && paragraphs > 0) { chars.push('\n'); nodes.push(null); offsets.push(0); }
-              if (pending) { chars.push(' '); nodes.push(pending[0]); offsets.push(pending[1]); }
+              if (empty && paragraphs > 0) { emit('\n', null, 0); }
+              if (pending) { emit(' ', pending[0], pending[1]); }
               pending = null;
-              chars.push(c); nodes.push(node); offsets.push(i);
+              emit(c, node, i);
               empty = false;
             }
           }
         };
         const walk = (parent) => {
           for (let child = parent.firstChild; child; child = child.nextSibling) {
+            if (bounds && length > bounds[1]) { return; }
             const type = child.nodeType;
             if (type === 3 || type === 4) { append(child); continue; }
             if (type !== 1 || child === style) { continue; }
             const name = String(child.localName || '').toLowerCase();
-            if (SKIPPED.has(name)) { continue; }
+            if (SKIPPED.has(name) || child.hasAttribute('data-tv-image-alt')) { continue; }
             const block = name === 'br' || BLOCKS.has(name);
             if (block) { breakParagraph(); }
             if (name === 'pre') { pre += 1; }
@@ -809,6 +973,8 @@ enum EPUBBridgeScript {
           }
         };
         walk(document);
+        if (bounds) { return { first, last }; }
+        chars.push(buffer);
         return { text: chars.join(''), nodes, offsets };
       }
 
@@ -1067,6 +1233,7 @@ enum EPUBBridgeScript {
 
       // Lowercases code point by code point, keeping each one's length so indexes stay aligned.
       const folded = (text) => {
+        if (!/[^\x00-\x7F]/.test(text)) { return text.toLowerCase(); }
         let out = '';
         for (const c of text) {
           const lower = c.toLowerCase();
@@ -1079,18 +1246,21 @@ enum EPUBBridgeScript {
       // marks (or Hangul vowel and final jamo) that may compose with it, so every unit of the
       // normalized text maps back to the first and last source unit of its run.
       const RUN = /[^\p{M}\u1160-\u11FF][\p{M}\u1160-\u11FF]*|[\p{M}\u1160-\u11FF]+/gsu;
-      function normalized(text) {
+      function normalized(text, bounds = null) {
+        if (!/[^\x00-\x7F]/.test(text)) { return bounds || text; }
         let out = '';
-        const starts = [];
-        const ends = [];
+        let length = 0;
+        let first = 0;
         for (const match of text.matchAll(RUN)) {
           const piece = match[0].normalize('NFC');
-          const start = match.index;
-          const end = start + match[0].length - 1;
-          for (let i = 0; i < piece.length; i += 1) { starts.push(start); ends.push(end); }
-          out += piece;
+          if (bounds) {
+            const next = length + piece.length;
+            if (length <= bounds[0] && bounds[0] < next) { first = match.index; }
+            if (bounds[1] < next) { return [first, match.index + match[0].length - 1]; }
+            length = next;
+          } else { out += piece; }
         }
-        return { text: out, starts, ends };
+        return bounds ? null : out;
       }
 
       // Selects the occurrence-th match (0-based, non-overlapping, as the search engine counts).
@@ -1099,25 +1269,24 @@ enum EPUBBridgeScript {
       function findText(query, occurrence, expected) {
         const needle = folded(String(query).trim().normalize('NFC'));
         if (!needle || !document.documentElement) { return false; }
-        const index = textIndex();
-        const source = normalized(index.text);
-        const haystack = folded(source.text);
+        const text = textIndex(false).text;
+        const haystack = folded(normalized(text));
         let position = -1;
         let count = 0;
         for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
           if (count === occurrence) { position = at; }
+          if (position >= 0 && typeof expected !== 'number') { break; }
           count += 1;
         }
         if (position < 0 || (typeof expected === 'number' && count !== expected)) { return false; }
-        let first = source.starts[position];
-        let last = source.ends[position + needle.length - 1];
-        while (first <= last && !index.nodes[first]) { first += 1; }
-        while (last >= first && !index.nodes[last]) { last -= 1; }
-        if (first > last) { return false; }
-        const endNode = index.nodes[last];
+        const bounds = normalized(text, [position, position + needle.length - 1]);
+        if (!bounds) { return false; }
+        const { first, last } = textIndex(false, bounds);
+        if (!first || !last) { return false; }
+        const [endNode, end] = last;
         const range = document.createRange();
-        range.setStart(index.nodes[first], index.offsets[first]);
-        range.setEnd(endNode, Math.min(index.offsets[last] + 1, (endNode.nodeValue || '').length));
+        range.setStart(first[0], first[1]);
+        range.setEnd(endNode, end + 1);
         reveal(firstRect(range));
         const selection = window.getSelection();
         if (selection) {
@@ -1182,11 +1351,37 @@ enum EPUBBridgeScript {
         scrollToProgress(lastProgress);
       }
 
-      // A standalone SVG chapter in paged mode is one page.
-      const reportedPageCount = () => (!layout.paged ? 0 : (isPaged() ? pageCount : 1));
-      const reportPages = () => {
-        post({ type: 'pages', token, pageIndex: currentPage, pageCount: reportedPageCount() });
+      // Pages are columns: the shown screen's first one, how many there are and how many a screen
+      // shows. A standalone SVG chapter in paged mode is one page.
+      const pageReport = () => {
+        if (!layout.paged) { return { pageIndex: 0, pageCount: 0, screenColumns: 1 }; }
+        if (!isPaged()) { return { pageIndex: 0, pageCount: 1, screenColumns: 1 }; }
+        return { pageIndex: currentPage * screenColumns, pageCount: columnCount, screenColumns };
       };
+      const reportPages = () => {
+        post({ type: 'pages', token, ...pageReport() });
+        checkLastPage();
+      };
+
+      // Tells the app once per request when a paged chapter's settled layout shows its last page;
+      // checked after every report and whenever a pending layout step finishes.
+      let lastPageToken = null;
+      function checkLastPage() {
+        if (!layout.paged) { return; }
+        const shows = spreadPaging.showsEnd({
+          loaded: documentLoaded, relayoutDue: !!relayoutFrame || !!imageRelayoutTimer,
+          fontsLoading: !!document.fonts && document.fonts.status === 'loading',
+          // Only an image on the shown screen counts: a lazy one on a skipped spread may never load.
+          imagesPending: Array.from(document.images || []).some(image => !image.complete &&
+            Array.from(image.getClientRects()).some(rect =>
+              rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 0 && rect.top < window.innerHeight)),
+          paged: isPaged(), screen: currentPage, screens: pageCount,
+        });
+        if (!shows) { lastPageToken = null; return; }
+        if (lastPageToken === token) { return; }
+        lastPageToken = token;
+        post({ type: 'lastPage', token });
+      }
 
       // A requested progress is reported as requested, so restoring never rewrites a saved
       // position before images are laid out; any other position is measured. A page count of
@@ -1197,12 +1392,15 @@ enum EPUBBridgeScript {
         savedAnchor = viewportAnchor();
         post({
           type: 'position', token, progress: lastProgress, text: visibleText(savedAnchor), ready, missed: ready && missed,
-          pageIndex: currentPage, pageCount: reportedPageCount()
+          ...pageReport()
         });
+        checkLastPage();
       }
 
       function settle() {
         if (relayoutFrame) { cancelAnimationFrame(relayoutFrame); relayoutFrame = 0; }
+        flushCurl();
+        post({ type: 'relayout', token });
         preserveViewport = false;
         layoutPages();
         applyTarget();
@@ -1476,6 +1674,7 @@ enum EPUBBridgeScript {
       };
       window.__tvApply = (css, family, nextLayout, nextColors) => {
         if (nextColors) { colors = nextColors; }
+        flushCurl();
         clearSlideTransform();
         // A hold that began under another zoom setting never opens.
         cancelLongPress();
@@ -1548,7 +1747,9 @@ enum EPUBBridgeScript {
         if (displayToken === token) { pageKeys = availability; }
       };
       window.__tvGo = (next, nextToken, availability) => {
-        // A report still pending from the previous request must not speak for this one.
+        // A pending curl move belongs to the shown request; a report still pending from it must
+        // not speak for this one.
+        flushCurl();
         if (timer) { clearTimeout(timer); timer = 0; }
         clearSlideTransform();
         pendingSpeechReveal = null;
@@ -1576,6 +1777,7 @@ enum EPUBBridgeScript {
       // The current position for the app when the reader leaves; null when nothing was scrolled
       // since the last confirmed report.
       window.__tvSample = () => {
+        flushCurl();
         if (timer) { clearTimeout(timer); timer = 0; }
         if (!interacted) { return null; }
         lastProgress = measured();

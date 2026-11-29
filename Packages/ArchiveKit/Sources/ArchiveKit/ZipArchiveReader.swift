@@ -9,16 +9,36 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
     private let entries: [ArchiveEntry]
     private let records: [ArchiveEntry.ID: ZipRecord]
     private let limits: ArchiveOpenLimits
+    private let maxCompressedInputBytes: UInt64?
 
     public convenience init(fileURL: URL, limits: ArchiveOpenLimits) throws {
-        try self.init(makeSource: { try ZipFile(url: fileURL) }, limits: limits)
+        try self.init(fileURL: fileURL, limits: limits, maxCompressedInputBytes: nil)
     }
 
     public convenience init(source: any RandomAccessByteSource, limits: ArchiveOpenLimits) throws {
-        try self.init(makeSource: { source }, limits: limits)
+        try self.init(source: source, limits: limits, maxCompressedInputBytes: nil)
     }
 
-    private init(makeSource: () throws -> any RandomAccessByteSource, limits: ArchiveOpenLimits) throws {
+    /// The default caps only empty DEFLATE members at 64 KiB. An explicit cap
+    /// applies to each member's declared compressed size. Use `.max` for no cap.
+    public convenience init(
+        fileURL: URL, limits: ArchiveOpenLimits, maxCompressedInputBytes: UInt64? = nil
+    ) throws {
+        try self.init(makeSource: { try ZipFile(url: fileURL) }, limits: limits,
+                      maxCompressedInputBytes: maxCompressedInputBytes)
+    }
+
+    /// The default caps only empty DEFLATE members at 64 KiB. An explicit cap
+    /// applies to each member's declared compressed size. Use `.max` for no cap.
+    public convenience init(
+        source: any RandomAccessByteSource, limits: ArchiveOpenLimits, maxCompressedInputBytes: UInt64? = nil
+    ) throws {
+        try self.init(makeSource: { source }, limits: limits, maxCompressedInputBytes: maxCompressedInputBytes)
+    }
+
+    private init(
+        makeSource: () throws -> any RandomAccessByteSource, limits: ArchiveOpenLimits, maxCompressedInputBytes: UInt64?
+    ) throws {
         try Task.checkCancellation()
         do {
             let input = ZipInput(try makeSource())
@@ -28,6 +48,7 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
             entries = directory.entries
             records = directory.records
             self.limits = limits
+            self.maxCompressedInputBytes = maxCompressedInputBytes
         } catch ZipFileError.unreadable {
             throw ArchiveOpenError.unreadableFile
         } catch ZipFileError.shortRead {
@@ -43,6 +64,10 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
 
     public func declaredSize(id: ArchiveEntry.ID) -> UInt64? {
         records[id].flatMap { $0.entry.kind == .file ? $0.uncompressed : nil }
+    }
+
+    func isStoredEntry(id: ArchiveEntry.ID) -> Bool {
+        records[id]?.method == 0
     }
 
     public func readEntry(id: ArchiveEntry.ID, maxOutputBytes: UInt64) throws -> Data {
@@ -61,13 +86,15 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
             guard record.uncompressed <= maxOutputBytes else {
                 throw ArchiveReadError.outputLimitExceeded(limit: maxOutputBytes)
             }
+            try checkCompressedInput(for: record)
             var output = ZipOutput(record: record, limits: limits, callerLimit: maxOutputBytes)
             if record.method == 0 {
+                let end = start + record.compressed
                 var remaining = record.compressed
                 var offset = start
                 while remaining > 0 {
                     try Task.checkCancellation()
-                    let chunk = try input.read(at: offset, count: Self.chunkLength(remaining), before: directoryStart)
+                    let chunk = try input.read(at: offset, count: Self.chunkLength(remaining), before: end)
                     try chunk.withUnsafeBytes { try output.append($0.bindMemory(to: UInt8.self)) }
                     offset += UInt64(chunk.count)
                     remaining -= UInt64(chunk.count)
@@ -114,6 +141,7 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
         try ArchiveEntrySecurity.checkOutputSize(
             record.uncompressed, declared: record.uncompressed, callerLimit: maxOutputBytes, limits: limits
         )
+        try checkCompressedInput(for: record)
         let bytes = try decode(record.entry, record.uncompressed)
         guard UInt64(bytes.count) == record.uncompressed else { throw ArchiveReadError.corruptedEntry }
         let crc = try bytes.withUnsafeBytes { raw in
@@ -130,57 +158,88 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
     }
 
     private func payloadStart(for record: ZipRecord) throws -> UInt64 {
-        let header = try input.read(at: record.localOffset, count: 30, before: directoryStart)
+        guard !record.overlapsEarlierMember else { throw ArchiveReadError.corruptedEntry }
+        let end = min(directoryStart, record.nextLocalOffset ?? directoryStart)
+        let header = try input.read(at: record.localOffset, count: ZipRecord.localHeaderLength, before: end)
         guard header.zipUInt32(at: 0) == 0x04034b50,
               header.zipUInt16(at: 6) == record.flags, header.zipUInt16(at: 8) == record.method,
               Int(header.zipUInt16(at: 26)) == record.name.count else {
             throw ArchiveReadError.corruptedEntry
         }
         let extraCount = Int(header.zipUInt16(at: 28))
-        let variable = try input.readBytes(at: record.localOffset + 30, count: record.name.count + extraCount,
-                                           before: directoryStart)
-        guard variable.prefix(record.name.count).elementsEqual(record.name) else {
+        let headerEnd = record.localOffset + UInt64(ZipRecord.localHeaderLength)
+        let variable = try input.readBytes(at: headerEnd, count: record.name.count + extraCount, before: end)
+        let name = variable.prefix(record.name.count)
+        guard name.elementsEqual(record.name) else {
             throw ArchiveReadError.corruptedEntry
         }
         let extra = try ZipExtraFields(variable.dropFirst(record.name.count))
-        var zip64 = Zip64Values(extra.zip64)
+        try checkLocalUnicodePath(for: record, name: name, field: extra.unicodePath)
         let localCRC = header.zipUInt32(at: 14)
         let localUncompressed32 = header.zipUInt32(at: 22)
         let localCompressed32 = header.zipUInt32(at: 18)
-        let localUncompressed = try zip64.sizeOrOffset(localUncompressed32)
-        let localCompressed = try zip64.sizeOrOffset(localCompressed32)
+        let localSizes = try Zip64Values.localSizes(
+            uncompressed: localUncompressed32, compressed: localCompressed32, extra: extra.zip64
+        )
         let descriptor = record.flags & 0x0008 != 0
         guard localCRC == record.crc || (descriptor && localCRC == 0),
-              localUncompressed == record.uncompressed || (descriptor && localUncompressed == 0),
-              localCompressed == record.compressed || (descriptor && localCompressed == 0) else {
+              localSizes.uncompressed == record.uncompressed || (descriptor && localSizes.uncompressed == 0),
+              localSizes.compressed == record.compressed || (descriptor && localSizes.compressed == 0) else {
             throw ArchiveReadError.corruptedEntry
         }
-        let start = record.localOffset + 30 + UInt64(variable.count)
-        guard record.compressed <= directoryStart - start else { throw ArchiveReadError.corruptedEntry }
+        let start = headerEnd + UInt64(variable.count)
+        guard record.compressed <= end - start else { throw ArchiveReadError.corruptedEntry }
         if descriptor {
             let wide = record.usesZip64Sizes || localCompressed32 == .max || localUncompressed32 == .max
-            try checkDescriptor(for: record, at: start + record.compressed, wide: wide)
+            try checkDescriptor(for: record, at: start + record.compressed, before: end,
+                                wide: wide, hasZip64Extra: record.hasZip64Extra || extra.zip64 != nil)
         }
         return start
     }
 
-    private func checkDescriptor(for record: ZipRecord, at offset: UInt64, wide: Bool) throws {
-        let fieldBytes = wide ? 8 : 4
-        let minimum = 4 + 2 * fieldBytes
-        let length = Int(min(UInt64(minimum + 4), directoryStart - offset))
-        guard length >= minimum else { throw ArchiveReadError.corruptedEntry }
-        let bytes = try input.read(at: offset, count: length, before: directoryStart)
-        func matches(at index: Int) -> Bool {
-            let compressed = wide ? bytes.zipUInt64(at: index + 4) : UInt64(bytes.zipUInt32(at: index + 4))
-            let uncompressed = wide ? bytes.zipUInt64(at: index + 12) : UInt64(bytes.zipUInt32(at: index + 8))
-            return bytes.zipUInt32(at: index) == record.crc &&
-                compressed == record.compressed && uncompressed == record.uncompressed
-        }
-        // A signature is optional and is also a possible unsigned descriptor CRC.
-        guard matches(at: 0) ||
-                (length == minimum + 4 && bytes.zipUInt32(at: 0) == 0x08074b50 && matches(at: 4)) else {
+    private func checkLocalUnicodePath(
+        for record: ZipRecord, name: ArraySlice<UInt8>, field: ArraySlice<UInt8>?
+    ) throws {
+        guard let candidate = ZipEntryPath.unicodeOverride(for: name, flags: record.flags, field: field),
+              let path = ZipEntryPath.decodeUTF8(candidate) else { return }
+        do {
+            try ArchiveEntrySecurity.checkPathByteLimit(UInt64(candidate.count), limit: limits.maxPathBytes)
+            try ArchiveEntrySecurity.checkComponentLimit(candidate, limit: limits.maxPathComponents)
+            _ = try ArchiveEntrySecurity.components(of: path)
+            guard !record.usesUnicodeOverride || path == record.entry.path else {
+                throw ArchiveReadError.corruptedEntry
+            }
+        } catch is ArchiveOpenError {
             throw ArchiveReadError.corruptedEntry
         }
+    }
+
+    private func checkDescriptor(
+        for record: ZipRecord, at offset: UInt64, before end: UInt64, wide: Bool, hasZip64Extra: Bool
+    ) throws {
+        func matches(wide: Bool) throws -> Bool {
+            let minimum = wide ? 20 : 12
+            let length = Int(min(UInt64(minimum + 4), end - offset))
+            guard length >= minimum else { return false }
+            let bytes = try input.read(at: offset, count: length, before: end)
+            func matchesFields(at index: Int) -> Bool {
+                let compressed = wide ? bytes.zipUInt64(at: index + 4) : UInt64(bytes.zipUInt32(at: index + 4))
+                let uncompressed = wide ? bytes.zipUInt64(at: index + 12) : UInt64(bytes.zipUInt32(at: index + 8))
+                return bytes.zipUInt32(at: index) == record.crc &&
+                    compressed == record.compressed && uncompressed == record.uncompressed
+            }
+            // A signature is optional and is also a possible unsigned descriptor CRC.
+            return matchesFields(at: 0) ||
+                (length == minimum + 4 && bytes.zipUInt32(at: 0) == 0x08074b50 && matchesFields(at: 4))
+        }
+        if try matches(wide: wide) { return }
+        if !wide, hasZip64Extra, try matches(wide: true) { return }
+        throw ArchiveReadError.corruptedEntry
+    }
+
+    private func checkCompressedInput(for record: ZipRecord) throws {
+        let limit = maxCompressedInputBytes ?? (record.method == 8 && record.uncompressed == 0 ? 64 * 1_024 : .max)
+        guard record.compressed <= limit else { throw ArchiveReadError.entryTooLarge(limit: limit) }
     }
 
     private static let chunkSize = 64 * 1_024
@@ -195,11 +254,12 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
         defer { inflateEnd(&stream) }
 
         var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+        let end = start + compressed
         var remaining = compressed
         var offset = start
         while true {
             try Task.checkCancellation()
-            let chunk = try input.read(at: offset, count: Self.chunkLength(remaining), before: directoryStart)
+            let chunk = try input.read(at: offset, count: Self.chunkLength(remaining), before: end)
             remaining -= UInt64(chunk.count)
             offset += UInt64(chunk.count)
             let finished = try chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in

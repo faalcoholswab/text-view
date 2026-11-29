@@ -1167,6 +1167,8 @@ actor LibraryStoreActor {
         guard !targets.isEmpty else { return BookDeletionSummary(deletedCount: 0, remainingFiles: [], remainingCovers: []) }
         let snapshots = targets.map(\.snapshot)
         let deletedIDs = Set(snapshots.map(\.id))
+        // Fetched before anything changes, so a failed fetch leaves nothing half-applied.
+        let bookSettings = try viewerSettingsOverrideRecords(forBooks: deletedIDs)
         // Earlier leftovers first, then this deletion's files are journaled before any row goes.
         reconcileDeletionCleanup()
         try recordDeletionCleanup(snapshots)
@@ -1177,6 +1179,7 @@ actor LibraryStoreActor {
             collection.updatedAt = Date()
             record.update(from: collection)
         }
+        for record in bookSettings { modelContext.delete(record) }
         for book in targets {
             modelContext.delete(book)
         }
@@ -1422,6 +1425,9 @@ actor LibraryStoreActor {
         try applyBackupCollections(
             backup.collections, bookIDs: restoredBooks.mapValues(\.bookID), result: &result
         )
+        if includeSettings {
+            try restoreViewerSettingsOverrides(backup.books, groups: backup.groupViewerSettings, into: restoredBooks)
+        }
         result.restoredBookIDs = positionalBooks.mapValues(\.bookID)
         return result
     }
@@ -1489,7 +1495,7 @@ actor LibraryStoreActor {
         return record
     }
 
-    private func save() throws {
+    func save() throws {
         // iCloud sync learns what changed from the pending models, before they are saved.
         let cloudChanges = cloudSync.map { _ in pendingCloudChanges() }
         if let cloudChanges { publishProvisionalCloudVisibility(cloudChanges) }

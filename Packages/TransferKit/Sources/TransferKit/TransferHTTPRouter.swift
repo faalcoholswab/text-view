@@ -454,7 +454,7 @@ public final class TransferHTTPRouter: Sendable {
         case .exhausted:
             await sendErrorJSON(
                 status: 403,
-                message: "인증 실패 횟수를 초과했습니다. 앱에서 전송을 다시 시작해 주세요.",
+                message: "인증 실패 횟수를 초과했습니다. 앱의 Wi-Fi 전송 화면에서 '새 PIN 받기'를 눌러 주세요. 버튼이 없으면 전송을 다시 시작해 주세요.",
                 on: connection
             )
 

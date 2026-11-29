@@ -66,7 +66,7 @@ final class ComicSpreadPlannerTests: XCTestCase {
             let final = try XCTUnwrap(planner.anchorPage(forSlot: 4))
             let book = UUID()
             let before = ReadingProgress(bookID: book, pageIndex: prior, pageCount: 10)
-            let anchor = try XCTUnwrap(planner.visibleFinalSpreadAnchor(
+            let anchor = try XCTUnwrap(planner.visibleFinalPageAnchor(
                 screenPages: planner.slots[4].pages, lastPageFrame: CGRect(x: 240, y: 0, width: 240, height: 320),
                 clip: CGRect(x: 0, y: 0, width: 480, height: 320)
             ))
@@ -97,20 +97,37 @@ final class ComicSpreadPlannerTests: XCTestCase {
     func testClippedFinalPageCompletesOnlyAfterPanningItIntoView() {
         let planner = plan(10, cover: false)
         let clip = CGRect(x: 0, y: 0, width: 400, height: 300)
-        XCTAssertNil(planner.visibleFinalSpreadAnchor(
+        XCTAssertNil(planner.visibleFinalPageAnchor(
             screenPages: [8, 9], lastPageFrame: CGRect(x: 500, y: 0, width: 500, height: 300), clip: clip
         ))
-        XCTAssertEqual(planner.visibleFinalSpreadAnchor(
+        XCTAssertEqual(planner.visibleFinalPageAnchor(
             screenPages: [8, 9], lastPageFrame: CGRect(x: 250, y: 0, width: 500, height: 300), clip: clip
         ), 8)
     }
 
     func testWideFinalPageInvalidatesTheOldSpreadReport() {
         let planner = plan(10, ratios: Array(repeating: nil, count: 9) + [1.5], cover: false)
-        XCTAssertNil(planner.visibleFinalSpreadAnchor(
+        XCTAssertNil(planner.visibleFinalPageAnchor(
             screenPages: [8, 9], lastPageFrame: CGRect(x: 200, y: 0, width: 200, height: 300),
             clip: CGRect(x: 0, y: 0, width: 400, height: 300)
         ))
+    }
+
+    func testVisibleUnpairedFinalPageCompletesInEveryLayout() {
+        let clip = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let layouts: [(String, ComicSpreadPlanner)] = [
+            ("single page", plan(5, spreads: false)),
+            ("webtoon", plan(5, direction: .vertical)),
+            ("unpaired spread", plan(5, cover: false, direction: .rightToLeft)),
+        ]
+        for (layout, planner) in layouts {
+            XCTAssertEqual(planner.visibleFinalPageAnchor(
+                screenPages: [4], lastPageFrame: CGRect(x: 0, y: 200, width: 400, height: 300), clip: clip
+            ), 4, layout)
+            XCTAssertNil(planner.visibleFinalPageAnchor(
+                screenPages: [4], lastPageFrame: CGRect(x: 0, y: 300, width: 400, height: 300), clip: clip
+            ), layout)
+        }
     }
 
     func testSlotAndPageMappingRoundTrips() throws {

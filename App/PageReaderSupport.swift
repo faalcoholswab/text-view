@@ -91,6 +91,10 @@ final class PageReaderSession {
     var bookID: UUID { selection.id }
     var completedPage: Int? { shownPageIsComplete ? shownPage : nil }
 
+    func didShowEnd() {
+        if isActive { library.readerDidShowEnd(for: bookID) }
+    }
+
     /// Rereads the record once per viewer so a position flushed by the previous viewer wins.
     func latestSelection() async throws -> ReadingSelection {
         if !hasCurrentSnapshot {
@@ -154,9 +158,11 @@ final class PageReaderSession {
         scheduleProgressFlush(for: progress)
     }
 
-    func flushProgress(background: Bool = true) {
+    @discardableResult
+    func flushProgress(background: Bool = true) -> Bool {
         progressDebounce.cancel()
-        if let progress = pendingProgress {
+        let progressToWrite = pendingProgress
+        if let progress = progressToWrite {
             pendingProgress = nil
             let chapterWrite = pendingChapterWrite
             pendingChapterWrite = nil
@@ -179,6 +185,7 @@ final class PageReaderSession {
             }
         }
         if background { library.assertBackgroundTime(for: selection.id) }
+        return progressToWrite != nil
     }
 
     func addBookmark(page: Int, preview: String) {

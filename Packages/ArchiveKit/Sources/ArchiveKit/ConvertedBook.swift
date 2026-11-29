@@ -1,5 +1,28 @@
 import Foundation
 
+/// Chapter order shared with conversion; text search loads one rendered body at a time.
+public struct ConvertedChapterSource {
+    private let load: () async throws -> ConvertedBook.Chapter?
+
+    public init(count: Int, load: @escaping (Int) throws -> ConvertedBook.Chapter) {
+        var index = 0
+        self.load = {
+            guard index < count else { return nil }
+            defer { index += 1 }
+            return try load(index)
+        }
+    }
+
+    public init(next: @escaping () async throws -> ConvertedBook.Chapter?) {
+        load = next
+    }
+
+    public func next() async throws -> ConvertedBook.Chapter? {
+        try Task.checkCancellation()
+        return try await load()
+    }
+}
+
 /// A document converted from another format (FB2, DOCX, MOBI, Markdown) into the parts of an
 /// EPUB 3 package. `ConvertedBookEPUBWriter` stores it as an ordinary EPUB, so the reader opens
 /// it exactly like an EPUB. Chapter bodies are well-formed XHTML fragments; resources are
@@ -187,8 +210,9 @@ public struct ConvertedBookLimits: Sendable, Hashable {
         MarkupElement.Budget(maxNodes: maxNodes, maxAttributes: min(max(0, maxNodes), Int.max / 2) * 2, maxTextBytes: maxTextBytes)
     }
 
-    func parseMarkup(_ data: Data, html: Bool = false) throws -> MarkupElement {
-        let tree = try MarkupElement.parse(data, html: html, strict: !html, budget: markupBudget)
+    func parseMarkup(_ data: Data, html: Bool = false, discardingTextIn: Set<String> = []) throws -> MarkupElement {
+        let tree = try MarkupElement.parse(data, html: html, strict: !html, budget: markupBudget,
+                                           discardingTextIn: discardingTextIn)
         func checkDepth(_ element: MarkupElement, depth: Int) throws {
             guard depth <= maxDepth else { throw MarkupElement.BudgetExceeded() }
             for case let .element(child) in element.children {
@@ -222,6 +246,22 @@ public struct ConvertedBookLimits: Sendable, Hashable {
         catch { throw ConvertedBookError.damaged("파일을 읽을 수 없어요.") }
         guard UInt64(data.count) <= maxInputBytes else { throw ConvertedBookError.limitExceeded("파일 크기") }
         guard UInt64(data.count) == size else { throw ConvertedBookError.damaged("파일 크기") }
+        return data
+    }
+
+    func readInput(_ url: URL, checkpoint: () async throws -> Void) async throws -> Data {
+        try await checkpoint()
+        let file = try ZipFile(url: url)
+        guard file.byteCount > 0 else { throw ConvertedBookError.empty }
+        guard file.byteCount <= maxInputBytes else { throw ConvertedBookError.limitExceeded("파일 크기") }
+        var data = Data()
+        var offset: UInt64 = 0
+        while offset < file.byteCount {
+            try await checkpoint()
+            let count = Int(min(file.byteCount - offset, 1 << 20))
+            data.append(try file.read(at: offset, count: count))
+            offset += UInt64(count)
+        }
         return data
     }
 }

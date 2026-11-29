@@ -622,6 +622,10 @@ struct EPUBViewerView: View {
             EPUBWebView(
                 model: model, server: book.server,
                 style: EPUBReaderStyle(settings: settings.value, textScale: textScale, reduceMotion: reduceMotion),
+                pageTurn: EPUBPageTurn(
+                    settings: settings.value, textScale: textScale, allowsSpread: pro.allows(.twoPageSpread),
+                    reduceMotion: reduceMotion
+                ),
                 background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
                 annotations: annotations.entries, clearSelectionRevision: clearSelectionRevision,
                 onAnnotationSelection: { annotationSelection = $0 },

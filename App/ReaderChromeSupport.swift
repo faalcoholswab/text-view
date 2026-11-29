@@ -801,9 +801,10 @@ struct ReaderMoreMenu: View {
     let palette: ReaderPalette
     let chrome: ReaderChromeController
     let actions: [ReaderMenuAction]
+    @Environment(\.readerBookActions) private var bookActions
 
     var body: some View {
-        ReaderMoreMenuControl(palette: palette, chrome: chrome, actions: actions)
+        ReaderMoreMenuControl(palette: palette, chrome: chrome, actions: actions + bookActions)
             .frame(width: 44, height: 44)
     }
 }

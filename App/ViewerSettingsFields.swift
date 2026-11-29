@@ -14,7 +14,8 @@ extension BookFormat {
     }
 }
 
-/// Quick appearance and layout controls for the open format. Only `documentFields` is per book.
+/// Quick appearance and layout controls for the open format. Look and layout follow the scope
+/// chosen at the top (all books or this book); `documentFields` always belong to the open document.
 @MainActor
 struct ViewerSettingsFields<DocumentFields: View>: View {
     @Bindable var store: ViewerSettingsStore
@@ -48,6 +49,7 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
     private var isTextual: Bool { format.usesTextTypography }
 
     var body: some View {
+        ReaderSettingsScopeSection(store: store)
         ReaderThemeSection(store: store, showsPresets: isTextual, showsPresetManagement: false)
         if isTextual {
             ReaderTypographyFields(store: store, part: .quickSize)
@@ -106,7 +108,7 @@ struct ReaderSettingsPreviewSection: View {
     var body: some View {
         let value = store.value
         Section("미리보기") {
-            ReaderTypographyPreview(text: value.text, theme: value.theme, palette: value.palette)
+            ReaderTypographyPreview(text: value.text, theme: value.shownTheme, palette: value.palette)
                 .listRowInsets(EdgeInsets())
         }
     }
@@ -124,9 +126,25 @@ struct ReaderThemeSection: View {
     var body: some View {
         let current = store.value
         let presets = ReadingPreset.builtIns + current.userPresets
+        let followsSystem = current.themePolicy == .followSystem
         Section {
-            ThemeSwatchPicker(selection: $store.value.theme, customColors: current.customColors)
-                .padding(.vertical, ReadingSpacing.tight)
+            Toggle("시스템 화면 모드 따라가기", isOn: Binding(
+                get: { store.value.themePolicy == .followSystem },
+                set: { store.value.themePolicy = $0 ? .followSystem : .fixed }
+            ))
+            if followsSystem {
+                themeSlot("밝은 모드", selection: $store.value.theme, colors: current.customColors)
+                if current.theme == .custom {
+                    customColorsLink("밝은 모드 직접 지정 색 편집", slot: .light, colors: current.customColors)
+                }
+                themeSlot("다크 모드", selection: $store.value.darkTheme, colors: current.darkCustomColors)
+                if current.darkTheme == .custom {
+                    customColorsLink("다크 모드 직접 지정 색 편집", slot: .dark, colors: current.darkCustomColors)
+                }
+            } else {
+                ThemeSwatchPicker(selection: $store.value.theme, customColors: current.customColors)
+                    .padding(.vertical, ReadingSpacing.tight)
+            }
             if showsPresets {
                 VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
                     Text("읽기 프리셋")
@@ -145,14 +163,8 @@ struct ReaderThemeSection: View {
                 }
                 .padding(.vertical, 2)
             }
-            if current.theme == .custom {
-                NavigationLink {
-                    CustomThemeColorEditor(store: store)
-                } label: {
-                    LabeledContent("직접 지정 색 편집") {
-                        CustomColorsBadge(colors: current.customColors)
-                    }
-                }
+            if !followsSystem && current.theme == .custom {
+                customColorsLink("직접 지정 색 편집", slot: .light, colors: current.customColors)
             }
             if showsPresetManagement {
                 savePresetButton
@@ -167,8 +179,39 @@ struct ReaderThemeSection: View {
         } header: {
             Text(showsPresets ? LocalizedStringKey("테마 · 프리셋") : LocalizedStringKey("테마"))
         } footer: {
-            if showsPresets {
-                Text("색 테마만 바꾸거나, 테마와 글자·여백 설정을 함께 묶은 프리셋으로 한 번에 전환할 수 있어요.")
+            if followsSystem || showsPresets {
+                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                    if followsSystem {
+                        Text("기기가 다크 모드로 바뀌면 읽는 중에도 다크 모드 테마로 바로 바뀌어요.")
+                    }
+                    if showsPresets {
+                        Text("색 테마만 바꾸거나, 테마와 글자·여백 설정을 함께 묶은 프리셋으로 한 번에 전환할 수 있어요.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func themeSlot(
+        _ title: LocalizedStringKey, selection: Binding<ViewerSettings.Theme>, colors: CustomThemeColors
+    ) -> some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            ThemeSwatchPicker(selection: selection, customColors: colors)
+        }
+        .padding(.vertical, ReadingSpacing.tight)
+    }
+
+    private func customColorsLink(
+        _ title: LocalizedStringKey, slot: ReaderThemeSlot, colors: CustomThemeColors
+    ) -> some View {
+        NavigationLink {
+            CustomThemeColorEditor(store: store, slot: slot)
+        } label: {
+            LabeledContent(title) {
+                CustomColorsBadge(colors: colors)
             }
         }
     }
@@ -188,7 +231,9 @@ struct ReaderThemeSection: View {
         .alert("프리셋 저장", isPresented: $namingPreset) {
             TextField("프리셋 이름", text: $draftPresetName)
             Button("저장") {
-                store.value.userPresets.append(ReadingPreset(name: draftPresetName, capturing: store.value))
+                store.value.userPresets.append(ReadingPreset(
+                    name: draftPresetName, capturing: store.value, systemIsDark: SystemAppearance.shared.isDark
+                ))
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "프리셋을 저장했어요."))
             }
             Button("취소", role: .cancel) {}
@@ -224,6 +269,8 @@ private struct CustomColorsBadge: View {
 @MainActor
 struct SavedThemePaletteSection: View {
     @Bindable var store: ViewerSettingsStore
+    /// The theme choice whose custom colors this edits.
+    var slot: ReaderThemeSlot = .light
     @State private var draftName = ""
     @State private var nameEdit: NameEdit?
     @State private var showsNameEdit = false
@@ -248,7 +295,7 @@ struct SavedThemePaletteSection: View {
     }
 
     var body: some View {
-        let colors = store.value.customColors
+        let colors = store.value[keyPath: slot.colors]
         let presets = store.value.customThemePresets
         let isFull = presets.count >= CustomThemePreset.maxPresets
         Group {
@@ -299,13 +346,12 @@ struct SavedThemePaletteSection: View {
 
     @ViewBuilder
     private func presetRow(_ preset: CustomThemePreset) -> some View {
-        let selected = store.value.theme == .custom && store.value.customColors == preset.colors
+        let selected = store.value[keyPath: slot.theme] == .custom && store.value[keyPath: slot.colors] == preset.colors
         let contrast = CustomThemeContrastBadge(colors: preset.colors)
         HStack(spacing: ReadingSpacing.compact) {
             Button {
                 var updated = store.value
-                updated.customColors = preset.colors
-                updated.theme = .custom
+                updated.selectCustom(preset.colors, in: slot)
                 store.value = updated
                 editError = nil
             } label: {
@@ -590,6 +636,19 @@ struct ReaderTypographyFields: View {
         .accessibilityValue(Text(verbatim: spokenLetterSpacing(letterSpacing)))
     }
 
+    private var wordSpacingRow: some View {
+        let wordSpacing = store.value.text.wordSpacing
+        return Stepper(
+            value: wordSpacingBinding,
+            in: ViewerSettings.Text.wordSpacingRange,
+            step: 0.05
+        ) {
+            valueRow("단어 간격", value: Text(verbatim: formattedLetterSpacing(wordSpacing)))
+        }
+        .accessibilityLabel("단어 간격")
+        .accessibilityValue(Text(verbatim: spokenLetterSpacing(wordSpacing)))
+    }
+
     @ViewBuilder
     private var paragraphRows: some View {
         let paragraph = Self.points(store.value.text.paragraphSpacing)
@@ -609,6 +668,7 @@ struct ReaderTypographyFields: View {
     private var advancedRows: some View {
         let indent = store.value.text.firstLineIndent
         letterSpacingRow
+        wordSpacingRow
         Stepper(
             value: firstLineIndentBinding,
             in: ViewerSettings.Text.firstLineIndentRange,
@@ -654,7 +714,7 @@ struct ReaderTypographyFields: View {
                 confirmResetTypography = true
             }
             .disabled(store.value.text.hasDefaultTypography)
-            .accessibilityHint("글꼴, 글자 크기와 굵기, 줄 간격, 자간, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요.")
+            .accessibilityHint("글꼴, 글자 크기와 굵기, 줄 간격, 자간, 단어 간격, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요.")
             .confirmationDialog(
                 "글자와 여백 설정을 기본값으로 되돌릴까요?",
                 isPresented: $confirmResetTypography,
@@ -689,6 +749,16 @@ struct ReaderTypographyFields: View {
             set: { value in
                 let rounded = (value * 100).rounded() / 100
                 store.value.text.letterSpacing = abs(rounded) < 0.001 ? 0 : rounded
+            }
+        )
+    }
+
+    private var wordSpacingBinding: Binding<Double> {
+        Binding(
+            get: { store.value.text.wordSpacing },
+            set: { value in
+                let rounded = (value * 20).rounded() / 20
+                store.value.text.wordSpacing = abs(rounded) < 0.001 ? 0 : rounded
             }
         )
     }
@@ -878,7 +948,13 @@ private struct ReaderPreviewAttributedText: UIViewRepresentable {
         if settings.letterSpacing != 0 {
             attributes[.kern] = CGFloat(settings.letterSpacing) * size
         }
-        return NSAttributedString(string: Self.sampleText, attributes: attributes)
+        let text = NSMutableAttributedString(string: Self.sampleText, attributes: attributes)
+        if settings.wordSpacing != 0 {
+            TextPageTypesetting.widenWordSpaces(
+                text, by: CGFloat(settings.wordSpacing) * size, kern: attributes[.kern] as? CGFloat
+            )
+        }
+        return text
     }
 }
 
@@ -1014,11 +1090,20 @@ struct ThemeSwatchPicker: View {
     }
 }
 
-/// Paging or scrolling, and how a page turn looks.
+/// Paging or scrolling, how a page turn looks, and two-page spreads for TXT and EPUB.
 @MainActor
 struct ReaderPageTurnSection: View {
     @Bindable var store: ViewerSettingsStore
     var showsReadingMode = true
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @State private var upgrade: ProFeature?
+
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
+
+    /// Pages turn: paging, or vertical writing (TXT always pages it).
+    private var turnsPages: Bool {
+        store.value.readingMode == .paged || store.value.text.writingDirection == .vertical
+    }
 
     var body: some View {
         Section {
@@ -1029,17 +1114,34 @@ struct ReaderPageTurnSection: View {
                 }
             }
             // Only page turning animates between pages; scrolling has no transition to choose.
+            // Vertical writing always turns pages in TXT, whatever the stored mode.
             Picker("페이지 전환", selection: $store.value.reader.pageTransition) {
                 ForEach(ViewerSettings.ReaderBehavior.PageTransition.allCases, id: \.self) { transition in
                     Text(transition.koreanName).tag(transition)
                 }
             }
-            .disabled(store.value.readingMode != .paged)
+            .disabled(!turnsPages)
+            Picker(selection: pro.binding($store.value.text.pageSpread, .twoPageSpread) { $0 != .off }) {
+                ForEach(ViewerSettings.Text.PageSpread.allCases, id: \.self) { spread in
+                    Text(spread.koreanName).tag(spread)
+                }
+            } label: {
+                ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
+            }
+            .accessibilityHint("한 화면에 두 쪽을 나란히 보여 줄지 정해요")
+            .disabled(!turnsPages)
+            .proUpgradeSheet($upgrade)
         } header: {
             Text("넘김")
         } footer: {
-            if store.value.readingMode != .paged {
-                Text("페이지 전환은 페이지 넘김 방식에서만 쓰여요.")
+            VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                if !turnsPages {
+                    Text("페이지 전환은 페이지 넘김 방식에서만 쓰여요.")
+                }
+                if store.value.reader.pageTransition == .curl {
+                    Text("책장 넘김은 TXT와 EPUB 책에서만 보여요. 만화는 바로 넘겨요.")
+                }
+                Text("두 쪽 펼침을 자동으로 두면 가로 화면에서 지금 글자 크기로 두 단이 넉넉히 들어갈 때만 두 쪽을 나란히 보여 줘요.")
             }
         }
     }
@@ -1288,6 +1390,16 @@ struct ComicLayoutSection: View {
         } footer: {
             Text("강하게는 옅은 얼룩이 있는 여백도 잘라요. 세로 스크롤에서는 좌우 여백만 잘라요.")
         }
+        Section {
+            Picker("이미지 보정", selection: $store.value.comic.imageCorrection) {
+                Text("끄기").tag(ComicImageCorrectionPreset.off)
+                Text("바랜 종이").tag(ComicImageCorrectionPreset.fadedPaper)
+                Text("흑백 원고").tag(ComicImageCorrectionPreset.blackAndWhiteManuscript)
+            }
+        } footer: {
+            Text("바랜 종이는 누렇게 변한 배경을 희게 하고 대비를 높여요. 흑백 원고는 색을 빼고 검은 선을 또렷하게 보여 줘요.")
+            Text("화면에만 적용하며, 저전력 모드이거나 기기가 뜨거우면 잠시 꺼져요.")
+        }
     }
 }
 
@@ -1323,6 +1435,10 @@ struct TextWritingDirectionSection: View {
 @MainActor
 struct PDFLayoutSection: View {
     @Bindable var store: ViewerSettingsStore
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @State private var cropUpgrade: ProFeature?
+
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $cropUpgrade) }
 
     var body: some View {
         Section("보기 방식") {
@@ -1349,6 +1465,30 @@ struct PDFLayoutSection: View {
             Text("맞춤")
         } footer: {
             Text("손가락으로 벌려 확대한 배율은 보기 화면에서 언제든 맞춤으로 되돌릴 수 있어요.")
+        }
+        Section {
+            Picker(selection: pro.binding($store.value.pdf.marginCropMode, .marginCrop) { $0 != .off }) {
+                ForEach(ViewerSettings.PDF.MarginCropMode.allCases, id: \.self) { mode in
+                    Text(cropLabel(mode)).tag(mode)
+                }
+            } label: {
+                ProLockedLabel("여백 자르기", locked: pro.isLocked(.marginCrop))
+            }
+            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            .proUpgradeSheet($cropUpgrade)
+        } header: {
+            Text("여백 자동 자르기")
+        } footer: {
+            Text("PDF의 빈 여백은 보기 화면에서만 잘라요. 원본 파일은 바뀌지 않아요.")
+        }
+    }
+
+    private func cropLabel(_ mode: ViewerSettings.PDF.MarginCropMode) -> LocalizedStringKey {
+        switch mode {
+        case .off: return "끄기"
+        case .uniform: return "모든 쪽에 동일하게"
+        case .oddEven: return "홀수·짝수 쪽별로"
+        case .perPage: return "쪽마다"
         }
     }
 }
@@ -1432,8 +1572,36 @@ extension ViewerSettings.Theme {
 }
 
 extension ViewerSettings {
-    /// The reading palette, with `custom` resolved from `customColors`.
-    var palette: ReaderPalette { theme.palette(custom: customColors) }
+    /// The reading palette for the system's current appearance, with `custom` resolved from that
+    /// choice's colors. Read in a view body, the view redraws when the system turns dark or light.
+    @MainActor
+    var palette: ReaderPalette {
+        let dark = SystemAppearance.shared.isDark
+        return displayedTheme(systemIsDark: dark).palette(custom: displayedCustomColors(systemIsDark: dark))
+    }
+
+    @MainActor
+    var shownTheme: Theme { displayedTheme(systemIsDark: SystemAppearance.shared.isDark) }
+
+    /// Selects the custom theme with `colors` for one choice; the other choice stays.
+    mutating func selectCustom(_ colors: CustomThemeColors, in slot: ReaderThemeSlot) {
+        self[keyPath: slot.colors] = colors
+        self[keyPath: slot.theme] = .custom
+    }
+}
+
+/// The light choice (the only one with a fixed theme) or the dark choice of a theme that follows
+/// the system, each with its own custom colors.
+enum ReaderThemeSlot {
+    case light, dark
+
+    var theme: WritableKeyPath<ViewerSettings, ViewerSettings.Theme> {
+        self == .light ? \.theme : \.darkTheme
+    }
+
+    var colors: WritableKeyPath<ViewerSettings, CustomThemeColors> {
+        self == .light ? \.customColors : \.darkCustomColors
+    }
 }
 
 extension ViewerSettings.ReaderBehavior.ReadingGuideDimming {
@@ -1480,6 +1648,16 @@ extension ViewerSettings.ReaderBehavior.PageTransition {
         switch self {
         case .slide: return String(localized: "밀어서 넘김")
         case .instant: return String(localized: "바로 넘김")
+        case .curl: return String(localized: "책장 넘김")
+        }
+    }
+}
+
+extension ViewerSettings.Text.PageSpread {
+    var koreanName: String {
+        switch self {
+        case .off: return String(localized: "끄기")
+        case .automatic: return String(localized: "자동")
         }
     }
 }

@@ -169,7 +169,7 @@ public enum EPUBTextExtractor {
             case .startTag(let tag):
                 let name = tag.localName
                 if name == "body" { _ = skipped.close("head") }  // tolerate an unclosed <head>
-                if skippedElements.contains(name) {
+                if skippedElements.contains(name) || tag.attributes.contains(where: { $0.localName == "data-tv-image-alt" }) {
                     if !tag.selfClosing, !MarkupElement.htmlVoidElements.contains(name) { skipped.push(name) }
                     continue
                 }

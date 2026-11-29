@@ -36,7 +36,7 @@ final class ReaderPowerPolicy {
         if next != assessment { assessment = next }
     }
 
-    private nonisolated static func read() -> ReaderPowerAssessment {
+    nonisolated static func read() -> ReaderPowerAssessment {
         let info = ProcessInfo.processInfo
         let thermal: ReaderThermalLevel
         switch info.thermalState {

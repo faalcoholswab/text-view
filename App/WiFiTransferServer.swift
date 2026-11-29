@@ -55,6 +55,11 @@ final class WiFiTransferServer {
     }
 
     var pin: String? { auth.pin }
+    var canReissuePIN: Bool { auth.canReissuePIN }
+
+    func reissuePIN() {
+        auth.reissuePIN()
+    }
 
     func start() {
         guard listener == nil else { return }
@@ -166,7 +171,7 @@ final class WiFiTransferServer {
     }
 
     func pinDidChange(_ newPIN: String?) {
-        // A non-nil rotation is a successful login; startup and exhaustion are not.
+        // Startup sets its own deadline. Renew on pairing or local PIN reissue.
         guard let newPIN, newPIN != initialPIN else { return }
         renewIdleDeadline()
     }

@@ -4,6 +4,7 @@ struct ZipEntryPath {
     let collisionKey: [String]
     let needsCP437CollisionKey: Bool
     let isIgnored: Bool
+    let usesUnicodeOverride: Bool
 
     init(name: ArraySlice<UInt8>, flags: UInt16, unicodePath: ArraySlice<UInt8>?, host: UInt8, attributes: UInt32) throws {
         let rawUTF8 = Self.decodeUTF8(name)
@@ -18,7 +19,9 @@ struct ZipEntryPath {
         let rawComponents = try ArchiveEntrySecurity.components(of: rawPath)
         let path: String
         let components: [String]
-        if let unicodePath, let decoded = Self.decodeUTF8(unicodePath) {
+        let decodedOverride = unicodePath.flatMap { Self.decodeUTF8($0) }
+        usesUnicodeOverride = decodedOverride != nil
+        if let decoded = decodedOverride {
             path = decoded
             components = try ArchiveEntrySecurity.components(of: path)
             needsCP437CollisionKey = false
@@ -65,7 +68,7 @@ struct ZipEntryPath {
         return field.dropFirst(5)
     }
 
-    private static func decodeUTF8(_ bytes: some Collection<UInt8>) -> String? {
+    static func decodeUTF8(_ bytes: some Collection<UInt8>) -> String? {
         let decoded = String(decoding: bytes, as: UTF8.self)
         return decoded.utf8.elementsEqual(bytes) ? decoded : nil
     }

@@ -11,24 +11,40 @@ public enum FB2Parser {
     }
 
     public static func convert(data: Data, limits: ConvertedBookLimits = .standard) throws -> ConvertedBook {
+        var converter = try makeConverter(data, limits: limits, textOnly: false)
+        return try converter.convert()
+    }
+
+    public static func chapterSource(
+        fileURL: URL, limits: ConvertedBookLimits = .standard, checkpoint: () async throws -> Void
+    ) async throws -> ConvertedChapterSource {
+        let input = try await limits.readInput(fileURL, checkpoint: checkpoint)
+        try await checkpoint()
+        var converter = try makeConverter(input, limits: limits, textOnly: true)
+        try await checkpoint()
+        let plans = try converter.chapterPlans()
+        return ConvertedChapterSource(count: plans.count) { try converter.chapter(plans[$0], at: $0, sectionIDs: [:]) }
+    }
+
+    private static func makeConverter(_ data: Data, limits: ConvertedBookLimits, textOnly: Bool) throws -> FB2Converter {
         guard UInt64(data.count) <= limits.maxInputBytes else { throw ConvertedBookError.limitExceeded("파일 크기") }
         let document: MarkupElement
         do {
-            document = try limits.parseMarkup(ConvertedTextDecoding.xmlUTF8(data))
+            document = try limits.parseMarkup(ConvertedTextDecoding.xmlUTF8(data), discardingTextIn: textOnly ? ["binary"] : [])
         } catch is MarkupElement.BudgetExceeded {
             throw ConvertedBookError.limitExceeded("문서 구성 요소 수")
         } catch is MarkupElement.NotWellFormed {
             throw ConvertedBookError.damaged("FB2 XML")
         }
         guard let book = document.firstChild("fictionbook") else { throw ConvertedBookError.notRecognized }
-        var converter = FB2Converter(book: book, limits: limits)
-        return try converter.convert()
+        return FB2Converter(book: book, limits: limits, textOnly: textOnly)
     }
 }
 
 private struct FB2Converter {
     let book: MarkupElement
     let limits: ConvertedBookLimits
+    let textOnly: Bool
     private var resources: ConvertedResourceSet
     private var binaries: [String: MarkupElement] = [:]
     private var chapterByID: [String: Int] = [:]
@@ -37,9 +53,10 @@ private struct FB2Converter {
     /// The chapter `render` is producing; section ids are keyed per chapter.
     private var currentChapter = 0
 
-    init(book: MarkupElement, limits: ConvertedBookLimits) {
+    init(book: MarkupElement, limits: ConvertedBookLimits, textOnly: Bool) {
         self.book = book
         self.limits = limits
+        self.textOnly = textOnly
         resources = ConvertedResourceSet(limits: limits)
         for binary in book.childElements where binary.localName == "binary" {
             if let id = binary.attribute("id"), binaries[id] == nil { binaries[id] = binary }
@@ -47,7 +64,7 @@ private struct FB2Converter {
     }
 
     /// A chapter before rendering: its root nodes, title, and heading level of its own title.
-    private struct Plan {
+    struct Plan {
         var title: String
         var nodes: [MarkupElement]
         /// The section rendered as the chapter itself (its title becomes `<h1>`), if any.
@@ -62,10 +79,38 @@ private struct FB2Converter {
         let coverHref = info?.firstChild("coverpage")?.firstChild("image").flatMap(Self.href)
         let coverPath = coverHref.flatMap { image(for: $0) }
 
+        let plans = try chapterPlans()
+
+        // First pass: ids (for note links) and the table of contents.
+        var sectionIDs: [ObjectKey: String] = [:]
+        for (index, plan) in plans.enumerated() {
+            if !plan.isSection {
+                toc.append(ConvertedBook.TOCEntry(title: plan.title.isEmpty ? "\(index + 1)장" : plan.title, depth: 0, chapterIndex: index))
+            }
+            for (offset, node) in plan.nodes.enumerated() {
+                // Notes and comments are one TOC entry; their many small sections are not listed.
+                self.index(node, chapter: index, depth: 0, path: [offset], addsTOC: plan.isSection, sectionIDs: &sectionIDs)
+            }
+        }
+        var chapters: [ConvertedBook.Chapter] = []
+        for (index, plan) in plans.enumerated() {
+            chapters.append(try chapter(plan, at: index, sectionIDs: sectionIDs))
+        }
+        guard chapters.contains(where: { !$0.body.isEmpty }) else { throw ConvertedBookError.empty }
+        return ConvertedBook(
+            title: title, authors: authors, language: language, chapters: chapters, toc: toc,
+            resources: resources.resources, coverPath: coverPath
+        )
+    }
+
+    func chapterPlans() throws -> [Plan] {
+        let title = book.firstChild("description")?.firstChild("title-info")?.firstChild("book-title")
+            .map { XHTMLText.collapsed($0.textContent) } ?? ""
         var plans: [Plan] = []
         let bodies = book.childElements.filter { $0.localName == "body" }
         guard !bodies.isEmpty else { throw ConvertedBookError.damaged("FB2 본문") }
         for (bodyIndex, body) in bodies.enumerated() {
+            try Task.checkCancellation()
             let sections = body.childElements.filter { $0.localName == "section" }
             let lead = body.childElements.prefix { $0.localName != "section" }
             let bodyTitle = body.firstChild("title").map(Self.titleText) ?? ""
@@ -83,38 +128,22 @@ private struct FB2Converter {
             }
         }
         guard plans.count <= limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
+        return plans
+    }
 
-        // First pass: ids (for note links) and the table of contents.
-        var sectionIDs: [ObjectKey: String] = [:]
-        for (index, plan) in plans.enumerated() {
-            if !plan.isSection {
-                toc.append(ConvertedBook.TOCEntry(title: plan.title.isEmpty ? "\(index + 1)장" : plan.title, depth: 0, chapterIndex: index))
-            }
-            for (offset, node) in plan.nodes.enumerated() {
-                // Notes and comments are one TOC entry; their many small sections are not listed.
-                self.index(node, chapter: index, depth: 0, path: [offset], addsTOC: plan.isSection, sectionIDs: &sectionIDs)
-            }
-        }
-        var chapters: [ConvertedBook.Chapter] = []
-        for (index, plan) in plans.enumerated() {
+    mutating func chapter(_ plan: Plan, at index: Int, sectionIDs: [ObjectKey: String]) throws -> ConvertedBook.Chapter {
+        currentChapter = index
+        var body = ""
+        for (offset, node) in plan.nodes.enumerated() {
             try Task.checkCancellation()
-            currentChapter = index
-            var body = ""
-            for (offset, node) in plan.nodes.enumerated() {
-                render(node, depth: 0, headingLevel: plan.isSection ? 1 : 2, path: [offset], sectionIDs: sectionIDs, into: &body)
-            }
-            let chapterTitle = plan.title.isEmpty ? "\(index + 1)장" : plan.title
-            chapters.append(ConvertedBook.Chapter(title: chapterTitle, body: body))
+            render(node, depth: 0, headingLevel: plan.isSection ? 1 : 2, path: [offset], sectionIDs: sectionIDs, into: &body)
         }
-        guard chapters.contains(where: { !$0.body.isEmpty }) else { throw ConvertedBookError.empty }
-        return ConvertedBook(
-            title: title, authors: authors, language: language, chapters: chapters, toc: toc,
-            resources: resources.resources, coverPath: coverPath
-        )
+        let title = plan.title.isEmpty ? "\(index + 1)장" : plan.title
+        return ConvertedBook.Chapter(title: title, body: body)
     }
 
     /// Sections are value types; their position (path of child indices) identifies them.
-    private struct ObjectKey: Hashable {
+    struct ObjectKey: Hashable {
         let chapter: Int
         let path: [Int]
     }
@@ -243,8 +272,8 @@ private struct FB2Converter {
             }
             output += "</\(tag)>"
         case "image":
-            if let tag = imageTag(element) { output += "<div class=\"tv-center\"\(idAttribute)>\(tag)</div>" }
-            else { Self.anchor(for: element, into: &output) }
+            let tag = imageTag(element) ?? ""
+            output += "<div class=\"tv-center\"\(idAttribute)>\(tag)</div>"
         case "table":
             renderTable(element, depth: depth, into: &output)
         default:
@@ -350,6 +379,7 @@ private struct FB2Converter {
     }
 
     private mutating func imageTag(_ element: MarkupElement) -> String? {
+        guard !textOnly else { return nil }
         guard let href = Self.href(element), let path = image(for: href) else { return nil }
         let alt = element.attribute("alt") ?? element.attribute("title") ?? ""
         return "<img src=\"\(XHTMLText.escape(ConvertedBook.resourceHref(path)))\" alt=\"\(XHTMLText.escape(alt))\"/>"

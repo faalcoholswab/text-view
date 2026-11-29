@@ -11,6 +11,7 @@ struct EPUBWebView: UIViewRepresentable {
     let model: EPUBViewerViewModel
     let server: EPUBContentServer
     let style: EPUBReaderStyle
+    let pageTurn: EPUBPageTurn
     let background: UIColor
     let nativeKeyFocus: ReaderNativeKeyFocus
     let annotations: [BookAnnotation]
@@ -24,7 +25,8 @@ struct EPUBWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            model: model, server: server, style: style, onChapterTurn: onChapterTurn, onToggleChrome: onToggleChrome
+            model: model, server: server, style: style, pageTurn: pageTurn, onChapterTurn: onChapterTurn,
+            onToggleChrome: onToggleChrome
         )
     }
 
@@ -59,7 +61,7 @@ struct EPUBWebView: UIViewRepresentable {
         }
         Coordinator.configureScrolling(webView, paged: style.layout.paged)
         coordinator.syncAutoScroll(in: webView, paged: style.layout.paged)
-        coordinator.apply(style: style, in: webView)
+        coordinator.apply(style: style, pageTurn: pageTurn, in: webView)
         coordinator.purge(generation: model.cacheGeneration)
         coordinator.syncAnnotations(annotations, clearRevision: clearSelectionRevision, in: webView)
         coordinator.show(model.display, in: webView)

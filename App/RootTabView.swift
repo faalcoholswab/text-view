@@ -36,6 +36,7 @@ struct RootTabView: View {
     @State private var visibleReaderID: UUID?
     /// A book to open once the current reader has closed and its writes are saved.
     @State private var queuedBook: (book: Book, annotation: BookAnnotation?, publicOnly: Bool)?
+    @State private var savingReaderSwitch = false
     @State private var openingFresh = false
     @State private var foregroundInventoryPending = false
     @State private var foregroundInventoryRunning = false
@@ -127,12 +128,26 @@ struct RootTabView: View {
             }
         }
 
-        func close() {
+        func samplePositionForBookSwitch() async {
+            if case let .epub(model) = self { await model.samplePositionForBookSwitch() }
+        }
+
+        @discardableResult
+        func flushProgressForBookSwitch() -> Bool {
+            switch self {
+            case let .text(model): return model.flushProgress()
+            case let .comic(model): return model.flushProgress()
+            case let .pdf(model): return model.session.flushProgress()
+            case let .epub(model): return model.session.flushProgress()
+            }
+        }
+
+        func close(afterSavingPosition: Bool = false) {
             switch self {
             case let .text(model): model.close()
             case let .comic(model): model.close()
             case let .pdf(model): model.close()
-            case let .epub(model): model.close()
+            case let .epub(model): model.close(afterSavingPosition: afterSavingPosition)
             }
         }
     }
@@ -143,10 +158,13 @@ struct RootTabView: View {
         let obstruction: ReaderObstruction
         let isSecretVault: Bool
         let annotation: BookAnnotation?
+        let bookNavigation: ReaderBookNavigationState?
+        var libraryTextSearchTarget: LibraryTextSearchTarget? = nil
     }
 
     var body: some View {
-        withOnboarding(withPresentations(withWatchObservers(withShortcutObservers(withEcosystemObservers(withLifecycleObservers(tabContent))))))
+        let tabs = withSpotlightOpening(tabContent)
+        return withOnboarding(withPresentations(withWatchObservers(withShortcutObservers(withEcosystemObservers(withLifecycleObservers(tabs))))))
     }
 
     private var tabContent: some View {
@@ -159,7 +177,8 @@ struct RootTabView: View {
                     open: { self.openBook($0.book) },
                     openAnnotation: { selection, annotation in
                         self.openBook(selection.book, at: annotation)
-                    }
+                    },
+                    openTextMatch: { try await openLibraryTextMatch($0, authorization: $1) }
                 )
             }
             .tabItem { Label("서재", systemImage: "books.vertical") }
@@ -342,6 +361,24 @@ struct RootTabView: View {
         openBook(book, publicOnly: true)
     }
 
+    private func withSpotlightOpening<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: LibrarySpotlight.shared.pendingOpen, initial: true) { _, _ in openSpotlightBook() }
+            .onChange(of: canOpenSpotlightBook) { _, _ in openSpotlightBook() }
+    }
+
+    private var canOpenSpotlightBook: Bool {
+        scenePhase == .active && !privacyLock.isEnabled && !privacyLock.isLocked && library.canWrite
+            && !openingFresh && openingLinkedID == nil
+    }
+
+    private func openSpotlightBook() {
+        guard canOpenSpotlightBook, let id = LibrarySpotlight.shared.takeOpenRequest(),
+              let book = library.publicBookForSpotlight(id) else { return }
+        if showsOnboarding { showsOnboarding = false }
+        openBook(book, publicOnly: true)
+    }
+
     private var shortcutSpeechTrigger: ShortcutSpeechTrigger? {
         guard let request = shortcutTTS, presentedBookID == request.bookID, let reading else { return nil }
         guard !reading.isSecretVault,
@@ -493,7 +530,7 @@ struct RootTabView: View {
                 Text("파일 앱에서 등록했던 원본 파일을 다시 선택해 주세요.")
             }
             .fullScreenCover(item: $reading, onDismiss: readerDidDismiss) { presentation in
-                readerView(presentation.model)
+                readerWithBookNavigation(presentation)
                     .environment(presentation.obstruction)
                     .environment(settings)
                     .environment(readingStats)
@@ -773,14 +810,51 @@ struct RootTabView: View {
         let id = book.id
         if !publicOnly || shortcutTTS?.bookID != id { shortcutTTS = nil }
         if annotation == nil, presentedBookID == id, reading != nil { return }
-        if hasPresentedReader {
-            queuedBook = (book, annotation, publicOnly)
-            endReadingActivity()
-            reading?.model.close()
-            reading = nil
+        if let presentation = reading, let current = presentedBookID {
+            saveBeforeBookSwitch(from: presentation, bookID: current, to: book, at: annotation, publicOnly: publicOnly)
+        } else if hasPresentedReader {
+            queueBookAfterDismissingReader(book, at: annotation, publicOnly: publicOnly)
         } else {
             Task { await self.presentFresh(id, at: annotation, publicOnly: publicOnly) }
         }
+    }
+
+    private func saveBeforeBookSwitch(
+        from presentation: ReaderPresentation, bookID: UUID, to book: Book,
+        at annotation: BookAnnotation?, publicOnly: Bool
+    ) {
+        guard !savingReaderSwitch else { cancelShortcutSpeech(for: book.id); return }
+        savingReaderSwitch = true
+        Task {
+            defer { savingReaderSwitch = false }
+            await presentation.model.samplePositionForBookSwitch()
+            guard reading?.id == presentation.id else { cancelShortcutSpeech(for: book.id); return }
+            presentation.model.flushProgressForBookSwitch()
+            save: while true {
+                await library.drainReaderWrites(for: bookID)
+                guard reading?.id == presentation.id, scenePhase == .active, !privacyLock.isLocked,
+                      library.canPresent(book) else { break }
+                switch library.readerPositionSaveState(for: bookID) {
+                case .pending: continue
+                case .failed: break save
+                case .saved: break
+                }
+                // The current reader can report another position while an earlier one is saved.
+                if presentation.model.flushProgressForBookSwitch() { continue }
+                queueBookAfterDismissingReader(book, at: annotation, publicOnly: publicOnly, positionSaved: true)
+                return
+            }
+            cancelShortcutSpeech(for: book.id)
+        }
+    }
+
+    private func queueBookAfterDismissingReader(
+        _ book: Book, at annotation: BookAnnotation?, publicOnly: Bool, positionSaved: Bool = false
+    ) {
+        queuedBook = (book, annotation, publicOnly)
+        endReadingActivity()
+        reading?.model.close(afterSavingPosition: positionSaved)
+        reading = nil
     }
 
     private func presentFresh(_ id: UUID, at annotation: BookAnnotation? = nil, publicOnly: Bool = false) async {
@@ -815,7 +889,8 @@ struct RootTabView: View {
         }
         remoteReaderPresented = true
         reading = ReaderPresentation(
-            model: .comic(model), obstruction: ReaderObstruction(), isSecretVault: false, annotation: nil
+            model: .comic(model), obstruction: ReaderObstruction(), isSecretVault: false, annotation: nil,
+            bookNavigation: nil
         )
     }
 
@@ -873,16 +948,48 @@ struct RootTabView: View {
                 model = .epub(reader)
             }
             presentedBookID = selection.id
+            settings.beginReading(book: selection.book)
             let stats = readingStats
             let isPrivate = selection.book.isSecretVault
-            library.observeReaderCompletion(for: selection.id) { [weak stats] id, date in
+            let navigation = ReaderBookNavigationState(bookID: selection.id)
+            library.observeReaderCompletion(for: selection.id, onFinish: { [weak stats] id, date in
                 stats?.markFinished(bookID: id, at: date, isPrivate: isPrivate)
-            }
+            }, onReachEnd: { [weak navigation] in
+                navigation?.offersNext = true
+            })
             reading = ReaderPresentation(
                 model: model, obstruction: ReaderObstruction(), isSecretVault: isPrivate,
-                annotation: annotation
+                annotation: annotation, bookNavigation: navigation
             )
         }
+    }
+
+    @ViewBuilder
+    private func readerWithBookNavigation(_ presentation: ReaderPresentation) -> some View {
+        if let navigation = presentation.bookNavigation {
+            let neighbors = library.readerBookNeighbors(for: navigation.bookID, isSecretVault: presentation.isSecretVault)
+            let offersNext = navigation.offersNext && neighbors.next != nil && reading?.id == presentation.id
+                && scenePhase == .active && !privacyLock.isLocked && !savingReaderSwitch
+                && !presentation.obstruction.isPresented && notice == nil
+            librarySearchReader(presentation)
+                .readerBookNavigation(neighbors: neighbors, offersNext: Binding(
+                    get: { offersNext },
+                    set: { if !$0 { navigation.offersNext = false } }
+                )) { book in
+                    openReaderNeighbor(book, from: presentation, bookID: navigation.bookID)
+                }
+        } else {
+            librarySearchReader(presentation)
+        }
+    }
+
+    private func openReaderNeighbor(_ book: Book, from presentation: ReaderPresentation, bookID: UUID) {
+        guard reading?.id == presentation.id, scenePhase == .active, !privacyLock.isLocked else { return }
+        let neighbors = library.readerBookNeighbors(for: bookID, isSecretVault: presentation.isSecretVault)
+        guard let destination = [neighbors.previous, neighbors.next].compactMap({ $0 }).first(where: { $0.id == book.id }) else {
+            return
+        }
+        openBook(destination)
     }
 
     private func relockVault() {
@@ -907,8 +1014,55 @@ struct RootTabView: View {
         }
     }
 
+    private func openLibraryTextMatch(_ match: LibraryTextSearchMatch, authorization: VaultAuthorization?) async throws {
+        guard !hasPresentedReader, !openingFresh, openingLinkedID == nil, !privacyLock.isLocked,
+              scenePhase == .active, library.librarySearchSourceIsCurrent(match.book) else {
+            throw PageReaderError.fileUnavailable
+        }
+        try LibraryTextSearch.authorize(match.book, using: authorization)
+        openingFresh = true
+        defer { openingFresh = false }
+        let fresh = try await library.readerSelection(match.book.id, syncRemoteProgress: true)
+        guard fresh.book.hasSameLibrarySearchSource(as: match.book) else { throw PageReaderError.fileUnavailable }
+        try LibraryTextSearch.authorize(fresh.book, using: authorization)
+        let access: BookFileAccess.Lease?
+        if fresh.book.storageMode == .linked {
+            let store = try await library.store()
+            guard library.librarySearchSourceIsCurrent(fresh.book) else { throw PageReaderError.fileUnavailable }
+            access = try await BookFileAccess.openLocalForSearch(fresh.book, in: store)
+        } else {
+            access = nil
+        }
+        let selection = ReadingSelection(book: fresh.book, progress: fresh.progress, fileAccess: access)
+        try await LibraryTextSearch.verify(selection, file: match.file)
+        try Task.checkCancellation()
+        try LibraryTextSearch.authorize(fresh.book, using: authorization)
+        guard !hasPresentedReader, !privacyLock.isLocked, scenePhase == .active,
+              library.librarySearchSourceIsCurrent(fresh.book) else { throw PageReaderError.fileUnavailable }
+        shortcutTTS = nil
+        presentReader(selection, at: nil)
+        guard presentedBookID == selection.id else { throw PageReaderError.fileUnavailable }
+        reading?.libraryTextSearchTarget = match.target
+    }
+
+    @ViewBuilder
+    private func librarySearchReader(_ presentation: ReaderPresentation) -> some View {
+        let view = readerView(presentation.model)
+        switch (presentation.model, presentation.libraryTextSearchTarget) {
+        case let (.text(model), .text(offset)?):
+            view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.jump(to: offset) })
+        case let (.epub(model), .chapter(chapter, target)?):
+            view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.go(chapter: chapter, target: target) })
+        case let (.pdf(model), .pdf(location)?):
+            view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.go(to: location) })
+        default:
+            view
+        }
+    }
+
     private func readerDidDismiss() {
         let closed = presentedBookID
+        if let closed { settings.endReading(bookID: closed) }
         if let closed, shortcutTTS?.bookID == closed, queuedBook?.book.id != closed { shortcutTTS = nil }
         // A sheet inside the closed cover went with it, possibly without its own `onDismiss`.
         if importUpgrade?.readerID != nil { importUpgrade = nil }

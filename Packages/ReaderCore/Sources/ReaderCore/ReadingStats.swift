@@ -138,6 +138,8 @@ public struct ReadingStats: Codable, Sendable, Hashable {
     public var version: Int { Self.currentVersion }
     public private(set) var logs: [DailyReadingLog] = []
     private var archive = Archive()
+    var backupTimeByDevice: [String: CloudReadingStatsContribution]?
+    var backupTimeBySource: [UUID: [String: Double]]?
 
     public init() {}
 
@@ -174,6 +176,24 @@ public struct ReadingStats: Codable, Sendable, Hashable {
             logs[index].finishedBookIDs.append(bookID)
             prune(calendar: calendar)
         }
+    }
+
+    mutating func mergeFinish(bookID: UUID, at date: Date, calendar: Calendar) {
+        let day = ReadingDay(date: date, calendar: calendar)
+        if let through = archive.through, day <= through {
+            if !hasFinished(bookID) { archive.finishedBookIDs.insert(bookID) }
+            return
+        }
+        if let index = logs.firstIndex(where: { $0.finishedBookIDs.contains(bookID) }) {
+            guard day < logs[index].day else { return }
+            // Inserting a new oldest log at capacity would immediately compact its date away.
+            if logs.count == Self.maxLogs, let first = logs.first, day < first.day,
+               logs[index].seconds > 0 || logs[index].finishedBookIDs.count > 1 { return }
+            logs[index].finishedBookIDs.removeAll { $0 == bookID }
+            if logs[index].seconds == 0 && logs[index].finishedBookIDs.isEmpty { logs.remove(at: index) }
+        }
+        archive.finishedBookIDs.remove(bookID)
+        markFinished(bookID: bookID, at: date, calendar: calendar)
     }
 
     public mutating func resetAll() {
@@ -414,11 +434,13 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case version, logs, archive }
+    private enum CodingKeys: String, CodingKey { case version, logs, archive, backupTimeByDevice, backupTimeBySource }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         archive = values.value(Archive.self, forKey: .archive) ?? Archive()
+        backupTimeByDevice = try values.decodeIfPresent([String: CloudReadingStatsContribution].self, forKey: .backupTimeByDevice)
+        backupTimeBySource = try values.decodeIfPresent([UUID: [String: Double]].self, forKey: .backupTimeBySource)
         var seen = archive.finishedBookIDs
         for var log in values.lossyArray(DailyReadingLog.self, forKey: .logs).sorted(by: { $0.day < $1.day }) {
             log.finishedBookIDs = log.finishedBookIDs.filter { seen.insert($0).inserted }
@@ -442,6 +464,8 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         try values.encode(version, forKey: .version)
         try values.encode(logs, forKey: .logs)
         if archive != Archive() { try values.encode(archive, forKey: .archive) }
+        try values.encodeIfPresent(backupTimeByDevice, forKey: .backupTimeByDevice)
+        try values.encodeIfPresent(backupTimeBySource, forKey: .backupTimeBySource)
     }
 }
 

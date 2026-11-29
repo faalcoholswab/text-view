@@ -160,6 +160,10 @@ struct WiFiTransferView: View {
 
             if let pin = model.pin {
                 credential(pin, name: String(localized: "일회용 PIN"), spokenValue: pin.map { String($0) }.joined(separator: " "), font: .largeTitle)
+            } else if model.canReissuePIN {
+                Button("새 PIN 받기") { model.reissuePIN() }
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    .accessibilityHint("연결된 기기는 그대로 두고 새 일회용 PIN을 만들어요.")
             } else {
                 Text("새 PIN을 받으려면 Wi-Fi 전송을 껐다가 다시 켜 주세요.")
                     .foregroundStyle(.secondary)

@@ -56,11 +56,15 @@ struct TextViewportStyle: Equatable {
     let tint: UIColor
     /// Behind the word read aloud.
     let highlight: UIColor
+    /// The page color, behind a curling page's picture and on its back.
+    let paper: UIColor
+    /// The whole reader is landscape (`TextSpreadLayout.isLandscape`); spreads need it.
+    let landscape: Bool
     let importedFontID: UUID?
 
     @MainActor
     init(settings: ViewerSettings.Text, scale: CGFloat, rightToLeft: Bool, paged: Bool,
-         text: UIColor, tint: UIColor, highlight: UIColor) {
+         text: UIColor, tint: UIColor, highlight: UIColor, paper: UIColor, landscape: Bool) {
         self.settings = settings
         self.scale = scale
         self.rightToLeft = rightToLeft
@@ -68,13 +72,28 @@ struct TextViewportStyle: Equatable {
         self.text = text
         self.tint = tint
         self.highlight = highlight
+        self.paper = paper
+        self.landscape = landscape
         importedFontID = ReaderFont.importedRecord(for: settings.customFontName)?.id
+    }
+
+    /// The text columns of a page area `width` wide; a spread only while paging a landscape reader.
+    func columns(forWidth width: CGFloat) -> TextSpreadLayout.Columns {
+        TextSpreadLayout.columns(
+            paged ? settings.pageSpread : .off, width: Double(width), landscape: landscape,
+            horizontalMargin: settings.horizontalMargin, fontSize: settings.fontSize * Double(scale)
+        )
+    }
+
+    /// Extra points after each space for `settings.wordSpacing`; nil at the default.
+    var wordSpacingPoints: CGFloat? {
+        settings.wordSpacing == 0 ? nil : CGFloat(settings.wordSpacing) * CGFloat(settings.fontSize) * scale
     }
 
     /// Whether `other` lays the text out the same way and differs at most in its colors.
     func hasSameLayout(as other: TextViewportStyle) -> Bool {
         settings == other.settings && scale == other.scale && rightToLeft == other.rightToLeft
-            && paged == other.paged && importedFontID == other.importedFontID
+            && paged == other.paged && importedFontID == other.importedFontID && landscape == other.landscape
     }
 
     @MainActor
@@ -107,6 +126,11 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let opening: TextOpening
     let arrival: Int
     let announcesArrival: Bool
+    /// The book continues before or after this window.
+    let hasPreceding: Bool
+    let hasFollowing: Bool
+    /// Turns curl instead of sliding.
+    let curl: Bool
     let speechActive: Bool
     let speechCover: CGFloat
     let shownBottomCover: CGFloat
@@ -128,6 +152,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let onInteraction: (Bool) -> Void
     let onToggleChrome: () -> Bool
     let onTurn: (Int) -> Bool
+    let onSpeechSpread: (UInt64) -> Void
 
     func makeCoordinator() -> TextAutoScrollLease { TextAutoScrollLease() }
     func makeUIView(context: Context) -> TextViewport { TextViewport(displayID: displayID) }
@@ -152,9 +177,13 @@ struct TextViewportRepresentable: UIViewRepresentable {
         view.onInteraction = onInteraction
         view.onToggleChrome = onToggleChrome
         view.onTurn = onTurn
+        view.onSpeechSpread = onSpeechSpread
         view.onHighlight = onHighlight
         view.onNote = onNote
         view.onLookup = onLookup
+        view.pageCurl = curl
+        view.hasPrecedingWindow = hasPreceding
+        view.hasFollowingWindow = hasFollowing
         view.configure(
             document, style: style, opening: opening, arrival: arrival, announcesArrival: announcesArrival
         )

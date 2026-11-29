@@ -67,9 +67,30 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var pageLimit: CGFloat = 0
     /// The picture of the page a turn left, shown until the arriving page slides in over it.
     var outgoingPage: UIView?
+    /// The sliding picture or the curling page of a running turn.
     private var transitionCover: UIView?
     private var arrivalTransition = 0
     private var announcesArrival = false
+    /// Spreads start at pages of this parity (`SpreadPaging`).
+    private var spreadPairing = 0
+    /// The book continues before or after this window; a spread the window cannot fill then
+    /// reloads the adjacent window from it (`windowBoundary`).
+    var hasPrecedingWindow = false
+    var hasFollowingWindow = false
+    /// Set when `step` returned false: the source byte the adjacent window starts at (forward) or
+    /// ends at (backward); nil means this window's own edge.
+    private(set) var windowBoundary: UInt64?
+    /// Turns curl the page away (`PageCurlView`) instead of sliding.
+    var pageCurl = false
+    /// The second page of a two-page spread: a view of its own beside this one, showing the page
+    /// after the shown one from this view's pager and passing its taps, swipes, selection and
+    /// annotation actions here.
+    private var companion: TextViewport?
+    /// Where the companion sits, relative to the visible bounds.
+    private var companionFrame = CGRect.zero
+    /// Set on a companion: the view whose spread it completes.
+    private weak var leader: TextViewport?
+    private var pagesPerScreen: Int { companion == nil ? 1 : 2 }
     private static let edgePull: CGFloat = 32
     private let readerTap = UITapGestureRecognizer()
     private let pageSwipes = [UISwipeGestureRecognizer(), UISwipeGestureRecognizer()]
@@ -86,11 +107,15 @@ final class TextViewport: UITextView, UITextViewDelegate {
     var onInteraction: ((Bool) -> Void)?
     var onToggleChrome: (() -> Bool)?
     var onTurn: ((Int) -> Bool)?
+    /// Read-aloud reached a spread this window ends inside; the window from this page start shows it.
+    var onSpeechSpread: ((UInt64) -> Void)?
     var onHighlight: ((ReaderAnnotationSelection, HighlightColor) -> Void)?
     var onNote: ((ReaderAnnotationSelection) -> Void)?
     var onLookup: ((String) -> Void)?
 
-    var hasTextInteraction: Bool { selectedRange.length > 0 || editMenuPresented }
+    var hasTextInteraction: Bool {
+        selectedRange.length > 0 || editMenuPresented || companion?.hasTextInteraction == true
+    }
     private static let pageSlideKey = "pageSlide"
     private static let pageSlideDuration: CFTimeInterval = 0.28
 
@@ -134,8 +159,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
         }
         tapDelegate.shouldReceive = { [weak self] gesture in
             guard let self else { return false }
-            if gesture === readerTap { return !hasTextInteraction && !isDecelerating }
-            if pageSwipes.contains(where: { $0 === gesture }) { return paged && !hasTextInteraction }
+            let interacting = (leader ?? self).hasTextInteraction
+            if gesture === readerTap { return !interacting && !isDecelerating }
+            if pageSwipes.contains(where: { $0 === gesture }) { return paged && !interacting }
             return true
         }
     }
@@ -180,6 +206,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         shownTopCover = shownTop
         self.chromeVisible = chromeVisible
         setRetainedChrome(nextRetained)
+        companion.map(shareObstructions)
         // Read-aloud must lay out around the visible bars even when the reader has not pinned them.
         if paged && changed { setNeedsLayout() }
     }
@@ -188,6 +215,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         if paged {
             guard retainedChrome != retained else { return }
             retainedChrome = retained
+            companion.map(shareObstructions)
             setNeedsLayout()
             return
         }
@@ -215,6 +243,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         guard self.style != style else { return }
         if let current = self.style, self.document != nil, current.hasSameLayout(as: style) {
             applyColors(style)
+            companion?.applyColors(style)
             return
         }
         let existing = self.document != nil
@@ -266,6 +295,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
                 shownPage = nil
             }
             readerStorage.setAttributes(attributes, range: NSRange(location: 0, length: readerStorage.length))
+            if let wordKern = style.wordSpacingPoints {
+                TextPageTypesetting.widenWordSpaces(readerStorage, by: wordKern, kern: attributes[.kern] as? CGFloat)
+            }
             if let continuation = document.leadingContinuation,
                let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle, paragraph.firstLineHeadIndent != 0,
                let unindented = paragraph.mutableCopy() as? NSMutableParagraphStyle {
@@ -296,16 +328,27 @@ final class TextViewport: UITextView, UITextViewDelegate {
     }
 
     override func layoutSubviews() {
+        // A companion's frame, insets and page come from its leader.
+        if leader != nil {
+            super.layoutSubviews()
+            pinPage()
+            return
+        }
         let previousOffset = clampedOffset
         let wasUpdating = isUpdatingScrollGeometry
         isUpdatingScrollGeometry = true
         defer { isUpdatingScrollGeometry = wasUpdating }
         if let style, bounds.width > 0 {
-            let margin = min(CGFloat(style.settings.horizontalMargin) + max(0, (bounds.width - 760) / 2),
-                             max(0, (bounds.width - 44) / 2))
+            let columns = style.columns(forWidth: bounds.width)
             let top = paged && retainedChrome ? shownTopCover : 0
-            let insets = UIEdgeInsets(top: top, left: margin, bottom: 0, right: margin)
+            // Pages lie in reading order: in a right-to-left interface the first one is on the right.
+            let own = columns.count == 2 && style.rightToLeft ? 1 : 0
+            let left = CGFloat(columns.columnX(own))
+            let insets = UIEdgeInsets(
+                top: top, left: left, bottom: 0, right: bounds.width - left - CGFloat(columns.columnWidth)
+            )
             if textContainerInset != insets { textContainerInset = insets }
+            arrangeCompanion(columns.count == 2 ? columns : nil, column: 1 - own, top: top)
         }
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -368,16 +411,19 @@ final class TextViewport: UITextView, UITextViewDelegate {
         }
         guard let pager else { return }
         pageGeometry = geometry
+        if recut || position != nil { spreadPairing = Self.pairing(of: pager) }
         switch position {
-        case .start: pageIndex = 0
+        case .start: pageIndex = leadingPage(showing: 0)
         case .end:
             while pager.cutNext() {}
-            pageIndex = pager.count - 1
+            // A turn back arrived: the window's last page closes its spread.
+            if !pager.isExact { spreadPairing = SpreadPaging.pairing(endingWith: pager.count) }
+            pageIndex = leadingPage(showing: pager.count - 1)
         case .character(let character):
-            pageIndex = pager.page(containing: character)
+            pageIndex = leadingPage(showing: pager.page(containing: character))
             // The opening byte (a kept anchor, a jump target) stays the reading anchor.
             readingCharacter = character
-        case nil: pageIndex = pager.page(containing: kept)
+        case nil: pageIndex = leadingPage(showing: pager.page(containing: kept))
         }
         pendingPosition = nil
         showPage(transition: position != nil ? arrivalTransition : 0)
@@ -399,6 +445,17 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     private var pageBottomCover: CGFloat { retainedChrome ? max(speechCover, shownBottomCover) : speechCover }
 
+    /// Indexed windows pair pages as the book does (spreads start at even book pages); others
+    /// from their first page.
+    static func pairing(of pager: TextWindowPager) -> Int {
+        guard pager.isExact, let exact = pager.document.exactPages else { return 0 }
+        return SpreadPaging.pairing(firstBookPage: exact.firstPageIndex)
+    }
+
+    private func leadingPage(showing page: Int) -> Int {
+        SpreadPaging.leadingPage(showing: page, pagesPerScreen: pagesPerScreen, pairing: spreadPairing)
+    }
+
     // MARK: Spoken position
 
     func setSpokenBytes(_ bytes: Range<UInt64>?) {
@@ -406,6 +463,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         spokenBytes = bytes
         if bytes == nil {
             setSpeechHighlight(nil)
+            companion?.highlightSpokenWord(nil)
         } else if layer.needsLayout() || pendingPosition != nil || bounds.width <= 0 || bounds.height <= 0
                     || (paged && pageGeometry == nil) {
             // The coming layout pass follows the word.
@@ -467,18 +525,34 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private func updateSpeechFollowing() {
         guard pendingPosition == nil, let bytes = spokenBytes, let word = document?.characterRange(for: bytes) else {
             setSpeechHighlight(nil)
+            companion?.highlightSpokenWord(nil)
             return
         }
         let shown: NSRange
         if paged {
             guard let pager, let page = shownPage else { return }
             let follows = !isDragging && !isDecelerating && !hasTextInteraction
+            let screen = companion?.shownPage.map { NSUnionRange(page, $0) } ?? page
             // A word past the last page (layout context) is the next window's: the model loads it.
-            if follows, NSIntersectionRange(word, page).length == 0, pager.shows(word.location) {
-                pageIndex = pager.page(containing: word.location)
-                showPage(transition: 0)
-                reportPosition(followingSpeech: true)
+            if follows, NSIntersectionRange(word, screen).length == 0, pager.shows(word.location) {
+                switch SpreadPaging.follow(
+                    page: pager.page(containing: word.location), pagesPerScreen: pagesPerScreen,
+                    pairing: spreadPairing, hasFollowing: hasFollowingWindow, hasPage: pager.hasPage
+                ) {
+                case let .show(leading):
+                    pageIndex = leading
+                    showPage(transition: 0)
+                    reportPosition(followingSpeech: true)
+                case let .followingWindow(from: leading):
+                    // The window ends inside the word's spread: the model reloads from it.
+                    if let boundary = document?.byteOffset(at: pager.range(leading).location) {
+                        onSpeechSpread?(boundary)
+                    }
+                default:
+                    break
+                }
             }
+            companion?.highlightSpokenWord(word)
             // The storage holds only the shown page's text, from window character `storageBase`.
             guard let current = shownPage else { return }
             let visible = NSIntersectionRange(word, current)
@@ -550,8 +624,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
         let outgoing: UIView?
         if transition != 0, let pendingOutgoing = outgoingPage {
             outgoing = pendingOutgoing
-        } else if transition != 0, shownPage != nil, bounds.width > 0, bounds.height > 0 {
-            outgoing = snapshotView(afterScreenUpdates: false)
+        } else if transition != 0, shownPage != nil {
+            outgoing = outgoingPicture(turning: transition)
         } else {
             outgoing = nil
         }
@@ -590,8 +664,162 @@ final class TextViewport: UITextView, UITextViewDelegate {
         let insets = oversized ? UIEdgeInsets(top: -pageTop, left: 0, bottom: pageBottomCover, right: 0) : .zero
         if contentInset != insets { contentInset = insets }
         contentOffset = CGPoint(x: 0, y: pageTop)
+        showCompanionPage()
         guard let outgoing, transition != 0, bounds.width > 0 else { return }
-        startPageSlide(outgoing, forward: (transition > 0) != style.rightToLeft)
+        if let curl = outgoing as? PageCurlView {
+            startPageCurl(curl)
+        } else {
+            startPageSlide(outgoing, forward: (transition > 0) != style.rightToLeft)
+        }
+    }
+
+    /// What a turn in `direction` leaves behind: the page curling away, or a picture to slide out.
+    func outgoingPicture(turning direction: Int) -> UIView? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        if pageCurl, let style {
+            return PageCurlView(capturing: self, liftsRightEdge: (direction > 0) != style.rightToLeft, paper: style.paper)
+        }
+        return snapshotView(afterScreenUpdates: false)
+    }
+
+    /// The left page peels away over the arriving one, as the screen showed it at the turn.
+    private func startPageCurl(_ curl: PageCurlView) {
+        curl.frame = bounds
+        addSubview(curl)
+        transitionCover = curl
+        curl.run { [weak self, weak curl] in
+            guard let self, let curl, transitionCover === curl else { return }
+            transitionCover = nil
+        }
+    }
+
+    // MARK: Spread
+
+    /// Adds, places or removes the companion for `columns` (nil for one page); it shows `column`.
+    private func arrangeCompanion(_ columns: TextSpreadLayout.Columns?, column: Int, top: CGFloat) {
+        guard let columns else {
+            if let companion {
+                companion.removeFromSuperview()
+                self.companion = nil
+            }
+            return
+        }
+        let companion = self.companion ?? makeCompanion()
+        let halfGutter = CGFloat(columns.gutter) / 2
+        let x = CGFloat(columns.columnX(column))
+        let width = CGFloat(columns.columnWidth)
+        // Each page view reaches the middle of the gutter, so a tap there still lands on a page.
+        let frame: CGRect
+        let insets: UIEdgeInsets
+        if column == 1 {
+            frame = CGRect(x: x - halfGutter, y: 0, width: bounds.width - x + halfGutter, height: bounds.height)
+            insets = UIEdgeInsets(top: top, left: halfGutter, bottom: 0, right: bounds.width - x - width)
+        } else {
+            frame = CGRect(x: 0, y: 0, width: x + width + halfGutter, height: bounds.height)
+            insets = UIEdgeInsets(top: top, left: x, bottom: 0, right: halfGutter)
+        }
+        companionFrame = frame
+        companion.frame = frame.offsetBy(dx: bounds.minX, dy: bounds.minY)
+        if companion.textContainerInset != insets { companion.textContainerInset = insets }
+    }
+
+    private func makeCompanion() -> TextViewport {
+        let view = TextViewport(displayID: displayID)
+        view.leader = self
+        view.paged = true
+        view.isScrollEnabled = true
+        view.panGestureRecognizer.isEnabled = false
+        view.scrollsToTop = false
+        // The leader's own tap and swipes see touches on this page too; a second set here would
+        // turn twice for one gesture.
+        view.readerTap.isEnabled = false
+        view.pageSwipes.forEach { $0.isEnabled = false }
+        // The leader reads both pages to VoiceOver.
+        view.accessibilityElementsHidden = true
+        view.drawOnly(NSRange(location: 0, length: 0))
+        view.onInteraction = { [weak self] _ in self?.reportTextInteraction() }
+        view.onManualNavigation = { [weak self] in self?.onManualNavigation?() }
+        view.onToggleChrome = { [weak self] in self?.onToggleChrome?() ?? false }
+        view.onTurn = { [weak self] in self?.onTurn?($0) ?? false }
+        view.onHighlight = { [weak self] in self?.onHighlight?($0, $1) }
+        view.onNote = { [weak self] in self?.onNote?($0) }
+        view.onLookup = { [weak self] in self?.onLookup?($0) }
+        view.setAnnotations(annotations)
+        shareObstructions(with: view)
+        addSubview(view)
+        companion = view
+        return view
+    }
+
+    /// The companion clears the same bars as this page, so both end their pages alike.
+    private func shareObstructions(with page: TextViewport) {
+        page.speechCover = speechCover
+        page.shownBottomCover = shownBottomCover
+        page.shownTopCover = shownTopCover
+        page.chromeVisible = chromeVisible
+        page.retainedChrome = retainedChrome
+    }
+
+    /// The companion shows the page after the shown one, or nothing past the window's last page.
+    private func showCompanionPage() {
+        guard let companion, let pager, let style, let document, let pageGeometry else { return }
+        let next = pageIndex + 1
+        companion.showSpreadPage(
+            pager.hasPage(next) ? next : nil, of: pager, document: document, style: style, geometry: pageGeometry
+        )
+    }
+
+    /// On a companion: shows page `index` of the leader's `pager`, or an empty page.
+    private func showSpreadPage(
+        _ index: Int?, of pager: TextWindowPager, document: TextViewerDocument, style: TextViewportStyle,
+        geometry: PageGeometry
+    ) {
+        if self.style != style {
+            self.style = style
+            tintColor = style.tint
+        }
+        self.document = document
+        pageGeometry = geometry
+        if textContainer.size.width != geometry.width {
+            textContainer.size = CGSize(width: geometry.width, height: CGFloat.greatestFiniteMagnitude)
+        }
+        if self.pager !== pager {
+            self.pager = pager
+            shownPage = nil
+        }
+        guard let index else {
+            if selectedRange.length > 0 { selectedRange = NSRange(location: 0, length: 0) }
+            setSpeechHighlight(nil)
+            shownPage = nil
+            shownPageOversized = false
+            drawOnly(NSRange(location: 0, length: 0))
+            updateAnnotationPaint()
+            return
+        }
+        pageIndex = index
+        showPage(transition: 0)
+    }
+
+    /// On a companion: paints the spoken word where it falls on this page.
+    private func highlightSpokenWord(_ word: NSRange?) {
+        guard let word, let shownPage else {
+            setSpeechHighlight(nil)
+            return
+        }
+        let visible = NSIntersectionRange(word, shownPage)
+        guard visible.length > 0 else {
+            setSpeechHighlight(nil)
+            return
+        }
+        setSpeechHighlight(readerStorage.mutableString.rangeOfComposedCharacterSequences(
+            for: NSRange(location: visible.location - storageBase, length: visible.length)
+        ))
+    }
+
+    /// The text of the shown page alone (the storage also holds the rest of its paragraph).
+    private var shownPageText: String? {
+        guard paged, let shownPage, shownPage.length <= textStorage.length else { return nil }
+        return readerStorage.mutableString.substring(with: NSRange(location: 0, length: shownPage.length))
     }
 
     /// A push: the picture of the page left sits one page width beside the live text, and both
@@ -653,6 +881,10 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     /// Keeps the shown page in place: its first line on top, and an oversized page within its line.
     private func pinPage() {
+        if let companion {
+            let frame = companionFrame.offsetBy(dx: bounds.minX, dy: bounds.minY)
+            if companion.frame != frame { companion.frame = frame }
+        }
         guard paged, shownPage != nil else { return }
         let y = min(max(contentOffset.y, pageTop), pageLimit)
         if abs(contentOffset.y - y) > 0.5 || contentOffset.x != 0 { contentOffset = CGPoint(x: 0, y: y) }
@@ -667,8 +899,21 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     private func turnPage(_ direction: Int, animated: Bool) -> Bool {
         guard pendingPosition == nil, pageGeometry != nil, let pager else { return true }
-        let target = pageIndex + direction
-        guard target >= 0, pager.hasPage(target) else { return false }
+        windowBoundary = nil
+        let target: Int
+        switch SpreadPaging.turn(
+            from: pageIndex, direction: direction, pagesPerScreen: pagesPerScreen,
+            hasPreceding: hasPrecedingWindow, hasFollowing: hasFollowingWindow, hasPage: pager.hasPage
+        ) {
+        case let .show(page): target = page
+        case .restartPairing:
+            spreadPairing = 0
+            target = 0
+        case .adjacentWindow: return false
+        case let .followingWindow(from: page), let .precedingWindow(endingAt: page):
+            windowBoundary = document?.byteOffset(at: pager.range(page).location)
+            return false
+        }
         pageIndex = target
         readingCharacter = pager.range(target).location
         showPage(transition: animated ? direction : 0)
@@ -748,6 +993,11 @@ final class TextViewport: UITextView, UITextViewDelegate {
     /// and while paging the page number. A speech follow updates the anchor without becoming
     /// a reader-initiated movement (including when it happens inside layout).
     private func reportPosition(settled: Bool = false, followingSpeech: Bool = false) {
+        // A spread's second page reports through its leader, which reports both pages.
+        if let leader {
+            leader.reportPosition(settled: settled, followingSpeech: followingSpeech)
+            return
+        }
         guard pendingPosition == nil, let document, !settled || !isUpdatingScrollGeometry else { return }
         let moved: Bool
         let atEnd: Bool
@@ -756,7 +1006,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
             moved = settled
             if moved || followingSpeech || readingCharacter == nil { readingCharacter = shownPage.location }
             // A cut-off last line hasn't been read yet, so it doesn't finish the window or the book.
-            atEnd = pager.isComplete && pageIndex == pager.count - 1 && showsWholePage
+            atEnd = pager.isComplete
+                && SpreadPaging.screen(from: pageIndex, pagesPerScreen: pagesPerScreen, shows: pager.count - 1)
+                && showsWholePage && companion?.showsWholePage != false
             let lower = min(document.firstByteOffset, document.nextWindowByteOffset)
             let upper = max(document.firstByteOffset, document.nextWindowByteOffset)
             publishPage(
@@ -764,7 +1016,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
                     layout: pager.typesetting, byteRange: lower..<upper, pageIndex: pageIndex,
                     pageCount: pager.count, pageStartByte: document.byteOffset(at: shownPage.location),
                     isComplete: pager.isComplete, isExact: pager.isExact,
-                    anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }
+                    anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen
                 )
             )
         } else {
@@ -870,26 +1122,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
             case .down, .right, .previous: step = -1
             @unknown default: return false
             }
-            if shownPageOversized {
-                let targetY = step > 0 ? pageLimit : pageTop
-                if (step > 0 && contentOffset.y < pageLimit - 1) || (step < 0 && contentOffset.y > pageTop + 1) {
-                    let span = max(1, bounds.height - textContainerInset.top - pageBottomCover) * 0.85
-                    let nextY = step > 0
-                        ? min(pageLimit, contentOffset.y + span)
-                        : max(pageTop, contentOffset.y - span)
-                    if abs(nextY - contentOffset.y) > 0.5 {
-                        takeManualNavigation()
-                        contentOffset = CGPoint(x: 0, y: nextY)
-                        reportPosition(settled: true)
-                        return true
-                    } else if abs(targetY - contentOffset.y) > 0.5 {
-                        takeManualNavigation()
-                        contentOffset = CGPoint(x: 0, y: targetY)
-                        reportPosition(settled: true)
-                        return true
-                    }
-                }
-            }
+            // An oversized page of the screen scrolls to its end first, in reading order.
+            let pages = [self] + (companion.map { [$0] } ?? [])
+            for page in step > 0 ? pages : pages.reversed() where page.scrollOversizedPage(step) { return true }
             let before = pageIndex
             guard onTurn?(step) == true else { return false }
             // A turn into another window is announced by that window once its page is laid out.
@@ -908,6 +1143,24 @@ final class TextViewport: UITextView, UITextViewDelegate {
         return handled
     }
 
+    /// VoiceOver's scroll on an oversized page: moves through its line toward `step`; false once
+    /// it is at that end (or the page is not oversized).
+    private func scrollOversizedPage(_ step: Int) -> Bool {
+        guard shownPageOversized,
+              (step > 0 && contentOffset.y < pageLimit - 1) || (step < 0 && contentOffset.y > pageTop + 1) else {
+            return false
+        }
+        let targetY = step > 0 ? pageLimit : pageTop
+        let span = max(1, bounds.height - textContainerInset.top - pageBottomCover) * 0.85
+        let nextY = step > 0 ? min(pageLimit, contentOffset.y + span) : max(pageTop, contentOffset.y - span)
+        let y = abs(nextY - contentOffset.y) > 0.5 ? nextY : targetY
+        guard abs(y - contentOffset.y) > 0.5 else { return false }
+        takeManualNavigation()
+        contentOffset = CGPoint(x: 0, y: y)
+        reportPosition(settled: true)
+        return true
+    }
+
     private func settleScroll() {
         isStepping = false
         reportPosition(settled: true)
@@ -922,10 +1175,15 @@ final class TextViewport: UITextView, UITextViewDelegate {
             let clamped = NSRange(location: lower, length: upper - lower)
             if clamped != selected { selectedRange = clamped }
         }
+        // One selection on screen: selecting on one page of a spread clears the other's.
+        if selectedRange.length > 0, let other = leader ?? companion, other.selectedRange.length > 0 {
+            other.selectedRange = NSRange(location: 0, length: 0)
+        }
         reportTextInteraction()
     }
 
     func setAnnotations(_ values: [BookAnnotation]) {
+        companion?.setAnnotations(values)
         guard annotations != values else { return }
         annotations = values
         updateAnnotationPaint()
@@ -985,10 +1243,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     override var accessibilityValue: String? {
         get {
-            guard paged, let shownPage, shownPage.length <= textStorage.length else {
-                return super.accessibilityValue
-            }
-            return readerStorage.mutableString.substring(with: NSRange(location: 0, length: shownPage.length))
+            guard let page = shownPageText else { return super.accessibilityValue }
+            guard let next = companion?.shownPageText else { return page }
+            return page + "\n" + next
         }
         set { super.accessibilityValue = newValue }
     }
@@ -1019,14 +1276,14 @@ final class TextViewport: UITextView, UITextViewDelegate {
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        guard !hasTextInteraction, !isDragging, !isDecelerating else { return }
+        guard !(leader ?? self).hasTextInteraction, !isDragging, !isDecelerating else { return }
         isStepping = false
         let point = gesture.location(in: self)
         onTap?(CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY))
     }
 
     @objc private func swiped(_ gesture: UISwipeGestureRecognizer) {
-        guard paged, !hasTextInteraction else { return }
+        guard paged, !(leader ?? self).hasTextInteraction else { return }
         onSwipe?(gesture.direction == .left)
     }
 }

@@ -43,6 +43,7 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     private var isActive = false
     private var saveTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
+    private var deletionCheckTask: Task<Void, Never>?
     private var inFlightSaveGenerations: [String: UInt64] = [:]
     private var inFlightDeleteGenerations: [String: UInt64] = [:]
     private var zoneRetryTask: Task<Void, Never>?
@@ -69,8 +70,8 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     /// The cloud copy of a device's statistics record.
     func statsContribution(of deviceID: String) -> CloudReadingStatsContribution? {
         let id = CloudSyncRecordKind.readingStats.recordName(key: deviceID)
-        guard let envelope = state.journal.mirror[id]?.envelope, !envelope.isDeleted else { return nil }
-        return try? envelope.decodePayload(CloudReadingStatsContribution.self)
+        guard let envelope = state.journal.mirror[id]?.envelope else { return nil }
+        return CloudReadingStatsContribution(envelope: envelope)
     }
 
     /// Creates the engine from the saved state and hands it what the journal still owes the server.
@@ -91,6 +92,7 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
         }
         hand(state.journal.promoteDue(now: Date()), to: engine)
+        scheduleDeletionChecks(using: engine)
         scheduleRetry()
         scheduleSave()
     }
@@ -103,6 +105,8 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         events = nil
         retryTask?.cancel()
         retryTask = nil
+        deletionCheckTask?.cancel()
+        deletionCheckTask = nil
         zoneRetryTask?.cancel()
         zoneRetryTask = nil
         saveTask?.cancel()
@@ -125,7 +129,7 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         let engine = try activeEngine()
         let result = state.journal.captureLocalChanges(
             records, scope: scope, availableBookKeys: availableBookKeys, hiddenBookKeys: hiddenBookKeys,
-            deviceID: state.deviceID, now: Date()
+            deviceID: state.deviceID, now: Date(), statisticsAreSnapshots: true
         )
         var due = CloudSyncDueChanges()
         due.saves = result.queued + withheld.filter { state.journal.pending[$0] != nil }
@@ -231,7 +235,10 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
                     dropped.append(change)
                     continue
                 }
-                if let key = envelope.bookKey, visibility.isHidden(key) {
+                let finishes = envelope.recordKind == .readingStats
+                    ? CloudReadingStatsContribution(envelope: envelope)?.finishedDayByBook.keys : nil
+                if state.journal.pendingDeletionChecks[name] != nil || envelope.bookKey.map(withheldBook) == true
+                    || finishes?.contains(where: withheldBook) == true {
                     withheld.insert(name)
                     dropped.append(change)
                     continue
@@ -259,6 +266,10 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         return CKSyncEngine.RecordZoneChangeBatch(recordsToSave: saves, recordIDsToDelete: deletes, atomicByZone: false)
     }
 
+    private func withheldBook(_ key: String) -> Bool {
+        visibility.isHidden(key) || state.journal.pendingDeletionChecks[CloudSyncRecordKind.bookMeta.recordName(key: key)] != nil
+    }
+
     // MARK: Events
 
     private func handleFetchedRecords(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges, engine: CKSyncEngine) {
@@ -278,10 +289,53 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             received = true
             state.journal.receiveServerDeletion(recordID: deletion.recordID.recordName)
         }
+        scheduleDeletionChecks(using: engine)
         hand(due, to: engine)
+        // Children buffered before their book's metadata are re-saved during this fetch's replay.
+        hand(state.journal.promoteDue(now: Date(), includingFresh: false), to: engine)
         if received {
             scheduleSave()
             events?(.inboundChanges)
+        }
+    }
+
+    private func scheduleDeletionChecks(using engine: CKSyncEngine) {
+        guard deletionCheckTask == nil, !state.journal.pendingDeletionChecks.isEmpty else { return }
+        deletionCheckTask = Task { [weak self] in await self?.checkDeletions(using: engine) }
+    }
+
+    private func checkDeletions(using engine: CKSyncEngine) async {
+        defer { if engine === self.engine { deletionCheckTask = nil } }
+        var failures = 0
+        while !state.journal.pendingDeletionChecks.isEmpty {
+            var retryAfter: TimeInterval?
+            for (name, generation) in state.journal.pendingDeletionChecks {
+                guard isActive, engine === self.engine, !Task.isCancelled else { return }
+                let id = CKRecord.ID(recordName: name, zoneID: zoneID)
+                let exists: Bool
+                do {
+                    _ = try await container.privateCloudDatabase.record(for: id)
+                    exists = true
+                } catch let error as CKError where error.code == .unknownItem {
+                    exists = false
+                } catch {
+                    retryAfter = max(retryAfter ?? 0, (error as? CKError)?.retryAfterSeconds ?? 0)
+                    continue
+                }
+                guard isActive, engine === self.engine, !Task.isCancelled else { return }
+                guard state.journal.pendingDeletionChecks[name] == generation else { continue }
+                state.journal.resolveDeletionCheck(recordID: name, generation: generation, exists: exists)
+                hand(state.journal.promoteDue(now: Date(), includingFresh: false), to: engine)
+                scheduleSave()
+                events?(.inboundChanges)
+            }
+            if let retryAfter, !state.journal.pendingDeletionChecks.isEmpty {
+                failures += 1
+                let delay = max(CloudSyncJournal.retryDelay(afterAttempts: failures), retryAfter)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            } else {
+                failures = 0
+            }
         }
     }
 
@@ -401,7 +455,7 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             switch deletion.reason {
             case .encryptedDataReset:
                 // The data is gone but the user still wants it: upload everything again.
-                state.journal.requeueAll()
+                state.journal.requeueAll(afterZoneReset: true)
                 engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
                 hand(state.journal.promoteDue(now: Date()), to: engine)
                 scheduleSave()
@@ -436,6 +490,8 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         events = nil
         retryTask?.cancel()
         retryTask = nil
+        deletionCheckTask?.cancel()
+        deletionCheckTask = nil
         zoneRetryTask?.cancel()
         zoneRetryTask = nil
         saveTask?.cancel()

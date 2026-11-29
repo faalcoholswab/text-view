@@ -321,6 +321,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     /// `custom` draws with `ViewerSettings.customColors`; older app versions read it as `light`.
     public enum Theme: String, Codable, CaseIterable, Sendable { case light, sepia, dark, amoled, custom }
     public enum ReadingMode: String, Codable, CaseIterable, Sendable { case paged, scroll }
+    /// `followSystem` shows `theme` while the system is light and `darkTheme` while it is dark.
+    public enum ThemePolicy: String, Codable, CaseIterable, Sendable { case fixed, followSystem }
 
     public struct Text: Codable, Sendable, Hashable {
         public enum FontStyle: String, Codable, CaseIterable, Sendable { case system, serif, rounded, monospaced }
@@ -349,6 +351,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             /// Vertical text pages turn right to left, so forward taps, swipes, and keys flip.
             public var turnsPagesRightToLeft: Bool { self == .vertical }
         }
+        /// Two pages side by side while paging TXT and EPUB; see `TextSpreadLayout`.
+        public enum PageSpread: String, Codable, CaseIterable, Sendable {
+            case off
+            /// Only on a landscape screen where two comfortable columns fit at the text size.
+            case automatic
+        }
 
         public static let defaultFontSize: Double = 18
         public static let defaultLineHeightMultiple: Double = 1.4
@@ -357,7 +365,9 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public static let defaultVerticalMargin: Double = 10
         public static let defaultLetterSpacing: Double = 0
         public static let defaultFirstLineIndent: Double = 0
+        public static let defaultWordSpacing: Double = 0
         public static let letterSpacingRange: ClosedRange<Double> = -0.05...0.2
+        public static let wordSpacingRange: ClosedRange<Double> = -0.1...0.5
         public static let firstLineIndentRange: ClosedRange<Double> = 0...4
         private static let fontSizeRange: ClosedRange<Double> = 8...72
         private static let lineHeightRange: ClosedRange<Double> = 1...3
@@ -432,6 +442,14 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
+        /// Extra space added to each space character, in em on top of `letterSpacing`; clamps to -0.1...0.5.
+        /// The text itself is never changed, so TXT byte offsets map exactly as without it.
+        public var wordSpacing: Double {
+            didSet {
+                wordSpacing = Self.validated(wordSpacing, in: Self.wordSpacingRange, defaultValue: Self.defaultWordSpacing)
+            }
+        }
+
         public var fontWeight: FontWeight
         public var lineBreakMode: LineBreakMode
         /// Whether TXT files are scanned for chapter headings to build a table of contents.
@@ -445,6 +463,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public var hyphenation: Bool
         /// Horizontal or vertical (CJK) text flow for TXT and EPUB; not part of reading presets.
         public var writingDirection: WritingDirection
+        /// Two-page spreads while paging TXT and EPUB; not part of reading presets.
+        public var pageSpread: PageSpread
 
         public static let maxChapterKeywordsLength = 2000
 
@@ -471,8 +491,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             autoDetectTextChapters: Bool = true,
             chapterKeywords: String = "",
             hyphenation: Bool = false,
-            writingDirection: WritingDirection = .horizontal
+            writingDirection: WritingDirection = .horizontal,
+            wordSpacing: Double = Text.defaultWordSpacing,
+            pageSpread: PageSpread = .off
         ) {
+            self.pageSpread = pageSpread
+            self.wordSpacing = Self.validated(wordSpacing, in: Self.wordSpacingRange, defaultValue: Self.defaultWordSpacing)
             self.autoDetectTextChapters = autoDetectTextChapters
             self.chapterKeywords = Self.normalizedChapterKeywords(chapterKeywords)
             self.hyphenation = hyphenation
@@ -536,7 +560,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             case fontSize, lineHeightMultiple, horizontalMargin, fontStyle, customFontName
             case paragraphSpacing, verticalMargin, alignment
             case letterSpacing, firstLineIndent, fontWeight, unwrapHardLineBreaks, lineBreakMode
-            case autoDetectTextChapters, chapterKeywords, hyphenation, writingDirection
+            case autoDetectTextChapters, chapterKeywords, hyphenation, writingDirection, wordSpacing, pageSpread
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -559,6 +583,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             try values.encode(chapterKeywords, forKey: .chapterKeywords)
             try values.encode(hyphenation, forKey: .hyphenation)
             try values.encode(writingDirection, forKey: .writingDirection)
+            try values.encode(wordSpacing, forKey: .wordSpacing)
+            try values.encode(pageSpread, forKey: .pageSpread)
         }
 
         public init(from decoder: Decoder) throws {
@@ -582,14 +608,25 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
                 autoDetectTextChapters: values.lenientBool(forKey: .autoDetectTextChapters) ?? true,
                 chapterKeywords: values.lenientString(forKey: .chapterKeywords) ?? "",
                 hyphenation: values.lenientBool(forKey: .hyphenation) ?? false,
-                writingDirection: try values.enumValue(forKey: .writingDirection, default: .horizontal)
+                writingDirection: try values.enumValue(forKey: .writingDirection, default: .horizontal),
+                wordSpacing: values.lenientDouble(forKey: .wordSpacing) ?? Self.defaultWordSpacing,
+                pageSpread: try values.enumValue(forKey: .pageSpread, default: .off)
             )
         }
     }
 
     /// Reader chrome and page-turn behavior shared by every viewer.
     public struct ReaderBehavior: Codable, Sendable, Hashable {
-        public enum PageTransition: String, Codable, CaseIterable, Sendable { case slide, instant }
+        public enum PageTransition: String, Codable, CaseIterable, Sendable {
+            case slide, instant
+            /// The page peels away like paper (TXT and EPUB; other readers turn instantly).
+            case curl
+
+            /// The transition a turn shows: `instant` under Reduce Motion or reduced power.
+            public func resolved(reduceMotion: Bool, reducedPower: Bool) -> PageTransition {
+                reduceMotion || reducedPower ? .instant : self
+            }
+        }
         /// How a picture in an EPUB chapter opens in the zoom view.
         public enum ImageZoomTrigger: String, Codable, CaseIterable, Sendable { case longPress, tap, off }
         /// Which parts of the reading area turn pages; see `action(x:y:reversed:)`.
@@ -797,11 +834,13 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public var marginCropMode: ComicMarginCropMode
         /// Neighbouring pages use a common crop so page size does not jump while turning.
         public var matchAdjacentCropScale: Bool
+        public var imageCorrection: ComicImageCorrectionPreset
 
         public init(
             readingDirection: ComicReadingDirection = .leftToRight, fitMode: ComicFitMode = .fitScreen,
             spreadMode: ComicSpreadMode = .automatic, coverPageAlone: Bool = true, widePageAlone: Bool = true,
-            marginCropMode: ComicMarginCropMode = .off, matchAdjacentCropScale: Bool = true
+            marginCropMode: ComicMarginCropMode = .off, matchAdjacentCropScale: Bool = true,
+            imageCorrection: ComicImageCorrectionPreset = .off
         ) {
             self.readingDirection = readingDirection
             self.fitMode = fitMode
@@ -810,12 +849,14 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             self.widePageAlone = widePageAlone
             self.marginCropMode = marginCropMode
             self.matchAdjacentCropScale = matchAdjacentCropScale
+            self.imageCorrection = imageCorrection
         }
 
         // `pageFit` is the Stage 1 key ("fitPage" / "fitWidth"); it is only read, never written.
         private enum CodingKeys: String, CodingKey {
             case readingDirection, fitMode, pageFit
             case spreadMode, coverPageAlone, widePageAlone, marginCropMode, matchAdjacentCropScale
+            case imageCorrection
         }
 
         public init(from decoder: Decoder) throws {
@@ -830,7 +871,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
                 coverPageAlone: values.lenientBool(forKey: .coverPageAlone) ?? true,
                 widePageAlone: values.lenientBool(forKey: .widePageAlone) ?? true,
                 marginCropMode: try values.enumValue(forKey: .marginCropMode, default: .off),
-                matchAdjacentCropScale: values.lenientBool(forKey: .matchAdjacentCropScale) ?? true
+                matchAdjacentCropScale: values.lenientBool(forKey: .matchAdjacentCropScale) ?? true,
+                imageCorrection: try values.enumValue(forKey: .imageCorrection, default: .off)
             )
         }
 
@@ -843,6 +885,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             try values.encode(widePageAlone, forKey: .widePageAlone)
             try values.encode(marginCropMode, forKey: .marginCropMode)
             try values.encode(matchAdjacentCropScale, forKey: .matchAdjacentCropScale)
+            try values.encode(imageCorrection, forKey: .imageCorrection)
         }
     }
 
@@ -876,25 +919,35 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
+        public enum MarginCropMode: String, Codable, CaseIterable, Sendable {
+            case off, uniform, oddEven, perPage
+        }
+
         public var displayMode: DisplayMode
         public var fitMode: FitMode
         /// The thumbnail scrubber bar under the page while the chrome is shown.
         public var showsThumbnails: Bool
+        public var marginCropMode: MarginCropMode
 
-        public init(displayMode: DisplayMode = .singleContinuous, fitMode: FitMode = .fitWidth, showsThumbnails: Bool = true) {
+        public init(
+            displayMode: DisplayMode = .singleContinuous, fitMode: FitMode = .fitWidth,
+            showsThumbnails: Bool = true, marginCropMode: MarginCropMode = .off
+        ) {
             self.displayMode = displayMode
             self.fitMode = fitMode
             self.showsThumbnails = showsThumbnails
+            self.marginCropMode = marginCropMode
         }
 
-        private enum CodingKeys: String, CodingKey { case displayMode, fitMode, showsThumbnails }
+        private enum CodingKeys: String, CodingKey { case displayMode, fitMode, showsThumbnails, marginCropMode }
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             self.init(
                 displayMode: try values.enumValue(forKey: .displayMode, default: .singleContinuous),
                 fitMode: try values.enumValue(forKey: .fitMode, default: .fitWidth),
-                showsThumbnails: values.lenientBool(forKey: .showsThumbnails) ?? true
+                showsThumbnails: values.lenientBool(forKey: .showsThumbnails) ?? true,
+                marginCropMode: try values.enumValue(forKey: .marginCropMode, default: .off)
             )
         }
     }
@@ -1026,6 +1079,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         didSet { customThemePresets = CustomThemePreset.normalized(customThemePresets) }
     }
     public var hardwareInput: HardwareInput
+    /// `fixed` (the default) always shows `theme`; see `displayedTheme(systemIsDark:)`.
+    public var themePolicy: ThemePolicy
+    /// The theme shown while the system is dark under `followSystem`.
+    public var darkTheme: Theme
+    /// Colors of `darkTheme` when it is `custom`, apart from the light choice's `customColors`.
+    public var darkCustomColors: CustomThemeColors
 
     public static let maxUserPresets = 12
 
@@ -1034,9 +1093,13 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         epubRenderMode: EPUBRenderMode = .richWithImages, reader: ReaderBehavior = ReaderBehavior(),
         customColors: CustomThemeColors = .default, userPresets: [ReadingPreset] = [], pdf: PDF = PDF(),
         speech: Speech = Speech(), autoScroll: AutoScroll = AutoScroll(), rsvp: RSVP = RSVP(),
-        customThemePresets: [CustomThemePreset] = [], hardwareInput: HardwareInput = HardwareInput()
+        customThemePresets: [CustomThemePreset] = [], hardwareInput: HardwareInput = HardwareInput(),
+        themePolicy: ThemePolicy = .fixed, darkTheme: Theme = .dark, darkCustomColors: CustomThemeColors? = nil
     ) {
         self.theme = theme
+        self.themePolicy = themePolicy
+        self.darkTheme = darkTheme
+        self.darkCustomColors = darkCustomColors ?? customColors
         self.readingMode = readingMode
         self.text = text
         self.comic = comic
@@ -1059,7 +1122,29 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case theme, readingMode, text, comic, epubRenderMode, reader, customColors, userPresets, pdf
-        case speech, autoScroll, rsvp, customThemePresets, hardwareInput
+        case speech, autoScroll, rsvp, customThemePresets, hardwareInput, themePolicy, darkTheme, darkCustomColors
+    }
+
+    /// Top-level keys of the look and layout a book (or later a series) can set apart from the app
+    /// default; reader behavior, speech, presets, and input settings are always shared.
+    static let layeredKeyNames: Set<String> = Set([
+        CodingKeys.theme, .themePolicy, .darkTheme, .customColors, .darkCustomColors, .readingMode, .text,
+        .epubRenderMode, .comic, .pdf,
+    ].map(\.stringValue))
+
+    /// Whether the dark choice is the one shown while the system appearance is (or is not) dark.
+    public func showsDarkChoice(systemIsDark: Bool) -> Bool {
+        themePolicy == .followSystem && systemIsDark
+    }
+
+    /// The theme to draw while the system appearance is (or is not) dark.
+    public func displayedTheme(systemIsDark: Bool) -> Theme {
+        showsDarkChoice(systemIsDark: systemIsDark) ? darkTheme : theme
+    }
+
+    /// The custom colors that go with `displayedTheme(systemIsDark:)`.
+    public func displayedCustomColors(systemIsDark: Bool) -> CustomThemeColors {
+        showsDarkChoice(systemIsDark: systemIsDark) ? darkCustomColors : customColors
     }
 
     public init(from decoder: Decoder) throws {
@@ -1068,6 +1153,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         // to EPUB; they move to page turning, the new default. Newer settings keep their choice.
         let isLegacy = !values.contains(.reader)
         let storedMode: ReadingMode = try values.enumValue(forKey: .readingMode, default: .paged)
+        let customColors = (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .customColors)) ?? .default
         self.init(
             theme: try values.enumValue(forKey: .theme, default: .light),
             readingMode: isLegacy ? .paged : storedMode,
@@ -1075,7 +1161,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             comic: (try? values.decodeIfPresent(Comic.self, forKey: .comic)) ?? Comic(),
             epubRenderMode: try values.enumValue(forKey: .epubRenderMode, default: .richWithImages),
             reader: (try? values.decodeIfPresent(ReaderBehavior.self, forKey: .reader)) ?? ReaderBehavior(),
-            customColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .customColors)) ?? .default,
+            customColors: customColors,
             // One unreadable preset never costs the others.
             userPresets: ((try? values.decodeIfPresent([LenientElement<ReadingPreset>].self, forKey: .userPresets))
                 ?? nil)?.compactMap(\.value) ?? [],
@@ -1085,12 +1171,35 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             rsvp: (try? values.decodeIfPresent(RSVP.self, forKey: .rsvp)) ?? RSVP(),
             customThemePresets: (try? values.decode([LenientElement<CustomThemePreset>].self, forKey: .customThemePresets))?
                 .compactMap(\.value) ?? [],
-            hardwareInput: (try? values.decodeIfPresent(HardwareInput.self, forKey: .hardwareInput)) ?? HardwareInput()
+            hardwareInput: (try? values.decodeIfPresent(HardwareInput.self, forKey: .hardwareInput)) ?? HardwareInput(),
+            themePolicy: try values.enumValue(forKey: .themePolicy, default: .fixed),
+            darkTheme: try values.enumValue(forKey: .darkTheme, default: .dark),
+            // Settings from before the dark choice had its own colors start with the light ones.
+            darkCustomColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .darkCustomColors)) ?? nil
         )
     }
 
     /// The settings with the preset's theme, colors, and typography; see `ReadingPreset.applied(to:)`.
     public func applying(_ preset: ReadingPreset) -> ViewerSettings { preset.applied(to: self) }
+}
+
+extension ViewerSettings.Theme {
+    /// Dark and AMOLED are dark; `custom` is dark when its background is darker than its text.
+    public func isDark(custom colors: CustomThemeColors) -> Bool {
+        switch self {
+        case .light, .sepia: return false
+        case .dark, .amoled: return true
+        case .custom: return Self.luminance(colors.backgroundRGB) < Self.luminance(colors.textRGB)
+        }
+    }
+
+    private static func luminance(_ rgb: UInt32) -> Double {
+        func channel(_ shift: UInt32) -> Double {
+            let value = Double((rgb >> shift) & 0xFF) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
 }
 
 /// Colors of the custom theme as uppercase `#RRGGBB`; invalid input falls back to the default color.
@@ -1162,28 +1271,47 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
             if name != oldValue { name = Self.normalizedName(name) }
         }
     }
+    /// The light or (when the theme follows the system) dark theme choice.
+    public enum ThemeSlot: String, Codable, Sendable { case light, dark }
+
     public var theme: ViewerSettings.Theme
     public var customColors: CustomThemeColors
     public var text: ViewerSettings.Text
+    /// The choice a saved preset was captured from; nil for built-ins and presets saved before it
+    /// was recorded, which target a choice by the theme's brightness.
+    public var capturedSlot: ThemeSlot?
 
-    public init(id: UUID = UUID(), name: String, capturing settings: ViewerSettings) {
-        self.init(id: id, name: Self.normalizedName(name), theme: settings.theme,
-                  customColors: settings.customColors, text: settings.text)
+    /// Captures the theme and colors shown while the system is (or is not) dark, the choice they
+    /// came from, and the typography.
+    public init(id: UUID = UUID(), name: String, capturing settings: ViewerSettings, systemIsDark: Bool = false) {
+        self.init(id: id, name: Self.normalizedName(name), theme: settings.displayedTheme(systemIsDark: systemIsDark),
+                  customColors: settings.displayedCustomColors(systemIsDark: systemIsDark), text: settings.text,
+                  capturedSlot: settings.showsDarkChoice(systemIsDark: systemIsDark) ? .dark : .light)
     }
 
-    init(id: UUID, name: String, theme: ViewerSettings.Theme, customColors: CustomThemeColors, text: ViewerSettings.Text) {
+    init(id: UUID, name: String, theme: ViewerSettings.Theme, customColors: CustomThemeColors, text: ViewerSettings.Text,
+         capturedSlot: ThemeSlot? = nil) {
         self.id = id
         self.name = Self.cleanedName(name)
         self.theme = theme
         self.customColors = customColors
         self.text = text
+        self.capturedSlot = capturedSlot
     }
 
     /// Copies theme, custom colors, and typography; line-break cleanup and TXT chapter rules stay as they were.
+    /// When the theme follows the system, the theme and its colors fill the captured choice (without
+    /// one, the dark choice for a dark theme and the light one otherwise); the other choice stays.
     public func applied(to settings: ViewerSettings) -> ViewerSettings {
         var result = settings
-        result.theme = theme
-        result.customColors = customColors
+        let slot = capturedSlot ?? (theme.isDark(custom: customColors) ? .dark : .light)
+        if settings.themePolicy == .followSystem && slot == .dark {
+            result.darkTheme = theme
+            result.darkCustomColors = customColors
+        } else {
+            result.theme = theme
+            result.customColors = customColors
+        }
         result.text.fontSize = text.fontSize
         result.text.lineHeightMultiple = text.lineHeightMultiple
         result.text.horizontalMargin = text.horizontalMargin
@@ -1194,6 +1322,7 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
         result.text.customFontName = text.customFontName
         result.text.letterSpacing = text.letterSpacing
         result.text.firstLineIndent = text.firstLineIndent
+        result.text.wordSpacing = text.wordSpacing
         result.text.fontWeight = text.fontWeight
         result.text.hyphenation = text.hyphenation
         return result
@@ -1248,7 +1377,7 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
         return cleaned.isEmpty ? "내 설정" : cleaned
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, theme, customColors, text }
+    private enum CodingKeys: String, CodingKey { case id, name, theme, customColors, text, capturedSlot }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -1257,7 +1386,8 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
             name: values.lenientString(forKey: .name) ?? "",
             theme: try values.enumValue(forKey: .theme, default: .light),
             customColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .customColors)) ?? .default,
-            text: (try? values.decodeIfPresent(ViewerSettings.Text.self, forKey: .text)) ?? .init()
+            text: (try? values.decodeIfPresent(ViewerSettings.Text.self, forKey: .text)) ?? .init(),
+            capturedSlot: values.lenientString(forKey: .capturedSlot).flatMap(ThemeSlot.init(rawValue:))
         )
     }
 }

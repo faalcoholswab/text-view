@@ -30,6 +30,9 @@ extension EPUBWebView {
         private var autoScrollScriptActive = false
         private var loaded: Loaded?
         private var style: EPUBReaderStyle
+        private var pageTurn: EPUBPageTurn
+        /// The page of the running curl turn, over the web view.
+        private weak var curlView: PageCurlView?
         private var purgedGeneration: Int?
         private var chaptersLoadedSinceCachePurge = 0
         private var stableLoad: Task<Void, Never>?
@@ -51,6 +54,7 @@ extension EPUBWebView {
             let url: URL
             var token: Int
             var style: EPUBReaderStyle
+            var pageTurn: EPUBPageTurn
             var pageKeys: [String: Bool]
             var navigation: WKNavigation?
             /// The app script reported from this document, so in-place jumps can use it.
@@ -58,7 +62,7 @@ extension EPUBWebView {
         }
 
         init(
-            model: EPUBViewerViewModel, server: EPUBContentServer, style: EPUBReaderStyle,
+            model: EPUBViewerViewModel, server: EPUBContentServer, style: EPUBReaderStyle, pageTurn: EPUBPageTurn,
             onChapterTurn: @escaping (Int) -> Bool, onToggleChrome: @escaping () -> Void
         ) {
             self.model = model
@@ -66,6 +70,7 @@ extension EPUBWebView {
             self.onToggleChrome = onToggleChrome
             self.server = server
             self.style = style
+            self.pageTurn = pageTurn
             schemeHandler = EPUBSchemeHandler(server: server)
         }
 
@@ -154,6 +159,7 @@ extension EPUBWebView {
             purgedGeneration = nil
             model.positionSampler = nil
             model.pageTurner = nil
+            dropCurl()
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
             webView.stopLoading()
@@ -178,6 +184,7 @@ extension EPUBWebView {
             appliedToken = nil
             renderedAnnotations = nil
             purgedGeneration = nil
+            dropCurl()
             webView.stopLoading()
             installSampler()
         }
@@ -223,6 +230,7 @@ extension EPUBWebView {
             autoScrollLease = nil
             // The position is read before the document goes; the model waits briefly for it.
             model.webViewWillTearDown(beginSample())
+            dropCurl()
             webView.stopLoading()
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
@@ -236,11 +244,18 @@ extension EPUBWebView {
             self.webView = nil
         }
 
-        func apply(style: EPUBReaderStyle, in webView: WKWebView) {
-            guard style != self.style else { return }
+        func apply(style: EPUBReaderStyle, pageTurn: EPUBPageTurn, in webView: WKWebView) {
+            guard style != self.style || pageTurn != self.pageTurn else { return }
+            // A relayout or a new transition ends the turn the picture belongs to.
+            if !style.differsOnlyInColors(from: self.style) || pageTurn != self.pageTurn { dropCurl() }
             self.style = style
+            self.pageTurn = pageTurn
             guard let loaded, loaded.bridgeReady else { return }
-            if style.differsOnlyInColors(from: loaded.style) { recolor(webView) } else { restyle(webView) }
+            if style.differsOnlyInColors(from: loaded.style), pageTurn == loaded.pageTurn {
+                recolor(webView)
+            } else {
+                restyle(webView)
+            }
         }
 
         /// Only the color custom properties change: the chapter repaints in place, keeping its
@@ -269,6 +284,8 @@ extension EPUBWebView {
                 syncPageKeys(in: webView)
                 return
             }
+            // A jump or another chapter ends any curl turn of the shown request.
+            dropCurl()
             switch rules {
             case .pending:
                 return
@@ -312,6 +329,7 @@ extension EPUBWebView {
         }
 
         private func load(_ display: EPUBDisplayRequest, in webView: WKWebView) {
+            dropCurl()
             stableLoad?.cancel()
             renderedAnnotations = nil
             webView.stopLoading()
@@ -331,11 +349,15 @@ extension EPUBWebView {
             contentController.removeAllUserScripts()
             let pageKeys = chapterPageKeys
             contentController.addUserScript(WKUserScript(
-                source: EPUBBridgeScript.source(token: token, style: style, target: display.target, pageKeys: pageKeys),
+                source: EPUBBridgeScript.source(
+                    token: token, style: style, pageTurn: pageTurn, target: display.target, pageKeys: pageKeys,
+                    prePaginated: model.book?.prePaginated.contains(display.chapterIndex) == true
+                ),
                 injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
             ))
             loaded = Loaded(
-                chapter: display.chapterIndex, mode: display.mode, url: url, token: token, style: style, pageKeys: pageKeys
+                chapter: display.chapterIndex, mode: display.mode, url: url, token: token, style: style,
+                pageTurn: pageTurn, pageKeys: pageKeys
             )
             let navigation = webView.load(URLRequest(url: url))
             loaded?.navigation = navigation
@@ -392,11 +414,12 @@ extension EPUBWebView {
 
         private func restyle(_ webView: WKWebView) {
             loaded?.style = style
+            loaded?.pageTurn = pageTurn
             webView.callAsyncJavaScript(
                 "if (window.__tvApply) { window.__tvApply(css, family, layout, colors); } return null;",
                 arguments: [
                     "css": style.css, "family": style.customFontFamily.map { $0 as Any } ?? NSNull(),
-                    "layout": style.layout.object, "colors": style.colors.object
+                    "layout": pageTurn.layoutObject(style), "colors": style.colors.object
                 ],
                 in: nil, in: .defaultClient
             )
@@ -507,6 +530,11 @@ extension EPUBWebView {
             case "toggleChrome":
                 guard token == loaded?.token else { return }
                 onToggleChrome()
+            case "curl":
+                guard token == loaded?.token, token == model.display?.token, let webView,
+                      let step = (body["step"] as? NSNumber)?.intValue,
+                      let id = (body["id"] as? NSNumber)?.intValue else { return }
+                curl(step: step, id: id, token: token, in: webView)
             case "pages":
                 guard token == loaded?.token else { return }
                 reportPages(body, token: token)
@@ -518,7 +546,7 @@ extension EPUBWebView {
                     current.bridgeReady = true
                     loaded = current
                     if let webView {
-                        if current.style != style { restyle(webView) }
+                        if current.style != style || current.pageTurn != pageTurn { restyle(webView) }
                         syncPageKeys(in: webView)
                         paintAnnotations(in: webView)
                         if autoScrollScriptActive {
@@ -531,8 +559,17 @@ extension EPUBWebView {
                     }
                 let text = String(((body["text"] as? String) ?? "").prefix(200))
                 let missed = (body["missed"] as? NSNumber)?.boolValue ?? false
-                model.didReport(token: token, progress: min(max(progress, 0), 1), text: text, ready: ready, missed: missed)
+                model.didReport(
+                    token: token, progress: min(max(progress, 0), 1), text: text, ready: ready, missed: missed,
+                    paged: ((body["pageCount"] as? NSNumber)?.intValue ?? 0) > 0
+                )
                 reportPages(body, token: token)
+            case "lastPage":
+                guard token == loaded?.token, loaded?.bridgeReady == true else { return }
+                model.didShowLastPage(token: token)
+            case "relayout":
+                guard token == loaded?.token else { return }
+                dropCurl()
             case "fullyVisible":
                 guard token == loaded?.token, loaded?.bridgeReady == true else { return }
                 model.didDisplayEntireChapter(token: token)
@@ -573,6 +610,7 @@ extension EPUBWebView {
                   let count = (body["pageCount"] as? NSNumber)?.intValue else { return }
             let size = webView?.bounds.size ?? .zero
             let currentStyle = loaded?.style ?? style
+            let currentTurn = loaded?.pageTurn ?? pageTurn
             let layoutKey = EPUBPageLayoutKey(
                 width: Int(size.width.rounded()),
                 height: Int(size.height.rounded()),
@@ -581,9 +619,47 @@ extension EPUBWebView {
                 paged: currentStyle.layout.paged,
                 horizontalMargin: currentStyle.layout.horizontalMargin,
                 verticalMargin: currentStyle.layout.verticalMargin,
-                renderMode: loaded?.mode ?? model.renderMode
+                renderMode: loaded?.mode ?? model.renderMode,
+                spread: currentTurn.showsSpread(in: size)
             )
-            model.didReportPages(token: token, index: index, count: count, layoutKey: layoutKey)
+            let perScreen = (body["screenColumns"] as? NSNumber)?.intValue ?? 1
+            model.didReportPages(token: token, index: index, count: count, perScreen: perScreen, layoutKey: layoutKey)
+        }
+
+        /// A curl turn: pictures the page as the screen shows it (a running curl included), asks
+        /// the script to move on beneath the picture, and peels the picture away only once the
+        /// script confirms it took this turn. The picture matches the screen, so it can cover the
+        /// page while the script is asked; any other answer drops it.
+        private func curl(step: Int, id: Int, token: Int, in webView: WKWebView) {
+            // Paged vertical writing turns right to left: a forward turn lifts the left edge.
+            let page = PageCurlView(
+                capturing: webView, liftsRightEdge: (step > 0) != style.layout.verticalWriting,
+                paper: appliedBackground ?? webView.backgroundColor ?? .systemBackground
+            )
+            dropCurl()
+            guard let page else { return }
+            page.frame = webView.bounds
+            webView.addSubview(page)
+            curlView = page
+            let generation = modelGeneration
+            webView.callAsyncJavaScript(
+                "return window.__tvCurlGo ? window.__tvCurlGo(token, id) === true : false;",
+                arguments: ["token": token, "id": id], in: nil, in: .defaultClient
+            ) { [weak self, weak page] result in
+                guard let self, let page, curlView === page else { return }
+                guard case let .success(value) = result, (value as? Bool) == true, modelGeneration == generation,
+                      loaded?.token == token, model.display?.token == token else {
+                    dropCurl()
+                    return
+                }
+                page.run {}
+            }
+        }
+
+        /// Removes the picture of a curl turn, running or still waiting for the script.
+        private func dropCurl() {
+            curlView?.removeFromSuperview()
+            curlView = nil
         }
 
         // MARK: Navigation
@@ -638,6 +714,7 @@ extension EPUBWebView {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             guard let terminated = loaded else { return }
+            dropCurl()
             stableLoad?.cancel()
             loaded = nil
             appliedToken = nil

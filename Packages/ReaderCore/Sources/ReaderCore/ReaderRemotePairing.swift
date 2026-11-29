@@ -77,6 +77,8 @@ public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringCon
 
     public var description: String { "ReaderRemotePairing(id: \(id), name: \(name))" }
 
+    var device: ReaderRemotePairedDevice { .init(id: id, name: name, pairedAt: pairedAt) }
+
     /// The TLS PSK identity of this pairing. The PIN key uses `ReaderRemoteProtocol.pinKeyIdentity`.
     public var pskIdentity: String { Self.pskIdentity(for: id) }
 
@@ -207,7 +209,7 @@ public struct ReaderRemoteHostPairings: Equatable, Sendable, Codable {
     }
 
     public var devices: [ReaderRemotePairedDevice] {
-        pairings.map { ReaderRemotePairedDevice(id: $0.id, name: $0.name, pairedAt: $0.pairedAt) }
+        pairings.map(\.device)
     }
 
     public func pairing(id: String) -> ReaderRemotePairing? { pairings.first { $0.id == id } }

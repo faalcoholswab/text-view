@@ -34,6 +34,11 @@ public enum EPUBParser {
         let version: EPUBVersion = (package.attribute("version") ?? "").hasPrefix("3") ? .epub3 : .epub2
         let fields = package.firstDescendant("metadata").map { metadataFields($0) } ?? []
         let metadata = readMetadata(fields, uniqueID: package.attribute("unique-identifier"))
+        let bookPrePaginated = fields.contains {
+            $0.localName == "meta" && $0.attribute("property") == "rendition:layout"
+                && $0.textContent(limit: maxMetadataFieldBytes).trimmingCharacters(in: .whitespacesAndNewlines)
+                    == "pre-paginated"
+        }
 
         // Only items naming an existing file are kept, and their count and retained id/path
         // bytes stay within the archive's own entry and name budgets.
@@ -102,9 +107,13 @@ public enum EPUBParser {
                 chapterIndexBySpinePath[primary.path] = chapters.count
             }
             if chapterIndexByPath[item.path] == nil { chapterIndexByPath[item.path] = chapters.count }
+            // An itemref's own rendition:layout property overrides the book's.
+            let itemProperties = (itemref.attribute("properties") ?? "").split(whereSeparator: \.isWhitespace)
+            let prePaginated = itemProperties.contains("rendition:layout-pre-paginated")
+                || (bookPrePaginated && !itemProperties.contains("rendition:layout-reflowable"))
             chapters.append(EPUBChapter(
                 index: chapters.count, manifestID: item.id, path: item.path, mediaType: item.mediaType,
-                isLinear: itemref.attribute("linear")?.lowercased() != "no", title: nil
+                isLinear: itemref.attribute("linear")?.lowercased() != "no", title: nil, isPrePaginated: prePaginated
             ))
         }
         guard !chapters.isEmpty else { throw EPUBError.emptySpine }
@@ -146,7 +155,8 @@ public enum EPUBParser {
                     let current = chapters[chapter]
                     chapters[chapter] = EPUBChapter(
                         index: current.index, manifestID: current.manifestID, path: current.path,
-                        mediaType: current.mediaType, isLinear: current.isLinear, title: entry.title
+                        mediaType: current.mediaType, isLinear: current.isLinear, title: entry.title,
+                        isPrePaginated: current.isPrePaginated
                     )
                 }
             }

@@ -1,3 +1,5 @@
+import Foundation
+
 public enum ArchivePathOrder {
     /// Orders folders before files at each level. ASCII digit runs are compared
     /// without integer conversion, then by leading zeros if the component ties.
@@ -68,12 +70,13 @@ public enum ArchivePathOrder {
 func archiveCaseKey(_ value: String) -> String {
     if value.utf8.allSatisfy({ $0 < 0x80 }) { return value.lowercased() }
     var key = ""
-    for scalar in value.unicodeScalars {
+    // Order combining marks before folding can turn one into a base letter.
+    for scalar in value.decomposedStringWithCanonicalMapping.unicodeScalars {
         if scalar.value == 0x0131 {
             key.unicodeScalars.append(scalar)
         } else {
             key += String(scalar).lowercased().uppercased().lowercased()
         }
     }
-    return key
+    return key.precomposedStringWithCanonicalMapping
 }

@@ -18,10 +18,12 @@ public enum TextUTF8ConversionError: Error, Equatable, Sendable {
 }
 
 /// Monotonic checkpoints pairing a source byte offset with the UTF-8 byte offset of the same
-/// scalar boundary in the converted file. Checkpoints sit at most `spacing` source bytes apart;
-/// `TextOffsetRemapper` refines a position between two of them from the source bytes.
+/// scalar boundary in the converted file. A checkpoint is added at the first scalar boundary
+/// at or after `spacing` source bytes. `TextOffsetRemapper` refines positions from the source bytes.
 public struct TextOffsetMap: Sendable, Equatable {
     public static let spacing: UInt64 = 1024
+    // A four-byte scalar may start one byte before the spacing threshold.
+    fileprivate static let maximumCheckpointSpan = spacing + 3
     public let sourceByteCount: UInt64
     public let utf8ByteCount: UInt64
     public private(set) var sourceOffsets: [UInt64]
@@ -98,7 +100,7 @@ public struct TextOffsetMap: Sendable, Equatable {
         var utf8s: [UInt64] = []
         var previous = (UInt64(0), UInt64(0))
         for _ in 0..<count {
-            guard let ds = varint(), let du = varint() else { return nil }
+            guard let ds = varint(), ds <= Self.maximumCheckpointSpan, let du = varint() else { return nil }
             let (source, overflowS) = previous.0.addingReportingOverflow(ds)
             let (utf8, overflowU) = previous.1.addingReportingOverflow(du)
             guard !overflowS, !overflowU, source <= sourceCount, utf8 <= utf8Count else { return nil }
@@ -107,7 +109,8 @@ public struct TextOffsetMap: Sendable, Equatable {
             utf8s.append(utf8)
             previous = (source, utf8)
         }
-        guard cursor == body, sources.last == sourceCount, utf8s.last == utf8Count, utf8s.first == 0 else { return nil }
+        guard cursor == body, sources.last == sourceCount, utf8s.last == utf8Count,
+              utf8s.first == 0 || utf8s.first == 3 else { return nil }
         self.init(sourceByteCount: sourceCount, utf8ByteCount: utf8Count, sourceOffsets: sources, utf8Offsets: utf8s)
     }
 }
@@ -151,15 +154,18 @@ public struct TextOffsetRemapper: Sendable {
             let limit = fromSource ? map.sourceByteCount : map.utf8ByteCount
             if offset >= limit { return fromSource ? map.utf8ByteCount : map.sourceByteCount }
             let first = fromSource ? map.sourceOffsets[0] : map.utf8Offsets[0]
-            // Before the first checkpoint is a byte order mark, which the UTF-8 file does not keep.
+            // Offsets in either file's signature map to the first content byte.
             if offset <= first { return fromSource ? map.utf8Offsets[0] : map.sourceOffsets[0] }
             let k = map.checkpoint(atOrBefore: offset, inSource: fromSource)
             var source = map.sourceOffsets[k]
             var utf8 = map.utf8Offsets[k]
             if (fromSource ? source : utf8) == offset { return fromSource ? utf8 : source }
             let spanEnd = k + 1 < map.sourceOffsets.count ? map.sourceOffsets[k + 1] : map.sourceByteCount
+            let (span, underflow) = spanEnd.subtractingReportingOverflow(source)
+            guard !underflow, span <= TextOffsetMap.maximumCheckpointSpan, let count = Int(exactly: span) else {
+                throw TextUTF8ConversionError.backupDamaged
+            }
             try handle.seek(toOffset: source)
-            let count = Int(spanEnd - source)
             guard let data = try handle.read(upToCount: count), data.count == count else {
                 throw TextUTF8ConversionError.backupDamaged
             }
@@ -193,6 +199,7 @@ public struct TextUTF8BackupInfo: Codable, Sendable, Equatable {
     /// Units that did not decode and became U+FFFD in the UTF-8 file.
     public let replacementCount: Int
     public let createdAt: Date
+    var offsetMapSHA256: String? = nil
 }
 
 /// A pending record update for a replaced file. Written before the replace and removed only after
@@ -332,8 +339,7 @@ public struct TextUTF8BackupStore: Sendable {
               let size = Self.regularSize(backupURL(for: bookID)), size == info.sourceByteCount,
               let mapSize = Self.regularSize(mapURL(for: bookID)), mapSize > 0,
               let mapData = try? Data(contentsOf: mapURL(for: bookID)),
-              let map = TextOffsetMap(decoding: mapData),
-              map.sourceByteCount == info.sourceByteCount, map.utf8ByteCount == info.utf8ByteCount else {
+              Self.validatedMap(mapData, for: info) != nil else {
             return .damaged
         }
         return .intact
@@ -354,28 +360,43 @@ public struct TextUTF8BackupStore: Sendable {
     }
 
     public func offsetMap(bookID: String) throws -> TextOffsetMap {
-        guard let data = try? Data(contentsOf: mapURL(for: bookID)) else { throw TextUTF8ConversionError.noBackup }
-        guard let map = TextOffsetMap(decoding: data) else { throw TextUTF8ConversionError.backupDamaged }
+        try offsetMap(for: info(bookID: bookID))
+    }
+
+    private func offsetMap(for info: TextUTF8BackupInfo) throws -> TextOffsetMap {
+        guard let data = try? Data(contentsOf: mapURL(for: info.bookID)) else { throw TextUTF8ConversionError.noBackup }
+        guard let map = Self.validatedMap(data, for: info) else { throw TextUTF8ConversionError.backupDamaged }
+        return map
+    }
+
+    private static func validatedMap(_ data: Data, for info: TextUTF8BackupInfo) -> TextOffsetMap? {
+        guard info.offsetMapSHA256.map({ $0 == TextSHA256.hexDigest(of: data) }) ?? true,
+              let map = TextOffsetMap(decoding: data), map.sourceByteCount == info.sourceByteCount,
+              map.utf8ByteCount == info.utf8ByteCount else { return nil }
         return map
     }
 
     /// Maps original-file positions to the converted file (and back, for a restore).
     public func remapper(bookID: String) throws -> TextOffsetRemapper {
-        let info = try info(bookID: bookID)
-        let map = try offsetMap(bookID: bookID)
-        guard let encoding = TextEncodingKind(rawValue: info.sourceEncodingID),
-              map.sourceByteCount == info.sourceByteCount, map.utf8ByteCount == info.utf8ByteCount else {
+        try remapper(for: info(bookID: bookID))
+    }
+
+    private func remapper(for info: TextUTF8BackupInfo) throws -> TextOffsetRemapper {
+        guard let encoding = TextEncodingKind(rawValue: info.sourceEncodingID) else {
             throw TextUTF8ConversionError.backupDamaged
         }
-        return TextOffsetRemapper(map: map, sourceFileURL: backupURL(for: bookID), encoding: encoding)
+        return TextOffsetRemapper(map: try offsetMap(for: info), sourceFileURL: backupURL(for: info.bookID), encoding: encoding)
     }
 
     /// `remapper(bookID:)` after checking the backup's bytes against its recorded size and hash,
     /// for replaying a replacement from the backup alone.
     public func verifiedRemapper(bookID: String) throws -> TextOffsetRemapper {
-        let info = try info(bookID: bookID)
-        let remapper = try remapper(bookID: bookID)
-        let backup = try TextUTF8Converter.digest(of: backupURL(for: bookID))
+        try verifiedRemapper(for: info(bookID: bookID))
+    }
+
+    private func verifiedRemapper(for info: TextUTF8BackupInfo) throws -> TextOffsetRemapper {
+        let remapper = try remapper(for: info)
+        let backup = try TextUTF8Converter.digest(of: backupURL(for: info.bookID))
         guard backup.size == info.sourceByteCount, backup.sha256 == info.sourceSHA256 else {
             throw TextUTF8ConversionError.backupDamaged
         }
@@ -393,7 +414,7 @@ public struct TextUTF8BackupStore: Sendable {
         guard from == (journal.fromByteCount, journal.fromSHA256), to == (journal.toByteCount, journal.toSHA256) else {
             throw TextUTF8ConversionError.backupDamaged
         }
-        return try verifiedRemapper(bookID: journal.bookID)
+        return try verifiedRemapper(for: info)
     }
 
     /// Removes the backup, its map and info, and any temporary parts; the journal and the
@@ -567,8 +588,8 @@ public enum TextUTF8Converter {
         public let offsetMap: TextOffsetMap
     }
 
-    /// Writes the UTF-8 text (without BOM) of `sourceURL` to `destinationURL` through a temporary
-    /// file renamed into place.
+    /// Writes the UTF-8 text of `sourceURL` to `destinationURL` through a temporary file renamed
+    /// into place. A signature is added only when the text starts with U+FEFF.
     public static func convert(
         sourceURL: URL, encoding: TextEncodingKind?, destinationURL: URL, chunkSize: Int = defaultChunkSize
     ) async throws -> Conversion {
@@ -589,12 +610,10 @@ public enum TextUTF8Converter {
         }
     }
 
-    private static func write(_ loader: FileTextChunkLoader, to output: URL) async throws -> Conversion {
+    static func write(_ loader: FileTextChunkLoader, to output: URL) async throws -> Conversion {
         let detection = await loader.detection
         guard !(detection.encoding == .utf8 && detection.bomLength == 0) else { throw TextUTF8ConversionError.alreadyUTF8 }
         let encoding = detection.encoding
-        let source = try FileHandle(forReadingFrom: loader.fileURL)
-        defer { try? source.close() }
         guard FileManager.default.createFile(atPath: output.path, contents: nil) else {
             throw TextUTF8ConversionError.writeFailed(errno)
         }
@@ -603,28 +622,25 @@ public enum TextUTF8Converter {
 
         var sourceHash = TextSHA256()
         var utf8Hash = TextSHA256()
-        let contentStart = UInt64(detection.bomLength)
-        if contentStart > 0 {
-            try source.seek(toOffset: 0)
-            sourceHash.update(try source.read(upToCount: Int(contentStart)) ?? Data())
+        let sourceBOM = try await loader.sourceBOM()
+        sourceHash.update(sourceBOM)
+        let contentStart = UInt64(sourceBOM.count)
+        var read = try await loader.chunkWithSourceBytes(after: nil)
+        var utf8Position: UInt64 = 0
+        if read?.chunk.text.unicodeScalars.first?.value == 0xFEFF {
+            let signature = Data([0xEF, 0xBB, 0xBF])
+            try sink.write(contentsOf: signature)
+            utf8Hash.update(signature)
+            utf8Position = UInt64(signature.count)
         }
         var sourceOffsets: [UInt64] = [contentStart]
-        var utf8Offsets: [UInt64] = [0]
+        var utf8Offsets: [UInt64] = [utf8Position]
         var sourcePosition = contentStart
-        var utf8Position: UInt64 = 0
         var replacements = 0
-        var chunk: TextChunk? = try await loader.chunk(at: contentStart)
-        if chunk?.byteRange.isEmpty == true { chunk = nil }
-        while let current = chunk {
+        while let (current, bytes) = read {
             try Task.checkCancellation()
             guard current.byteRange.lowerBound == sourcePosition else { throw TextUTF8ConversionError.sourceChanged }
-            try source.seek(toOffset: current.byteRange.lowerBound)
-            let count = Int(current.byteRange.count)
-            guard let data = try source.read(upToCount: count), data.count == count else {
-                throw TextUTF8ConversionError.sourceChanged
-            }
-            sourceHash.update(data)
-            let bytes = [UInt8](data)
+            sourceHash.update(bytes)
             var index = 0
             for scalar in current.text.unicodeScalars {
                 guard index < bytes.count else { throw TextLoadingError.readFailed }
@@ -632,8 +648,10 @@ public enum TextUTF8Converter {
                     sourceOffsets.append(sourcePosition)
                     utf8Offsets.append(utf8Position)
                 }
-                if scalar == "\u{FFFD}" { replacements += 1 }
                 let width = TextBoundaries.width(encoding, in: bytes, at: index)
+                if scalar == "\u{FFFD}", !isLiteralReplacement(bytes[index..<(index + width)], as: encoding) {
+                    replacements += 1
+                }
                 index += width
                 sourcePosition += UInt64(width)
                 utf8Position += UInt64(UTF8.width(scalar))
@@ -642,7 +660,7 @@ public enum TextUTF8Converter {
             let encoded = Data(current.text.utf8)
             utf8Hash.update(encoded)
             try sink.write(contentsOf: encoded)
-            chunk = try await loader.chunk(after: current)
+            read = try await loader.chunkWithSourceBytes(after: current)
         }
         guard sourcePosition == loader.fileSize else { throw TextUTF8ConversionError.sourceChanged }
         if sourceOffsets.last != sourcePosition {
@@ -659,6 +677,23 @@ public enum TextUTF8Converter {
             utf8ByteCount: utf8Position, utf8SHA256: utf8Hash.hexDigest(), replacementCount: replacements,
             offsetMap: map
         )
+    }
+
+    private static func isLiteralReplacement(_ bytes: ArraySlice<UInt8>, as encoding: TextEncodingKind) -> Bool {
+        switch encoding {
+        case .utf8: return bytes.elementsEqual("\u{FFFD}".utf8)
+        case .utf16LE: return bytes.elementsEqual([0xFD, 0xFF])
+        case .utf16BE: return bytes.elementsEqual([0xFF, 0xFD])
+        case .utf32LE: return bytes.elementsEqual([0xFD, 0xFF, 0, 0])
+        case .utf32BE: return bytes.elementsEqual([0, 0, 0xFF, 0xFD])
+        case .windows1252: return false
+        case .cp949, .shiftJIS, .eucJP, .gb18030, .big5:
+            let index = bytes.startIndex
+            let step = TextBoundaries.legacy(encoding, in: bytes, at: index)
+            guard !step.invalid, step.width == bytes.count else { return false }
+            let scalar = LegacyTextMappings.bundled?.scalar(in: bytes, at: index, width: step.width, encoding: encoding)
+            return scalar?.value == 0xFFFD
+        }
     }
 
     // MARK: Backup and replace
@@ -743,6 +778,9 @@ public enum TextUTF8Converter {
             guard conversion.sourceSHA256 == copied.sha256, conversion.sourceByteCount == copied.size else {
                 throw TextUTF8ConversionError.sourceChanged
             }
+            let isByteIdentical = conversion.utf8ByteCount == conversion.sourceByteCount
+                && conversion.utf8SHA256 == conversion.sourceSHA256
+            let mapData = isByteIdentical ? nil : conversion.offsetMap.encoded()
             let info = TextUTF8BackupInfo(
                 bookID: bookID, sourceEncodingID: conversion.sourceEncoding.rawValue,
                 sourceByteCount: conversion.sourceByteCount, sourceSHA256: conversion.sourceSHA256,
@@ -750,14 +788,15 @@ public enum TextUTF8Converter {
                 originalPreferredEncodingID: originalPreferredEncodingID,
                 // Whole seconds survive the JSON round trip exactly.
                 replacementCount: conversion.replacementCount,
-                createdAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+                createdAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
+                offsetMapSHA256: mapData.map { TextSHA256.hexDigest(of: $0) }
             )
-            if conversion.utf8ByteCount == conversion.sourceByteCount, conversion.utf8SHA256 == conversion.sourceSHA256 {
+            guard let mapData else {
                 // Nothing to replace or keep. A marker left by a failed removal is retried at launch.
                 try? store.discardPreparation(bookID: bookID)
                 return TextUTF8PreparedConversion(info: info, convertedFileURL: converted, remapper: nil)
             }
-            try conversion.offsetMap.encoded().write(to: store.mapURL(for: bookID), options: .atomic)
+            try mapData.write(to: store.mapURL(for: bookID), options: .atomic)
             try store.writeInfo(info)
             return TextUTF8PreparedConversion(
                 info: info, convertedFileURL: converted, remapper: try store.remapper(bookID: bookID)

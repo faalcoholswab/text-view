@@ -23,7 +23,6 @@ final class ReaderRemoteHost {
     /// A peer that has not completed the handshake by then is dropped (a transport failure, not a
     /// wrong PIN), so a stalled peer cannot hold the one handshake slot.
     private static let handshakeTimeout: Duration = .seconds(10)
-    private static let receiveChunk = 8 * 1024
     private(set) var state = State.off
     private var displayedPIN = ""
     var pin: String { displayedPIN.isEmpty || session.pairingWindowRemaining == nil ? "" : displayedPIN }
@@ -31,6 +30,7 @@ final class ReaderRemoteHost {
     private(set) var failedAttempts = 0
     private(set) var hostID: String?
     private(set) var pairedDevices: [ReaderRemotePairedDevice] = []
+    private(set) var pairingNotices: [ReaderRemotePairedDevice] = []
     private(set) var isPairingOpen = false
     private(set) var pairingStorageFailed = false
 
@@ -43,6 +43,8 @@ final class ReaderRemoteHost {
 
     @ObservationIgnored private var session: ReaderRemoteHostSession
     @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var listenerAcceptsPIN = false
+    @ObservationIgnored private var enrollmentTimer: Task<Void, Never>?
     @ObservationIgnored private var pairingTimer: Task<Void, Never>?
     /// Every admitted connection, across `stop()` and restarts, until its transport reports
     /// `cancelled`; only then is its slot freed, so closing transports still count toward the cap.
@@ -106,12 +108,18 @@ final class ReaderRemoteHost {
         updatePIN()
     }
 
-    func revoke(_ id: String) {
+    func dismissPairingNotice(_ id: String) {
+        pairingNotices.removeAll { $0.id == id }
+    }
+
+    @discardableResult
+    func revoke(_ id: String) -> Bool {
         var next = session.pairings
-        guard next.revoke(id), save(next) else { return }
+        guard next.revoke(id), save(next) else { return false }
         cancel(session.revokePairing(id))
         finishPairingWindow()
         pairingsChanged()
+        return true
     }
 
     func revokeAll() {
@@ -193,6 +201,26 @@ final class ReaderRemoteHost {
         listenerGeneration += 1
         let current = listenerGeneration
         let keys = session.acceptedKeys
+        let acceptsPIN = keys.pin != nil
+        let pinWithheldForCooldown = !acceptsPIN && !session.pin.isEmpty
+        listenerAcceptsPIN = acceptsPIN
+        enrollmentTimer?.cancel()
+        enrollmentTimer = nil
+        if pinWithheldForCooldown {
+            let remaining = session.retryAfter ?? 0
+            enrollmentTimer = Task { [weak self] in
+                var delay = remaining
+                while true {
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard let self, self.running, self.listenerGeneration == current, !self.session.pin.isEmpty else { return }
+                    if self.session.acceptedKeys.pin != nil {
+                        self.startListener()
+                        return
+                    }
+                    delay = self.session.retryAfter ?? 0
+                }
+            }
+        }
         guard !keys.isEmpty else {
             state = .waitingForPairing
             return
@@ -221,7 +249,7 @@ final class ReaderRemoteHost {
                     connection.cancel()
                     return
                 }
-                self.accept(connection)
+                self.accept(connection, acceptsPIN: acceptsPIN, pinWithheldForCooldown: pinWithheldForCooldown)
             }
         }
         listener.start(queue: .main)
@@ -232,6 +260,8 @@ final class ReaderRemoteHost {
         running = false
         listener?.cancel()
         listener = nil
+        enrollmentTimer?.cancel()
+        enrollmentTimer = nil
         finishPairingWindow()
         session.closePairingWindow()
         // A shutdown is not a failed attempt. Each transport keeps its slot until it reports
@@ -273,16 +303,22 @@ final class ReaderRemoteHost {
         }
     }
 
-    private func accept(_ connection: NWConnection) {
+    private func accept(_ connection: NWConnection, acceptsPIN: Bool, pinWithheldForCooldown: Bool) {
         if (isPairingOpen && session.pairingWindowRemaining == nil)
             || (session.provisionalConnectionID != nil && session.firstResumeRemaining == nil) {
             closePairing()
             connection.cancel()
             return
         }
-        // Rejected peers (full, locked out, throttled, another handshake running) are never
-        // started, so they take no slot and get no PIN attempt.
-        guard case let .admitted(id) = session.admit() else {
+        let source: String?
+        if case let .hostPort(host, _) = connection.endpoint {
+            source = String(describing: host)
+        } else {
+            source = nil
+        }
+        guard case let .admitted(id) = session.admit(
+            acceptsPIN: acceptsPIN, source: source, pinWithheldForCooldown: pinWithheldForCooldown
+        ) else {
             connection.cancel()
             return
         }
@@ -296,8 +332,14 @@ final class ReaderRemoteHost {
             guard let self, self.connections[id] === connection,
                   let state = self.session.state(of: id), state == .handshaking || state == .awaitingHello else { return }
             self.session.handshakeAbandoned(id)
+            self.refreshListenerPIN()
             connection.cancel()
         }
+        refreshListenerPIN()
+    }
+
+    private func refreshListenerPIN() {
+        if running, listenerAcceptsPIN != (session.acceptedKeys.pin != nil) { startListener() }
     }
 
     private func connectionChanged(_ state: NWConnection.State, id: Int) {
@@ -316,6 +358,7 @@ final class ReaderRemoteHost {
             } else {
                 session.handshakeAbandoned(id)
             }
+            refreshListenerPIN()
             // The slot is freed once the transport reports `cancelled`.
             connection.cancel()
         case .cancelled:
@@ -327,6 +370,7 @@ final class ReaderRemoteHost {
                 if !item.isSending { discardProvisionalPairing(from: id) }
             }
             updateConnectedRemotes()
+            refreshListenerPIN()
         default:
             break
         }
@@ -338,7 +382,7 @@ final class ReaderRemoteHost {
     }
 
     private func receive(on connection: NWConnection, id: Int) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.receiveChunk) { @Sendable [weak self] data, _, complete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: ReaderRemoteProtocol.maxReceiveBytes) { @Sendable [weak self] data, _, complete, error in
             let failed = error != nil
             MainActor.assumeIsolated {
                 guard let self, self.connections[id] === connection,
@@ -356,9 +400,9 @@ final class ReaderRemoteHost {
     /// False when the connection is closing; it keeps its slot until the transport is cancelled.
     private func handle(_ data: Data, from id: Int, on connection: NWConnection) -> Bool {
         let center = ReaderCommandCenter.shared
-        let binding = session.state(of: id) == .awaitingHello ? ReaderRemoteTLS.channelBinding(for: connection) : nil
+        let awaitingHello = session.state(of: id) == .awaitingHello
+        let binding = awaitingHello ? ReaderRemoteTLS.channelBinding(for: connection) : nil
         let previousPIN = session.pin
-        let awaitingFirstResume = session.provisionalConnectionID != nil
         let response = session.receive(
             data, from: id,
             verifyProof: { key, proof in
@@ -397,13 +441,15 @@ final class ReaderRemoteHost {
             }
             return false
         }
-        if awaitingFirstResume, session.provisionalConnectionID == nil {
+        if let device = response.newlyPairedDevice {
             finishPairingWindow()
             pairedDevices = session.pairings.devices
+            pairingNotices.append(device)
         } else if previousPIN != session.pin {
             updatePIN()
         }
         send(response.replies, on: connection, thenClose: response.closesConnection)
+        if awaitingHello { refreshListenerPIN() }
         return !response.closesConnection
     }
 

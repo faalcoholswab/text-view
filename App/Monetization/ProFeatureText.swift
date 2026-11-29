@@ -37,7 +37,7 @@ extension ProFeature {
         case .wifiDownload: return String(localized: "Wi-Fi 내려받기와 QR 연결")
         case .hardwareInputs: return String(localized: "볼륨 버튼·게임 컨트롤러·뒷면 탭")
         case .bonjourRemote: return String(localized: "기기 간 리모컨")
-        case .ecosystem: return String(localized: "위젯·워치·단축어·공유")
+        case .ecosystem: return String(localized: "위젯·단축어·공유")
         case .onDeviceAI: return String(localized: "온디바이스 AI")
         }
     }
@@ -59,9 +59,9 @@ extension ProFeature {
         case .verticalText:
             return String(localized: "한국어·일본어 책을 위에서 아래로, 오른쪽에서 왼쪽으로 읽어요.")
         case .twoPageSpread:
-            return String(localized: "가로 화면과 iPad에서 만화를 두 쪽씩 나란히 펼쳐 봐요.")
+            return String(localized: "가로 화면과 iPad에서 만화와 TXT·EPUB 책을 두 쪽씩 나란히 펼쳐 봐요.")
         case .marginCrop:
-            return String(localized: "만화 쪽의 빈 여백을 잘라 그림을 더 크게 보여 줘요.")
+            return String(localized: "PDF와 만화의 빈 여백을 잘라 본문과 그림을 더 크게 보여 줘요.")
         case .comicPanelZoom:
             return String(localized: "만화 컷을 읽는 순서대로 하나씩 확대해 보여 줘요.")
         case .smoothAutoScroll:
@@ -91,7 +91,7 @@ extension ProFeature {
         case .bonjourRemote:
             return String(localized: "다른 iPhone이나 iPad를 리모컨으로 써서 쪽을 넘겨요.")
         case .ecosystem:
-            return String(localized: "위젯, Apple Watch, 단축어와 공유 확장으로 어디서든 이어 읽어요.")
+            return String(localized: "위젯, 단축어와 공유 확장으로 어디서든 이어 읽어요.")
         case .onDeviceAI:
             return String(localized: "기기 안에서 책을 번역하고 흐린 만화를 선명하게 해요. 내용은 기기 밖으로 나가지 않아요.")
         }

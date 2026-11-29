@@ -8,18 +8,18 @@ import Foundation
 ///
 /// At most `maxConnections` connections hold a slot, from admission until their transport has
 /// closed (`closeConnection`), and only `maxPendingHandshakes` of them may be mid-handshake
-/// (TLS or hello). Two kinds of failed handshake are kept apart:
-/// - credential failures (`handshakeRejected`, or a `resume` whose key does not match): a wrong
-///   PIN or pairing key. These are counted across all connections (reconnecting does not reset
-///   them); each starts an exponentially growing lockout, and every `failuresPerPINRotation`
-///   consecutive ones replace the PIN.
+/// (TLS or hello). A listener offering the PIN enforces shared waits. A pairing-only listener can
+/// admit a known network source under its own waits. Both also enforce rolling start limits.
+/// Two kinds of handshake failure are kept apart:
+/// - credential failures (`handshakeRejected` or a failed proof): each starts an exponentially
+///   growing lockout, and every `failuresPerPINRotation` consecutive ones replace an active PIN.
 /// - `handshakeAbandoned` (or a close before any verdict): the network failed or the peer
 ///   stalled; no key was checked. These only add a short, capped wait and never change the PIN.
-/// Independently, at most `maxHandshakesPerWindow` handshakes start per `handshakeWindow`, which
-/// bounds guessing even if a wrong key were not recognised as such.
+/// At most `maxHandshakesPerWindow` attempts start per `handshakeWindow`, with a smaller
+/// allowance per known network source.
 /// Whenever a key stops being accepted (new PIN, pairing window closed, pairing revoked), every
 /// handshake still running is retired; `handshakeSucceeded` and the hello refuse them.
-public struct ReaderRemoteHostSession: Sendable {
+public struct ReaderRemoteHostSession: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public enum ConnectionState: Equatable, Sendable {
         case handshaking
         /// TLS completed. Waiting for a hello or for proof of the proposed pairing key.
@@ -30,22 +30,26 @@ public struct ReaderRemoteHostSession: Sendable {
     }
 
     /// The keys a new connection may use: what the listener's TLS configuration holds.
-    public struct AcceptedKeys: Equatable, Sendable {
+    public struct AcceptedKeys: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         /// Only while the pairing window is open.
         public let pin: String?
         public let pairings: [ReaderRemotePairing]
 
         public var isEmpty: Bool { pin == nil && pairings.isEmpty }
+
+        public var description: String { "ReaderRemoteHostSession.AcceptedKeys(redacted)" }
+        public var debugDescription: String { description }
+        public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
     }
 
     public enum Admission: Equatable, Sendable {
         case admitted(Int)
         case tooManyConnections
-        /// Another connection is still proving the PIN.
+        /// Another connection is still completing a handshake.
         case handshakeInProgress
-        /// A recent wrong key; nothing is admitted for `retryAfter` seconds.
+        /// A recent wrong key; admission waits for `retryAfter` seconds.
         case lockedOut(retryAfter: TimeInterval)
-        /// Recent handshakes that failed without a verdict, or too many handshakes lately.
+        /// Admission waits after transport failures or too many recent attempts.
         case throttled(retryAfter: TimeInterval)
     }
 
@@ -55,6 +59,8 @@ public struct ReaderRemoteHostSession: Sendable {
         public var closesConnection: Bool
         /// Identifies the provisional key the listener must accept before sending the host confirmation.
         public var issuedPairingID: String?
+        /// The device whose first resume committed its pairing to storage.
+        public fileprivate(set) var newlyPairedDevice: ReaderRemotePairedDevice? = nil
 
         public init(replies: [ReaderRemoteHostMessage], closesConnection: Bool = false, issuedPairingID: String? = nil) {
             self.replies = replies
@@ -69,6 +75,7 @@ public struct ReaderRemoteHostSession: Sendable {
     public static let maxTransportBackoff: TimeInterval = 8
     public static let handshakeWindow: TimeInterval = 60
     public static let maxHandshakesPerWindow = 30
+    private static let maxHandshakesPerSourcePerWindow = maxHandshakesPerWindow / 2
     /// How long the PIN key is accepted after the host's user asks to pair a new remote.
     public static let pairingWindowDuration: TimeInterval = 180
     /// Two minutes allow time for controller storage and Bonjour rediscovery after confirmation.
@@ -80,7 +87,7 @@ public struct ReaderRemoteHostSession: Sendable {
     // Retain the previous draw across window closure so the next window also rejects a repeat.
     private var lastIssuedPIN = ""
     public private(set) var pairings: ReaderRemoteHostPairings
-    /// Consecutive wrong keys.
+    /// Consecutive credential failures.
     public private(set) var consecutiveFailures = 0
     /// Consecutive handshakes that ended without a verdict on the key.
     public private(set) var transportFailures = 0
@@ -96,14 +103,23 @@ public struct ReaderRemoteHostSession: Sendable {
     private var provisional: (pairing: ReaderRemotePairing, connection: Int, deadline: TimeInterval)?
     private var lockedUntil: TimeInterval?
     private var throttledUntil: TimeInterval?
-    /// Start times of handshakes within the last `handshakeWindow`.
-    private var recentHandshakes: [TimeInterval] = []
+    private var recentHandshakes: [(startedAt: TimeInterval, source: String?)] = []
+    private var sourceWaits: [String: SourceWait] = [:]
+    private var sourceTransportFailures: [String: (count: Int, lastFailure: TimeInterval)] = [:]
+
+    private struct SourceWait: Sendable {
+        let deadline: TimeInterval
+        let isCredentialFailure: Bool
+    }
 
     private struct Connection: Sendable {
         var state = ConnectionState.handshaking
         var decoder = ReaderRemoteFrameDecoder()
         /// The key set the handshake runs under.
         let keyGeneration: Int
+        let acceptsPIN: Bool
+        let source: String?
+        let countsTowardSharedBackoff: Bool
         var pairingID: String?
         var pending: PendingPairing?
     }
@@ -136,6 +152,10 @@ public struct ReaderRemoteHostSession: Sendable {
         self.randomBytes = randomBytes
     }
 
+    public var description: String { "ReaderRemoteHostSession(redacted)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
+
     /// Connections holding a slot: handshaking, authenticated, or closing until their transport has closed.
     public var connectionCount: Int { connections.count }
 
@@ -147,7 +167,9 @@ public struct ReaderRemoteHostSession: Sendable {
     public var acceptedKeys: AcceptedKeys {
         var keys = pairings.pairings
         if let pairing = resumableProvisionalPairing { keys.append(pairing) }
-        return AcceptedKeys(pin: pairingWindowRemaining == nil ? nil : lastIssuedPIN, pairings: keys)
+        // A PIN-only listener can stay advertised while admission enforces the wait.
+        let allowsPIN = pairingWindowRemaining != nil && (keys.isEmpty || retryAfter == nil)
+        return AcceptedKeys(pin: allowsPIN ? lastIssuedPIN : nil, pairings: keys)
     }
 
     /// Identifies the enrollment even after its transport closes, so late callbacks can be ignored.
@@ -200,32 +222,72 @@ public struct ReaderRemoteHostSession: Sendable {
         return retirePendingHandshakes()
     }
 
-    /// Seconds left of the lockout after a wrong key; nil when there is none.
+    /// Seconds left of the shared lockout after a wrong key.
     public var lockoutRemaining: TimeInterval? { remaining(until: lockedUntil) }
 
-    /// Seconds until a connection is admitted again after wrong PINs or failed transports; nil
-    /// when neither holds admission back.
+    /// Seconds until PIN attempts can resume after failure or rate limiting.
     public var retryAfter: TimeInterval? {
-        [lockoutRemaining, remaining(until: throttledUntil)].compactMap { $0 }.max()
+        let rateLimit = recentHandshakes.count >= Self.maxHandshakesPerWindow
+            ? remaining(until: recentHandshakes.first.map { $0.startedAt + Self.handshakeWindow }) : nil
+        return [lockoutRemaining, remaining(until: throttledUntil), rateLimit].compactMap { $0 }.max()
     }
 
-    /// Whether a new peer may start a handshake. A rejected one must be dropped without
+    /// Admission without a listener configuration uses shared backoff. A rejected peer must be dropped without
     /// starting it, so it neither holds a slot nor gets to try a key.
     public mutating func admit() -> Admission {
-        if let wait = lockoutRemaining { return .lockedOut(retryAfter: wait) }
-        if let wait = remaining(until: throttledUntil) { return .throttled(retryAfter: wait) }
+        let acceptsPIN = acceptedKeys.pin != nil
+        return admit(acceptsPIN: acceptsPIN, source: nil, pinWithheldForCooldown: false)
+    }
+
+    /// Use the PIN configuration of the listener that owns this connection.
+    public mutating func admit(acceptsPIN: Bool) -> Admission {
+        admit(acceptsPIN: acceptsPIN, source: nil)
+    }
+
+    /// A stable network address lets a pairing-only listener apply failure waits per source.
+    public mutating func admit(acceptsPIN: Bool, source: String?) -> Admission {
+        let pinWithheldForCooldown = !acceptsPIN && pairingWindowRemaining != nil
+        return admit(acceptsPIN: acceptsPIN, source: source, pinWithheldForCooldown: pinWithheldForCooldown)
+    }
+
+    /// Supply the cooldown state from when the listener's key table was configured.
+    public mutating func admit(acceptsPIN: Bool, source: String?, pinWithheldForCooldown: Bool) -> Admission {
+        let sharedWait = lockoutRemaining.map(Admission.lockedOut)
+            ?? remaining(until: throttledUntil).map(Admission.throttled)
+        if let sharedWait,
+           acceptsPIN || source == nil || (pairings.pairings.isEmpty && resumableProvisionalPairing == nil) {
+            return sharedWait
+        }
+        // A cooldown listener can receive a callback after the wait that made it omit the PIN.
+        let countsTowardSharedBackoff = sharedWait == nil && (acceptsPIN || !pinWithheldForCooldown)
+        let now = clock()
+        // Pairing-only peers without a source address share a local wait.
+        let backoffSource: String? = countsTowardSharedBackoff ? source : (source ?? "")
+        sourceWaits = sourceWaits.filter { $0.value.deadline > now }
+        if let backoffSource, let wait = sourceWaits[backoffSource] {
+            let delay = wait.deadline - now
+            return wait.isCredentialFailure ? .lockedOut(retryAfter: delay) : .throttled(retryAfter: delay)
+        }
         guard connections.count < maxConnections else { return .tooManyConnections }
         let pending = connections.values.filter { $0.state.isPending }.count
         guard pending < ReaderRemoteProtocol.maxPendingHandshakes else { return .handshakeInProgress }
-        let now = clock()
-        recentHandshakes.removeAll { now - $0 >= Self.handshakeWindow }
+        recentHandshakes.removeAll { now - $0.startedAt >= Self.handshakeWindow }
         if recentHandshakes.count >= Self.maxHandshakesPerWindow, let oldest = recentHandshakes.first {
-            return .throttled(retryAfter: oldest + Self.handshakeWindow - now)
+            return .throttled(retryAfter: oldest.startedAt + Self.handshakeWindow - now)
         }
-        recentHandshakes.append(now)
+        if let source {
+            let starts = recentHandshakes.filter { $0.source == source }
+            if starts.count >= Self.maxHandshakesPerSourcePerWindow, let oldest = starts.first {
+                return .throttled(retryAfter: oldest.startedAt + Self.handshakeWindow - now)
+            }
+        }
+        recentHandshakes.append((now, source))
         let id = nextConnectionID
         nextConnectionID += 1
-        connections[id] = Connection(keyGeneration: keyGeneration)
+        connections[id] = Connection(
+            keyGeneration: keyGeneration, acceptsPIN: acceptsPIN, source: backoffSource,
+            countsTowardSharedBackoff: countsTowardSharedBackoff
+        )
         return .admitted(id)
     }
 
@@ -240,24 +302,35 @@ public struct ReaderRemoteHostSession: Sendable {
         return true
     }
 
-    /// TLS rejected the peer's key: a wrong PIN or pairing key. Returns true when this failure
-    /// replaced the PIN.
+    /// TLS rejected the peer's key. Returns true when the failure replaced the PIN.
     @discardableResult
     public mutating func handshakeRejected(_ connection: Int) -> Bool {
         guard let entry = connections[connection], entry.state == .handshaking else { return false }
         connections[connection]?.state = .closing
-        // A handshake under retired keys says nothing about the current ones.
         guard entry.keyGeneration == keyGeneration else { return false }
-        return credentialFailed()
+        return credentialFailed(from: connection)
     }
 
-    /// The handshake ended without a verdict on the key (network failure, timeout, a peer that
-    /// went away): a short, capped wait, and the PIN stays.
+    /// The handshake ended without a verdict on the key. Retries wait briefly, and the PIN stays.
     public mutating func handshakeAbandoned(_ connection: Int) {
-        guard connections[connection]?.state.isPending == true else { return }
+        guard let entry = connections[connection], entry.state.isPending else { return }
         connections[connection]?.state = .closing
-        transportFailures += 1
-        throttledUntil = clock() + Self.transportBackoff(afterFailures: transportFailures)
+        let now = clock()
+        if entry.countsTowardSharedBackoff {
+            transportFailures += 1
+            throttledUntil = now + Self.transportBackoff(afterFailures: transportFailures)
+        }
+        if let source = entry.source {
+            let failures = (sourceTransportFailures[source]?.count ?? 0) + 1
+            // Bound retained streaks independently of active waits, which must run to completion.
+            if failures == 1, sourceTransportFailures.count >= Self.maxHandshakesPerWindow,
+               let oldest = sourceTransportFailures.min(by: { $0.value.lastFailure < $1.value.lastFailure }) {
+                sourceTransportFailures[oldest.key] = nil
+            }
+            sourceTransportFailures[source] = (failures, now)
+            let deadline = now + Self.transportBackoff(afterFailures: failures)
+            sourceWaits[source] = SourceWait(deadline: deadline, isCredentialFailure: false)
+        }
     }
 
     /// Frees the slot once the connection's transport has closed. A handshake still running
@@ -276,11 +349,10 @@ public struct ReaderRemoteHostSession: Sendable {
 
     /// Clears wrong-key and transport waits, e.g. when the host's user makes a new PIN.
     public mutating func resetLockout() {
-        consecutiveFailures = 0
-        transportFailures = 0
-        lockedUntil = nil
-        throttledUntil = nil
+        resetFailures()
         recentHandshakes.removeAll()
+        sourceWaits.removeAll()
+        sourceTransportFailures.removeAll()
     }
 
     /// A new PIN, always different from the current one. Authenticated connections and committed pairings
@@ -315,20 +387,26 @@ public struct ReaderRemoteHostSession: Sendable {
         guard var entry = connections[connection], entry.state == .awaitingHello || entry.state == .authenticated else {
             return Response(replies: [], closesConnection: true)
         }
-        let payloads: [Data]
-        do {
-            payloads = try entry.decoder.append(data)
-        } catch let error as ReaderRemoteFrameError {
-            entry.state = .closing
-            connections[connection] = entry
-            return Response(replies: [.error(error.code)], closesConnection: true)
-        } catch {
-            connections[connection]?.state = .closing
-            return Response(replies: [.error(.malformedMessage)], closesConnection: true)
-        }
-        connections[connection] = entry
         var response = Response(replies: [])
-        for payload in payloads {
+        guard data.count <= ReaderRemoteProtocol.maxReceiveBytes else {
+            return closing(connection, response, with: .frameTooLarge)
+        }
+        var cursor = data.startIndex
+        var frames = 0
+        while true {
+            let payload: Data
+            do {
+                guard let next = try entry.decoder.nextPayload(in: data, cursor: &cursor) else { break }
+                payload = next
+            } catch let error as ReaderRemoteFrameError {
+                return closing(connection, response, with: error.code)
+            } catch {
+                return closing(connection, response, with: .malformedMessage)
+            }
+            guard frames < ReaderRemoteProtocol.maxFramesPerReceive else {
+                return closing(connection, response, with: .frameTooLarge)
+            }
+            frames += 1
             guard let message = try? ReaderRemoteFraming.decode(ReaderRemoteClientMessage.self, from: payload) else {
                 return closing(connection, response, with: .malformedMessage)
             }
@@ -354,6 +432,7 @@ public struct ReaderRemoteHostSession: Sendable {
                 return closing(connection, response, with: .malformedMessage)
             }
         }
+        connections[connection]?.decoder = entry.decoder
         return response
     }
 
@@ -370,9 +449,11 @@ public struct ReaderRemoteHostSession: Sendable {
         case let .pairV2(name, publicKey, proof):
             // Only the peer that knows the current PIN may pair while the window is open, so an
             // already-paired device cannot hijack the window to mint a shadow key.
-            guard pairingWindowRemaining != nil else { return .pairingUnavailable }
+            guard connections[connection]?.acceptsPIN == true, pairingWindowRemaining != nil else {
+                return .pairingUnavailable
+            }
             guard verifyPINProof(pin, proof) else {
-                _ = credentialFailed()
+                _ = credentialFailed(from: connection)
                 return .pairingRejected
             }
             guard publicKey.count == ReaderRemoteProtocol.publicKeyLength else { return .malformedMessage }
@@ -395,8 +476,7 @@ public struct ReaderRemoteHostSession: Sendable {
             let stored = pairings.pairing(id: pairingID)
             guard let pairing = stored ?? resumableProvisionalPairing, pairing.id == pairingID,
                   verifyProof(pairing.secret, proof) else {
-                // The peer holds some accepted key but not this pairing's: a wrong key.
-                _ = credentialFailed()
+                _ = credentialFailed(from: connection)
                 return .pairingRejected
             }
             if stored == nil {
@@ -404,6 +484,7 @@ public struct ReaderRemoteHostSession: Sendable {
                 guard next.insertConfirmed(pairing), persistPairings(next) else { return .pairingUnavailable }
                 pairings = next
                 provisional = nil
+                response.newlyPairedDevice = pairing.device
             }
             authenticate(connection, as: pairingID)
             response.replies.append(.status(status()))
@@ -422,7 +503,7 @@ public struct ReaderRemoteHostSession: Sendable {
             return closing(connection, response, with: .malformedMessage)
         }
         guard ReaderRemotePairing.constantTimeEquals(pending.clientConfirmation, proof) else {
-            _ = credentialFailed()
+            _ = credentialFailed(from: connection)
             return closing(connection, response, with: .pairingRejected)
         }
         // A PIN-keyed connection never gains reader access, including for pipelined frames.
@@ -440,7 +521,18 @@ public struct ReaderRemoteHostSession: Sendable {
     private mutating func authenticate(_ connection: Int, as pairingID: String) {
         connections[connection]?.state = .authenticated
         connections[connection]?.pairingID = pairingID
-        resetFailures()
+        if let source = connections[connection]?.source {
+            sourceTransportFailures[source] = nil
+        }
+        // A reconnect can succeed while another source's wait is still active.
+        if lockoutRemaining == nil {
+            consecutiveFailures = 0
+            lockedUntil = nil
+        }
+        if remaining(until: throttledUntil) == nil {
+            transportFailures = 0
+            throttledUntil = nil
+        }
     }
 
     private mutating func resetFailures() {
@@ -459,9 +551,17 @@ public struct ReaderRemoteHostSession: Sendable {
     }
 
     /// Counts a wrong key. Returns true when it replaced the PIN.
-    private mutating func credentialFailed() -> Bool {
-        consecutiveFailures += 1
-        lockedUntil = clock() + Self.backoff(afterFailures: consecutiveFailures)
+    private mutating func credentialFailed(from connection: Int) -> Bool {
+        guard let entry = connections[connection] else { return false }
+        let failures = consecutiveFailures + 1
+        let deadline = clock() + Self.backoff(afterFailures: failures)
+        if let source = entry.source {
+            sourceWaits[source] = SourceWait(deadline: deadline, isCredentialFailure: true)
+        }
+        // An attempt admitted during a shared wait only changes its source's backoff.
+        guard entry.countsTowardSharedBackoff else { return false }
+        consecutiveFailures = failures
+        lockedUntil = deadline
         guard pairingWindowRemaining != nil, consecutiveFailures % ReaderRemoteProtocol.failuresPerPINRotation == 0 else { return false }
         rotatePIN()
         return true

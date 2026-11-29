@@ -36,9 +36,7 @@ public struct ArchiveEntrySecurity: Sendable {
     }
 
     mutating func chargeNameBytes(_ bytes: UInt64) throws {
-        guard bytes <= limits.maxPathBytes else {
-            throw ArchiveOpenError.pathByteLimitExceeded(limit: limits.maxPathBytes)
-        }
+        try Self.checkPathByteLimit(bytes, limit: limits.maxPathBytes)
         guard bytes <= remainingNameBytes else {
             throw ArchiveOpenError.indexNameByteLimitExceeded(limit: limits.maxIndexNameBytes)
         }
@@ -71,6 +69,10 @@ public struct ArchiveEntrySecurity: Sendable {
             if count > limit { break }
         }
         guard count <= limit else { throw ArchiveOpenError.pathComponentLimitExceeded(limit: limit) }
+    }
+
+    static func checkPathByteLimit(_ bytes: UInt64, limit: UInt64) throws {
+        guard bytes <= limit else { throw ArchiveOpenError.pathByteLimitExceeded(limit: limit) }
     }
 
     static func components(of path: String) throws -> [String] {

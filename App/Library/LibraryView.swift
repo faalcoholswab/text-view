@@ -53,6 +53,7 @@ struct LibraryView: View {
     let pickFiles: () -> Void
     let open: (ReadingSelection) -> Void
     let openAnnotation: ((ReadingSelection, BookAnnotation) -> Void)?
+    let openTextMatch: ((LibraryTextSearchMatch, VaultAuthorization?) async throws -> Void)?
 
     private let fileActivity = LibraryFileActivity.shared
     private let replacementActivity = ReplacementActivity.shared
@@ -77,6 +78,7 @@ struct LibraryView: View {
     @State private var pendingReplacement: ReplacementRequest?
     @State private var replacementFailure: String?
     @State private var search = ""
+    @State private var showsTextSearch = false
     @State private var deleteFailure = false
     @State private var recoveryFailure: String?
     @State private var wifiTransfer: WiFiTransferViewModel?
@@ -94,7 +96,8 @@ struct LibraryView: View {
         library: LibrarySession, isPickingFiles: Bool, isImporting: Bool,
         importProgress: (completed: Int, total: Int)?, addedCount: Int?, pickFiles: @escaping () -> Void,
         open: @escaping (ReadingSelection) -> Void,
-        openAnnotation: ((ReadingSelection, BookAnnotation) -> Void)? = nil
+        openAnnotation: ((ReadingSelection, BookAnnotation) -> Void)? = nil,
+        openTextMatch: ((LibraryTextSearchMatch, VaultAuthorization?) async throws -> Void)? = nil
     ) {
         self.library = library
         self.isPickingFiles = isPickingFiles
@@ -104,6 +107,7 @@ struct LibraryView: View {
         self.pickFiles = pickFiles
         self.open = open
         self.openAnnotation = openAnnotation
+        self.openTextMatch = openTextMatch
     }
 
     private var displayMode: LibraryDisplayMode {
@@ -238,6 +242,11 @@ struct LibraryView: View {
                     LibraryAnnotationsDestination(library: library, open: openAnnotation)
                 }
             }
+            .navigationDestination(isPresented: $showsTextSearch) {
+                if let openTextMatch {
+                    LibraryTextSearchView(library: library, open: openTextMatch)
+                }
+            }
             .documentPickerSheet(
                 replacementPicker, contentTypes: [.item], allowsMultipleSelection: false,
                 onDeliver: finishPickingReplacement, onCancel: cancelReplacement
@@ -352,6 +361,15 @@ struct LibraryView: View {
                 .fontWeight(.semibold)
                 .disabled(isDeletingBulk)
             } else {
+                if openTextMatch != nil {
+                    Button {
+                        showsTextSearch = true
+                    } label: {
+                        Label("서재 본문 검색", systemImage: "text.magnifyingglass")
+                    }
+                    .disabled(!library.canWrite)
+                }
+
                 Button {
                     wifiTransfer = WiFiTransferViewModel(library: library)
                 } label: {

@@ -1,4 +1,4 @@
-import ArchiveKit
+@testable import ArchiveKit
 import Foundation
 import XCTest
 
@@ -31,6 +31,25 @@ final class ConvertedFormatsTests: XCTestCase {
     }
 
     // MARK: MOBI
+
+    func testMOBISearchReadsTextWithoutFetchingTheCoverRecord() async throws {
+        struct TextBytes: RandomAccessByteSource {
+            enum Failure: Error { case imageRead }
+            let bytes: Data
+            var byteCount: UInt64 { UInt64(bytes.count) }
+            func read(at offset: UInt64, count: Int) throws -> Data {
+                let start = Int(offset)
+                let end = start + count
+                guard end <= bytes.count - ConvertedFormatsTestsPNG.png.count else { throw Failure.imageRead }
+                return bytes.subdata(in: start..<end)
+            }
+        }
+        let source = try await MOBIParser.chapterSource(source: TextBytes(bytes: MOBIFixture.make()), checkpoint: {})
+        let hits = try await EPUBSearchEngine.search("target text", in: source, maxResults: 1, beforeChapter: { _ in })
+        XCTAssertEqual(hits.map(\.chapterIndex), [1])
+        XCTAssertEqual(hits.map(\.chapterTitle), ["Chapter Two"])
+        XCTAssertTrue(hits.first?.snippet.hasSuffix("Target text") == true)
+    }
 
     func testMOBIConvertsChaptersLinksImagesAndMetadata() throws {
         let book = try MOBIParser.convert(data: MOBIFixture.make())

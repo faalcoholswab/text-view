@@ -36,6 +36,8 @@ final class WiFiTransferViewModel: Identifiable {
     private(set) var error: String?
     private(set) var history: [HistoryEntry] = []
 
+    var canReissuePIN: Bool { isRunning && pin == nil && server?.canReissuePIN == true }
+
     // The temp directory and idle timer are shared even if two scenes show the sheet.
     private static var workspaceInUse = false
     private static let temporaryDirectory = FileManager.default.temporaryDirectory
@@ -108,6 +110,12 @@ final class WiFiTransferViewModel: Identifiable {
         }
         server.start()
         pin = self.server?.pin
+    }
+
+    func reissuePIN() {
+        guard let server else { return }
+        server.reissuePIN()
+        pin = server.pin
     }
 
     func stop() {

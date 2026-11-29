@@ -69,6 +69,32 @@ final class EPUBParserTests: XCTestCase {
         XCTAssertEqual(chapterResource.data, try book.chapterData(at: 0))
     }
 
+    func testFixedLayoutComesFromTheBookOrEachItemref() throws {
+        func chapters(metadata: String, spine: String) throws -> [Bool] {
+            try openEPUB([
+                EPUBFixture.container(),
+                EPUBFixture.File("OEBPS/content.opf", """
+                <package version="3.0" xmlns="http://www.idpf.org/2007/opf"><metadata>\(metadata)</metadata><manifest>
+                <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine>\(spine)</spine></package>
+                """),
+                EPUBFixture.File("OEBPS/a.xhtml", EPUBFixture.xhtml("<p>A</p>")),
+                EPUBFixture.File("OEBPS/b.xhtml", EPUBFixture.xhtml("<p>B</p>")),
+            ]).chapters.map(\.isPrePaginated)
+        }
+        let book = "<meta property=\"rendition:layout\">pre-paginated</meta>"
+        XCTAssertEqual(try chapters(metadata: "", spine: "<itemref idref='a'/><itemref idref='b'/>"), [false, false])
+        XCTAssertEqual(try chapters(metadata: book, spine: "<itemref idref='a'/><itemref idref='b'/>"), [true, true])
+        XCTAssertEqual(try chapters(
+            metadata: book, spine: "<itemref idref='a' properties='rendition:layout-reflowable'/><itemref idref='b'/>"
+        ), [false, true])
+        XCTAssertEqual(try chapters(
+            metadata: "<meta property=\"rendition:layout\">reflowable</meta>",
+            spine: "<itemref idref='a'/><itemref idref='b' properties='page-spread-left rendition:layout-pre-paginated'/>"
+        ), [false, true])
+    }
+
     func testSpineFallbackSkipsUnreadableItemsAndNumbersChapters() throws {
         let book = try openEPUB(EPUBFixture.minimalBook(
             manifest: """

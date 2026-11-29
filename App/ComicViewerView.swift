@@ -557,7 +557,7 @@ private struct ComicPager: View {
     /// One screen anchored at `index`, showing `pages` side by side in visual order.
     private func screen(_ index: Int, pages: [Int], paged: Bool) -> some View {
         let finalPage = model.pageCount - 1
-        let tracksFinalPage = pages.count == 2 && pages.contains(finalPage)
+        let tracksFinalPage = pages.contains(finalPage)
         return ComicPageView(
             index: index,
             items: pages.map {
@@ -567,7 +567,7 @@ private struct ComicPager: View {
             startsAtTrailing: direction == .rightToLeft,
             trackedPage: tracksFinalPage ? finalPage : nil,
             trackedPageFrame: { [revision] frame in
-                model.finalSpreadPageFrame(frame, screenPages: pages, revision: revision)
+                model.finalPageFrame(frame, screenPages: pages, revision: revision)
             },
             lockChanged: { model.setPanLocked($0, page: index) },
             edgeSwipe: { towardLeft in

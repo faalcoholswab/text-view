@@ -70,6 +70,23 @@ public enum MarkdownRenderer {
     public static func render(
         _ source: String, limits: MarkdownLimits = .standard, chapterFileName: @escaping (Int) -> String
     ) throws -> MarkdownDocument {
+        let (headings, next) = try prepare(source, limits: limits, chapterFileName: chapterFileName, textOnly: false)
+        var chapters: [MarkdownDocument.Chapter] = []
+        while let chapter = try next() { chapters.append(chapter) }
+        let title = headings.first { $0.level == 1 }?.title ?? headings.first?.title
+        return MarkdownDocument(title: title, chapters: chapters, headings: headings)
+    }
+
+    /// Returns chapters in reader order without serializing inline image payloads.
+    public static func chapterSource(
+        _ source: String, limits: MarkdownLimits = .standard, chapterFileName: @escaping (Int) -> String
+    ) throws -> () throws -> MarkdownDocument.Chapter? {
+        try prepare(source, limits: limits, chapterFileName: chapterFileName, textOnly: true).1
+    }
+
+    private static func prepare(
+        _ source: String, limits: MarkdownLimits, chapterFileName: @escaping (Int) -> String, textOnly: Bool
+    ) throws -> ([MarkdownDocument.Heading], () throws -> MarkdownDocument.Chapter?) {
         guard source.utf8.count <= limits.maxSourceBytes else { throw MarkdownError.tooLarge }
         var parser = MDBlockParser(limits: limits)
         let blocks = parser.parse(try MDBlockParser.lines(source), depth: 0)
@@ -84,7 +101,7 @@ public enum MarkdownRenderer {
         }
 
         // Pass 1: heading ids (GitHub slugs) and the chapter of each, for links and the TOC.
-        let inline = MDInlineParser(references: parser.references, limits: limits)
+        let inline = MDInlineParser(references: parser.references, limits: limits, textOnly: textOnly)
         var slugs = MDSlugger()
         var ids: [String] = []
         var chapterByID: [String: Int] = [:]
@@ -115,9 +132,13 @@ public enum MarkdownRenderer {
             chapterOfID[id].map { chapterFileName($0) + "#" + MDText.encodeFragment(id) }
         }
         var writer = MDWriter(inline: inline, limits: limits, headingIDs: ids, fragment: fragment)
-        var chapters: [MarkdownDocument.Chapter] = []
         var remaining = 64 * 1_024 * 1_024
-        for (chapter, range) in ranges.enumerated() {
+        var chapter = 0
+        return (headings, {
+            guard chapter < ranges.count else { return nil }
+            try Task.checkCancellation()
+            defer { chapter += 1 }
+            let range = ranges[chapter]
             let capacity = min(remaining, 31 * 1_024 * 1_024)
             var output = MDOutput(remaining: capacity)
             for (index, block) in blocks[range].enumerated() {
@@ -127,10 +148,8 @@ public enum MarkdownRenderer {
             }
             remaining -= capacity - output.remaining
             let title = chapterTitles[chapter].map { String($0.prefix(256)) } ?? "\(chapter + 1)장"
-            chapters.append(MarkdownDocument.Chapter(title: title, body: output.html))
-        }
-        let title = headings.first { $0.level == 1 }?.title ?? headings.first?.title
-        return MarkdownDocument(title: title, chapters: chapters, headings: headings)
+            return MarkdownDocument.Chapter(title: title, body: output.html)
+        })
     }
 
     /// Layout and colours for rendered Markdown. Colours mix a hue into the reader's text colour,

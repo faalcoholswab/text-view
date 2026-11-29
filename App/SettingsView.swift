@@ -843,7 +843,8 @@ struct LibraryBackupSettingsView: View {
     }
 
     private func makeBackup(kind: Kind, server: RemoteServer?) {
-        let defaults = settings.value
+        let defaults = settings.defaultValue
+        let bookSettings = settings.uncommittedLayers
         let includesVault = effectiveIncludeVault
         let vaultAuthorization = includesVault ? library.currentVaultAuthorization : nil
         activeExportIncludesVault = includesVault
@@ -865,7 +866,8 @@ struct LibraryBackupSettingsView: View {
             case .metadata:
                 let snapshot = try await actor.backup(
                     settings: defaults, readingStats: history, includeVault: includesVault,
-                    readingStatsProvenance: statsProvenance, authorization: vaultAuthorization
+                    readingStatsProvenance: statsProvenance, authorization: vaultAuthorization,
+                    uncommittedViewerSettings: bookSettings
                 )
                 if let server {
                     workLabel = String(localized: "NAS에 기록 백업을 올리는 중…")
@@ -887,7 +889,8 @@ struct LibraryBackupSettingsView: View {
             case .archive:
                 let plan = try await actor.fullBackupPlan(
                     settings: defaults, readingStats: history, includeVault: includesVault,
-                    readingStatsProvenance: statsProvenance, authorization: vaultAuthorization
+                    readingStatsProvenance: statsProvenance, authorization: vaultAuthorization,
+                    uncommittedViewerSettings: bookSettings
                 )
                 let workspace = try BackupWorkspace()
                 let skipped = try await FullLibraryBackup.create(plan, in: workspace, progress: reportProgress())

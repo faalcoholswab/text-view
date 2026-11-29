@@ -81,6 +81,17 @@ final class LibraryOrganizerTests: XCTestCase {
         ])
     }
 
+    func testUnnumberedSeriesVolumesUseNaturalTitleOrderInLibraryAndReader() {
+        let two = book("Volume 2", series: "Saga")
+        let ten = book("Volume 10", series: "Saga")
+        let books = [ten, two]
+
+        XCTAssertEqual(LibraryOrganizer.groupSeries(books), [
+            .series(key: "saga", title: "Saga", volumes: [two, ten]),
+        ])
+        XCTAssertEqual(BookNeighbors.around(two.id, in: books).next?.id, ten.id)
+    }
+
     func testFolderMoveRejectsCyclesAndUnknownFolders() {
         let root = BookFolder(name: "Root")
         let child = BookFolder(name: "Child", parentID: root.id)

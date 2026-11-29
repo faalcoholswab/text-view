@@ -54,7 +54,7 @@ public final class EPUBPackage: Sendable {
     }
 
     public func chapterText(at index: Int) throws -> String {
-        try EPUBTextExtractor.plainText(fromMarkup: chapterData(at: index))
+        try EPUBTextExtractor.plainText(fromMarkup: chapterData(at: index), maxCharacters: .max)
     }
 
     public func chapterIndex(forPath path: String) -> Int? {

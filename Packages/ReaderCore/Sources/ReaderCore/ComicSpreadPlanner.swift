@@ -98,13 +98,13 @@ public struct ComicSpreadPlanner: Equatable, Sendable {
         finalSpread?.anchorPage == anchor && completedPage == pageCount - 1
     }
 
-    /// A report for a superseded pairing or a bitmap outside the clip cannot finish a spread.
-    public func visibleFinalSpreadAnchor(
+    /// A report for a superseded slot or a bitmap outside the clip cannot finish the comic.
+    public func visibleFinalPageAnchor(
         screenPages: [Int], lastPageFrame: CGRect, clip: CGRect
     ) -> Int? {
-        guard let finalSpread, finalSpread.pages == screenPages else { return nil }
+        guard let last = slots.last, last.pages == screenPages else { return nil }
         let visible = clip.intersection(lastPageFrame)
         guard !visible.isNull, visible.width > 0.5, visible.height > 0.5 else { return nil }
-        return finalSpread.anchorPage
+        return last.anchorPage
     }
 }

@@ -64,6 +64,7 @@ struct TextViewApp: App {
             // unlock, and SwiftUI drops a URL that arrives while no onOpenURL handler is mounted.
             // The file is staged synchronously, before the delivered URL can disappear.
             .onOpenURL { incoming.receive($0) }
+            .librarySpotlight(library: library, privacyLock: privacyLock)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 privacyLock.retryStorage()
                 library.attachPersistence(settings: settings, readingStats: readingStats)

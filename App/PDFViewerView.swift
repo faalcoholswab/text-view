@@ -33,8 +33,13 @@ struct PDFViewerView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Reading is never gated. Auto-scroll uses the reader session policy; OCR is a new action.
+    /// Reading is never gated. Auto-scroll and cropping use the reader session policy; OCR is a new action.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
+
+    private var marginCropMode: ViewerSettings.PDF.MarginCropMode {
+        guard model.document?.documentURL != nil, pro.allows(.marginCrop) else { return .off }
+        return settings.value.pdf.marginCropMode
+    }
 
     private enum Sheet: String, Identifiable {
         case search, navigation, settings, ocrReflow
@@ -66,6 +71,9 @@ struct PDFViewerView: View {
         }
         .task {
             if !Task.isCancelled { model.start() }
+        }
+        .task(id: marginCropMode) { [mode = marginCropMode] in
+            await model.prepareMarginCrop(mode)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive || phase == .background { model.flushProgress() }
@@ -232,6 +240,15 @@ struct PDFViewerView: View {
             if hasManualZoom && model.canNavigate {
                 zoomResetPill(palette)
                     .padding(.trailing, ReadingSpacing.item)
+            }
+            if marginCropMode != .off && model.marginCrop?.mode != marginCropMode && !ReaderPowerPolicy.shared.reduced {
+                ProgressView("PDF 여백을 찾는 중…")
+                    .font(.footnote)
+                    .foregroundStyle(palette.text)
+                    .padding(ReadingSpacing.tight)
+                    .background(palette.chromeBackground, in: Capsule())
+                    .padding(.trailing, ReadingSpacing.item)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -442,6 +459,7 @@ struct PDFViewerView: View {
         PDFKitView(
             model: model, background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
             layout: PDFPageLayout(display: settings.value.pdf.displayMode, fit: settings.value.pdf.fitMode),
+            cropMode: marginCropMode, preparedCrop: model.marginCrop,
             pageKeys: ReaderNativePageKeys(enabled: { pageKeysEnabled }, canTurn: canTurnPage, turn: turnPage),
             annotations: annotations.entries, clearSelectionRevision: clearSelectionRevision,
             onManualZoomChanged: { hasManualZoom = $0 },
@@ -654,6 +672,8 @@ private struct PDFKitView: UIViewRepresentable {
     let background: UIColor
     let nativeKeyFocus: ReaderNativeKeyFocus
     let layout: PDFPageLayout
+    let cropMode: ViewerSettings.PDF.MarginCropMode
+    let preparedCrop: PDFMarginCropScanner.PreparedCrop?
     let pageKeys: ReaderNativePageKeys
     let annotations: [BookAnnotation]
     let clearSelectionRevision: Int
@@ -664,7 +684,10 @@ private struct PDFKitView: UIViewRepresentable {
     let onChromeTap: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model, layout: layout, onTap: onTap, onChromeTap: onChromeTap)
+        let coordinator = Coordinator(model: model, layout: layout, onTap: onTap, onChromeTap: onChromeTap)
+        coordinator.cropMode = cropMode
+        coordinator.preparedCrop = preparedCrop
+        return coordinator
     }
 
     func makeUIView(context: Context) -> ReaderPDFView {
@@ -672,6 +695,7 @@ private struct PDFKitView: UIViewRepresentable {
         view.pageKeys = pageKeys
         nativeKeyFocus.surface = view
         view.displayMode = layout.kitMode
+        view.displayBox = .cropBox
         view.displayDirection = .vertical
         view.displaysAsBook = false
         view.displaysPageBreaks = true
@@ -691,6 +715,8 @@ private struct PDFKitView: UIViewRepresentable {
             context.coordinator.model = model
         }
         context.coordinator.layout = layout
+        context.coordinator.cropMode = cropMode
+        context.coordinator.preparedCrop = preparedCrop
         context.coordinator.onTap = onTap
         context.coordinator.onChromeTap = onChromeTap
         context.coordinator.onManualZoomChanged = onManualZoomChanged
@@ -717,6 +743,8 @@ private struct PDFKitView: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, PDFViewDelegate {
         var model: PDFViewerViewModel
         var layout: PDFPageLayout
+        var cropMode: ViewerSettings.PDF.MarginCropMode = .off
+        var preparedCrop: PDFMarginCropScanner.PreparedCrop?
         var onTap: (CGPoint, CGSize) -> Void
         var onChromeTap: @MainActor () -> Void
         var onManualZoomChanged: (Bool) -> Void = { _ in }
@@ -736,6 +764,7 @@ private struct PDFKitView: UIViewRepresentable {
         private var fittedGeometry: SpreadGeometry?
         private var fittedScale: CGFloat?
         private var hasManualZoom = false
+        private var sourceDocument: PDFDocument?
         private var reportedManualZoom: Bool?
         private var applyingFit = false
         private var measurementQueued = false
@@ -839,6 +868,7 @@ private struct PDFKitView: UIViewRepresentable {
             view.delegate = nil
             annotationOverlay.removeAll(from: view)
             view.document = nil
+            sourceDocument = nil
             syncedRequest = nil
             fittedLayout = nil
             fittedSize = .zero
@@ -927,9 +957,10 @@ private struct PDFKitView: UIViewRepresentable {
             syncAutoScroll(in: view)
             let document = model.document
             let request = model.pageRequest
-            let documentChanged = view.document !== document
+            let documentChanged = sourceDocument !== document
             guard documentChanged || request != syncedRequest || layout != fittedLayout
-                || model.fitResetRevision != fittedResetRevision else { return }
+                || model.fitResetRevision != fittedResetRevision
+                || displayDocument(in: view) !== view.document else { return }
             syncedRequest = request
             if documentChanged {
                 // Releasing or replacing the document invalidates any page already applied.
@@ -946,7 +977,8 @@ private struct PDFKitView: UIViewRepresentable {
                 searchSelection = nil
                 annotationOverlay.removeAll(from: view)
                 view.highlightedSelections = nil
-                view.document = document
+                sourceDocument = document
+                view.document = displayDocument(in: view, opening: true)
             }
             queueMeasurement(in: view)
         }
@@ -1000,7 +1032,7 @@ private struct PDFKitView: UIViewRepresentable {
             DispatchQueue.main.async { [weak self, weak view] in
                 guard let self, let view, self.view === view else { return }
                 measurementQueued = false
-                guard view.document === model.document else { return }
+                guard sourceDocument === model.document else { return }
                 viewMoved(view)
             }
         }
@@ -1083,12 +1115,88 @@ private struct PDFKitView: UIViewRepresentable {
             }
             applyFitIfNeeded(in: view, reconfigure: layoutChanged || resetRequested, resized: viewportChanged)
             if waitingForJump { applyPendingRequest(to: view) }
+            if model.pageRequest == settled { applyCropIfNeeded(in: view) }
             annotationOverlay.sync(in: view)
             if view.document != nil { model.didZoom(to: view.scaleFactor) }
             if reportedManualZoom != hasManualZoom {
                 reportedManualZoom = hasManualZoom
                 onManualZoomChanged(hasManualZoom)
             }
+        }
+
+        private func displayDocument(in view: PDFView, opening: Bool = false) -> PDFDocument? {
+            guard let sourceDocument else { return nil }
+            if cropMode == .off { return sourceDocument }
+            if let preparedCrop, preparedCrop.mode == cropMode { return preparedCrop.document ?? sourceDocument }
+            return opening ? sourceDocument : view.document
+        }
+
+        private func applyCropIfNeeded(in view: ReaderPDFView) {
+            guard let oldDocument = view.document, let document = displayDocument(in: view), document !== oldDocument,
+                  let page = view.page(for: CGPoint(x: view.bounds.midX, y: view.bounds.midY), nearest: true),
+                  let replacement = document.page(at: oldDocument.index(for: page)) else { return }
+            let visible = view.bounds.intersection(pageFrame(page, in: view))
+            guard !visible.isEmpty else { return }
+            let screenPoint = CGPoint(x: visible.midX, y: visible.midY)
+            let pagePoint = view.convert(screenPoint, to: page)
+            let scale = view.scaleFactor
+            let selection = view.currentSelection.map { copySelection($0, from: oldDocument, to: document) }
+
+            annotationOverlay.removeAll(from: view)
+            applyingFit = true
+            defer { applyingFit = false }
+            lastPage = nil
+            view.document = document
+            let index = model.currentPage
+            let fittedPage = document.page(at: index) ?? replacement
+            let geometry = spreadGeometry(at: index, page: fittedPage, box: view.displayBox, document: document)
+            fittedAnchor = spreadAnchor(for: index)
+            fittedGeometry = geometry
+            applyFitScale(geometry, in: view, preserving: scale)
+            if let fittedScale { hasManualZoom = abs(scale - fittedScale) > fittedScale * 0.001 }
+            view.layoutDocumentView()
+
+            searchSelection = settled.flatMap { request in
+                request.searchRange.flatMap { document.page(at: request.index)?.selection(for: $0) }
+            }
+            view.highlightedSelections = settled?.showsSearchHighlight == true ? searchSelection.map { [$0] } : nil
+            if let selection { view.setCurrentSelection(selection, animate: false) }
+
+            let box = replacement.bounds(for: view.displayBox)
+            let seekPoint = CGPoint(
+                x: min(max(pagePoint.x, box.minX), box.maxX), y: min(max(pagePoint.y, box.minY), box.maxY)
+            )
+            let destination = PDFDestination(page: replacement, at: seekPoint)
+            destination.zoom = scale
+            view.go(to: destination)
+            view.layoutIfNeeded()
+            observeScrolling(in: view)
+            if let scroll = observedScrollView {
+                // A PDFDestination helps PDFKit load the correct spread, but doesn't pin a point on screen.
+                let adjusted = scroll.convert(view.convert(pagePoint, from: replacement), from: view)
+                let desired = scroll.convert(screenPoint, from: view)
+                let inset = scroll.adjustedContentInset
+                let offset = scroll.contentOffset
+                scroll.setContentOffset(CGPoint(
+                    x: min(max(offset.x + adjusted.x - desired.x, -inset.left),
+                           max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)),
+                    y: min(max(offset.y + adjusted.y - desired.y, -inset.top),
+                           max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom))
+                ), animated: false)
+            }
+            baseline = Baseline(page: readingPage(in: view, document: document), offset: observedScrollView?.contentOffset)
+        }
+
+        private func copySelection(_ selection: PDFSelection, from source: PDFDocument, to target: PDFDocument) -> PDFSelection {
+            let copy = PDFSelection(document: target)
+            copy.color = selection.color
+            for page in selection.pages {
+                guard let replacement = target.page(at: source.index(for: page)) else { continue }
+                for index in 0..<selection.numberOfTextRanges(on: page) {
+                    if let part = replacement.selection(for: selection.range(at: index, on: page)) { copy.add(part) }
+                }
+            }
+            return copy
         }
 
         private func applyFitIfNeeded(in view: ReaderPDFView, reconfigure: Bool, resized: Bool) {
@@ -1153,7 +1261,7 @@ private struct PDFKitView: UIViewRepresentable {
                                                height: max(size.height, otherSize.height)), pageCount: 2)
         }
 
-        private func applyFitScale(_ geometry: SpreadGeometry, in view: PDFView) {
+        private func applyFitScale(_ geometry: SpreadGeometry, in view: PDFView, preserving scale: CGFloat? = nil) {
             let margins = view.pageBreakMargins
             let width = view.bounds.width - (margins.left + margins.right) * CGFloat(geometry.pageCount)
             let height = view.bounds.height - margins.top - margins.bottom
@@ -1164,13 +1272,15 @@ private struct PDFKitView: UIViewRepresentable {
             let widthFit = measuredWidthFit.isFinite && measuredWidthFit > 0 ? measuredWidthFit : fallback
             let heightFit = measuredHeightFit.isFinite && measuredHeightFit > 0 ? measuredHeightFit : fallback
             let pageFit = min(widthFit, heightFit)
-            let upper = max(widthFit * 5, 1)
-            if pageFit > view.maxScaleFactor { view.maxScaleFactor = upper }
-            view.minScaleFactor = pageFit
+            let lower = min(pageFit, scale ?? pageFit)
+            let upper = max(widthFit * 5, 1, scale ?? 0)
+            if lower > view.maxScaleFactor { view.maxScaleFactor = upper }
+            view.minScaleFactor = lower
             view.maxScaleFactor = upper
-            let target = layout.fit == .fitWidth ? widthFit : pageFit
+            let fit = layout.fit == .fitWidth ? widthFit : pageFit
+            let target = scale ?? fit
             if view.scaleFactor != target { view.scaleFactor = target }
-            fittedScale = view.scaleFactor
+            fittedScale = scale == nil ? view.scaleFactor : fit
         }
 
         private func applyPendingRequest(to view: ReaderPDFView) {
@@ -1212,11 +1322,13 @@ private struct PDFKitView: UIViewRepresentable {
             } else {
                 model.didGiveUp(request, showing: shown)
             }
+            reportEndIfVisible(in: view, document: document, after: request)
         }
 
         private func reportPosition(in view: PDFView) {
-            guard let request = settled, request == model.pageRequest, let document = view.document,
-                  let index = readingPage(in: view, document: document) else { return }
+            guard let request = settled, request == model.pageRequest, let document = view.document else { return }
+            reportEndIfVisible(in: view, document: document, after: request)
+            guard let index = readingPage(in: view, document: document) else { return }
             if let start = baseline {
                 // Still the arrival viewport: its measurement is not a move by the reader.
                 guard index != start.page, moved(from: start) else { return }
@@ -1273,8 +1385,7 @@ private struct PDFKitView: UIViewRepresentable {
 
         private func endVisible(in view: PDFView, document: PDFDocument) -> Bool {
             let lastIndex = document.pageCount - 1
-            if lastPage == nil { lastPage = document.page(at: lastIndex) }
-            guard let last = lastPage else { return false }
+            guard let last = finalPage(in: document) else { return false }
             let bottom = pageFrame(last, in: view).maxY
             let anchor = spreadAnchor(for: lastIndex)
             if anchor != lastIndex, let companion = document.page(at: anchor) {
@@ -1283,6 +1394,17 @@ private struct PDFKitView: UIViewRepresentable {
                     && (pageIsVisible(last, in: view) || pageIsVisible(companion, in: view))
             }
             return bottom <= view.bounds.maxY + 1 && pageIsVisible(last, in: view)
+        }
+
+        private func finalPage(in document: PDFDocument) -> PDFPage? {
+            if lastPage == nil, document.pageCount > 0 { lastPage = document.page(at: document.pageCount - 1) }
+            return lastPage
+        }
+
+        private func reportEndIfVisible(in view: PDFView, document: PDFDocument, after request: PDFPageRequest) {
+            guard let last = finalPage(in: document), view.visiblePages.contains(last),
+                  PDFPageEnd.isVisible(lastPage: pageFrame(last, in: view), viewport: view.bounds) else { return }
+            model.didShowFinalPage(after: request)
         }
 
         /// The spread anchor is for layout only. Progress follows the physical

@@ -2,9 +2,10 @@ import Foundation
 
 /// One device's own reading time per day and the books it finished there. Each device writes only
 /// its own record (`readingStats.<deviceID>`) and totals are summed over devices, so no device's
-/// time is lost; values only grow, and merging the same contribution again never counts twice.
+/// time is counted twice. A tombstone resets only that device's contribution.
 public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
     public static let maxSecondsPerDay: Double = 86_400
+    private static let legacyTimestamp = -Double.greatestFiniteMagnitude
 
     public let deviceID: String
     /// `ReadingDay.key` → seconds this device read that day.
@@ -12,13 +13,55 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
     /// Book key → `ReadingDay.key` of the day this device first finished it.
     public private(set) var finishedDayByBook: [String: String]
 
+    private struct Version: Codable, Sendable, Hashable {
+        var timestamp: TimeInterval
+        var secondsByDay: [String: Double]
+        var finishedDayByBook: [String: String]
+    }
+
+    private struct History: Codable, Sendable, Hashable {
+        var versions: [Version]
+        var deletedThrough: TimeInterval?
+    }
+
+    private var history: History?
+    fileprivate var backupSourceIDs: [UUID]?
+
+    public var deletionCutoff: Date? {
+        history?.deletedThrough.map { Date(timeIntervalSinceReferenceDate: $0) }
+    }
+
+    var latestWrite: Date? {
+        guard let timestamp = history?.versions.first?.timestamp, timestamp != Self.legacyTimestamp else { return nil }
+        return Date(timeIntervalSinceReferenceDate: timestamp)
+    }
+
+    var latestEventTime: TimeInterval {
+        (latestWrite ?? deletionCutoff)?.timeIntervalSinceReferenceDate ?? Self.legacyTimestamp
+    }
+
+    var hasProvenance: Bool { deletionCutoff != nil || latestWrite != nil }
+
     public init(deviceID: String, secondsByDay: [String: Double] = [:], finishedDayByBook: [String: String] = [:]) {
         self.deviceID = deviceID
         self.secondsByDay = secondsByDay.compactMapValues(Self.sanitized)
         self.finishedDayByBook = finishedDayByBook
     }
 
-    private enum CodingKeys: String, CodingKey { case deviceID, secondsByDay, finishedDayByBook }
+    public init?(envelope: CloudSyncEnvelope) {
+        guard envelope.recordKind == .readingStats else { return nil }
+        if envelope.isDeleted {
+            let prefix = CloudSyncRecordKind.readingStats.recordName(key: "")
+            guard envelope.recordID.hasPrefix(prefix), envelope.recordID.count > prefix.count else { return nil }
+            self = Self(deviceID: String(envelope.recordID.dropFirst(prefix.count)))
+                .discardingVersions(through: envelope.updatedAt)
+        } else {
+            guard let contribution = try? envelope.decodePayload(Self.self) else { return nil }
+            self = contribution
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case deviceID, secondsByDay, finishedDayByBook, history, backupSourceIDs }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +70,10 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
             secondsByDay: try values.decodeIfPresent([String: Double].self, forKey: .secondsByDay) ?? [:],
             finishedDayByBook: try values.decodeIfPresent([String: String].self, forKey: .finishedDayByBook) ?? [:]
         )
+        if let history = try values.decodeIfPresent(History.self, forKey: .history) {
+            self = Self.folding(deviceID: deviceID, versions: history.versions, deletedThrough: history.deletedThrough)
+        }
+        self = withBackupSources(try values.decodeIfPresent([UUID].self, forKey: .backupSourceIDs))
     }
 
     public var totalSeconds: Double { secondsByDay.values.reduce(0, +) }
@@ -34,20 +81,177 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
     /// Per-day maximum and earliest finish day: commutative, associative and idempotent, so two
     /// copies of one device's record converge whatever order they arrive in.
     public func merged(with other: CloudReadingStatsContribution) -> CloudReadingStatsContribution {
+        guard history != nil || other.history != nil else { return mergingValues(with: other) }
+        let cutoff = [history?.deletedThrough, other.history?.deletedThrough].compactMap { $0 }.max()
+        // A legacy envelope's timestamp may belong to a merge that included much older values.
+        let allVersions = versions(at: Self.legacyTimestamp) + other.versions(at: Self.legacyTimestamp)
+        return Self.folding(deviceID: min(deviceID, other.deviceID), versions: allVersions, deletedThrough: cutoff)
+            .withBackupSources(backupSourceIDs, other.backupSourceIDs)
+    }
+
+    fileprivate func mergingValues(with other: CloudReadingStatsContribution) -> CloudReadingStatsContribution {
         var seconds = secondsByDay
         for (day, value) in other.secondsByDay { seconds[day] = max(seconds[day] ?? 0, value) }
         var finished = finishedDayByBook
         for (book, day) in other.finishedDayByBook { finished[book] = min(finished[book] ?? day, day) }
         return CloudReadingStatsContribution(
             deviceID: min(deviceID, other.deviceID), secondsByDay: seconds, finishedDayByBook: finished
-        )
+        ).withBackupSources(backupSourceIDs, other.backupSourceIDs)
+    }
+
+    fileprivate func withBackupSources(_ first: [UUID]?, _ second: [UUID]? = nil) -> Self {
+        guard deletionCutoff == nil, first != nil || second != nil else { return self }
+        var result = self
+        let sources = Set((first ?? []) + (second ?? []))
+        result.backupSourceIDs = sources.isEmpty ? nil : sources.sorted { $0.uuidString < $1.uuidString }
+        return result
     }
 
     public func excluding(bookKeys excluded: Set<String>) -> CloudReadingStatsContribution {
         guard !excluded.isEmpty, !finishedDayByBook.isEmpty else { return self }
         let filtered = finishedDayByBook.filter { !excluded.contains($0.key) }
         guard filtered.count != finishedDayByBook.count else { return self }
-        return CloudReadingStatsContribution(deviceID: deviceID, secondsByDay: secondsByDay, finishedDayByBook: filtered)
+        if let history {
+            let versions = history.versions.map { version in
+                var version = version
+                version.finishedDayByBook = version.finishedDayByBook.filter { !excluded.contains($0.key) }
+                return version
+            }
+            return Self.folding(deviceID: deviceID, versions: versions, deletedThrough: history.deletedThrough)
+                .withBackupSources(backupSourceIDs)
+        }
+        return Self(deviceID: deviceID, secondsByDay: secondsByDay, finishedDayByBook: filtered).withBackupSources(backupSourceIDs)
+    }
+
+    private func versions(at timestamp: TimeInterval) -> [Version] {
+        history?.versions ?? [Version(timestamp: timestamp, secondsByDay: secondsByDay, finishedDayByBook: finishedDayByBook)]
+    }
+
+    func versioned(at date: Date) -> Self {
+        guard history == nil else { return self }
+        var result = self
+        result.history = History(versions: versions(at: date.timeIntervalSinceReferenceDate), deletedThrough: nil)
+        return result
+    }
+
+    func recordingGrowth(from local: Self, at date: Date) -> Self {
+        let baseline = local.backupSourceIDs == nil ? self : withBackupSources(backupSourceIDs, local.backupSourceIDs)
+        var added: [String: Double] = [:]
+        for (day, total) in local.secondsByDay {
+            let delta = total - secondsByDay[day, default: 0]
+            if delta > 0 { added[day] = delta }
+        }
+        let finishes = local.finishedDayByBook.filter { key, day in
+            finishedDayByBook[key].map { day < $0 } ?? true
+        }
+        guard !added.isEmpty || !finishes.isEmpty else { return baseline }
+        let increment = Self(deviceID: deviceID, secondsByDay: added, finishedDayByBook: finishes)
+        return baseline.addingTime(increment.versioned(at: date))
+    }
+
+    fileprivate func timeFacts(newSince previous: Self?) -> Self {
+        let oldRows = Dictionary(uniqueKeysWithValues: (previous?.versions(at: Self.legacyTimestamp) ?? [])
+            .map { ($0.timestamp, $0.secondsByDay) })
+        let rows = versions(at: Self.legacyTimestamp).map { row in
+            Version(timestamp: row.timestamp, secondsByDay: row.secondsByDay.filter {
+                $0.value > (oldRows[row.timestamp]?[$0.key] ?? 0)
+            }, finishedDayByBook: [:])
+        }
+        return Self.folding(deviceID: deviceID, versions: rows, deletedThrough: history?.deletedThrough)
+    }
+
+    fileprivate func replacingTime(with time: Self) -> Self {
+        let finishes = versions(at: Self.legacyTimestamp).map {
+            Version(timestamp: $0.timestamp, secondsByDay: [:], finishedDayByBook: $0.finishedDayByBook)
+        }
+        return Self.folding(deviceID: deviceID, versions: finishes, deletedThrough: history?.deletedThrough)
+            .merged(with: time.timeFacts(newSince: nil))
+    }
+
+    fileprivate func backupTime(including local: Self) -> Self {
+        // Unissued growth belongs to the known baseline only. A later deletion must be able to remove it.
+        let timestamp = history?.deletedThrough?.nextUp ?? Self.legacyTimestamp
+        return recordingGrowth(from: local, at: Date(timeIntervalSinceReferenceDate: timestamp)).timeFacts(newSince: nil)
+    }
+
+    fileprivate func addingTime(_ other: Self) -> Self {
+        // Descending timestamps enumerate every possible surviving suffix on both sides.
+        var leftRows = Array(versions(at: Self.legacyTimestamp).reversed())
+        var rightRows = Array(other.versions(at: Self.legacyTimestamp).reversed())
+        var left: [String: Double] = [:]
+        var right: [String: Double] = [:]
+        var sums: [Version] = []
+        while let stamp = [leftRows.last?.timestamp, rightRows.last?.timestamp].compactMap({ $0 }).max() {
+            var seconds: [String: Double] = [:]
+            var finishes: [String: String] = [:]
+            if leftRows.last?.timestamp == stamp, let row = leftRows.popLast() {
+                left.merge(row.secondsByDay, uniquingKeysWith: max)
+                for (day, value) in row.secondsByDay {
+                    seconds[day] = min(Self.maxSecondsPerDay, value + right[day, default: 0])
+                }
+                finishes = row.finishedDayByBook
+            }
+            if rightRows.last?.timestamp == stamp, let row = rightRows.popLast() {
+                right.merge(row.secondsByDay, uniquingKeysWith: max)
+                for (day, value) in row.secondsByDay {
+                    let total = min(Self.maxSecondsPerDay, value + left[day, default: 0])
+                    seconds[day] = max(seconds[day, default: 0], total)
+                }
+                finishes.merge(row.finishedDayByBook, uniquingKeysWith: min)
+            }
+            sums.append(Version(timestamp: stamp, secondsByDay: seconds, finishedDayByBook: finishes))
+        }
+        let cutoff = [history?.deletedThrough, other.history?.deletedThrough].compactMap { $0 }.max()
+        return Self.folding(deviceID: deviceID, versions: sums, deletedThrough: cutoff)
+            .withBackupSources(backupSourceIDs, other.backupSourceIDs)
+    }
+
+    func discardingVersions(through date: Date) -> Self {
+        let timestamp = date.timeIntervalSinceReferenceDate
+        let cutoff = max(timestamp, history?.deletedThrough ?? timestamp)
+        return Self.folding(deviceID: deviceID, versions: versions(at: Self.legacyTimestamp), deletedThrough: cutoff)
+    }
+
+    func omittingRedundantHistory(at _: Date) -> Self {
+        guard history != nil, !hasProvenance else { return self }
+        var result = self
+        result.history = nil
+        return result
+    }
+
+    private static func folding(deviceID: String, versions: [Version], deletedThrough: TimeInterval?) -> Self {
+        var byTime: [TimeInterval: Version] = [:]
+        for version in versions
+            where deletedThrough.map({ version.timestamp != Self.legacyTimestamp && version.timestamp > $0 }) ?? true {
+            let timestamp = version.timestamp
+            if var sameTime = byTime[timestamp] {
+                sameTime.secondsByDay.merge(version.secondsByDay, uniquingKeysWith: max)
+                sameTime.finishedDayByBook.merge(version.finishedDayByBook, uniquingKeysWith: min)
+                byTime[timestamp] = sameTime
+            } else {
+                byTime[timestamp] = version
+            }
+        }
+        // Even a smaller checkpoint can be independent of local time prepared before the first fetch.
+        var seconds: [String: Double] = [:]
+        var finished: [String: String] = [:]
+        var retained: [Version] = []
+        for var version in byTime.values.sorted(by: { $0.timestamp > $1.timestamp }) {
+            version.secondsByDay = version.secondsByDay.compactMapValues(Self.sanitized)
+            version.finishedDayByBook = version.finishedDayByBook.filter { item in
+                finished[item.key].map { item.value < $0 } ?? true
+            }
+            let preservesProvenance = retained.isEmpty && version.timestamp != Self.legacyTimestamp
+            if version.secondsByDay.isEmpty, version.finishedDayByBook.isEmpty, !preservesProvenance { continue }
+            seconds.merge(version.secondsByDay, uniquingKeysWith: max)
+            finished.merge(version.finishedDayByBook, uniquingKeysWith: min)
+            retained.append(version)
+        }
+        var result = Self(deviceID: deviceID, secondsByDay: seconds, finishedDayByBook: finished)
+        if deletedThrough != nil || (retained.first?.timestamp ?? Self.legacyTimestamp) != Self.legacyTimestamp {
+            result.history = History(versions: retained, deletedThrough: deletedThrough)
+        }
+        return result
     }
 
     fileprivate static func sanitized(_ value: Double) -> Double? {
@@ -78,18 +282,62 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     public private(set) var privateFinishedBookIDs: Set<UUID> = []
     /// Catalog-derived classifications survive even after the book is deleted or the stats reset.
     public private(set) var vaultFinishedBookIDs: Set<UUID> = []
-    /// Stable cloud book keys withdrawn into the vault; scrubbed from baselines, exports, and merges.
+    /// Stable cloud book keys withdrawn into the vault and hidden from exports and merges.
     public private(set) var withdrawnBookKeys: Set<String> = []
     /// Public restore history is display-only and never enters this device's cloud contribution.
     public private(set) var restoredPublicStats: ReadingStats?
     public private(set) var ownBaselineSeconds: [String: Double] = [:]
     public private(set) var ownBaselineFinished: [String: String] = [:]
+    private var carriedFinishedDays: [UUID: String] = [:]
     /// The latest cloud copy of this device's own record.
     public private(set) var ownCloud: CloudReadingStatsContribution?
     public private(set) var remote: [String: CloudReadingStatsContribution] = [:]
-    public private(set) var remoteBaseline: [String: CloudReadingStatsContribution] = [:]
+    private var remoteResetBaseline: [String: CloudReadingStatsContribution] = [:]
+    public var remoteBaseline: [String: CloudReadingStatsContribution] {
+        guard !withdrawnBookKeys.isEmpty else { return remoteResetBaseline }
+        return remoteResetBaseline.mapValues { $0.excluding(bookKeys: withdrawnBookKeys) }
+    }
     /// Book key → local book ID, for other devices' finished books.
     public private(set) var finishedBookIDByKey: [String: UUID] = [:]
+
+    private struct LocalCloudExclusion: Codable, Sendable, Hashable {
+        var secondsByDay: [String: Double]
+        var finishedBookIDs: Set<UUID>
+    }
+
+    /// Untimestamped local values already present when the own-record deletion was learned.
+    private var localCloudExclusion: LocalCloudExclusion?
+
+    // Independent cloud checkpoints and local earnings are additive from the first capture.
+    // Their composed snapshot is kept as a receipt because the journal can echo any subset of it.
+    private struct OwnReadingTime: Codable, Sendable, Hashable {
+        var base: CloudReadingStatsContribution
+        var published: CloudReadingStatsContribution
+        var issued: CloudReadingStatsContribution?
+        var beforeReset: [String: Double] = [:]
+
+        mutating func discardVersions(through cutoff: Date) {
+            base = base.discardingVersions(through: cutoff)
+            published = published.discardingVersions(through: cutoff)
+            issued = issued?.discardingVersions(through: cutoff)
+            // The cutoff excludes all current raw counters. Only these timestamped earnings carry forward.
+            beforeReset = published.secondsByDay
+        }
+    }
+
+    private var ownReadingTime: OwnReadingTime?
+    private var statsOwnerID: String?
+    private var backupSourceID: UUID?
+    private var unboundBackupTime: [UUID: [String: Double]] = [:]
+
+    /// A backup made before sync learns the owner relies on the identifier in this document.
+    public var usesProvisionalBackupSource: Bool { statsOwnerID == nil && backupSourceID != nil }
+
+    private func timeAccount(for deviceID: String) -> OwnReadingTime {
+        if let account = ownReadingTime, account.base.deviceID == deviceID { return account }
+        let empty = CloudReadingStatsContribution(deviceID: deviceID)
+        return OwnReadingTime(base: empty, published: empty, beforeReset: ownBaselineSeconds)
+    }
 
     public init() {
         self.local = ReadingStats()
@@ -102,6 +350,8 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         if provenance != .publicOnly,
            !local.logs.isEmpty || !local.archivedFinishedBookIDs.isEmpty {
             markAllLocalPrivate()
+        } else if local.logs.contains(where: { $0.seconds > 0 }) {
+            backupSourceID = UUID()
         }
     }
 
@@ -110,6 +360,9 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     public mutating func recordLocal(seconds: Double, endingAt end: Date, calendar: Calendar, isPrivate: Bool) {
         guard isPrivate else {
             local.record(seconds: seconds, endingAt: end, calendar: calendar)
+            if statsOwnerID == nil, backupSourceID == nil, seconds.isFinite, seconds > 0, end.timeIntervalSinceReferenceDate.isFinite {
+                backupSourceID = UUID()
+            }
             return
         }
         let days = Self.dayKeys(seconds: seconds, endingAt: end, calendar: calendar)
@@ -168,10 +421,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             let scrubbed = contribution.excluding(bookKeys: keys)
             if scrubbed != contribution { remote[device] = scrubbed; changed = true }
         }
-        for (device, contribution) in remoteBaseline {
-            let scrubbed = contribution.excluding(bookKeys: keys)
-            if scrubbed != contribution { remoteBaseline[device] = scrubbed; changed = true }
-        }
         return changed
     }
 
@@ -202,7 +451,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
 
     /// Book IDs this device finished, for `ownContribution`'s key lookup.
     public var localFinishedBookIDs: Set<UUID> {
-        Set(local.logs.flatMap(\.finishedBookIDs))
+        Set(local.logs.flatMap(\.finishedBookIDs)).union(carriedFinishedDays.keys)
     }
 
     // MARK: Cloud
@@ -210,24 +459,78 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     /// This device's record: its baseline plus everything read here since, without private time.
     /// Finished books are named only when `bookKey` knows them (never for secret vault books).
     public func ownContribution(deviceID: String, bookKey: (UUID) -> String?) -> CloudReadingStatsContribution {
-        var seconds = ownBaselineSeconds
-        for log in local.logs {
-            let day = log.day.key
-            let shared = log.seconds - (privateSecondsByDay[day] ?? 0)
-            if shared > 0 { seconds[day] = (seconds[day] ?? 0) + shared }
-        }
+        let seconds = ownBaselineSeconds.merging(localSeconds(excluding: localCloudExclusion), uniquingKeysWith: +)
         var finished = ownBaselineFinished.filter { !withdrawnBookKeys.contains($0.key) }
-        let hiddenFinished = hiddenFinishedBookIDs
-        for log in local.logs {
-            for id in log.finishedBookIDs where !hiddenFinished.contains(id) {
-                guard let key = bookKey(id), !withdrawnBookKeys.contains(key) else { continue }
-                finished[key] = min(finished[key] ?? log.day.key, log.day.key)
-            }
+        for (id, day) in publicLifetimeFinishDays where !vaultFinishedBookIDs.contains(id) {
+            guard let key = bookKey(id), !withdrawnBookKeys.contains(key) else { continue }
+            finished[key] = min(finished[key] ?? day, day)
         }
         return CloudReadingStatsContribution(
             deviceID: deviceID, secondsByDay: seconds.mapValues(CloudReadingStatsContribution.rounded),
             finishedDayByBook: finished
+        ).withBackupSources(backupSourceID.map { [$0] })
+    }
+
+    private var publicLifetimeFinishDays: [UUID: String] {
+        // Private classifications apply to the current logs. A private reread can follow a public reset baseline.
+        let excluded = privateFinishedBookIDs.union(localCloudExclusion?.finishedBookIDs ?? [])
+        var days = carriedFinishedDays
+        for log in local.logs {
+            for id in log.finishedBookIDs where !excluded.contains(id) {
+                days[id] = min(days[id] ?? log.day.key, log.day.key)
+            }
+        }
+        return days
+    }
+
+    private func localSeconds(excluding exclusion: LocalCloudExclusion?) -> [String: Double] {
+        var seconds: [String: Double] = [:]
+        for log in local.logs {
+            let day = log.day.key
+            let shared = log.seconds - privateSecondsByDay[day, default: 0] - (exclusion?.secondsByDay[day] ?? 0)
+            if shared > 0 { seconds[day] = shared }
+        }
+        return seconds
+    }
+
+    /// A read-only preview. The publisher uses prepareOwnContribution to remember what it sent.
+    public func ownContribution(
+        deviceID: String, capturedAt date: Date, bookKey: (UUID) -> String?
+    ) -> CloudReadingStatsContribution {
+        var preview = self
+        return preview.prepareOwnContribution(deviceID: deviceID, capturedAt: date, bookKey: bookKey)
+    }
+
+    /// Remembers the locally authored time before the journal can echo it in a merged record.
+    public mutating func prepareOwnContribution(
+        deviceID: String, capturedAt date: Date, bookKey: (UUID) -> String?
+    ) -> CloudReadingStatsContribution {
+        statsOwnerID = deviceID
+        let local = ownContribution(deviceID: deviceID, bookKey: bookKey)
+        let cached = ownCloud.flatMap { $0.deviceID == deviceID ? $0 : nil }
+        let lastEvent = cached?.latestWrite ?? cached?.deletionCutoff
+        let stamp = lastEvent.map { max(date, $0.addingTimeInterval(0.001)) } ?? date
+        var account = timeAccount(for: deviceID)
+        let seconds = account.beforeReset.merging(localSeconds(excluding: localCloudExclusion), uniquingKeysWith: +)
+        let earned = CloudReadingStatsContribution(
+            deviceID: deviceID, secondsByDay: seconds.mapValues(CloudReadingStatsContribution.rounded)
         )
+        let afterLocalWrite = account.published.latestWrite.map { max(stamp, $0.addingTimeInterval(0.001)) } ?? stamp
+        account.published = account.published.recordingGrowth(from: earned, at: afterLocalWrite)
+        let time = account.base.addingTime(account.published)
+        account.issued = time
+        ownReadingTime = account
+        let finishes = CloudReadingStatsContribution(deviceID: deviceID, finishedDayByBook: local.finishedDayByBook)
+        let inherited = CloudReadingStatsContribution(
+            deviceID: deviceID, finishedDayByBook: ownBaselineFinished.filter { !withdrawnBookKeys.contains($0.key) }
+        )
+        let cloud = cached?.merged(with: inherited) ?? inherited
+        let snapshot = cloud.recordingGrowth(from: finishes, at: stamp).merged(with: time)
+            .withBackupSources(cloud.backupSourceIDs, local.backupSourceIDs)
+        if cached == nil, snapshot.secondsByDay.isEmpty, snapshot.finishedDayByBook.isEmpty {
+            return snapshot.versioned(at: stamp)
+        }
+        return snapshot
     }
 
     /// Folds in a fetched contribution. Returns whether the document changed; the same
@@ -238,20 +541,55 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         if sanitized.deviceID == localDeviceID {
             let merged = (ownCloud?.merged(with: sanitized) ?? sanitized).excluding(bookKeys: withdrawnBookKeys)
             guard merged != ownCloud else { return false }
+            statsOwnerID = localDeviceID
+            var account = timeAccount(for: localDeviceID)
+            if let cutoff = merged.deletionCutoff, cutoff != ownCloud?.deletionCutoff {
+                ownBaselineFinished = [:]
+                carriedFinishedDays = [:]
+                localCloudExclusion = LocalCloudExclusion(
+                    secondsByDay: localSeconds(excluding: nil), finishedBookIDs: localFinishedBookIDs
+                )
+                account.discardVersions(through: cutoff)
+            }
+            // A peer can relay our own writes. Only previously unseen observations can add a new base.
+            account.base = account.base.merged(with: sanitized.timeFacts(newSince: account.issued))
+            ownReadingTime = account
             ownCloud = merged
+            bindBackupTime(to: merged)
+            ownBaselineSeconds = account.base.secondsByDay.merging(account.beforeReset, uniquingKeysWith: +)
+            ownBaselineFinished.merge(merged.finishedDayByBook, uniquingKeysWith: min)
             return true
         }
-        let merged = (remote[sanitized.deviceID]?.merged(with: sanitized) ?? sanitized).excluding(bookKeys: withdrawnBookKeys)
-        guard merged != remote[sanitized.deviceID] else { return false }
-        remote[sanitized.deviceID] = merged
+        let device = sanitized.deviceID
+        var merged = (remote[device]?.merged(with: sanitized) ?? sanitized).excluding(bookKeys: withdrawnBookKeys)
+        if let cutoff = remoteResetBaseline[device]?.deletionCutoff, merged.deletionCutoff.map({ $0 < cutoff }) ?? true {
+            merged = merged.discardingVersions(through: cutoff)
+        }
+        guard merged != remote[device] else { return false }
+        statsOwnerID = localDeviceID
+        if ownReadingTime == nil { ownReadingTime = timeAccount(for: localDeviceID) }
+        if let cutoff = merged.deletionCutoff, cutoff != remote[device]?.deletionCutoff {
+            remoteResetBaseline[device] = remoteResetBaseline[device]?.discardingVersions(through: cutoff)
+        }
+        remote[device] = merged
+        bindBackupTime(to: merged)
         return true
+    }
+
+    private mutating func bindBackupTime(to contribution: CloudReadingStatsContribution) {
+        let device = contribution.deviceID
+        for source in contribution.backupSourceIDs ?? [] {
+            guard let days = unboundBackupTime.removeValue(forKey: source) else { continue }
+            let credit = CloudReadingStatsContribution(deviceID: device, secondsByDay: days)
+            remoteResetBaseline[device] = remoteResetBaseline[device]?.addingTime(credit) ?? credit
+        }
     }
 
     /// Other devices' finished books not resolved to a local book yet.
     public var unresolvedFinishedBookKeys: Set<String> {
         var keys = Set<String>()
         for (device, contribution) in remote {
-            let baseline = remoteBaseline[device]?.finishedDayByBook ?? [:]
+            let baseline = remoteResetBaseline[device]?.finishedDayByBook ?? [:]
             for key in contribution.finishedDayByBook.keys where baseline[key] == nil && finishedBookIDByKey[key] == nil {
                 keys.insert(key)
             }
@@ -271,6 +609,26 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
 
     // MARK: Reset and restore
 
+    public func backupSnapshot(includeVault: Bool, calendar: Calendar) -> ReadingStats {
+        var stats = includeVault ? displayStats(calendar: calendar) : publicDisplayStats(calendar: calendar)
+        var checkpoints = remoteResetBaseline.merging(remote) { $0.merged(with: $1) }
+            .mapValues { $0.timeFacts(newSince: nil) }
+        var bySource = unboundBackupTime
+        if let owner = statsOwnerID ?? ownCloud?.deviceID {
+            var known = ownCloud.flatMap { $0.deviceID == owner ? $0 : nil } ?? CloudReadingStatsContribution(deviceID: owner)
+            if let issued = ownReadingTime?.issued, issued.deviceID == owner { known = known.merged(with: issued) }
+            let checkpoint = known.backupTime(including: ownContribution(deviceID: owner) { _ in nil })
+            checkpoints[owner] = checkpoints[owner]?.merged(with: checkpoint) ?? checkpoint
+            if let source = backupSourceID { bySource[source] = nil }
+        } else if let source = backupSourceID {
+            let days = ownContribution(deviceID: "", bookKey: { _ in nil }).secondsByDay
+            bySource[source, default: [:]].merge(days, uniquingKeysWith: max)
+        }
+        stats.backupTimeByDevice = checkpoints
+        stats.backupTimeBySource = bySource.isEmpty ? nil : bySource
+        return stats
+    }
+
     /// Clears what is shown. This device's contribution keeps its total so far, so other
     /// devices lose nothing; other devices' time read before the reset is not shown again.
     public mutating func reset() {
@@ -283,19 +641,18 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         _ replacement: ReadingStats, provenance: ReadingStatsBackupProvenance? = nil,
         preservePrivate: Bool = false, calendar: Calendar = .current
     ) {
+        var replacement = replacement
+        let checkpoints = replacement.backupTimeByDevice
+        let sources = replacement.backupTimeBySource
+        replacement.backupTimeByDevice = nil
+        replacement.backupTimeBySource = nil
         if provenance == .publicOnly {
             // A public backup only names completions of books the restore could match. Public
             // completions shown here for any other book stay shown instead of being replaced away.
             // Only the public projection counts: it drops the compacted local archive, whose
             // provenance is unknown, so preserving must not publish completions from it.
-            let hiddenBefore = hiddenFinishedBookIDs
-            var keptPublicFinishes = local.publicProjection(
-                privateSecondsByDay: privateSecondsByDay, privateFinishedBookIDs: hiddenBefore
-            ).finishesOnly(excluding: [])
-            if let history = restoredPublicStats?.finishesOnly(excluding: hiddenBefore) {
-                keptPublicFinishes = keptPublicFinishes.addingDisplayHistory(history, calendar: calendar)
-            }
-            keptPublicFinishes = keptPublicFinishes.excludingFinishedBooks(replacement.allFinishedBookIDs)
+            let keptPublicFinishes = publicDisplayStats(calendar: calendar)
+                .finishesOnly(excluding: replacement.allFinishedBookIDs)
             let previousPrivateIDs = preservePrivate ? privateFinishedBookIDs : []
             var previousPrivate: ReadingStats
             if preservePrivate {
@@ -311,7 +668,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
                 } ?? localPrivate
                 // Rebasing drops remote growth, so keep hidden finishes known only from other devices.
                 for (id, date) in remoteGrowthFinishes(of: hidden, calendar: calendar) {
-                    previousPrivate.markFinished(bookID: id, at: date, calendar: calendar)
+                    previousPrivate.mergeFinish(bookID: id, at: date, calendar: calendar)
                 }
             } else {
                 previousPrivate = ReadingStats()
@@ -323,28 +680,49 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         } else if !preservePrivate {
             rebase(local: replacement)
             markAllLocalPrivate()
+        } else {
+            return
+        }
+        if let checkpoints {
+            for device in Set(remoteResetBaseline.keys).union(checkpoints.keys) {
+                let empty = CloudReadingStatsContribution(deviceID: device)
+                let baseline = (remoteResetBaseline[device] ?? empty).replacingTime(with: checkpoints[device] ?? empty)
+                remoteResetBaseline[device] = baseline
+                if let cutoff = baseline.deletionCutoff {
+                    remote[device] = remote[device]?.discardingVersions(through: cutoff)
+                }
+            }
+            unboundBackupTime = sources ?? [:]
+            for contribution in remote.values { bindBackupTime(to: contribution) }
+            if let cloud = ownCloud { bindBackupTime(to: cloud) }
         }
     }
 
     private mutating func rebase(local replacement: ReadingStats) {
-        // Finished books since the last capture are not known by key here; the cloud copy is.
+        // A reset can precede catalog key resolution. Keep eligible IDs for the next capture.
+        carriedFinishedDays = publicLifetimeFinishDays
         let own = ownContribution(deviceID: ownCloud?.deviceID ?? "") { _ in nil }
-        let carried = (ownCloud.map { $0.merged(with: own) } ?? own).excluding(bookKeys: withdrawnBookKeys)
+        let carried = (ownCloud.map { $0.mergingValues(with: own) } ?? own).excluding(bookKeys: withdrawnBookKeys)
         ownBaselineSeconds = carried.secondsByDay
         // Withdrawn entries are kept (hidden by `ownContribution`) so leaving the vault restores them.
         ownBaselineFinished = carried.finishedDayByBook.merging(ownBaselineFinished) { min($0, $1) }
+        if var account = ownReadingTime {
+            account.beforeReset.merge(localSeconds(excluding: localCloudExclusion), uniquingKeysWith: +)
+            ownReadingTime = account
+        }
         local = replacement
+        localCloudExclusion = nil
         restoredPublicStats = nil
         privateSecondsByDay = [:]
         privateFinishedBookIDs = []
-        remoteBaseline = remote
+        remoteResetBaseline.merge(remote) { $0.merged(with: $1) }
     }
 
     private func remoteGrowthFinishes(of ids: Set<UUID>, calendar: Calendar) -> [(UUID, Date)] {
         var result: [(UUID, Date)] = []
         for device in remote.keys.sorted() {
             guard let contribution = remote[device] else { continue }
-            let baseline = remoteBaseline[device]
+            let baseline = remoteResetBaseline[device]
             for (key, day) in contribution.finishedDayByBook.sorted(by: { $0.key < $1.key })
                 where baseline?.finishedDayByBook[key] == nil {
                 guard let id = finishedBookIDByKey[key], ids.contains(id),
@@ -387,7 +765,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         var stats = local
         for device in remote.keys.sorted() {
             guard let contribution = remote[device] else { continue }
-            let baseline = remoteBaseline[device]
+            let baseline = remoteResetBaseline[device]
             for day in contribution.secondsByDay.keys.sorted() {
                 let added = (contribution.secondsByDay[day] ?? 0) - (baseline?.secondsByDay[day] ?? 0)
                 guard added > 0, let end = Self.dayInterval(day, calendar: calendar)?.end else { continue }
@@ -403,7 +781,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
                 where baseline?.finishedDayByBook[key] == nil {
                 guard let id = finishedBookIDByKey[key], !excludedIDs.contains(id),
                       let interval = Self.dayInterval(day, calendar: calendar) else { continue }
-                stats.markFinished(bookID: id, at: interval.start.addingTimeInterval(interval.duration / 2), calendar: calendar)
+                stats.mergeFinish(bookID: id, at: interval.start.addingTimeInterval(interval.duration / 2), calendar: calendar)
             }
         }
         return stats
@@ -412,7 +790,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     /// Whether `displayStats` differs from `local`, i.e. deriving it is worth doing off the main thread.
     public var hasRemoteGrowth: Bool {
         for (device, contribution) in remote {
-            let baseline = remoteBaseline[device]
+            let baseline = remoteResetBaseline[device]
             for (day, value) in contribution.secondsByDay where value > (baseline?.secondsByDay[day] ?? 0) { return true }
             for key in contribution.finishedDayByBook.keys where baseline?.finishedDayByBook[key] == nil { return true }
         }
@@ -464,7 +842,13 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         var restoredPublicStats: ReadingStats?
         var ownBaselineSeconds: [String: Double]
         var ownBaselineFinished: [String: String]
+        var carriedFinishedDays: [UUID: String]?
         var ownCloud: CloudReadingStatsContribution?
+        var localCloudExclusion: LocalCloudExclusion?
+        var ownReadingTime: OwnReadingTime?
+        var statsOwnerID: String?
+        var backupSourceID: UUID?
+        var unboundBackupTime: [UUID: [String: Double]]?
         var remote: [String: CloudReadingStatsContribution]
         var remoteBaseline: [String: CloudReadingStatsContribution]
         var finishedBookIDByKey: [String: UUID]
@@ -487,10 +871,39 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         restoredPublicStats = section.restoredPublicStats
         ownBaselineSeconds = section.ownBaselineSeconds
         ownBaselineFinished = section.ownBaselineFinished
+        carriedFinishedDays = section.carriedFinishedDays ?? [:]
         ownCloud = section.ownCloud?.excluding(bookKeys: withdrawnBookKeys)
+        localCloudExclusion = section.localCloudExclusion
         remote = section.remote.mapValues { $0.excluding(bookKeys: withdrawnBookKeys) }
-        remoteBaseline = section.remoteBaseline.mapValues { $0.excluding(bookKeys: withdrawnBookKeys) }
+        remoteResetBaseline = section.remoteBaseline
         finishedBookIDByKey = section.finishedBookIDByKey
+        ownReadingTime = section.ownReadingTime
+        statsOwnerID = section.statsOwnerID ?? ownCloud?.deviceID
+        backupSourceID = section.backupSourceID
+        unboundBackupTime = section.unboundBackupTime ?? [:]
+        if statsOwnerID == nil, backupSourceID == nil,
+           !ownBaselineSeconds.isEmpty || !localSeconds(excluding: localCloudExclusion).isEmpty {
+            backupSourceID = UUID()
+        }
+        if ownReadingTime == nil, let owner = statsOwnerID {
+            // Old documents have no receipt distinguishing an echo from an independent checkpoint.
+            // Preserve their current total and start measuring new local earnings from here.
+            let projected = ownContribution(deviceID: owner) { _ in nil }.secondsByDay
+            let cloud = ownCloud ?? CloudReadingStatsContribution(deviceID: owner, secondsByDay: projected)
+            var extra: [String: Double] = [:]
+            for (day, total) in projected {
+                let difference = total - cloud.secondsByDay[day, default: 0]
+                if difference > 0 { extra[day] = difference }
+            }
+            ownReadingTime = OwnReadingTime(
+                base: cloud.timeFacts(newSince: nil), published: .init(deviceID: cloud.deviceID), beforeReset: extra
+            )
+            ownBaselineSeconds = projected.merging(cloud.secondsByDay, uniquingKeysWith: max)
+            ownBaselineFinished.merge(cloud.finishedDayByBook, uniquingKeysWith: min)
+            localCloudExclusion = LocalCloudExclusion(
+                secondsByDay: localSeconds(excluding: nil), finishedBookIDs: localCloudExclusion?.finishedBookIDs ?? []
+            )
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -502,8 +915,12 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             withdrawnBookKeys: withdrawnBookKeys.isEmpty ? nil : withdrawnBookKeys,
             restoredPublicStats: restoredPublicStats,
             ownBaselineSeconds: ownBaselineSeconds,
-            ownBaselineFinished: ownBaselineFinished, ownCloud: ownCloud, remote: remote,
-            remoteBaseline: remoteBaseline, finishedBookIDByKey: finishedBookIDByKey
+            ownBaselineFinished: ownBaselineFinished, carriedFinishedDays: carriedFinishedDays.isEmpty ? nil : carriedFinishedDays,
+            ownCloud: ownCloud, localCloudExclusion: localCloudExclusion,
+            ownReadingTime: ownReadingTime, statsOwnerID: statsOwnerID,
+            backupSourceID: backupSourceID, unboundBackupTime: unboundBackupTime.isEmpty ? nil : unboundBackupTime,
+            remote: remote,
+            remoteBaseline: remoteResetBaseline, finishedBookIDByKey: finishedBookIDByKey
         ), forKey: .cloudSync)
     }
 }

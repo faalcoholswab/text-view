@@ -1,5 +1,7 @@
 import ArchiveKit
 import CoreGraphics
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import Observation
@@ -17,14 +19,16 @@ struct ComicDecodeTarget: Equatable, Sendable {
     let decodeScale: Double
     /// Margins are detected while decoding unless this is `.off`.
     let marginMode: ComicMarginCropMode
+    let correction: ComicImageCorrectionPreset
 
     var cacheKey: String {
-        "\(pixelWidth)x\(pixelHeight)|\(fitMode.rawValue)|\(limitsWidth)|\(displayScale)|\(decodeScale)|\(marginMode.rawValue)"
+        "\(pixelWidth)x\(pixelHeight)|\(fitMode.rawValue)|\(limitsWidth)|\(displayScale)|\(decodeScale)|\(marginMode.rawValue)|\(correction.rawValue)"
     }
 
-    func scaledForDecoding(by scale: Double) -> Self {
+    func scaledForDecoding(by scale: Double, correction: ComicImageCorrectionPreset) -> Self {
         Self(pixelWidth: pixelWidth, pixelHeight: pixelHeight, fitMode: fitMode,
-             limitsWidth: limitsWidth, displayScale: displayScale, decodeScale: scale, marginMode: marginMode)
+             limitsWidth: limitsWidth, displayScale: displayScale, decodeScale: scale,
+             marginMode: marginMode, correction: correction)
     }
 
     /// Longest decoded side for an oriented source size: never upscales, never exceeds the hard caps.
@@ -54,10 +58,14 @@ struct DecodedComicPage: @unchecked Sendable {
     let image: UIImage
     /// Oriented pixel size of the source image, used for layout independent of the decoded size.
     let pixelSize: CGSize
-    /// Bitmap bytes (bytesPerRow × height), the cache cost.
+    /// The cache cost of the display bitmap and any separately retained original.
     let cost: Int
     /// Raw blank margins found while decoding, when margin cropping is on.
     var margins: ComicCropInsets? = nil
+    var uncorrectedBitmap: CGImage? = nil
+    var isCorrectionFallback = false
+
+    var panelBitmap: CGImage? { uncorrectedBitmap ?? image.cgImage }
 
     /// The page trimmed to `insets`. The crop shares the decoded bitmap, so it costs no extra memory;
     /// `pixelSize` becomes the cropped share of the source size.
@@ -74,7 +82,7 @@ struct DecodedComicPage: @unchecked Sendable {
         return DecodedComicPage(
             image: UIImage(cgImage: trimmed, scale: image.scale, orientation: .up),
             pixelSize: CGSize(width: pixelSize.width * CGFloat(rect.width), height: pixelSize.height * CGFloat(rect.height)),
-            cost: cost, margins: margins
+            cost: cost, margins: margins, uncorrectedBitmap: uncorrectedBitmap, isCorrectionFallback: isCorrectionFallback
         )
     }
 }
@@ -84,13 +92,18 @@ extension DecodedComicPage {
     /// source size and margins carry over, the cost follows the new bitmap. Nil when the bitmap
     /// would exceed the decoder's per-page cap.
     func enhanced(with bitmap: CGImage) -> DecodedComicPage? {
-        let cost = bitmap.bytesPerRow * bitmap.height
-        guard cost <= ComicImageDecoder.maxDecodedBytes else { return nil }
+        guard bitmap.comicBitmapCost <= ComicImageDecoder.maxDecodedBytes else { return nil }
+        let original = panelBitmap
         return DecodedComicPage(
             image: UIImage(cgImage: bitmap, scale: image.scale, orientation: .up),
-            pixelSize: pixelSize, cost: cost, margins: margins
+            pixelSize: pixelSize, cost: bitmap.comicBitmapCost + (original?.comicBitmapCost ?? 0),
+            margins: margins, uncorrectedBitmap: original, isCorrectionFallback: isCorrectionFallback
         )
     }
+}
+
+private extension CGImage {
+    var comicBitmapCost: Int { bytesPerRow * height }
 }
 
 enum ComicPageImage: Sendable {
@@ -98,6 +111,11 @@ enum ComicPageImage: Sendable {
     case failed
     /// A visible remote page could not be read; snapshot invalidation is reported by the reader.
     case remoteUnavailable(String)
+
+    var isCorrectionFallback: Bool {
+        if case let .ready(page) = self { return page.isCorrectionFallback }
+        return false
+    }
 }
 
 /// The app-wide comic cache: one byte ledger for every comic bitmap in memory, in three tiers:
@@ -106,7 +124,7 @@ enum ComicPageImage: Sendable {
 /// 2. prefetch ring — speculative and recently shown bitmaps, evicted oldest first, except the
 ///    ring keys a caller protects (the pages a turn needs next);
 /// 3. crop metadata — detected page margins, tiny, kept across memory warnings.
-/// A bitmap that is both displayed and cached is one allocation and is counted once.
+/// A page that is both displayed and cached under the same key is counted once.
 @MainActor
 final class ComicPageCache {
     /// Bitmaps are dropped on memory warnings; everything is cleared whenever a comic viewer closes.
@@ -177,7 +195,7 @@ final class ComicPageCache {
     /// it cannot fit without evicting a displayed, visible or protected entry; rejecting changes nothing.
     func insert(_ page: DecodedComicPage, for key: String, preserving protectedKeys: Set<String>) {
         let budget = Self.byteBudget
-        guard page.cost <= budget else { return }
+        guard !page.isCorrectionFallback, page.cost <= budget else { return }
         let added = pinned[key]?.image === page.image ? 0 : page.cost
         var total = totalCost - cachedOnlyCost(key) + added
         var evicted: [String] = []
@@ -305,7 +323,7 @@ enum ComicImageDecoder {
             // Source creation and the metadata read can finish after a jump cancelled this task.
             guard !Task.isCancelled else { return nil }
             var bitmap = thumbnail(source, maxPixelSize: maxPixelSize)
-            let initialCost = bitmap.map { $0.bytesPerRow * $0.height } ?? 0
+            let initialCost = bitmap?.comicBitmapCost ?? 0
             if initialCost > maxDecodedBytes, !Task.isCancelled {
                 // High-bit-depth sources may use more than four bytes per pixel. Downsample
                 // again with room for padded rows rather than treating a valid page as damaged.
@@ -315,17 +333,47 @@ enum ComicImageDecoder {
                 bitmap = thumbnail(source, maxPixelSize: smallerSize)
             }
             guard !Task.isCancelled, let image = bitmap else { return nil }
-            let cost = image.bytesPerRow * image.height
-            guard cost <= maxDecodedBytes else { return nil }
+            guard image.comicBitmapCost <= maxDecodedBytes else { return nil }
             var margins = knownMargins
             if margins == nil, target.marginMode != .off, !Task.isCancelled {
                 margins = ComicMarginDetector.insets(of: image, mode: target.marginMode)
             }
+            guard !Task.isCancelled else { return nil }
+            let rendered = target.correction.render(image, applying: correctedBitmap)
             return DecodedComicPage(
-                image: UIImage(cgImage: image, scale: target.displayScale, orientation: .up),
-                pixelSize: pixelSize, cost: cost, margins: target.marginMode == .off ? nil : margins
+                image: UIImage(cgImage: rendered.display, scale: target.displayScale, orientation: .up),
+                pixelSize: pixelSize,
+                cost: rendered.display.comicBitmapCost + (rendered.separateOriginal?.comicBitmapCost ?? 0),
+                margins: target.marginMode == .off ? nil : margins, uncorrectedBitmap: rendered.separateOriginal,
+                isCorrectionFallback: rendered.isFallback
             )
         }
+    }
+
+    private static let correctionColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let correctionContext = CIContext(options: [
+        .workingColorSpace: correctionColorSpace,
+        .cacheIntermediates: false,
+    ])
+
+    private static func correctedBitmap(_ image: CGImage, tone: ComicImageCorrectionPreset.Tone) -> CGImage? {
+        func vector(_ rgb: SIMD3<Double>) -> CIVector {
+            CIVector(x: CGFloat(rgb.x), y: CGFloat(rgb.y), z: CGFloat(rgb.z), w: 0)
+        }
+        let input = CIImage(cgImage: image)
+        let matrix = CIFilter.colorMatrix()
+        matrix.inputImage = input
+        matrix.rVector = vector(tone.red)
+        matrix.gVector = vector(tone.green)
+        matrix.bVector = vector(tone.blue)
+        matrix.biasVector = vector(SIMD3(repeating: tone.bias))
+        let clamp = CIFilter.colorClamp()
+        clamp.inputImage = matrix.outputImage
+        guard let output = clamp.outputImage,
+              let bitmap = correctionContext.createCGImage(output, from: input.extent, format: .RGBA8,
+                                                          colorSpace: correctionColorSpace),
+              bitmap.comicBitmapCost <= maxDecodedBytes else { return nil }
+        return bitmap
     }
 
     private static func makeSource(_ data: Data) -> CGImageSource? {
@@ -461,7 +509,6 @@ final class ComicImagePipeline {
     private let resourceNotifications = ResourceNotifications()
 
     var allowsCaching: Bool { memoryCooldown == nil }
-    var decodeScale: Double { ReaderPowerPolicy.shared.assessment.decodeScale }
     var allowsPrefetch: Bool {
         !inBackground && memoryCooldown == nil && scrollCooldown == nil
             && !ReaderPowerPolicy.shared.reduced
@@ -477,7 +524,7 @@ final class ComicImagePipeline {
 
     private func observePowerPolicy() {
         withObservationTracking {
-            _ = ReaderPowerPolicy.shared.reduced
+            _ = ReaderPowerPolicy.shared.assessment
         } onChange: { [weak self] in
             // Observation fires before the write. Read the published policy when back on the actor.
             Task { @MainActor [weak self] in

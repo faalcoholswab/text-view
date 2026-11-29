@@ -24,9 +24,11 @@ public enum TextSearchEngine {
     /// Empty or whitespace-only queries return an empty result. `maxResults` is
     /// clamped to at least one. Throws `CancellationError` on cancellation and
     /// `TextLoadingError` on file or decoder failure.
+    /// `beforeChunk` can suspend or stop the scan before each chunk is loaded.
     public static func search(
         fileURL: URL, query: String, encodingOverride: TextEncodingKind? = nil,
-        maxResults: Int = defaultMaxResults, chunkSize: Int = defaultChunkSize
+        maxResults: Int = defaultMaxResults, chunkSize: Int = defaultChunkSize,
+        beforeChunk: (@Sendable () async throws -> Void)? = nil
     ) async throws -> TextSearchResult {
         try Task.checkCancellation()
         guard !query.allSatisfy(\.isWhitespace) else {
@@ -35,7 +37,7 @@ public enum TextSearchEngine {
 
         let loader = try FileTextChunkLoader(fileURL: fileURL, encodingOverride: encodingOverride, chunkSize: chunkSize)
         do {
-            let result = try await search(loader, query: query, limit: max(1, maxResults))
+            let result = try await search(loader, query: query, limit: max(1, maxResults), beforeChunk: beforeChunk)
             await loader.close()
             try Task.checkCancellation()
             return result
@@ -47,9 +49,11 @@ public enum TextSearchEngine {
 
     static func search(
         _ loader: FileTextChunkLoader, query: String, limit: Int,
+        beforeChunk: (@Sendable () async throws -> Void)? = nil,
         didScanChunk: (@Sendable (Range<UInt64>) -> Void)? = nil
     ) async throws -> TextSearchResult {
         var scan = try Scan(query: query, limit: limit)
+        try await beforeChunk?()
         var nextChunk: TextChunk? = try await loader.chunk(at: 0)
         while let chunk = nextChunk {
             try Task.checkCancellation()
@@ -73,6 +77,7 @@ public enum TextSearchEngine {
             didScanChunk?(chunk.byteRange)
             try Task.checkCancellation()
             if scan.isFinished || end == loader.fileSize { break }
+            try await beforeChunk?()
             nextChunk = try await loader.chunk(after: chunk)
         }
         return try scan.finish()

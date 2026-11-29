@@ -157,6 +157,9 @@ final class ReaderRemotePairingV2Tests: XCTestCase {
             return .idle
         })
         XCTAssertEqual(response.replies, [.status(.idle), .ack(command: .nextPage, outcome: .performed, status: .idle)])
+        let device = try XCTUnwrap(response.newlyPairedDevice)
+        XCTAssertEqual(device.id, issued)
+        XCTAssertEqual(device.name, "Pad")
         XCTAssertEqual(session.pairingID(of: id), issued)
         XCTAssertNil(session.provisionalConnectionID)
         XCTAssertEqual(session.pairings, try XCTUnwrap(saved))
@@ -168,6 +171,7 @@ final class ReaderRemotePairingV2Tests: XCTestCase {
             return false
         }, perform: { _ in .unavailable }, status: { .idle })
         XCTAssertEqual(again.replies, [.status(.idle)])
+        XCTAssertNil(again.newlyPairedDevice)
     }
 
     func testRejectedProofAndFailedSaveLeaveResumeWithoutReaderAccess() throws {

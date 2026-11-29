@@ -57,7 +57,7 @@ enum PublicBookCacheFence {
 /// and the oldest packages are dropped beyond `maxCacheBytes` / `maxCachedBooks`.
 enum ConvertedBookStore {
     /// Bump when converter output changes so packages from an older converter are rebuilt.
-    static let converterVersion = 2
+    static let converterVersion = 3
     static let directoryName = "ConvertedBooks"
     private static let maxCacheBytes: UInt64 = 1_024 * 1_024 * 1_024
     private static let maxCachedBooks = 64

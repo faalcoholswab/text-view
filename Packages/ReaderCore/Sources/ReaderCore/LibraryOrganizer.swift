@@ -82,7 +82,7 @@ public enum LibraryOrganizer {
     }
 
     /// Groups the visible books, placing each series at its first member's position in the input.
-    /// Singletons remain standalone. Volumes sort by index (missing/nonfinite last), then title.
+    /// Singletons remain standalone. Volumes sort by index (missing/nonfinite last), then natural title.
     public static func groupSeries(_ books: [Book], scope: Scope = .library) -> [SeriesItem] {
         let visible = books.filter(scope.includes)
         let keyed = visible.map { book in (book, normalizedSeriesTitle(book.seriesTitle ?? "")) }
@@ -100,8 +100,13 @@ public enum LibraryOrganizer {
         let a = lhs.seriesIndex.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
         let b = rhs.seriesIndex.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
         if a != b { return a < b }
-        return (ReadingSearchTerm.fold(lhs.title), lhs.title, lhs.id.uuidString)
-            < (ReadingSearchTerm.fold(rhs.title), rhs.title, rhs.id.uuidString)
+        return naturalTitlePrecedes(lhs, rhs)
+    }
+
+    static func naturalTitlePrecedes(_ lhs: Book, _ rhs: Book) -> Bool {
+        let order = lhs.title.localizedStandardCompare(rhs.title)
+        if order != .orderedSame { return order == .orderedAscending }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 
     /// An indexed view of the supplied folders. Root folders are at depth one.

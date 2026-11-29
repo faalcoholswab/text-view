@@ -17,7 +17,7 @@ extension LibraryStoreActor {
     func fullBackupPlan(
         settings: ViewerSettings, readingStats: ReadingStats, includeVault: Bool = false,
         readingStatsProvenance: ReadingStatsBackupProvenance? = nil,
-        authorization: VaultAuthorization? = nil
+        authorization: VaultAuthorization? = nil, uncommittedViewerSettings: [String: ViewerSettingsOverride?] = [:]
     ) throws -> FullBackupPlan {
         if includeVault {
             guard let authorization else { throw LibraryOrganizationError.vaultLocked }
@@ -27,7 +27,8 @@ extension LibraryStoreActor {
         let includedBooks = includeVault ? allBooks : allBooks.filter { !$0.isSecretVault }
         let snapshot = try backupSnapshot(
             settings: settings, readingStats: readingStats, includeVault: includeVault, allBooks: allBooks,
-            readingStatsProvenance: readingStatsProvenance, authorization: authorization
+            readingStatsProvenance: readingStatsProvenance, authorization: authorization,
+            uncommittedViewerSettings: uncommittedViewerSettings
         )
         let sources = includedBooks.map {
             FullBackupPlan.Source(book: $0.snapshot, bookmarkData: $0.linkedBookmarkData)
@@ -389,16 +390,19 @@ extension LibraryStoreActor {
     func backup(
         settings: ViewerSettings, readingStats: ReadingStats, includeVault: Bool,
         readingStatsProvenance: ReadingStatsBackupProvenance?,
-        authorization: VaultAuthorization? = nil
+        authorization: VaultAuthorization? = nil, uncommittedViewerSettings: [String: ViewerSettingsOverride?] = [:]
     ) throws -> LibraryBackupSnapshot {
         try backupSnapshot(settings: settings, readingStats: readingStats, includeVault: includeVault,
-                           readingStatsProvenance: readingStatsProvenance, authorization: authorization)
+                           readingStatsProvenance: readingStatsProvenance, authorization: authorization,
+                           uncommittedViewerSettings: uncommittedViewerSettings)
     }
 
+    /// `uncommittedViewerSettings` are the settings store's layer changes not yet saved here
+    /// (`ViewerSettingsStore.uncommittedLayers`), so the backup holds every book's current settings.
     func backupSnapshot(
         settings: ViewerSettings, readingStats: ReadingStats?, includeVault: Bool = false,
         allBooks suppliedBooks: [BookRecord]? = nil, readingStatsProvenance: ReadingStatsBackupProvenance? = nil,
-        authorization: VaultAuthorization? = nil
+        authorization: VaultAuthorization? = nil, uncommittedViewerSettings: [String: ViewerSettingsOverride?] = [:]
     ) throws -> LibraryBackupSnapshot {
         if includeVault {
             guard let authorization else { throw LibraryOrganizationError.vaultLocked }
@@ -407,6 +411,7 @@ extension LibraryStoreActor {
         let allBooks = try suppliedBooks ?? modelContext.fetch(FetchDescriptor<BookRecord>(sortBy: [SortDescriptor(\.addedAt)]))
         let books = includeVault ? allBooks : allBooks.filter { !$0.isSecretVault }
         let vaultIDs = includeVault ? Set<UUID>() : Set(allBooks.filter(\.isSecretVault).map(\.bookID))
+        let bookSettings = try viewerSettingsOverridesForBackup(books, uncommitted: uncommittedViewerSettings)
         let entries = books.map { book in
             LibraryBackupSnapshot.BookEntry(
                 bookID: book.bookID, title: book.title, fileSizeBytes: UInt64(clamping: book.fileSizeBytes),
@@ -416,7 +421,8 @@ extension LibraryStoreActor {
                 format: book.format,
                 contentSHA256: book.contentSHA256, folderID: book.folderID, tagIDs: book.tagIDs,
                 seriesTitle: book.seriesTitle, seriesIndex: book.seriesIndex, author: book.author,
-                isSecretVault: book.isSecretVault, storageMode: book.storageMode, customVoiceID: book.customVoiceID
+                isSecretVault: book.isSecretVault, storageMode: book.storageMode, customVoiceID: book.customVoiceID,
+                viewerSettingsOverride: bookSettings.books[book.bookID]
             )
         }
         let folders = try modelContext.fetch(FetchDescriptor<FolderRecord>(sortBy: [SortDescriptor(\.createdAt)]))
@@ -435,12 +441,14 @@ extension LibraryStoreActor {
         }
         let filteredStats = readingStats?.excludingFinishedBooks(vaultIDs)
         if includeVault { try Self.checkBackupRestoreAuthorization(authorization) }
-        return LibraryBackupSnapshot(
+        var snapshot = LibraryBackupSnapshot(
             books: entries, viewerSettings: settings, folders: folders.map(\.snapshot),
             tags: tags.map(\.snapshot), collections: collections, annotations: annotations,
             readingStats: filteredStats, customThemePresets: settings.customThemePresets,
             readingStatsProvenance: includeVault ? nil : readingStatsProvenance
         )
+        snapshot.groupViewerSettings = bookSettings.groups
+        return snapshot
     }
 
     func applyBackupCollections(

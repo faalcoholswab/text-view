@@ -52,8 +52,13 @@ public final class TransferSessionAuth: @unchecked Sendable {
         }
     }
 
+    private struct ClientFailures {
+        var count = 0
+        var lockedUntil: Date? = nil
+    }
+
     private let limits: TransferAuthLimits
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     private let pinDidChange: (@Sendable (String?) -> Void)?
     private let generatePIN: @Sendable () -> String
     private let lock = NSLock()
@@ -67,10 +72,13 @@ public final class TransferSessionAuth: @unchecked Sendable {
     private var totalFailures = 0
     private var lockoutCount = 0
     private var lockedUntil: Date?
+    private var clientFailures: [String: ClientFailures] = [:]
+    private var pendingPINNotifications: [String?] = []
+    private var isDeliveringPINNotifications = false
 
     public convenience init(
         limits: TransferAuthLimits = .standard,
-        now: @escaping @Sendable () -> Date = { Date() },
+        now: @escaping @Sendable () -> Date = { Date(timeIntervalSinceReferenceDate: ProcessInfo.processInfo.systemUptime) },
         pinDidChange: (@Sendable (String?) -> Void)? = nil
     ) {
         self.init(limits: limits, now: now, pinDidChange: pinDidChange, generatePIN: { Self.generatePIN() })
@@ -78,10 +86,14 @@ public final class TransferSessionAuth: @unchecked Sendable {
 
     init(
         limits: TransferAuthLimits = .standard,
-        now: @escaping @Sendable () -> Date = { Date() },
+        now: @escaping @Sendable () -> Date = { Date(timeIntervalSinceReferenceDate: ProcessInfo.processInfo.systemUptime) },
         pinDidChange: (@Sendable (String?) -> Void)? = nil,
         generatePIN: @escaping @Sendable () -> String
     ) {
+        var limits = limits
+        limits.maxActiveTokens = max(0, limits.maxActiveTokens)
+        limits.baseLockoutSeconds = Self.boundedLockoutSeconds(limits.baseLockoutSeconds)
+        limits.maxLockoutSeconds = max(limits.baseLockoutSeconds, Self.boundedLockoutSeconds(limits.maxLockoutSeconds))
         self.limits = limits
         self.now = now
         self.pinDidChange = pinDidChange
@@ -101,9 +113,8 @@ public final class TransferSessionAuth: @unchecked Sendable {
         totalFailures = 0
         lockoutCount = 0
         lockedUntil = nil
-        lock.unlock()
-
-        pinDidChange?(newPin)
+        clientFailures.removeAll()
+        unlockAndNotifyPINChange(.some(newPin))
         return newPin
     }
 
@@ -119,11 +130,8 @@ public final class TransferSessionAuth: @unchecked Sendable {
         totalFailures = 0
         lockoutCount = 0
         lockedUntil = nil
-        lock.unlock()
-
-        if hadPin {
-            pinDidChange?(nil)
-        }
+        clientFailures.removeAll()
+        unlockAndNotifyPINChange(hadPin ? .some(nil) : nil)
     }
 
     public var pin: String? {
@@ -132,36 +140,87 @@ public final class TransferSessionAuth: @unchecked Sendable {
         return currentPin
     }
 
+    public var canReissuePIN: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return canReissuePINWhileLocked
+    }
+
+    /// Call only from the device's local pairing controls.
+    @discardableResult
+    public func reissuePIN() -> String? {
+        lock.lock()
+        guard canReissuePINWhileLocked else {
+            lock.unlock()
+            return nil
+        }
+
+        let newPin = unusedPIN()
+        isExhausted = false
+        currentPin = newPin
+        // A fresh PIN renews the failure budget while the shared backoff continues.
+        totalFailures = 0
+        let currentTime = now()
+        clientFailures = clientFailures.filter { ($0.value.lockedUntil ?? currentTime) > currentTime }
+        unlockAndNotifyPINChange(.some(newPin))
+        return newPin
+    }
+
+    private var canReissuePINWhileLocked: Bool {
+        isActive && isExhausted && consumedPINs.count < Self.maxConsumedPINs
+    }
+
     public func authenticate(pin candidate: String, client: String? = nil) -> TransferAuthResult {
         var callbackPin: String??
         let result: TransferAuthResult
 
         lock.lock()
-        if !isActive {
+        if !isActive || limits.maxActiveTokens == 0 {
             result = .inactive
         } else if isExhausted || currentPin == nil {
             result = .exhausted
         } else {
             let currentTime = now()
-            if let until = lockedUntil {
-                if currentTime < until {
-                    let retryAfter = max(1, Int(ceil(until.timeIntervalSince(currentTime))))
-                    result = .locked(retryAfterSeconds: retryAfter)
-                } else {
-                    lockedUntil = nil
-                    consecutiveFailures = 0
-                    result = evaluateAttempt(candidate: candidate, client: client, at: currentTime, callbackPin: &callbackPin)
-                }
+            if let until = lockedUntil, currentTime >= until {
+                lockedUntil = nil
+                consecutiveFailures = 0
+            }
+            let clientDeadline = client.flatMap { clientFailures[$0]?.lockedUntil }
+            let deadline = max(lockedUntil ?? currentTime, clientDeadline ?? currentTime)
+            if currentTime < deadline {
+                let retryAfter = Self.retryAfterSeconds(deadline.timeIntervalSince(currentTime))
+                result = .locked(retryAfterSeconds: retryAfter)
             } else {
+                if let client, clientDeadline != nil { clientFailures.removeValue(forKey: client) }
                 result = evaluateAttempt(candidate: candidate, client: client, at: currentTime, callbackPin: &callbackPin)
             }
         }
-        lock.unlock()
-
-        if let nextPin = callbackPin {
-            pinDidChange?(nextPin)
-        }
+        unlockAndNotifyPINChange(callbackPin)
         return result
+    }
+
+    private func unlockAndNotifyPINChange(_ pin: String??) {
+        guard let pin, let pinDidChange else {
+            lock.unlock()
+            return
+        }
+        pendingPINNotifications.append(pin)
+        guard !isDeliveringPINNotifications else {
+            lock.unlock()
+            return
+        }
+
+        // One caller drains updates in order while callbacks are free to reenter auth.
+        isDeliveringPINNotifications = true
+        repeat {
+            let notifications = pendingPINNotifications
+            pendingPINNotifications.removeAll()
+            lock.unlock()
+            for pin in notifications { pinDidChange(pin) }
+            lock.lock()
+        } while !pendingPINNotifications.isEmpty
+        isDeliveringPINNotifications = false
+        lock.unlock()
     }
 
     public func isValid(token: String, client: String? = nil) -> Bool {
@@ -200,22 +259,20 @@ public final class TransferSessionAuth: @unchecked Sendable {
         if Self.constantTimeEquals(candidate, expectedPin) {
             consumedPINs.insert(expectedPin)
             consecutiveFailures = 0
+            if let client { clientFailures.removeValue(forKey: client) }
             tokens.removeAll { $0.isExpired(at: currentTime) }
 
             let token = Self.generateToken()
-            let maxTokens = max(0, limits.maxActiveTokens)
-            if maxTokens > 0 {
-                while tokens.count >= maxTokens {
-                    tokens.removeFirst()
-                }
-                let lifetime = max(0, limits.tokenLifetimeSeconds)
-                tokens.append(TokenEntry(
-                    token: token,
-                    client: client,
-                    expiresAt: currentTime.addingTimeInterval(lifetime),
-                    idleExpiresAt: idleDeadline(from: currentTime)
-                ))
+            while tokens.count >= limits.maxActiveTokens {
+                tokens.removeFirst()
             }
+            let lifetime = max(0, limits.tokenLifetimeSeconds)
+            tokens.append(TokenEntry(
+                token: token,
+                client: client,
+                expiresAt: currentTime.addingTimeInterval(lifetime),
+                idleExpiresAt: idleDeadline(from: currentTime)
+            ))
 
             if consumedPINs.count == Self.maxConsumedPINs {
                 // Evicting consumed PINs would allow reuse. Require a new session instead.
@@ -223,10 +280,7 @@ public final class TransferSessionAuth: @unchecked Sendable {
                 currentPin = nil
                 callbackPin = .some(nil)
             } else {
-                var rotatedPin = generatePIN()
-                while consumedPINs.contains(rotatedPin) {
-                    rotatedPin = generatePIN()
-                }
+                let rotatedPin = unusedPIN()
                 currentPin = rotatedPin
                 callbackPin = .some(rotatedPin)
             }
@@ -237,30 +291,59 @@ public final class TransferSessionAuth: @unchecked Sendable {
         totalFailures += 1
 
         let maxSessionFailures = max(1, limits.maxFailuresPerSession)
-        if totalFailures >= maxSessionFailures {
+        let maxConsecutive = max(1, limits.maxConsecutiveFailures)
+        let exhausted = totalFailures >= maxSessionFailures
+        var clientCount = 0
+        if let client {
+            clientCount = (clientFailures[client]?.count ?? 0) + 1
+            clientFailures[client] = ClientFailures(count: clientCount)
+        }
+
+        let lockClient = client != nil && (clientCount >= maxConsecutive || exhausted)
+        // Exhaustion also starts the shared cooldown, so a local PIN reissue cannot skip it.
+        let lockSession = consecutiveFailures >= maxConsecutive || exhausted
+        if lockClient || lockSession {
+            let exponent = Double(min(lockoutCount, 30))
+            let duration = min(limits.maxLockoutSeconds, limits.baseLockoutSeconds * pow(2.0, exponent))
+            let deadline = currentTime.addingTimeInterval(duration)
+            if let client, lockClient { clientFailures[client] = ClientFailures(lockedUntil: deadline) }
+            if lockSession {
+                lockoutCount += 1
+                consecutiveFailures = 0
+                lockedUntil = deadline
+            }
+            if !exhausted {
+                return .locked(retryAfterSeconds: Self.retryAfterSeconds(duration))
+            }
+        }
+
+        if exhausted {
+            consumedPINs.insert(expectedPin)
             isExhausted = true
             currentPin = nil
-            lockedUntil = nil
             callbackPin = .some(nil)
             return .exhausted
         }
 
-        let maxConsecutive = max(1, limits.maxConsecutiveFailures)
-        if consecutiveFailures >= maxConsecutive {
-            let base = max(0, limits.baseLockoutSeconds)
-            let cap = max(base, limits.maxLockoutSeconds)
-            let exponent = Double(min(lockoutCount, 30))
-            let duration = min(cap, base * pow(2.0, exponent))
-            lockoutCount += 1
-            consecutiveFailures = 0
-            lockedUntil = currentTime.addingTimeInterval(duration)
-            let retryAfter = max(1, Int(ceil(duration)))
-            return .locked(retryAfterSeconds: retryAfter)
-        }
-
-        let remainingConsecutive = maxConsecutive - consecutiveFailures
+        let remainingConsecutive = maxConsecutive - max(consecutiveFailures, clientCount)
         let remainingSession = maxSessionFailures - totalFailures
         return .rejected(remainingAttempts: min(remainingConsecutive, remainingSession))
+    }
+
+    private static func boundedLockoutSeconds(_ seconds: Double) -> Double {
+        seconds > 0 ? min(seconds, Double(Int.max)) : 0
+    }
+
+    private static func retryAfterSeconds(_ seconds: Double) -> Int {
+        Int(exactly: max(1, ceil(seconds))) ?? Int.max
+    }
+
+    private func unusedPIN() -> String {
+        var pin = generatePIN()
+        while consumedPINs.contains(pin) {
+            pin = generatePIN()
+        }
+        return pin
     }
 
     private static func generatePIN() -> String {

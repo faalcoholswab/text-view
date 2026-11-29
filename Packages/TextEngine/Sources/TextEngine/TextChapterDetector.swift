@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TextChapter: Identifiable, Sendable, Hashable {
+public struct TextChapter: Identifiable, Sendable, Hashable, Codable {
     public let title: String
     /// Absolute offset at the start of the source line, after any BOM.
     public let byteOffset: UInt64
@@ -10,7 +10,7 @@ public struct TextChapter: Identifiable, Sendable, Hashable {
 }
 
 /// One detection pass: the chapters, and the `re:` rules it stopped using because they were too slow.
-public struct TextChapterDetection: Sendable, Hashable {
+public struct TextChapterDetection: Sendable, Hashable, Codable {
     public let chapters: [TextChapter]
     /// Dropped rules as entered, `re:` included, in rule order.
     public let slowRules: [String]

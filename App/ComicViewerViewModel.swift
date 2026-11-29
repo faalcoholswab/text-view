@@ -399,7 +399,7 @@ final class ComicViewerViewModel {
         let next = ComicDecodeTarget(
             pixelWidth: Int((size.width * scale).rounded()), pixelHeight: Int((size.height * scale).rounded()),
             fitMode: comic.fitMode, limitsWidth: direction == .vertical, displayScale: scale, decodeScale: 1,
-            marginMode: comic.marginCropMode
+            marginMode: comic.marginCropMode, correction: comic.imageCorrection
         )
         // Pages decoded for the old size stay visible until their replacements arrive.
         target = next
@@ -452,10 +452,10 @@ final class ComicViewerViewModel {
     }
 
     /// Only the actual image view reports this frame; a decoded (but hidden) bitmap cannot.
-    func finalSpreadPageFrame(_ frame: CGRect?, screenPages: [Int], revision: Int) {
-        guard revision == pagerRevision, canNavigate, plan.finalSpread?.pages == screenPages else { return }
+    func finalPageFrame(_ frame: CGRect?, screenPages: [Int], revision: Int) {
+        guard revision == pagerRevision, canNavigate, plan.slots.last?.pages == screenPages else { return }
         renderedFinalPage = frame.map { (screenPages, $0) }
-        confirmFinalSpread()
+        confirmFinalPage()
     }
 
     /// The pages of every screen on screen.
@@ -513,7 +513,8 @@ final class ComicViewerViewModel {
     }
 
     func deleteBookmark(_ id: UUID) { session?.deleteBookmark(id) }
-    func flushProgress() { session?.flushProgress() }
+    @discardableResult
+    func flushProgress() -> Bool { session?.flushProgress() ?? false }
 
     func close() {
         guard active else { return }
@@ -656,7 +657,7 @@ final class ComicViewerViewModel {
         guard next != plan else { return .unchanged }
         let old = plan
         plan = next
-        if old.finalSpread != next.finalSpread { renderedFinalPage = nil }
+        if old.slots.last != next.slots.last { renderedFinalPage = nil }
         updateVisiblePages()
         guard let oldSlot = old.slotIndex(forPage: currentPage), let newSlot = next.slotIndex(forPage: currentPage),
               old.slots[oldSlot] == next.slots[newSlot] else { return .rebuild }
@@ -695,7 +696,7 @@ final class ComicViewerViewModel {
             guard canNavigate, layout != nil else { return }
             apply(replan())
             prefetch()
-            confirmFinalSpread()
+            confirmFinalPage()
         }
     }
 
@@ -751,7 +752,7 @@ final class ComicViewerViewModel {
         }
         prefetch()
         confirmDisplay()
-        confirmFinalSpread()
+        confirmFinalPage()
     }
 
     /// The page on screen. Vertical: the page under the top edge, or the last page once its
@@ -802,7 +803,10 @@ final class ComicViewerViewModel {
 
     private func prefetch() {
         guard canNavigate, let archive, let target else { return }
-        let decodeTarget = target.scaledForDecoding(by: pipeline.decodeScale * memoryScale)
+        let power = ReaderPowerPolicy.shared.assessment
+        let correction = target.correction.effective(under: power)
+        let fullTarget = target.scaledForDecoding(by: 1, correction: correction)
+        let decodeTarget = target.scaledForDecoding(by: power.decodeScale * memoryScale, correction: correction)
         trimDisplayedPages()
         // Keep drawing measured outgoing pages, but only decode the destination until it lands.
         let jumping = pendingJump != nil
@@ -817,15 +821,21 @@ final class ComicViewerViewModel {
         guard next != window || reloadRequested else { return }
         reloadRequested = false
         if next.target != window?.target { deferredBitmapCosts.removeAll() }
+        if let previous = window?.target.correction, previous != correction {
+            for running in enhancing.values { running.task.cancel() }
+            enhancing.removeAll()
+        }
         window = next
         let order = ComicImagePipeline.window(
             focus: next.focus, visible: demand, count: pageCount, forward: next.forward, prefetch: next.prefetch
         )
         let current = Set(demand.filter { index in
-            if pageTargets[index] == decodeTarget { return true }
-            // Don't spend a decode downgrading an already displayed full-resolution page, unless
-            // the screen must shrink to fit the byte budget.
-            if memoryScale >= 1, pageTargets[index] == target, case .ready? = pages[index] { return true }
+            if pages[index]?.isCorrectionFallback != true {
+                if pageTargets[index] == decodeTarget { return true }
+                // Don't spend a decode downgrading an already displayed full-resolution page, unless
+                // the screen must shrink to fit the byte budget.
+                if memoryScale >= 1, pageTargets[index] == fullTarget, case .ready? = pages[index] { return true }
+            }
             guard !focus.contains(index), let cost = deferredBitmapCosts[index] else { return false }
             return ComicPageCache.shared.pinnedCost - bitmapCost(at: index) + cost > ComicPageCache.byteBudget
         })
@@ -939,7 +949,8 @@ final class ComicViewerViewModel {
     /// page is not displayed now.
     private func admit(_ image: ComicPageImage, at index: Int, for decodedTarget: ComicDecodeTarget) -> Bool {
         let cache = ComicPageCache.shared
-        let key = ComicImagePipeline.cacheKey(prefix: cachePrefix, index: index, target: decodedTarget)
+        let presetKey = ComicImagePipeline.cacheKey(prefix: cachePrefix, index: index, target: decodedTarget)
+        let key = image.isCorrectionFallback ? presetKey + "#fallback" : presetKey
         var proposal = displayedBitmaps
         if let old = pageKeys[index] { proposal[old] = nil }
         var cost = 0
@@ -1014,16 +1025,19 @@ final class ComicViewerViewModel {
         session?.didConfirmDisplay(page: progressPage, pageCount: pageCount)
     }
 
-    private func confirmFinalSpread() {
-        let unit = currentUnit
-        guard !replanScheduled, pendingJump == nil, measuredPage == unit,
-              let screen = frames[unit], let rendered = renderedFinalPage,
+    private func confirmFinalPage() {
+        guard !replanScheduled, pendingJump == nil, let shown = measuredPage,
+              let screen = frames[shown], let rendered = renderedFinalPage,
               case .ready? = pages[pageCount - 1],
-              let anchor = plan.visibleFinalSpreadAnchor(
+              let anchor = plan.visibleFinalPageAnchor(
                 screenPages: rendered.screenPages, lastPageFrame: rendered.frame,
                 clip: screen.intersection(CGRect(origin: .zero, size: viewportSize))
-              ), anchor == unit else { return }
-        session?.pageDidChange(anchor, pageCount: pageCount, showsFinalPage: true)
+              ), anchor == shown else { return }
+        // A jump that landed at the vertical end keeps its requested page as the reading position.
+        if shown == currentUnit {
+            session?.pageDidChange(anchor, pageCount: pageCount, showsFinalPage: true)
+        }
+        session?.didShowEnd()
     }
 }
 
@@ -1060,7 +1074,7 @@ extension ComicViewerViewModel {
     private var panelZoomBitmap: CGImage? {
         guard canNavigate, let layout, layout != .vertical, !spreadRules.spreads,
               slotPages(currentUnit) == [currentPage], case let .ready(page)? = pages[currentPage] else { return nil }
-        return page.image.cgImage
+        return page.panelBitmap
     }
 
     var supportsPanelZoom: Bool { panelZoomBitmap != nil }
@@ -1133,7 +1147,8 @@ extension ComicViewerViewModel {
             return
         }
         guard panelTasks[index] == nil, let archive else { return }
-        let key = "\(cachePrefix)#\(index)#\(archive.pages[index].path)"
+        // Older entries may have been detected from corrected or enhanced pixels.
+        let key = "original#\(cachePrefix)#\(index)#\(archive.pages[index].path)"
         let persistent = persistsAIResults
         let bookID = session?.selection.book.id
         let direction = panelDirection
@@ -1271,7 +1286,9 @@ extension ComicViewerViewModel {
     /// Starts super-resolution for a displayed page when it is enabled and the page is shown
     /// larger than it was decoded (a low-resolution source).
     private func requestEnhancement(of page: DecodedComicPage, at index: Int, for decodedTarget: ComicDecodeTarget) {
-        guard isSuperResolutionEnabled, !enhancedPages.contains(index), enhancing[index]?.source !== page.image,
+        guard isSuperResolutionEnabled, !page.isCorrectionFallback, !enhancedPages.contains(index),
+              enhancing[index]?.source !== page.image,
+              decodedTarget.correction == window?.target.correction,
               let archive, let bitmap = page.image.cgImage else { return }
         let service = ComicSuperResolutionService.shared
         enhancing.removeValue(forKey: index)?.task.cancel()
@@ -1286,9 +1303,11 @@ extension ComicViewerViewModel {
             decoded: decoded, modelScale: scale, viewport: viewport, fitsWidthOnly: widthOnly,
             maxPixels: Double(ComicImageDecoder.maxDecodedPixels)
         )
+        let correction = decodedTarget.correction
+        let baseKey = "\(cachePrefix)#\(index)#\(archive.pages[index].path)#\(bitmap.width)x\(bitmap.height)"
         let request = ComicSRRequest(
-            source: SRImage(image: bitmap), key: "\(cachePrefix)#\(index)#\(archive.pages[index].path)#\(bitmap.width)x\(bitmap.height)",
-            bookID: session?.selection.book.id, persistent: persistsAIResults,
+            source: SRImage(image: bitmap), key: correction == .off ? baseKey : "\(baseKey)#\(correction.rawValue)",
+            bookID: session?.selection.book.id, persistent: correction == .off && persistsAIResults,
             outputWidth: output.width, outputHeight: output.height
         )
         let original = page.image

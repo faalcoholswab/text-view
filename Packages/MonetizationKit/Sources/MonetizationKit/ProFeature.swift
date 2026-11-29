@@ -51,7 +51,7 @@ public enum ProFeature: String, CaseIterable, Sendable, Hashable, Codable, Ident
     /// Volume keys, game controllers and Back Tap.
     case hardwareInputs
     case bonjourRemote
-    /// Widgets, Apple Watch, Shortcuts and the share extension.
+    /// Widgets, Shortcuts and the share extension.
     case ecosystem
     /// On-device translation and comic AI sharpening.
     case onDeviceAI

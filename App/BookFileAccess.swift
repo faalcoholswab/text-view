@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ReaderCore
 
@@ -15,6 +16,11 @@ enum BookFileAccessError: LocalizedError {
 }
 
 enum BookFileAccess {
+    private enum LinkedReadPolicy: Sendable {
+        case coordinated(allowDownload: Bool)
+        case localSearch
+    }
+
     /// Keep this alive until the reader (including its lazy loaders) has finished with the URL.
     final class Lease: Sendable {
         let url: URL
@@ -58,6 +64,12 @@ enum BookFileAccess {
     static func open(
         _ book: Book, bookmarkData: Data?, allowDownload: Bool = true
     ) throws -> (lease: Lease, refreshed: Data?) {
+        try open(book, bookmarkData: bookmarkData, policy: .coordinated(allowDownload: allowDownload))
+    }
+
+    private static func open(
+        _ book: Book, bookmarkData: Data?, policy: LinkedReadPolicy
+    ) throws -> (lease: Lease, refreshed: Data?) {
         guard book.storageMode == .linked else {
             return (Lease(url: try managedURL(for: book), scoped: false), nil)
         }
@@ -68,19 +80,39 @@ enum BookFileAccess {
                 resolvingBookmarkData: bookmarkData, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale
             )
             let lease = Lease(url: url, scoped: url.startAccessingSecurityScopedResource())
-            if !allowDownload {
-                let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-                if values.isUbiquitousItem == true, values.ubiquitousItemDownloadingStatus != .current {
-                    throw BookFileAccessError.originalUnavailable
-                }
-            }
-            try CoordinatedFileRead.read(url) { input, _ in
+            func checkReadable(_ input: URL) throws {
                 guard !isManagedLibraryLocation(input), LibraryPaths.isSameLocation(input, url),
                       let size = try LibraryPaths.regularSize(input), size > 0 else {
                     throw BookFileAccessError.originalUnavailable
                 }
                 let reader = try FileHandle(forReadingFrom: input)
                 try reader.close()
+            }
+            switch policy {
+            case let .coordinated(allowDownload):
+                if !allowDownload {
+                    let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+                    if values.isUbiquitousItem == true, values.ubiquitousItemDownloadingStatus != .current {
+                        throw BookFileAccessError.originalUnavailable
+                    }
+                }
+                try CoordinatedFileRead.read(url) { input, _ in try checkReadable(input) }
+            case .localSearch:
+                try Task.checkCancellation()
+                let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+                let status = values.ubiquitousItemDownloadingStatus
+                if values.isUbiquitousItem == true, status != .current, status != .downloaded {
+                    throw BookFileAccessError.originalUnavailable
+                }
+                // Unlike iCloud, third-party providers may only expose materialization via stat.
+                var attributes = stat()
+                guard Darwin.lstat(url.path, &attributes) == 0,
+                      attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                      attributes.st_flags & 0x4000_0000 == 0 else {
+                    throw BookFileAccessError.originalUnavailable
+                }
+                try checkReadable(url)
+                return (lease, nil)
             }
             return (lease, stale ? try? bookmark(for: url) : nil)
         } catch is CancellationError {
@@ -91,9 +123,17 @@ enum BookFileAccess {
     }
 
     static func open(_ book: Book, in store: LibraryStoreActor, allowDownload: Bool = true) async throws -> Lease {
+        try await open(book, in: store, policy: .coordinated(allowDownload: allowDownload))
+    }
+
+    static func openLocalForSearch(_ book: Book, in store: LibraryStoreActor) async throws -> Lease {
+        try await open(book, in: store, policy: .localSearch)
+    }
+
+    private static func open(_ book: Book, in store: LibraryStoreActor, policy: LinkedReadPolicy) async throws -> Lease {
         let data = book.storageMode == .linked ? try await store.linkedBookmarkData(for: book.id) : nil
         let access = try await ImportContentValidator.offWriter {
-            try open(book, bookmarkData: data, allowDownload: allowDownload)
+            try open(book, bookmarkData: data, policy: policy)
         }
         if let data, let refreshed = access.refreshed {
             // Compare-and-swap: a successful re-link while opening wins over the stale bookmark.

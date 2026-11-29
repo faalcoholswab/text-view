@@ -4,7 +4,7 @@ import ReaderCore
 import TextEngine
 import UIKit
 
-/// Exact page indexes on disk, shared by every reader (and by the library when a book is deleted
+/// Derived TXT data on disk, shared by every reader (and by the library when a book is deleted
 /// or its file is replaced).
 enum TextPaginationDiskCache {
     static let shared: TextPaginationCache = {
@@ -40,6 +40,8 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
     /// `paragraph` without a first-line indent, for text that continues a paragraph.
     let continuation: NSParagraphStyle
     let kern: CGFloat?
+    /// Extra points after each word-separating space; see `widenWordSpaces`.
+    let wordKern: CGFloat?
     let key: TextPageTypesettingKey
 
     @MainActor
@@ -58,6 +60,7 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
         self.paragraph = paragraph.copy() as? NSParagraphStyle ?? .default
         self.continuation = unindented.copy() as? NSParagraphStyle ?? .default
         kern = attributes[.kern] as? CGFloat
+        wordKern = style.wordSpacingPoints
         // An import can replace a deleted file with the same PostScript name; variable weight can
         // also change glyph widths without changing that name.
         let fontKey = style.importedFontID.map {
@@ -68,8 +71,27 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
             fontName: fontKey, fontSize: Double(font.pointSize),
             lineHeightMultiple: Double(paragraph.lineHeightMultiple), kern: Double(kern ?? 0),
             paragraphSpacing: Double(paragraph.paragraphSpacing), firstLineIndent: Double(paragraph.firstLineHeadIndent),
-            alignment: paragraph.alignment.rawValue, hyphenationFactor: Double(paragraph.hyphenationFactor)
+            alignment: paragraph.alignment.rawValue, hyphenationFactor: Double(paragraph.hyphenationFactor),
+            wordSpacing: Double(wordKern ?? 0)
         )
+    }
+
+    private static let wordSeparators = CharacterSet(charactersIn: " \u{00A0}")
+
+    /// Adds `extra` points (on top of `kern`) after every space and no-break space, the characters
+    /// CSS `word-spacing` widens. Only attributes change, so character and byte offsets stay exact.
+    static func widenWordSpaces(_ string: NSMutableAttributedString, by extra: CGFloat, kern: CGFloat?) {
+        let text = string.mutableString
+        let value = (kern ?? 0) + extra
+        var location = 0
+        while location < text.length {
+            let found = text.rangeOfCharacter(
+                from: wordSeparators, options: [], range: NSRange(location: location, length: text.length - location)
+            )
+            guard found.location != NSNotFound else { break }
+            string.addAttribute(.kern, value: value, range: found)
+            location = NSMaxRange(found)
+        }
     }
 
     static func == (lhs: TextPageTypesetting, rhs: TextPageTypesetting) -> Bool { lhs.key == rhs.key }
@@ -88,6 +110,7 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
             if vertical { attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color.cgColor }
         }
         let string = NSMutableAttributedString(string: text, attributes: attributes)
+        if let wordKern { Self.widenWordSpaces(string, by: wordKern, kern: kern) }
         if !beginsParagraph, string.length > 0 {
             let first = (text as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
             string.addAttribute(.paragraphStyle, value: continuation, range: first)
@@ -314,16 +337,23 @@ final class TextBackgroundPaginator {
             encodingID: job.encoding.rawValue, lineBreakMode: reflowID(job.reflow), typesetting: job.typesetting.key,
             osVersionSalt: TextPaginationDiskCache.osVersionSalt
         )
-        if let token, let cached = TextPaginationDiskCache.shared.load(fingerprint, token: token),
-           cached.isComplete { return cached }
+        let cache = TextPaginationDiskCache.shared
+        let saved = token.flatMap { cache.loadForPagination(fingerprint, token: $0) }
+        if let saved, saved.isComplete { return saved }
+        var lastCheckpoint = saved?.pageCount ?? 0
         let index = try await TextStreamingPaginator.paginate(
             fileURL: job.fileURL, encoding: job.encoding, reflow: job.reflow, fingerprint: fingerprint,
-            fitter: job.typesetting.fitter, pace: pace
+            fitter: job.typesetting.fitter, resumeFrom: saved, checkpoint: { prefix in
+                // Prefix writes grow with the index; proportional spacing keeps their total cost linear.
+                let interval = max(64, lastCheckpoint / 32)
+                guard let token, lastCheckpoint == 0 || prefix.pageCount - lastCheckpoint >= interval else { return }
+                lastCheckpoint = prefix.pageCount
+                _ = try? cache.storeCheckpoint(prefix, token: token)
+            }, pace: pace
         )
-        // A cancelled run publishes nothing, not even to the disk cache.
         try Task.checkCancellation()
         guard index.isComplete else { return nil }
-        if let token { _ = try? TextPaginationDiskCache.shared.store(index, token: token) }
+        if let token { _ = try? cache.store(index, token: token) }
         return index
     }
 

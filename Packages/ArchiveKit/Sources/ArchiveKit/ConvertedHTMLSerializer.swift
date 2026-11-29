@@ -98,7 +98,9 @@ struct ConvertedHTMLSerializer {
         switch name {
         case "img":
             guard let src = image(element) else {
-                if let alt = element.attribute("alt"), !alt.isEmpty { output += XHTMLText.escape(alt) }
+                if let alt = element.attribute("alt"), !alt.isEmpty {
+                    output += "<span data-tv-image-alt=\"\">" + XHTMLText.escape(alt) + "</span>"
+                }
                 return
             }
             output += "<img src=\"\(XHTMLText.escape(src))\" alt=\"\(XHTMLText.escape(element.attribute("alt") ?? ""))\"\(attributes)/>"

@@ -23,9 +23,10 @@ enum EPUBTextAnchors {
         var scanner = Scanner(bytes: bytes)
         let marked = try scanner.mark()
         guard !scanner.names.isEmpty else {
-            return Extraction(paragraphs: try EPUBTextExtractor.paragraphs(fromMarkup: Data(bytes)), anchors: [:])
+            return Extraction(paragraphs: try EPUBTextExtractor.paragraphs(fromMarkup: Data(bytes), maxCharacters: .max),
+                              anchors: [:])
         }
-        let raw = try EPUBTextExtractor.paragraphs(fromMarkup: Data(marked))
+        let raw = try EPUBTextExtractor.paragraphs(fromMarkup: Data(marked), maxCharacters: .max)
         return strip(raw, names: scanner.names)
     }
 

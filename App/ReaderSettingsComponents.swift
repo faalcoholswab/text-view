@@ -62,6 +62,146 @@ struct AppAppearancePicker: View {
     }
 }
 
+// MARK: - Settings scope
+
+/// Whether the open book's look and layout are the app default's, its series' (or folder's), or its own.
+@MainActor
+struct ReaderSettingsScopeSection: View {
+    let store: ViewerSettingsStore
+    @State private var pendingWidening: Widening?
+
+    private struct Widening {
+        let target: ViewerSettingsStore.EditLevel
+        let removals: ViewerSettingsStore.WideningRemovals
+    }
+
+    private var isFolder: Bool {
+        if case .folder? = store.activeGroupScope { return true }
+        return false
+    }
+
+    var body: some View {
+        if store.canKeepActiveBookSettings {
+            let level = store.activeEditLevel
+            let hasChanges = store.activeLevelHasChanges
+            Section {
+                Picker("적용 범위", selection: Binding(
+                    get: { store.activeEditLevel },
+                    set: { choice in
+                        if let removals = store.wideningRemovals(to: choice) {
+                            pendingWidening = Widening(target: choice, removals: removals)
+                        } else {
+                            store.setActiveEditLevel(choice, keepingChanges: false)
+                        }
+                    }
+                )) {
+                    Text("모든 책").tag(ViewerSettingsStore.EditLevel.allBooks)
+                    if store.activeGroupScope != nil {
+                        Text(isFolder ? LocalizedStringKey("이 폴더") : LocalizedStringKey("이 시리즈"))
+                            .tag(ViewerSettingsStore.EditLevel.group)
+                    }
+                    Text("이 책만").tag(ViewerSettingsStore.EditLevel.book)
+                }
+                .pickerStyle(.segmented)
+                if level != .allBooks {
+                    Button("기본값 사용") {
+                        store.resetActiveLevel()
+                        announce(String(localized: "바꾼 설정을 지웠어요."))
+                    }
+                    .disabled(!hasChanges)
+                    Button(saveTitle(level)) {
+                        store.saveActiveLevelAsDefaults()
+                        announce(String(localized: "모든 책의 기본값으로 저장했어요."))
+                    }
+                    .disabled(!hasChanges)
+                }
+            } footer: {
+                switch level {
+                case .book:
+                    Text("테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.")
+                case .group where isFolder:
+                    Text("테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.")
+                case .group:
+                    Text("테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.")
+                case .allBooks:
+                    Text("여기서 바꾸는 설정은 모든 책에 적용돼요.")
+                }
+            }
+            .confirmationDialog(
+                "바꾼 설정을 어떻게 할까요?",
+                isPresented: Binding(get: { pendingWidening != nil }, set: { if !$0 { pendingWidening = nil } }),
+                titleVisibility: .visible, presenting: pendingWidening
+            ) { widening in
+                wideningButtons(widening)
+            } message: { widening in
+                wideningMessage(widening)
+            }
+        }
+    }
+
+    /// Each choice names the layers it changes; a series or folder layer is only removed by a
+    /// choice that says so.
+    @ViewBuilder
+    private func wideningButtons(_ widening: Widening) -> some View {
+        let target = widening.target
+        switch (widening.removals.book, widening.removals.group) {
+        case (true, true):
+            Button(grouped(series: "이 책과 이 시리즈 설정을 기본값으로 옮기기", folder: "이 책과 이 폴더 설정을 기본값으로 옮기기")) {
+                store.setActiveEditLevel(target, keepingChanges: true)
+            }
+            Button(grouped(series: "이 책 설정만 지우고 이 시리즈 설정은 유지", folder: "이 책 설정만 지우고 이 폴더 설정은 유지")) {
+                store.setActiveEditLevel(.group, keepingChanges: false)
+            }
+            Button(grouped(series: "이 책과 이 시리즈 설정 지우기", folder: "이 책과 이 폴더 설정 지우기"), role: .destructive) {
+                store.setActiveEditLevel(target, keepingChanges: false)
+            }
+        case (false, true):
+            Button(grouped(series: "이 시리즈 설정을 기본값으로 옮기기", folder: "이 폴더 설정을 기본값으로 옮기기")) {
+                store.setActiveEditLevel(target, keepingChanges: true)
+            }
+            Button(grouped(series: "이 시리즈 설정 지우기", folder: "이 폴더 설정 지우기"), role: .destructive) {
+                store.setActiveEditLevel(target, keepingChanges: false)
+            }
+        case (_, false):
+            Button(target == .group
+                   ? (grouped(series: "이 책 설정을 이 시리즈 설정으로 옮기기", folder: "이 책 설정을 이 폴더 설정으로 옮기기"))
+                   : LocalizedStringKey("이 책 설정을 기본값으로 옮기기")) {
+                store.setActiveEditLevel(target, keepingChanges: true)
+            }
+            Button("이 책 설정 지우기", role: .destructive) { store.setActiveEditLevel(target, keepingChanges: false) }
+        }
+        Button("취소", role: .cancel) {}
+    }
+
+    private func wideningMessage(_ widening: Widening) -> Text {
+        if widening.removals.group && widening.removals.book {
+            return Text(grouped(series: "이 책 설정과 이 시리즈 설정을 함께 바꿔요. 이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요.", folder: "이 책 설정과 이 폴더 설정을 함께 바꿔요. 이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요."))
+        }
+        if widening.removals.group {
+            return Text(grouped(series: "이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 이 시리즈의 모든 책이 바뀌어요.", folder: "이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 그 책들이 함께 바뀌어요."))
+        }
+        if widening.target == .group {
+            return Text(grouped(series: "이 책 설정을 이 시리즈 설정으로 옮기면 이 시리즈의 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요.", folder: "이 책 설정을 이 폴더 설정으로 옮기면 이 폴더에서 시리즈가 없는 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요."))
+        }
+        return Text("이 책 설정을 기본값으로 옮기면 모든 책이 바뀌고, 지우면 이 책만 바뀌어요.")
+    }
+
+    private func grouped(series: LocalizedStringKey, folder: LocalizedStringKey) -> LocalizedStringKey {
+        isFolder ? folder : series
+    }
+
+    private func saveTitle(_ level: ViewerSettingsStore.EditLevel) -> LocalizedStringKey {
+        switch level {
+        case .group: return isFolder ? "이 폴더 설정을 기본값으로 저장" : "이 시리즈 설정을 기본값으로 저장"
+        case .book, .allBooks: return "이 책 설정을 기본값으로 저장"
+        }
+    }
+
+    private func announce(_ message: String) {
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+}
+
 // MARK: - Colors
 
 extension Color {
@@ -252,6 +392,8 @@ struct ReadingPresetManager: View {
 @MainActor
 struct CustomThemeColorEditor: View {
     @Bindable var store: ViewerSettingsStore
+    /// The theme choice whose custom colors this edits.
+    var slot: ReaderThemeSlot = .light
     @State private var backgroundDraft = ""
     @State private var textDraft = ""
     @State private var invalidField: Field?
@@ -276,19 +418,19 @@ struct CustomThemeColorEditor: View {
         Swatch(name: "호박색", background: 0x000000, text: 0xFFB000),
     ]
 
-    private var colors: CustomThemeColors { store.value.customColors }
+    private var colors: CustomThemeColors { store.value[keyPath: slot.colors] }
 
     var body: some View {
         Form {
             CustomThemePreview(colors: colors)
             pickerSection
             swatchSection
-            SavedThemePaletteSection(store: store)
+            SavedThemePaletteSection(store: store, slot: slot)
             actionSection
         }
         .navigationTitle("직접 지정 색 편집")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: store.value.customColors, initial: true) { _, colors in
+        .onChange(of: colors, initial: true) { _, colors in
             backgroundDraft = colors.backgroundHex
             textDraft = colors.textHex
             invalidField = nil
@@ -415,8 +557,7 @@ struct CustomThemeColorEditor: View {
     /// One write, so the reader redraws once with both the colors and the custom theme.
     private func update(_ colors: CustomThemeColors) {
         var value = store.value
-        value.customColors = colors
-        value.theme = .custom
+        value.selectCustom(colors, in: slot)
         store.value = value
     }
 }

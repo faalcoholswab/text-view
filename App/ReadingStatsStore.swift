@@ -74,6 +74,30 @@ final class ReadingStatsStore {
         isReadyForCloudSync ? document : nil
     }
 
+    func prepareOwnCloudStats(deviceID: String, keys: [UUID: String]) async -> CloudReadingStatsContribution? {
+        while isReadyForCloudSync && !Task.isCancelled {
+            let previous = document
+            let expected = revision
+            let (updated, snapshot, changed) = await Task.detached(priority: .utility) {
+                var updated = previous
+                let snapshot = updated.prepareOwnContribution(deviceID: deviceID, capturedAt: Date()) { keys[$0] }
+                return (updated, snapshot, updated != previous)
+            }.value
+            guard revision == expected else { continue }
+            if changed {
+                document = updated
+                revision &+= 1
+                isDirty = true
+            }
+            // Persist the owner's receipt before the journal can return the write after a restart.
+            flush()
+            if let task = saveTask { await task.value }
+            guard !hasSaveError else { return nil }
+            return snapshot
+        }
+        return nil
+    }
+
     func ecosystemActivity(now: Date) -> EcosystemReadingActivity {
         EcosystemReadingActivity(publicTimeIn: document, now: now, calendar: ReadingStatsDates.calendar)
     }
@@ -164,9 +188,16 @@ final class ReadingStatsStore {
         updateCheckpoint()
         // The visible cache may still be waiting on a derivation after a sync merge.
         let snapshot = document
+        // A pre-sync backup must identify the same local time even if the app restarts before its first upload.
+        if snapshot.usesProvisionalBackupSource {
+            isDirty = true
+            flush()
+            if let task = saveTask { await task.value }
+            guard !hasSaveError else { throw BackupStatsError.unwritable }
+        }
         let calendar = ReadingStatsDates.calendar
         let result = await Task.detached(priority: .utility) {
-            includeVault ? snapshot.displayStats(calendar: calendar) : snapshot.publicDisplayStats(calendar: calendar)
+            snapshot.backupSnapshot(includeVault: includeVault, calendar: calendar)
         }.value
         try Task.checkCancellation()
         guard !includeVault else { return result }

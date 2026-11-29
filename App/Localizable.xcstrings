@@ -2425,12 +2425,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "细体"}}
       }
     },
-    "가로 화면과 iPad에서 만화를 두 쪽씩 나란히 펼쳐 봐요.": {
+    "가로 화면과 iPad에서 만화와 TXT·EPUB 책을 두 쪽씩 나란히 펼쳐 봐요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가로 화면과 iPad에서 만화를 두 쪽씩 나란히 펼쳐 봐요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "See two comic pages side by side in landscape or on iPad."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "横向きの画面やiPadでマンガを見開き表示できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在横屏或 iPad 上并排查看两页漫画。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "가로 화면과 iPad에서 만화와 TXT·EPUB 책을 두 쪽씩 나란히 펼쳐 봐요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "See two pages of comics and TXT or EPUB books side by side in landscape or on iPad."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "横向きの画面やiPadで、マンガやTXT・EPUBの本を見開き表示できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在横屏或 iPad 上并排查看两页漫画或 TXT、EPUB 图书。"}}
       }
     },
     "가로로 긴 쪽은 한 쪽으로": {
@@ -3231,14 +3231,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Changes the font, text size, theme, and layout."}},
         "ja": {"stringUnit": {"state": "translated", "value": "フォント、文字サイズ、テーマ、表示方式を変更します。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "更改字体、字号、主题和显示方式。"}}
-      }
-    },
-    "글꼴, 글자 크기와 굵기, 줄 간격, 자간, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "글꼴, 글자 크기와 굵기, 줄 간격, 자간, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Restores the default font, text size and weight, line, letter and paragraph spacing, indentation, alignment, hyphenation, and margins."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フォント、文字サイズと太さ、行間、字間、段落間隔、字下げ、整列、ハイフネーション、余白を初期値に戻します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将字体、字号、字重、行距、字距、段间距、缩进、对齐、连字符和边距恢复为默认值。"}}
       }
     },
     "글꼴과 테마 미리보기": {
@@ -4417,6 +4409,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一页"}}
       }
     },
+    "다음 책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Next Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次の本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一本书"}}
+      }
+    },
     "다음 책갈피": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "다음 책갈피"}},
@@ -4623,6 +4623,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Pinch open to zoom in, or double-tap to switch between zoomed and original size. Drag to pan a zoomed page, then drag past the edge to turn the page."}},
         "ja": {"stringUnit": {"state": "translated", "value": "2本指を広げると拡大し、ダブルタップで拡大と元のサイズを切り替えます。拡大したページはドラッグで移動し、端からさらにドラッグすると次のページに進みます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "双指张开可放大，轻点两下可在放大和原始大小之间切换。拖动可移动放大后的页面，再从边缘继续拖动即可翻到下一页。"}}
+      }
+    },
+    "두 쪽 펼침을 자동으로 두면 가로 화면에서 지금 글자 크기로 두 단이 넉넉히 들어갈 때만 두 쪽을 나란히 보여 줘요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 쪽 펼침을 자동으로 두면 가로 화면에서 지금 글자 크기로 두 단이 넉넉히 들어갈 때만 두 쪽을 나란히 보여 줘요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "With Two-Page Spread set to Automatic, two pages appear side by side only in landscape when two columns fit comfortably at the current text size."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "見開き表示を自動にすると、横向きの画面で今の文字サイズのまま2段が無理なく収まるときだけ2ページを並べて表示します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将双页展开设为自动时，仅在横屏且当前字号下两栏能宽松排下时并排显示两页。"}}
       }
     },
     "두 쪽 펼침": {
@@ -4889,12 +4897,52 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "漫画压缩包"}}
       }
     },
-    "만화 쪽의 빈 여백을 잘라 그림을 더 크게 보여 줘요.": {
+    "PDF와 만화의 빈 여백을 잘라 본문과 그림을 더 크게 보여 줘요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "만화 쪽의 빈 여백을 잘라 그림을 더 크게 보여 줘요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Crop blank margins so comic artwork appears larger."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "マンガのページの余白を切り取り、絵を大きく表示します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "裁去漫画页的空白边缘，让画面显示得更大。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "PDF와 만화의 빈 여백을 잘라 본문과 그림을 더 크게 보여 줘요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Trim blank margins in PDFs and comics to make text and artwork larger."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "PDFとマンガの余白を切り取り、本文や絵を大きく表示します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "裁去 PDF 和漫画的空白边缘，让正文和画面显示得更大。"}}
+      }
+    },
+    "PDF의 빈 여백은 보기 화면에서만 잘라요. 원본 파일은 바뀌지 않아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "PDF의 빈 여백은 보기 화면에서만 잘라요. 원본 파일은 바뀌지 않아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Crop blank margins only in the PDF viewer. The original file stays unchanged."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "PDFビューアでのみ余白を切り取ります。元のファイルは変更されません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅在 PDF 阅读界面裁去空白边缘，原文件不变。"}}
+      }
+    },
+    "PDF 여백을 찾는 중…": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "PDF 여백을 찾는 중…"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Finding PDF margins…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "PDFの余白を検出中…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检测 PDF 的空白边缘…"}}
+      }
+    },
+    "모든 쪽에 동일하게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 쪽에 동일하게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Same for all pages"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全ページ共通"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有页面统一"}}
+      }
+    },
+    "홀수·짝수 쪽별로": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "홀수·짝수 쪽별로"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Odd and even pages separately"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "奇数・偶数ページ別"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "奇偶页分别裁剪"}}
+      }
+    },
+    "쪽마다": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "쪽마다"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Per page"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページごと"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "逐页裁剪"}}
       }
     },
     "만화 컷 감지": {
@@ -6287,6 +6335,62 @@
         "en": {"stringUnit": {"state": "translated", "value": "Search Text"}},
         "ja": {"stringUnit": {"state": "translated", "value": "本文を検索"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索正文"}}
+      }
+    },
+    "서재 본문 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "서재 본문 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search Library Text"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリの本文を検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索书库正文"}}
+      }
+    },
+    "‘%@’ 검색 중": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "‘%@’ 검색 중"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Searching “%@”"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「%@」を検索中"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在搜索《%@》"}}
+      }
+    },
+    "%lld / %lld권 검색 완료": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld권 검색 완료"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%lld of %lld books searched"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld / %lld冊を検索済み"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已搜索 %lld / %lld 本书"}}
+      }
+    },
+    "%lld권을 검색하지 못했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld권을 검색하지 못했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t search %lld book(s)."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld冊を検索できませんでした。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法搜索 %lld 本书。"}}
+      }
+    },
+    "검색 결과 %lld개에 도달했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 결과 %lld개에 도달했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reached the limit of %lld results."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索結果が上限の%lld件に達しました。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索结果已达到 %lld 条的上限。"}}
+      }
+    },
+    "검색을 중지했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색을 중지했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search stopped."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索を停止しました。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已停止搜索。"}}
+      }
+    },
+    "검색하기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색하기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索"}}
       }
     },
     "본문 검색어": {
@@ -9145,6 +9249,46 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "比较裁边前后"}}
       }
     },
+    "이미지 보정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이미지 보정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Image Correction"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画像補正"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "图像校正"}}
+      }
+    },
+    "바랜 종이": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바랜 종이"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Faded Paper"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "色あせた紙"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "褪色纸张"}}
+      }
+    },
+    "흑백 원고": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "흑백 원고"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Black-and-White Manuscript"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "白黒原稿"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "黑白原稿"}}
+      }
+    },
+    "바랜 종이는 누렇게 변한 배경을 희게 하고 대비를 높여요. 흑백 원고는 색을 빼고 검은 선을 또렷하게 보여 줘요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바랜 종이는 누렇게 변한 배경을 희게 하고 대비를 높여요. 흑백 원고는 색을 빼고 검은 선을 또렷하게 보여 줘요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Faded Paper whitens yellowed backgrounds and boosts contrast. Black-and-White Manuscript removes color and makes black lines crisper."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「色あせた紙」は黄ばんだ背景を白くし、コントラストを高めます。「白黒原稿」は色を除き、黒い線をくっきり表示します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "「褪色纸张」可提白泛黄的背景并增强对比度。「黑白原稿」可去除色彩，让黑色线条更清晰。"}}
+      }
+    },
+    "화면에만 적용하며, 저전력 모드이거나 기기가 뜨거우면 잠시 꺼져요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면에만 적용하며, 저전력 모드이거나 기기가 뜨거우면 잠시 꺼져요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Only affects what you see on screen. Correction pauses in Low Power Mode or when the device gets too hot."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面表示にのみ適用されます。低電力モード中や端末が高温になると、補正は一時停止します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅影响屏幕显示。开启低电量模式或设备过热时，校正会暂停。"}}
+      }
+    },
     "연 %@": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "연 %@"}},
@@ -9953,20 +10097,20 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "上下轻扫可逐屏移动。"}}
       }
     },
-    "위젯, Apple Watch, 단축어와 공유 확장으로 어디서든 이어 읽어요.": {
+    "위젯, 단축어와 공유 확장으로 어디서든 이어 읽어요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "위젯, Apple Watch, 단축어와 공유 확장으로 어디서든 이어 읽어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Keep reading from wherever you are with widgets, Apple Watch, Shortcuts, and the share extension."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット、Apple Watch、ショートカット、共有機能で、どこからでも読書を再開できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "借助小组件、Apple Watch、快捷指令和共享扩展，随时继续阅读。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯, 단축어와 공유 확장으로 어디서든 이어 읽어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Keep reading from wherever you are with widgets, Shortcuts, and the share extension."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット、ショートカット、共有機能で、どこからでも読書を再開できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "借助小组件、快捷指令和共享扩展，随时继续阅读。"}}
       }
     },
-    "위젯·워치·단축어·공유": {
+    "위젯·단축어·공유": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "위젯·워치·단축어·공유"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Widgets, Watch, Shortcuts & Sharing"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット・Watch・ショートカット・共有"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "小组件、手表、快捷指令和共享"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯·단축어·공유"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Widgets, Shortcuts & Sharing"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット・ショートカット・共有"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "小组件、快捷指令和共享"}}
       }
     },
     "위치": {
@@ -10761,6 +10905,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "交换上一页和下一页的轻点区域。"}}
       }
     },
+    "이전 책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이전 책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Previous Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前の本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上一本书"}}
+      }
+    },
     "이전 책갈피": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이전 책갈피"}},
@@ -11463,6 +11615,366 @@
         "en": {"stringUnit": {"state": "translated", "value": "Letter Spacing"}},
         "ja": {"stringUnit": {"state": "translated", "value": "字間"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "字距"}}
+      }
+    },
+    "시스템 화면 모드 따라가기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "시스템 화면 모드 따라가기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Match System Appearance"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "システムの外観に合わせる"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跟随系统外观"}}
+      }
+    },
+    "밝은 모드 직접 지정 색 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "밝은 모드 직접 지정 색 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit Light Mode Custom Colors"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライトモードのカスタムカラーを編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑浅色模式自定义颜色"}}
+      }
+    },
+    "다크 모드 직접 지정 색 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다크 모드 직접 지정 색 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit Dark Mode Custom Colors"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダークモードのカスタムカラーを編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑深色模式自定义颜色"}}
+      }
+    },
+    "이 시리즈": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 시리즈"}},
+        "en": {"stringUnit": {"state": "translated", "value": "This Series"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このシリーズ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此系列"}}
+      }
+    },
+    "이 폴더": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 폴더"}},
+        "en": {"stringUnit": {"state": "translated", "value": "This Folder"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このフォルダ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此文件夹"}}
+      }
+    },
+    "이 시리즈 설정을 기본값으로 저장": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 시리즈 설정을 기본값으로 저장"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Save This Series' Settings as Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このシリーズの設定をデフォルトとして保存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此系列设置存为默认"}}
+      }
+    },
+    "이 폴더 설정을 기본값으로 저장": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 폴더 설정을 기본값으로 저장"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Save This Folder's Settings as Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このフォルダの設定をデフォルトとして保存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此文件夹设置存为默认"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to every book in this series. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのシリーズのすべての本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此系列的所有书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to the books in this folder that aren't in a series. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのフォルダ内のシリーズに属さない本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此文件夹中不属于任何系列的书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "바꾼 설정을 지웠어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바꾼 설정을 지웠어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Cleared the changed settings."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更した設定を消去しました。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已清除更改的设置。"}}
+      }
+    },
+    "모든 책의 기본값으로 저장했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 책의 기본값으로 저장했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Saved as the default for all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての本のデフォルトとして保存しました。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已保存为所有书籍的默认设置。"}}
+      }
+    },
+    "바꾼 설정을 어떻게 할까요?": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바꾼 설정을 어떻게 할까요?"}},
+        "en": {"stringUnit": {"state": "translated", "value": "What should happen to the changed settings?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更した設定をどうしますか？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "如何处理更改的设置？"}}
+      }
+    },
+    "이 책과 이 시리즈 설정을 기본값으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책과 이 시리즈 설정을 기본값으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Book's and Series' Settings to Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とシリーズの設定をデフォルトに移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书和此系列设置移至默认"}}
+      }
+    },
+    "이 책과 이 폴더 설정을 기본값으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책과 이 폴더 설정을 기본값으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Book's and Folder's Settings to Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とフォルダの設定をデフォルトに移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书和此文件夹设置移至默认"}}
+      }
+    },
+    "이 책 설정만 지우고 이 시리즈 설정은 유지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정만 지우고 이 시리즈 설정은 유지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard Only This Book's Settings, Keep the Series'"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定だけ消去し、シリーズの設定は保持"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅清除此书设置，保留此系列设置"}}
+      }
+    },
+    "이 책 설정만 지우고 이 폴더 설정은 유지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정만 지우고 이 폴더 설정은 유지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard Only This Book's Settings, Keep the Folder's"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定だけ消去し、フォルダの設定は保持"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅清除此书设置，保留此文件夹设置"}}
+      }
+    },
+    "이 책과 이 시리즈 설정 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책과 이 시리즈 설정 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard This Book's and Series' Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とシリーズの設定を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除此书和此系列设置"}}
+      }
+    },
+    "이 책과 이 폴더 설정 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책과 이 폴더 설정 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard This Book's and Folder's Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とフォルダの設定を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除此书和此文件夹设置"}}
+      }
+    },
+    "이 시리즈 설정을 기본값으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 시리즈 설정을 기본값으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Series' Settings to Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このシリーズの設定をデフォルトに移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此系列设置移至默认"}}
+      }
+    },
+    "이 폴더 설정을 기본값으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 폴더 설정을 기본값으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Folder's Settings to Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このフォルダの設定をデフォルトに移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此文件夹设置移至默认"}}
+      }
+    },
+    "이 시리즈 설정 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 시리즈 설정 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard This Series' Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このシリーズの設定を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除此系列设置"}}
+      }
+    },
+    "이 폴더 설정 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 폴더 설정 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard This Folder's Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このフォルダの設定を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除此文件夹设置"}}
+      }
+    },
+    "이 책 설정을 이 시리즈 설정으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 이 시리즈 설정으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Book's Settings to the Series"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をシリーズの設定に移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至此系列"}}
+      }
+    },
+    "이 책 설정을 이 폴더 설정으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 이 폴더 설정으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Book's Settings to the Folder"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をフォルダの設定に移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至此文件夹"}}
+      }
+    },
+    "이 책 설정을 기본값으로 옮기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 기본값으로 옮기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move This Book's Settings to Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をデフォルトに移す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至默认"}}
+      }
+    },
+    "이 책 설정 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Discard This Book's Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除此书设置"}}
+      }
+    },
+    "이 책 설정과 이 시리즈 설정을 함께 바꿔요. 이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정과 이 시리즈 설정을 함께 바꿔요. 이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This changes both this book's and this series' settings. The series settings also apply to the other books in this series, so discarding them changes those books too."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とこのシリーズの設定を両方変更します。シリーズの設定はこのシリーズのほかの本にも適用されているため、消去するとそれらの本も変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这会同时更改此书和此系列的设置。系列设置也应用于此系列中的其他书籍，清除后这些书籍也会改变。"}}
+      }
+    },
+    "이 책 설정과 이 폴더 설정을 함께 바꿔요. 이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정과 이 폴더 설정을 함께 바꿔요. 이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어서, 지우면 그 책들도 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This changes both this book's and this folder's settings. The folder settings also apply to the other books in this folder that aren't in a series, so discarding them changes those books too."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本とこのフォルダの設定を両方変更します。フォルダの設定はこのフォルダ内のシリーズに属さないほかの本にも適用されているため、消去するとそれらの本も変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这会同时更改此书和此文件夹的设置。文件夹设置也应用于此文件夹中不属于任何系列的其他书籍，清除后这些书籍也会改变。"}}
+      }
+    },
+    "이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 이 시리즈의 모든 책이 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 시리즈 설정은 이 시리즈의 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 이 시리즈의 모든 책이 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This series' settings also apply to the other books in this series. Moving them to the default changes all books; discarding them changes every book in this series."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このシリーズの設定はこのシリーズのほかの本にも適用されています。デフォルトに移すとすべての本が、消去するとこのシリーズのすべての本が変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此系列设置也应用于此系列中的其他书籍。移至默认会改变所有书籍，清除会改变此系列的所有书籍。"}}
+      }
+    },
+    "이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 그 책들이 함께 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 폴더 설정은 이 폴더에서 시리즈가 없는 다른 책에도 적용되고 있어요. 기본값으로 옮기면 모든 책이, 지우면 그 책들이 함께 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This folder's settings also apply to the other books in this folder that aren't in a series. Moving them to the default changes all books; discarding them changes those books too."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このフォルダの設定はこのフォルダ内のシリーズに属さないほかの本にも適用されています。デフォルトに移すとすべての本が、消去するとそれらの本も一緒に変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此文件夹设置也应用于此文件夹中不属于任何系列的其他书籍。移至默认会改变所有书籍，清除会让这些书籍一起改变。"}}
+      }
+    },
+    "이 책 설정을 이 시리즈 설정으로 옮기면 이 시리즈의 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 이 시리즈 설정으로 옮기면 이 시리즈의 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moving this book's settings to the series applies them to the other books in this series too. Discarding them changes only this book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をシリーズの設定に移すと、このシリーズのほかの本にも適用されます。消去するとこの本だけが変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至此系列后，也会应用于此系列的其他书籍。清除则只改变此书。"}}
+      }
+    },
+    "이 책 설정을 이 폴더 설정으로 옮기면 이 폴더에서 시리즈가 없는 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 이 폴더 설정으로 옮기면 이 폴더에서 시리즈가 없는 다른 책에도 적용돼요. 지우면 이 책만 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moving this book's settings to the folder applies them to the other books in this folder that aren't in a series too. Discarding them changes only this book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をフォルダの設定に移すと、このフォルダ内のシリーズに属さないほかの本にも適用されます。消去するとこの本だけが変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至此文件夹后，也会应用于此文件夹中不属于任何系列的其他书籍。清除则只改变此书。"}}
+      }
+    },
+    "이 책 설정을 기본값으로 옮기면 모든 책이 바뀌고, 지우면 이 책만 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 기본값으로 옮기면 모든 책이 바뀌고, 지우면 이 책만 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moving this book's settings to the default changes all books; discarding them changes only this book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をデフォルトに移すとすべての本が変わり、消去するとこの本だけが変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置移至默认会改变所有书籍，清除则只改变此书。"}}
+      }
+    },
+    "밝은 모드": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "밝은 모드"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Light Mode"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライトモード"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "浅色模式"}}
+      }
+    },
+    "다크 모드": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다크 모드"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Dark Mode"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダークモード"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色模式"}}
+      }
+    },
+    "기기가 다크 모드로 바뀌면 읽는 중에도 다크 모드 테마로 바로 바뀌어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기기가 다크 모드로 바뀌면 읽는 중에도 다크 모드 테마로 바로 바뀌어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "When the device switches to Dark Mode, the reader changes to the Dark Mode theme right away, even while you read."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "端末がダークモードに切り替わると、読書中でもすぐにダークモードのテーマに変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备切换到深色模式时，即使正在阅读也会立即换成深色模式主题。"}}
+      }
+    },
+    "단어 간격": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "단어 간격"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Word Spacing"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "単語間隔"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "词距"}}
+      }
+    },
+    "글꼴, 글자 크기와 굵기, 줄 간격, 자간, 단어 간격, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "글꼴, 글자 크기와 굵기, 줄 간격, 자간, 단어 간격, 문단 간격, 들여쓰기, 정렬, 하이픈, 여백을 처음 값으로 되돌려요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Restores the default font, text size and weight, line, letter, word and paragraph spacing, indentation, alignment, hyphenation, and margins."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フォント、文字サイズと太さ、行間、字間、単語間隔、段落間隔、字下げ、整列、ハイフネーション、余白を初期値に戻します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将字体、字号、字重、行距、字距、词距、段间距、缩进、对齐、连字符和边距恢复为默认值。"}}
+      }
+    },
+    "적용 범위": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "적용 범위"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Apply To"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "適用範囲"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "应用范围"}}
+      }
+    },
+    "모든 책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "All Books"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有书籍"}}
+      }
+    },
+    "이 책만": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책만"}},
+        "en": {"stringUnit": {"state": "translated", "value": "This Book Only"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本のみ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅此书"}}
+      }
+    },
+    "기본값 사용": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기본값 사용"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Use Defaults"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "デフォルトを使用"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用默认设置"}}
+      }
+    },
+    "이 책 설정을 기본값으로 저장": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책 설정을 기본값으로 저장"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Save This Book's Settings as Default"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をデフォルトとして保存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置存为默认"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to this book only. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこの本にのみ適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式仅应用于此书。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "여기서 바꾸는 설정은 모든 책에 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "여기서 바꾸는 설정은 모든 책에 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Changes here apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ここでの変更はすべての本に適用されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此处的更改将应用于所有书籍。"}}
       }
     },
     "자간 %@엠": {
@@ -12897,6 +13409,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开书中的此段文字。"}}
       }
     },
+    "책을 다 읽었어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책을 다 읽었어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "You Finished the Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本を読み終えました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你已读完这本书"}}
+      }
+    },
     "책을 다시 불러와요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "책을 다시 불러와요."}},
@@ -13015,6 +13535,22 @@
         "en": {"stringUnit": {"state": "translated", "value": "Move books into a locked Secret Vault. Books already stored there can still be opened and read anytime."}},
         "ja": {"stringUnit": {"state": "translated", "value": "本をロック付きのシークレット書庫へ移して保管できます。保管済みの本はいつでも開いて読めます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "将书籍移入上锁的私密书库单独保存。已经存入的书籍仍可随时打开阅读。"}}
+      }
+    },
+    "책장 넘김": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책장 넘김"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page Curl"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページめくり"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "卷页翻动"}}
+      }
+    },
+    "책장 넘김은 TXT와 EPUB 책에서만 보여요. 만화는 바로 넘겨요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책장 넘김은 TXT와 EPUB 책에서만 보여요. 만화는 바로 넘겨요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page Curl appears only in TXT and EPUB books. Comics turn instantly."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページめくりはTXTとEPUBの本でのみ表示されます。マンガはすぐにページが切り替わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "卷页翻动仅在 TXT 和 EPUB 图书中显示。漫画会直接翻页。"}}
       }
     },
     "책장 넘기는 소리만 조용히 방 안을 채웠어요.": {

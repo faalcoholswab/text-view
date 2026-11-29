@@ -91,6 +91,7 @@ final class TextPaginationIndexTests: XCTestCase {
         change("indent") { $0.typesetting.firstLineIndent = 0 }
         change("align") { $0.typesetting.alignment = 0 }
         change("hyph") { $0.typesetting.hyphenationFactor = 1 }
+        change("ws") { $0.typesetting.wordSpacing = 1.8 }
         var keys = Set([base.cacheKey])
         for (name, changed) in changes {
             XCTAssertNotEqual(changed.cacheKey, base.cacheKey, name)
@@ -170,6 +171,40 @@ final class TextPaginationIndexTests: XCTestCase {
         XCTAssertNil(cache.load(print))
         try cache.store(stored)
         XCTAssertEqual(cache.load(print), stored)
+    }
+
+    func testCachedChapterDetectionIsOnlyReusedForTheSameInputs() throws {
+        let directory = try temporaryDirectory()
+        let cache = TextPaginationCache(directory: directory)
+        func key(
+            documentID: String = "book", content: String = "original", encoding: TextEncodingKind = .utf8,
+            rules: String = "Part", os: String = "OS 1"
+        ) -> TextChapterCacheKey {
+            TextChapterCacheKey(
+                documentID: documentID, contentIdentity: content, encoding: encoding, keywords: rules, osVersionSalt: os
+            )
+        }
+        let result = TextChapterDetection(
+            chapters: [TextChapter(title: "Part 1", byteOffset: 3, depth: 0)], slowRules: ["re:example"]
+        )
+        XCTAssertTrue(try cache.storeChapters(result, for: key(), token: cache.publicationToken(documentID: "book")))
+
+        let reopened = TextPaginationCache(directory: directory)
+        let token = reopened.publicationToken(documentID: "book")
+        defer { reopened.revoke(token) }
+        XCTAssertEqual(reopened.loadChapters(key(), token: token), result)
+        XCTAssertNil(reopened.loadChapters(key(content: "edited"), token: token))
+        XCTAssertNil(reopened.loadChapters(key(encoding: .cp949), token: token))
+        XCTAssertNil(reopened.loadChapters(key(rules: "Section"), token: token))
+        XCTAssertNil(reopened.loadChapters(key(os: "OS 2"), token: token))
+        let other = reopened.publicationToken(documentID: "other")
+        defer { reopened.revoke(other) }
+        XCTAssertNil(reopened.loadChapters(key(documentID: "other"), token: other))
+        try reopened.purge(documentID: "book")
+        let afterPurge = reopened.publicationToken(documentID: "book")
+        defer { reopened.revoke(afterPurge) }
+        XCTAssertNil(reopened.loadChapters(key(), token: afterPurge))
+        XCTAssertFalse(try reopened.storeChapters(result, for: key(), token: token))
     }
 
     func testCacheEvictsLeastRecentlyUsedAboveSizeLimit() throws {
@@ -424,6 +459,63 @@ final class TextStreamingPaginatorTests: XCTestCase {
             if paragraph == 40 { text += String(repeating: "끊김없는긴줄", count: 14_000) + "\n" }
         }
         return text
+    }
+
+    func testPersistedCheckpointResumesWithoutRecuttingAndMatchesAFreshIndex() async throws {
+        let bytes = [0xEF, 0xBB, 0xBF] + Array(segmentedSample().utf8)
+        let url = try file(bytes)
+        var fingerprint = fingerprint(UInt64(bytes.count))
+        fingerprint.lineBreakMode = "removeBreaks"
+        let directory = url.appendingPathExtension("cache")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let cache = TextPaginationCache(directory: directory)
+        let firstToken = cache.publicationToken(documentID: fingerprint.documentID)
+        let firstFitter = FixedFitter(units: 257, seen: .init())
+        let stoppedPage = 120
+        do {
+            _ = try await TextStreamingPaginator.paginate(
+                fileURL: url, encoding: .utf8, reflow: .removeBreaks, fingerprint: fingerprint,
+                fitter: firstFitter, chunkSize: 4096, checkpoint: { prefix in
+                    if prefix.pageCount == stoppedPage {
+                        XCTAssertTrue(try cache.storeCheckpoint(prefix, token: firstToken))
+                        throw CancellationError()
+                    }
+                }
+            )
+            XCTFail("Expected cancellation at the saved page")
+        } catch is CancellationError {}
+        cache.revoke(firstToken)
+        XCTAssertNil(cache.load(fingerprint), "The exact-index cache must not publish partial results")
+
+        let reopened = TextPaginationCache(directory: directory)
+        let token = reopened.publicationToken(documentID: fingerprint.documentID)
+        let checkpoint = try XCTUnwrap(reopened.loadForPagination(fingerprint, token: token))
+        XCTAssertEqual(checkpoint.pageCount, stoppedPage)
+        XCTAssertFalse(checkpoint.isComplete)
+        var edited = fingerprint
+        edited.contentIdentity = "edited"
+        XCTAssertNil(reopened.loadForPagination(edited, token: token))
+
+        let resumedFitter = FixedFitter(units: 257, seen: .init())
+        let resumed = try await TextStreamingPaginator.paginate(
+            fileURL: url, encoding: .utf8, reflow: .removeBreaks, fingerprint: fingerprint,
+            fitter: resumedFitter, chunkSize: 4096, resumeFrom: checkpoint
+        )
+        let freshFitter = FixedFitter(units: 257, seen: .init())
+        let fresh = try await TextStreamingPaginator.paginate(
+            fileURL: url, encoding: .utf8, reflow: .removeBreaks, fingerprint: fingerprint,
+            fitter: freshFitter, chunkSize: 4096
+        )
+        XCTAssertTrue(resumed.isComplete)
+        XCTAssertEqual(resumed, fresh)
+        let expectedMeasurements = freshFitter.seen.texts.dropFirst(firstFitter.seen.texts.count)
+        XCTAssertEqual(resumedFitter.seen.texts.map(\.0), expectedMeasurements.map(\.0))
+        XCTAssertEqual(resumedFitter.seen.texts.map(\.1), expectedMeasurements.map(\.1))
+        XCTAssertTrue(try reopened.store(resumed, token: token))
+        let lateToken = reopened.publicationToken(documentID: fingerprint.documentID)
+        defer { reopened.revoke(lateToken) }
+        XCTAssertFalse(try reopened.storeCheckpoint(checkpoint, token: lateToken))
+        XCTAssertEqual(reopened.load(fingerprint), fresh)
     }
 
     func testDisplayStreamOpenedAtAnyPositionMatchesTheWholeStream() async throws {

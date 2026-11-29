@@ -98,18 +98,21 @@ public struct TransferHTTPRequestParser: Sendable {
 
     private let limits: TransferHTTPLimits
     private var buffer: [UInt8] = []
+    private var scannedLineBytes = 0
+    private var trailingCR = false
+    private(set) var lineScanByteCount = 0
     private var totalHeadBytes = 0
     private var requestLine: ParsedRequestLine?
     private var headers: [TransferHTTPHeader] = []
-    private var isComplete = false
+    private var completedHead: TransferHTTPRequestHead?
 
     public init(limits: TransferHTTPLimits = .standard) {
         self.limits = limits
     }
 
     public mutating func append(_ chunk: Data) throws -> TransferHTTPParseResult {
-        guard !isComplete else {
-            return .needMoreData
+        if let completedHead {
+            return .complete(head: completedHead, bodyPrefix: chunk)
         }
         if !chunk.isEmpty {
             buffer.append(contentsOf: chunk)
@@ -117,59 +120,62 @@ public struct TransferHTTPRequestParser: Sendable {
 
         let maxBytes = max(0, limits.maxHeaderBytes)
         var cursor = 0
+        var scanIndex = scannedLineBytes
+        var endsInCR = trailingCR
 
-        while cursor < buffer.count {
-            if let lfIndex = buffer[cursor...].firstIndex(of: 0x0A) {
-                let lineLengthWithLF = lfIndex - cursor + 1
-                if totalHeadBytes + lineLengthWithLF > maxBytes {
-                    throw TransferHTTPParseError.headersTooLarge
+        while scanIndex < buffer.count {
+            let scanStart = scanIndex
+            var foundLF = false
+            var hasEmbeddedCR = false
+            while scanIndex < buffer.count {
+                let byte = buffer[scanIndex]
+                scanIndex += 1
+                if byte == 0x0A {
+                    foundLF = true
+                    break
                 }
-                guard lfIndex > cursor, buffer[lfIndex - 1] == 0x0D else {
-                    throw TransferHTTPParseError.invalidHeaderSyntax
-                }
+                hasEmbeddedCR = hasEmbeddedCR || endsInCR
+                endsInCR = byte == 0x0D
+            }
+            lineScanByteCount += scanIndex - scanStart
 
-                let lineSlice = buffer[cursor..<(lfIndex - 1)]
-                totalHeadBytes += lineLengthWithLF
-                cursor = lfIndex + 1
+            let lineLength = scanIndex - cursor
+            if lineLength > maxBytes - totalHeadBytes {
+                throw TransferHTTPParseError.headersTooLarge
+            }
+            if foundLF && !endsInCR {
+                throw TransferHTTPParseError.invalidHeaderSyntax
+            }
+            if hasEmbeddedCR {
+                throw requestLine == nil ? TransferHTTPParseError.malformedRequestLine : .invalidHeaderSyntax
+            }
+            guard foundLF else { break }
 
-                if requestLine == nil {
-                    if lineSlice.contains(0x0D) {
-                        throw TransferHTTPParseError.malformedRequestLine
-                    }
-                    requestLine = try Self.parseRequestLine(lineSlice)
-                } else if lineSlice.isEmpty {
-                    let parsedLine = requestLine!
+            let lineSlice = buffer[cursor..<(scanIndex - 2)]
+            totalHeadBytes += lineLength
+            cursor = scanIndex
+            endsInCR = false
+
+            if let parsedLine = requestLine {
+                if lineSlice.isEmpty {
                     let head = try Self.finalizeHead(requestLine: parsedLine, headers: headers)
                     let bodyPrefix = cursor < buffer.count ? Data(buffer[cursor...]) : Data()
                     buffer.removeAll()
-                    isComplete = true
+                    completedHead = head
                     return .complete(head: head, bodyPrefix: bodyPrefix)
-                } else {
-                    if lineSlice.contains(0x0D) {
-                        throw TransferHTTPParseError.invalidHeaderSyntax
-                    }
-                    if headers.count >= max(0, limits.maxHeaderCount) {
-                        throw TransferHTTPParseError.tooManyHeaders
-                    }
-                    let header = try Self.parseHeaderLine(lineSlice)
-                    headers.append(header)
                 }
+                if headers.count >= max(0, limits.maxHeaderCount) {
+                    throw TransferHTTPParseError.tooManyHeaders
+                }
+                let header = try Self.parseHeaderLine(lineSlice)
+                headers.append(header)
             } else {
-                let remaining = buffer.count - cursor
-                if totalHeadBytes + remaining > maxBytes {
-                    throw TransferHTTPParseError.headersTooLarge
-                }
-                if remaining > 1, buffer[cursor..<(buffer.count - 1)].contains(0x0D) {
-                    if requestLine == nil {
-                        throw TransferHTTPParseError.malformedRequestLine
-                    } else {
-                        throw TransferHTTPParseError.invalidHeaderSyntax
-                    }
-                }
-                break
+                requestLine = try Self.parseRequestLine(lineSlice)
             }
         }
 
+        scannedLineBytes = scanIndex - cursor
+        trailingCR = endsInCR
         if cursor > 0 {
             buffer.removeFirst(cursor)
         }
@@ -177,7 +183,8 @@ public struct TransferHTTPRequestParser: Sendable {
     }
 
     public mutating func finishAtEOF() throws -> TransferHTTPRequestHead {
-        throw TransferHTTPParseError.truncatedHead
+        guard let completedHead else { throw TransferHTTPParseError.truncatedHead }
+        return completedHead
     }
 
     private static func parseRequestLine(_ bytes: ArraySlice<UInt8>) throws -> ParsedRequestLine {

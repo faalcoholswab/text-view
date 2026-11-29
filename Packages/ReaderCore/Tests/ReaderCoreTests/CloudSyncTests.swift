@@ -370,8 +370,11 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(journal.stoppedBookKeys.isEmpty)
         let meta = try XCTUnwrap(journal.batchEnvelope(for: records[0].recordID, now: base))
         journal.acknowledge(meta, serverSystemFields: nil)
-        // Published again: a later deletion is another device's withdrawal.
+        // Published again: a later deletion is another device's withdrawal once the server confirms it.
         journal.receiveServerDeletion(recordID: records[0].recordID)
+        XCTAssertTrue(journal.stoppedBookKeys.isEmpty)
+        let check = try XCTUnwrap(journal.pendingDeletionChecks[records[0].recordID])
+        journal.resolveDeletionCheck(recordID: records[0].recordID, generation: check, exists: false)
         XCTAssertEqual(journal.stoppedBookKeys, [key])
     }
 

@@ -20,6 +20,7 @@ indirect enum MDInline {
 struct MDInlineParser {
     let references: [String: MDReference]
     let limits: MarkdownLimits
+    var textOnly = false
 
     /// Allowed external schemes; the reader shows them as links but never opens them.
     static let externalSchemes: Set<String> = ["http", "https", "mailto"]
@@ -85,9 +86,14 @@ struct MDInlineParser {
                     html += "</span>"
                 }
             case let .image(src, alt, title):
+                let safeImage = Self.isSafeImage(src)
+                if textOnly, safeImage {
+                    html += "<img/>"
+                    continue
+                }
                 var altText = ""
                 Self.plain(alt, into: &altText)
-                if Self.isSafeImage(src) {
+                if safeImage {
                     html += "<img src=\""
                     html.escaped(src)
                     html += "\" alt=\""

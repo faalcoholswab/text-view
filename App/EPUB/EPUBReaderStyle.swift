@@ -79,6 +79,8 @@ struct EPUBReaderStyle: Equatable {
         let reduceMotion: Bool
         let reducedPower: Bool
         let importedFontID: UUID?
+        /// The colors shown, which change with the system appearance when the theme follows it.
+        let colors: EPUBReaderColors
     }
 
     /// The viewer rebuilds its body on every position and page report; the style it passes along
@@ -91,7 +93,7 @@ struct EPUBReaderStyle: Equatable {
         let imported = ReaderFont.importedRecord(for: settings.text.customFontName)
         let inputs = Inputs(
             settings: settings, textScale: textScale, reduceMotion: reduceMotion, reducedPower: reducedPower,
-            importedFontID: imported?.id
+            importedFontID: imported?.id, colors: EPUBReaderColors(settings.palette)
         )
         if let last = Self.last, last.inputs == inputs {
             self = last.style
@@ -108,7 +110,7 @@ struct EPUBReaderStyle: Equatable {
             verticalMargin: text.verticalMargin, imageZoom: settings.reader.imageZoomTrigger,
             allowManualPageTurn: settings.speech.allowManualPageTurn
         )
-        colors = EPUBReaderColors(settings.palette)
+        colors = inputs.colors
         let size = Self.number(max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1)))
         let line = Self.number(text.lineHeightMultiple)
         let margin = Self.number(text.horizontalMargin)
@@ -124,6 +126,8 @@ struct EPUBReaderStyle: Equatable {
         let indent = Self.em(text.firstLineIndent)
         let tracking = text.letterSpacing == 0 ? ""
             : "body, body * { letter-spacing: \(Self.em(text.letterSpacing)) !important; }"
+        let wordGap = text.wordSpacing == 0 ? ""
+            : "body, body * { word-spacing: \(Self.em(text.wordSpacing)) !important; }"
         let indented = text.firstLineIndent == 0 ? "" : "body p { text-indent: \(indent) !important; }"
         // Body text and its neutral wrappers take the weight, over the book's own declarations
         // (inline ones too); headings and strong emphasis stay bolder than the text around them.
@@ -196,6 +200,7 @@ struct EPUBReaderStyle: Equatable {
         body.tv-text .tv-empty { color: \(secondary) !important; text-align: center; margin-block-start: 3em !important; \
         text-indent: 0 !important; }
         \(tracking)
+        \(wordGap)
         \(weight)
         \(justified)
         \(hyphens)

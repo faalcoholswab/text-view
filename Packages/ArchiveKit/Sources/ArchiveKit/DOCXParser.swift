@@ -16,11 +16,29 @@ public enum DOCXParser {
     }
 
     public static func convert(fileURL: URL, limits: ConvertedBookLimits = .standard) throws -> ConvertedBook {
+        try convert(archive: openArchive(fileURL, limits: limits), limits: limits)
+    }
+
+    public static func chapterSource(
+        fileURL: URL, limits: ConvertedBookLimits = .standard, checkpoint: () async throws -> Void
+    ) async throws -> ConvertedChapterSource {
+        try await checkpoint()
+        return try await chapterSource(archive: openArchive(fileURL, limits: limits), limits: limits, checkpoint: checkpoint)
+    }
+
+    public static func chapterSource(
+        archive: any ArchiveReading, limits: ConvertedBookLimits = .standard, checkpoint: () async throws -> Void
+    ) async throws -> ConvertedChapterSource {
+        try await checkpoint()
+        var converter = try makeConverter(archive: archive, limits: limits, textOnly: true)
+        return try await converter.chapterSource(checkpoint: checkpoint)
+    }
+
+    private static func openArchive(_ fileURL: URL, limits: ConvertedBookLimits) throws -> ZipArchiveReader {
         let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 } ?? 0
         guard UInt64(size) <= limits.maxInputBytes else { throw ConvertedBookError.limitExceeded("파일 크기") }
-        let reader: ZipArchiveReader
         do {
-            reader = try ZipArchiveReader(fileURL: fileURL, limits: archiveLimits)
+            return try ZipArchiveReader(fileURL: fileURL, limits: archiveLimits)
         } catch ArchiveOpenError.notZipArchive {
             throw ConvertedBookError.notRecognized
         } catch ArchiveOpenError.encryptedArchive {
@@ -28,18 +46,23 @@ public enum DOCXParser {
         } catch let error as ArchiveOpenError {
             throw Self.error(for: error)
         }
-        return try convert(archive: reader, limits: limits)
     }
 
     public static func convert(archive: any ArchiveReading, limits: ConvertedBookLimits = .standard) throws -> ConvertedBook {
+        var converter = try makeConverter(archive: archive, limits: limits, textOnly: false)
+        return try converter.convert()
+    }
+
+    private static func makeConverter(
+        archive: any ArchiveReading, limits: ConvertedBookLimits, textOnly: Bool
+    ) throws -> DOCXConverter {
         let index: EPUBArchiveIndex
         do { index = try EPUBArchiveIndex(archive: archive) }
         catch { throw ConvertedBookError.damaged("ZIP 목록") }
         // Password-protected Word files are an OLE compound file, not a ZIP; a ZIP without the
         // main document is not Word.
         guard let documentPath = try mainDocumentPath(index, limits: limits) else { throw ConvertedBookError.notRecognized }
-        var converter = DOCXConverter(index: index, documentPath: documentPath, limits: limits)
-        return try converter.convert()
+        return DOCXConverter(index: index, documentPath: documentPath, limits: limits, textOnly: textOnly)
     }
 
     static func error(for error: ArchiveOpenError) -> ConvertedBookError {
@@ -109,6 +132,7 @@ private struct DOCXConverter {
     let index: EPUBArchiveIndex
     let documentPath: String
     let limits: ConvertedBookLimits
+    let textOnly: Bool
     private var resources: ConvertedResourceSet
     private var relationships: [String: DOCXRelationship] = [:]
     private var styles: [String: Style] = [:]
@@ -134,10 +158,11 @@ private struct DOCXConverter {
         var anchor: String?
     }
 
-    init(index: EPUBArchiveIndex, documentPath: String, limits: ConvertedBookLimits) {
+    init(index: EPUBArchiveIndex, documentPath: String, limits: ConvertedBookLimits, textOnly: Bool) {
         self.index = index
         self.documentPath = documentPath
         self.limits = limits
+        self.textOnly = textOnly
         resources = ConvertedResourceSet(limits: limits)
     }
 
@@ -167,24 +192,9 @@ private struct DOCXConverter {
     }
 
     mutating func convert() throws -> ConvertedBook {
-        guard let document = try readXML(documentPath),
-              let body = document.firstDescendant("document")?.firstChild("body") ?? document.firstDescendant("body") else {
-            throw ConvertedBookError.damaged("word/document.xml")
-        }
+        let (blocks, levels, ranges) = try prepareChapters()
         try readRelationships()
-        try readStyles()
-        try readNumbering()
         let metadata = try readCoreProperties()
-
-        var blocks: [Block] = []
-        collectBlocks(body, depth: 0, into: &blocks)
-        guard !blocks.isEmpty else { throw ConvertedBookError.empty }
-        let levels = blocks.map { block -> Int? in
-            if case let .paragraph(_, info) = block { return info.headingLevel }
-            return nil
-        }
-        let points = ConvertedChapterSplitter.splitPoints(levels: levels, maxChapters: limits.maxChapters)
-        let ranges = points.enumerated().map { offset, start in start..<(offset + 1 < points.count ? points[offset + 1] : blocks.count) }
 
         // Anchors (heading ids and bookmarks) by chapter, for links and the TOC.
         var toc: [ConvertedBook.TOCEntry] = []
@@ -209,37 +219,84 @@ private struct DOCXConverter {
         }
         var chapters: [ConvertedBook.Chapter] = []
         for (chapter, range) in ranges.enumerated() {
-            try Task.checkCancellation()
-            var html = ""
-            var lists = ListState()
-            var title: String?
-            for block in blocks[range] {
-                switch block {
-                case let .paragraph(element, info):
-                    if let list = info.list {
-                        lists.item(ordered: list.ordered, level: list.level, into: &html)
-                        renderInline(element, depth: 0, into: &html)
-                    } else {
-                        lists.closeAll(into: &html)
-                        renderParagraph(element, info: info, into: &html)
-                        if title == nil, info.headingLevel != nil {
-                            title = XHTMLText.shortTitle(element.textContent(limit: 1_024), limit: 80)
-                        }
-                    }
-                case let .table(table):
-                    lists.closeAll(into: &html)
-                    renderTable(table, depth: 0, into: &html)
-                }
-            }
-            lists.closeAll(into: &html)
             let fallback = chapter == 0 && !metadata.title.isEmpty ? metadata.title : "\(chapter + 1)장"
-            chapters.append(ConvertedBook.Chapter(title: title.flatMap { $0.isEmpty ? nil : $0 } ?? fallback, body: html))
+            chapters.append(try renderChapter(blocks[range], fallback: fallback))
         }
         let firstHeading = toc.first?.title ?? ""
         return ConvertedBook(
             title: metadata.title.isEmpty ? firstHeading : metadata.title, authors: metadata.authors,
             language: metadata.language, chapters: chapters, toc: toc, resources: resources.resources
         )
+    }
+
+    mutating func chapterSource(checkpoint: () async throws -> Void) async throws -> ConvertedChapterSource {
+        try await checkpoint()
+        let body = try documentBody()
+        try await checkpoint()
+        try readStyles()
+        try await checkpoint()
+        try readNumbering()
+        try await checkpoint()
+        let (blocks, _, ranges) = try chapterPlan(body)
+        var converter = self
+        return ConvertedChapterSource(count: ranges.count) { chapter in
+            try converter.renderChapter(blocks[ranges[chapter]], fallback: "\(chapter + 1)장")
+        }
+    }
+
+    private mutating func prepareChapters() throws -> ([Block], [Int?], [Range<Int>]) {
+        let body = try documentBody()
+        try readStyles()
+        try readNumbering()
+        return try chapterPlan(body)
+    }
+
+    private func documentBody() throws -> MarkupElement {
+        guard let document = try readXML(documentPath),
+              let body = document.firstDescendant("document")?.firstChild("body") ?? document.firstDescendant("body") else {
+            throw ConvertedBookError.damaged("word/document.xml")
+        }
+        return body
+    }
+
+    private mutating func chapterPlan(_ body: MarkupElement) throws -> ([Block], [Int?], [Range<Int>]) {
+        var blocks: [Block] = []
+        collectBlocks(body, depth: 0, into: &blocks)
+        guard !blocks.isEmpty else { throw ConvertedBookError.empty }
+        let levels = blocks.map { block -> Int? in
+            if case let .paragraph(_, info) = block { return info.headingLevel }
+            return nil
+        }
+        let points = ConvertedChapterSplitter.splitPoints(levels: levels, maxChapters: limits.maxChapters)
+        let ranges = points.enumerated().map { offset, start in start..<(offset + 1 < points.count ? points[offset + 1] : blocks.count) }
+        return (blocks, levels, ranges)
+    }
+
+    private mutating func renderChapter(_ blocks: ArraySlice<Block>, fallback: String) throws -> ConvertedBook.Chapter {
+        var html = ""
+        var lists = ListState()
+        var title: String?
+        for block in blocks {
+            try Task.checkCancellation()
+            switch block {
+            case let .paragraph(element, info):
+                if let list = info.list {
+                    lists.item(ordered: list.ordered, level: list.level, into: &html)
+                    renderInline(element, depth: 0, into: &html)
+                } else {
+                    lists.closeAll(into: &html)
+                    renderParagraph(element, info: info, into: &html)
+                    if title == nil, info.headingLevel != nil {
+                        title = XHTMLText.shortTitle(element.textContent(limit: 1_024), limit: 80)
+                    }
+                }
+            case let .table(table):
+                lists.closeAll(into: &html)
+                renderTable(table, depth: 0, into: &html)
+            }
+        }
+        lists.closeAll(into: &html)
+        return ConvertedBook.Chapter(title: title.flatMap { $0.isEmpty ? nil : $0 } ?? fallback, body: html)
     }
 
     // MARK: Parts
@@ -595,6 +652,7 @@ private struct DOCXConverter {
 
     /// `<img>` tags for the images a drawing or VML picture embeds.
     private mutating func imageTags(_ element: MarkupElement) -> [String] {
+        guard !textOnly else { return [] }
         let alt = element.firstDescendant("docpr")?.attribute("descr") ?? ""
         var ids: [String] = []
         for blip in element.descendants("blip") { if let id = blip.attribute("embed") { ids.append(id) } }

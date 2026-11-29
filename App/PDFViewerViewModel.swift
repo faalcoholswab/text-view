@@ -31,11 +31,13 @@ final class PDFViewerViewModel {
     private(set) var outline: [PDFOutlineRow] = []
     private(set) var isLoading = true
     private(set) var loadError: String?
+    private(set) var marginCrop: PDFMarginCropScanner.PreparedCrop?
     let search = ReaderSearchController<PDFSearchLocation>()
     let thumbnails = PDFThumbnailLoader()
     let autoScroll = SmoothAutoScrollController()
 
     @ObservationIgnored private var openTask: Task<Void, Never>?
+    @ObservationIgnored private var marginCropSource: PDFMarginCropScanner.Source?
     @ObservationIgnored private var active = false
     @ObservationIgnored private var requestToken = 0
     @ObservationIgnored private var displayConfirmed = false
@@ -88,6 +90,14 @@ final class PDFViewerViewModel {
 
     func retry() {
         if active, document == nil { open() }
+    }
+
+    func prepareMarginCrop(_ mode: ViewerSettings.PDF.MarginCropMode) async {
+        guard mode != .off, marginCrop?.mode != mode, let document, let marginCropSource else { return }
+        guard let crop = try? await PDFMarginCropScanner.prepare(
+            marginCropSource, mode: mode, pageCount: pageCount, measured: marginCrop?.pages
+        ), !Task.isCancelled, document === self.document else { return }
+        marginCrop = crop
     }
 
     /// A programmatic jump; the view applies it and answers with `didLand` or `didGiveUp`. The
@@ -147,6 +157,11 @@ final class PDFViewerViewModel {
         session.pageDidChange(page, pageCount: pageCount)
     }
 
+    func didShowFinalPage(after request: PDFPageRequest) {
+        guard canNavigate, request == pageRequest else { return }
+        session.didShowEnd()
+    }
+
     func addBookmark() {
         guard canNavigate, let page = document?.page(at: currentPage) else { return }
         var preview = String(localized: "\(currentPage + 1)쪽")
@@ -173,6 +188,8 @@ final class PDFViewerViewModel {
         pageRequest = nil
         zoomScale = nil
         outline = []
+        marginCropSource = nil
+        marginCrop = nil
         document = nil
     }
 
@@ -192,7 +209,10 @@ final class PDFViewerViewModel {
                 outline = opened.outline
                 currentPage = session.restoredPage(pageCount: pageCount)
                 displayConfirmed = false
-                if let url = document.documentURL { thumbnails.open(fileURL: url, fileAccess: latest.fileAccess) }
+                if let url = document.documentURL {
+                    thumbnails.open(fileURL: url, fileAccess: latest.fileAccess)
+                    marginCropSource = PDFMarginCropScanner.Source(url: url, fileAccess: latest.fileAccess)
+                }
                 self.document = document
                 request(currentPage)
                 isLoading = false

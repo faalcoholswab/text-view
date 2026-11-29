@@ -58,6 +58,7 @@ final class LibrarySession {
     @ObservationIgnored private var needsFullCatalog = false
     @ObservationIgnored private var pendingCatalogBooks = Set<UUID>()
     @ObservationIgnored private var readerWrites: [UUID: PendingReaderWrite] = [:]
+    @ObservationIgnored private var failedReaderPositions = Set<UUID>()
     @ObservationIgnored private var saveAssertions: [UUID: ReaderBackgroundSave] = [:]
     @ObservationIgnored private var readerCompletion: ReaderCompletion?
     private(set) var catalogVersion = 0
@@ -92,6 +93,7 @@ final class LibrarySession {
     /// Restored settings or reading stats whose journal is committed but not yet applied.
     private(set) var backupPreferencesPending = false
     @ObservationIgnored private weak var attachedSettings: ViewerSettingsStore?
+    @ObservationIgnored private var layerSync: Task<Void, Never>?
     @ObservationIgnored private weak var attachedReadingStats: ReadingStatsStore?
 
     private struct PendingReaderWrite {
@@ -102,7 +104,12 @@ final class LibrarySession {
     private struct ReaderCompletion {
         let bookID: UUID
         let onFinish: @MainActor (UUID, Date) -> Void
+        let onReachEnd: @MainActor () -> Void
         var reported = false
+        var reachedEnd = false
+        /// Paged chapters finish when their settled last page shows (`readerDidDisplayEntireFinalChapter`),
+        /// never from a saved position near the end.
+        var completesAtShownEnd = false
     }
 
     var canWrite: Bool { status == .persistent }
@@ -128,7 +135,7 @@ final class LibrarySession {
             defer { opening = nil }
             do {
                 let (container, writer, wasExistingInstallation) = try await Task.detached(priority: .userInitiated) {
-                    let schema = Schema(versionedSchema: LibrarySchemaV4.self)
+                    let schema = Schema(versionedSchema: LibraryCurrentSchema.self)
                     let configuration = ModelConfiguration(
                         "TextViewLibrary", schema: schema, groupContainer: .none, cloudKitDatabase: .none
                     )
@@ -171,6 +178,7 @@ final class LibrarySession {
                 attemptedCatalogRevision = requestedCatalogRevision
                 catalogRefreshFailed = false
                 applyCatalog(initialCatalog)
+                await attachViewerSettingsLayers(using: writer)
                 refreshBookmarks()
                 backupPublicationRecoveryPending = !publicationReady
                 backupPublicationRecoveryError = publicationReady ? nil
@@ -190,9 +198,74 @@ final class LibrarySession {
         return writer
     }
 
+    /// Hands the books' own viewer settings to the settings store, which writes changes back here.
+    private func attachViewerSettingsLayers(using writer: LibraryStoreActor) async {
+        await serializedLayerSync { await self.attachLayersNow(using: writer) }
+    }
+
+    /// Runs one reconcile-and-apply at a time, in call order: an overlapping one could apply a later
+    /// reconcile that found nothing to move before an earlier one's moves, dropping the edits they carry.
+    private func serializedLayerSync(_ body: @escaping @MainActor () async -> Void) async {
+        let previous = layerSync
+        let task = Task { @MainActor in
+            await previous?.value
+            await body()
+        }
+        layerSync = task
+        await task.value
+    }
+
+    private func attachLayersNow(
+        using writer: LibraryStoreActor, after reconcile: ViewerSettingsLayerReconciliation? = nil
+    ) async {
+        guard let settings = attachedSettings else { return }
+        do {
+            let layers: [String: Data]
+            let reconciled: ViewerSettingsLayerReconciliation
+            if let reconcile {
+                // Reconciling again would find nothing to move and drop the edits this one moved.
+                (layers, reconciled) = (try await writer.viewerSettingsOverrideRows(), reconcile)
+            } else {
+                (layers, reconciled) = try await writer.viewerSettingsOverrides()
+            }
+            settings.attachLayers(layers, reconciled: reconciled) { key, data in
+                do {
+                    try await writer.saveViewerSettingsOverride(data, forKey: key)
+                } catch {
+                    Self.logger.error("A book's own viewer settings could not be saved yet; the change stays pending.")
+                    throw error
+                }
+            }
+        } catch {
+            Self.logger.error("Books' own viewer settings could not be loaded; books use the defaults.")
+        }
+    }
+
+    /// Uncommitted changes in the settings store follow every reconcile, even one that moved nothing:
+    /// a change to a series or folder no book uses any more is dropped there.
+    private func reconcileViewerSettingsLayers(using writer: LibraryStoreActor) async {
+        await serializedLayerSync { await self.reconcileLayersNow(using: writer) }
+    }
+
+    private func reconcileLayersNow(using writer: LibraryStoreActor) async {
+        guard let settings = attachedSettings, settings.layersAvailable else { return }
+        do {
+            let reconciled = try await writer.reconcileViewerSettingsLayers()
+            if reconciled.plan.changesLayers {
+                await attachLayersNow(using: writer, after: reconciled)
+            } else {
+                settings.follow(reconciled)
+            }
+        } catch {
+            Self.logger.error("Series and folder viewer settings could not be reconciled; the next change retries.")
+        }
+    }
+
     /// `using` supplies the writer while the library is still opening.
     func applyPendingBackupPreferences(using openingWriter: LibraryStoreActor? = nil) async throws {
         guard let writer = openingWriter ?? self.writer else { throw LibraryStoreError.unavailable }
+        // A committed restore may have brought books' own settings; the open path loads them itself.
+        if openingWriter == nil { await attachViewerSettingsLayers(using: writer) }
         guard let journal = try await writer.committedBackupPreferences() else {
             backupPreferencesPending = false
             return
@@ -247,6 +320,16 @@ final class LibrarySession {
         return ReadingSelection(book: selection.book, progress: selection.progress, fileAccess: access)
     }
 
+    func readerBookNeighbors(for id: UUID, isSecretVault: Bool) -> BookNeighbors {
+        guard !isSecretVault || isVaultUnlocked else { return .none }
+        let scope = isSecretVault ? vaultGrid : publicGrid
+        return BookNeighbors.around(id, in: scope.rows.map(\.book))
+    }
+
+    func publicBookForSpotlight(_ id: UUID) -> Book? {
+        publicGrid.rows.first(where: { $0.id == id })?.book
+    }
+
     func openReadingFile(for book: Book) async throws -> BookFileAccess.Lease {
         guard canPresent(book) else { throw LibraryOrganizationError.vaultLocked }
         let actor = try await store()
@@ -280,6 +363,7 @@ final class LibrarySession {
         onFailure: @escaping @MainActor () -> Void
     ) {
         guard canWrite else {
+            if progress != nil { failedReaderPositions.insert(id) }
             onFailure()
             return
         }
@@ -333,21 +417,22 @@ final class LibrarySession {
                 let actor = try await store()
                 var before: ReadingSelection?
                 if readerCompletion?.bookID == id, readerCompletion?.reported == false,
-                   let progress, progress.fraction >= 0.98 {
+                   readerCompletion?.completesAtShownEnd == false, let progress, progress.fraction >= 0.98 {
                     before = try? await actor.readingSelection(id)
                 }
                 try await operation(actor)
-                if readerCompletion?.bookID == id, readerCompletion?.reported == false,
-                   let before, !Self.isFinished(before),
+                if progress != nil { failedReaderPositions.remove(id) }
+                if readerCompletion?.bookID == id, let before, !Self.isFinished(before),
                    let after = try? await actor.readingSelection(id),
-                   let progress = after.progress, progress.updatedAt != before.progress?.updatedAt,
+                   let saved = after.progress, saved.updatedAt != before.progress?.updatedAt,
                    Self.isFinished(after) {
-                    reportReaderCompletion(for: id, at: progress.updatedAt)
+                    reportReaderCompletion(for: id, at: saved.updatedAt)
                 }
                 return
             } catch {
                 Self.logger.error("Reader write failed: \(String(describing: error), privacy: .private)")
                 guard attempt < retries, readerWrites[id]?.token == token else {
+                    if progress != nil { failedReaderPositions.insert(id) }
                     onFailure()
                     return
                 }
@@ -370,12 +455,30 @@ final class LibrarySession {
         }
     }
 
-    func observeReaderCompletion(for id: UUID, onFinish: @escaping @MainActor (UUID, Date) -> Void) {
-        readerCompletion = ReaderCompletion(bookID: id, onFinish: onFinish)
+    func observeReaderCompletion(
+        for id: UUID, onFinish: @escaping @MainActor (UUID, Date) -> Void,
+        onReachEnd: @escaping @MainActor () -> Void
+    ) {
+        failedReaderPositions.remove(id)
+        readerCompletion = ReaderCompletion(bookID: id, onFinish: onFinish, onReachEnd: onReachEnd)
     }
 
-    /// A final EPUB/HTML chapter can be read in full without moving its saved scroll position.
+    func readerDidShowEnd(for id: UUID) {
+        guard var completion = readerCompletion, completion.bookID == id, !completion.reachedEnd else { return }
+        completion.reachedEnd = true
+        readerCompletion = completion
+        completion.onReachEnd()
+    }
+
+    func readerCompletesAtShownEnd(_ value: Bool, for id: UUID) {
+        guard readerCompletion?.bookID == id, readerCompletion?.completesAtShownEnd != value else { return }
+        readerCompletion?.completesAtShownEnd = value
+    }
+
+    /// A final EPUB/HTML chapter can be read in full without moving its saved scroll position, and a
+    /// paged one ends on its settled last page.
     func readerDidDisplayEntireFinalChapter(for id: UUID) {
+        readerDidShowEnd(for: id)
         reportReaderCompletion(for: id, at: Date())
     }
 
@@ -388,8 +491,16 @@ final class LibrarySession {
 
     func readerDidClose(_ id: UUID) async {
         await drainReaderWrites(for: id)
+        failedReaderPositions.remove(id)
         if readerCompletion?.bookID == id { readerCompletion = nil }
         await refreshCatalogNow(bookID: id)
+    }
+
+    enum ReaderPositionSaveState { case pending, failed, saved }
+
+    func readerPositionSaveState(for id: UUID) -> ReaderPositionSaveState {
+        if readerWrites[id] != nil { return .pending }
+        return failedReaderPositions.contains(id) ? .failed : .saved
     }
 
     func refreshReaderCatalog(for id: UUID) async {
@@ -400,6 +511,8 @@ final class LibrarySession {
         guard let progress = selection.progress else { return false }
         return isFinished(progress, format: selection.book.format, fileSize: selection.book.fileSizeBytes)
     }
+
+    static let chapterEndProgress = 0.995
 
     static func isFinished(_ progress: ReadingProgress, format: BookFormat, fileSize: UInt64) -> Bool {
         switch format {
@@ -412,11 +525,11 @@ final class LibrarySession {
             // alone can get close to 1 before the last chapter in a long book.
             let location = progress.epubLocation
             let fractionIfLast = location.bookFraction(chapterCount: location.chapterIndex + 1)
-            return location.chapterProgress >= 0.995 && abs(progress.fraction - fractionIfLast) < 1e-9
+            return location.chapterProgress >= chapterEndProgress && abs(progress.fraction - fractionIfLast) < 1e-9
         }
     }
 
-    private func drainReaderWrites(for id: UUID) async {
+    func drainReaderWrites(for id: UUID) async {
         while let write = readerWrites[id] { await write.task.value }
     }
 
@@ -428,6 +541,8 @@ final class LibrarySession {
     ) async throws -> T {
         let actor = try await store()
         let result = try await operation(actor)
+        // A move, rename, deletion or restore can leave series and folder layers unused or renamed.
+        if refresh != .bookmarks { await reconcileViewerSettingsLayers(using: actor) }
         switch refresh {
         case .catalog:
             await refreshCatalogNow()
@@ -713,6 +828,21 @@ final class LibrarySession {
 }
 
 extension LibrarySession {
+    func librarySearchBooks() -> [Book] {
+        let rows = isVaultUnlocked ? publicGrid.rows + vaultGrid.rows : publicGrid.rows
+        return rows.compactMap { row in
+            let book = row.book
+            return book.format != .comicArchive && canPresent(book) ? book : nil
+        }
+    }
+
+    func librarySearchSourceIsCurrent(_ book: Book) -> Bool {
+        _ = catalogVersion
+        return canPresent(book) && catalogRowsByID[book.id]?.book.hasSameLibrarySearchSource(as: book) == true
+    }
+}
+
+extension LibrarySession {
     func unlockVault(using privacyLock: PrivacyLockManager) {
         guard privacyLock.isEnabled, !privacyLock.isLocked, privacyLock.consumeVaultAuthentication() else { return }
         vaultAuthorization?.revoke()
@@ -921,6 +1051,7 @@ extension LibrarySession {
                 ? (summary.deletedCount == ids.count ? ids : [])
                 : Set(ids.filter { catalogRowsByID[$0] == nil })
             if !deleted.isEmpty {
+                attachedSettings?.forgetBooks(deleted)
                 // Converted EPUB copies go with the managed files through the writer's deletion journal.
                 try? await PDFOCRReflowService.shared.evictThrowing(bookIDs: deleted)
                 await AIVaultTransition.didDeleteBooks(deleted)

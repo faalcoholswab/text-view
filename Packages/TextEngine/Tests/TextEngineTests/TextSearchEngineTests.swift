@@ -212,6 +212,26 @@ final class TextSearchEngineTests: XCTestCase {
         }
     }
 
+    func testChunkCheckpointCanStopSearchBeforeReadingTheNextChunk() async throws {
+        enum Paused: Error { case stop }
+        actor Checkpoint {
+            var calls = 0
+            func enter() throws {
+                calls += 1
+                if calls == 2 { throw Paused.stop }
+            }
+        }
+        let checkpoint = Checkpoint()
+        try await withFixture(Data("first one then needle".utf8)) { url in
+            do {
+                _ = try await TextSearchEngine.search(fileURL: url, query: "needle", chunkSize: 9) {
+                    try await checkpoint.enter()
+                }
+                XCTFail("Search ignored the checkpoint before the second chunk")
+            } catch Paused.stop {}
+        }
+    }
+
     func testEmptyAndWhitespaceOnlyQueriesDoNotOpenTheFile() async throws {
         try await withFixture(Data()) { url in
             try FileManager.default.removeItem(at: url)

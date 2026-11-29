@@ -138,6 +138,8 @@ final class PrivacyLockManager {
         let request = try begin()
         defer { finish(request) }
         let credential = try await makeCredential(pin: pin, request: request)
+        do { try LibrarySpotlight.shared.requirePurge() }
+        catch { throw PrivacyLockError.storage }
         try save(PrivacyLockRecord(credential: credential))
     }
 

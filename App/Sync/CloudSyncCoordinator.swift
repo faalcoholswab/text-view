@@ -564,6 +564,7 @@ final class CloudSyncCoordinator {
         session.hiddenKeys = export.hiddenBookKeys
         if export.hasNewBooks || revealed { session.uploadsPending = true }
         let deviceID = await session.service.deviceID
+        await noteOwnStats(session, deviceID: deviceID)
         var records = export.records
         if let stats = await ownStatsRecord(session, deviceID: deviceID) { records.append(stats) }
         if let settings = localSettingsRecord() { records.append(settings) }
@@ -634,14 +635,16 @@ final class CloudSyncCoordinator {
         guard let readingStats, let document = readingStats.cloudDocument() else { return nil }
         let finished = document.localFinishedBookIDs
         let keys = finished.isEmpty ? [:] : await session.store.cloudBookKeys(forIDs: finished)
+        guard isCurrent(session), let own = await readingStats.prepareOwnCloudStats(deviceID: deviceID, keys: keys) else {
+            return nil
+        }
         let baseline = Self.baseline
         return await Task.detached(priority: .utility) { () -> CloudSyncLocalRecord? in
-            let own = document.ownContribution(deviceID: deviceID) { keys[$0] }
             return try? CloudSyncLocalRecord.make(.readingStats, key: deviceID, payload: own, createdAt: baseline)
         }.value
     }
 
-    /// The cloud copy of this device's record is remembered, so a reset carries its total on.
+    /// Remembers the cloud total for reset, including any deletion that invalidates the old total.
     private func noteOwnStats(_ session: CloudSyncSession, deviceID: String) async {
         guard let own = await session.service.statsContribution(of: deviceID), isCurrent(session) else { return }
         readingStats?.mergeCloud([own], localDeviceID: deviceID)
@@ -651,12 +654,7 @@ final class CloudSyncCoordinator {
     /// overwritten. Nothing is acknowledged while the statistics are not loaded.
     private func applyStats(_ requests: [CloudSyncApplyRequest], deviceID: String) -> [CloudSyncApplyOutcome] {
         guard !requests.isEmpty, let readingStats else { return [] }
-        var contributions: [CloudReadingStatsContribution] = []
-        for request in requests where !request.envelope.isDeleted {
-            if let contribution = try? request.envelope.decodePayload(CloudReadingStatsContribution.self) {
-                contributions.append(contribution)
-            }
-        }
+        let contributions = requests.compactMap { CloudReadingStatsContribution(envelope: $0.envelope) }
         guard readingStats.mergeCloud(contributions, localDeviceID: deviceID) else { return [] }
         return requests.map { CloudSyncApplyOutcome(appliedEnvelope: $0.envelope, localDigest: $0.expectedLocalDigest) }
     }
@@ -671,7 +669,7 @@ final class CloudSyncCoordinator {
     private func localSettingsRecord() -> CloudSyncLocalRecord? {
         guard let settings else { return nil }
         return try? CloudSyncLocalRecord.make(
-            .viewerSettings, key: Self.settingsKey, payload: settings.value, createdAt: Self.baseline
+            .viewerSettings, key: Self.settingsKey, payload: settings.defaultValue, createdAt: Self.baseline
         )
     }
 

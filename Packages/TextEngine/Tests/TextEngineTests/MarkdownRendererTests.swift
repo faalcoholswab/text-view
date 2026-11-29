@@ -61,6 +61,23 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(html.contains("<blockquote>\n<p>quoted <strong>text</strong>\nlazy line</p>\n<blockquote>\n<p>nested</p>"), html)
     }
 
+    func testTextSearchChaptersKeepRenderedTextButOmitInlineImagePayloads() throws {
+        let next = try MarkdownRenderer.chapterSource("""
+        # First
+        A ![dot](data:image/png;base64,iVBORw0KGgo=) lighthouse
+
+        # Second
+        Another ![remote label](https://example.com/photo.png)
+        """, chapterFileName: { "ch\($0 + 1).xhtml" })
+        let first = try XCTUnwrap(next())
+        let second = try XCTUnwrap(next())
+        XCTAssertEqual([first.title, second.title], ["First", "Second"])
+        XCTAssertTrue(first.body.contains(" lighthouse"))
+        XCTAssertFalse(first.body.contains("iVBORw0KGgo="))
+        XCTAssertTrue(second.body.contains("remote label"))
+        XCTAssertNil(try next())
+    }
+
     func testListsTasksAndOrderedStart() throws {
         let html = try body("""
         - one

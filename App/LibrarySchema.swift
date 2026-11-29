@@ -719,6 +719,36 @@ enum LibrarySchemaV4: VersionedSchema {
     }
 }
 
+enum LibrarySchemaV5: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(5, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        LibrarySchemaV4.models + [ViewerSettingsOverrideRecord.self]
+    }
+
+    /// One scope's `ViewerSettingsOverride`, keyed by `ViewerSettingsScope.storageKey`. Kept apart
+    /// from `BookRecord` so a series or folder layer can use the same record.
+    @Model
+    final class ViewerSettingsOverrideRecord {
+        @Attribute(.unique) var scopeKey: String
+        var settingsData: Data
+        var updatedAt: Date
+        /// JSON `[UUID]` of the books last seen using a series or folder layer, so a series rename
+        /// can carry the layer to the new title (`ViewerSettingsLayerLifecycle`).
+        var memberBookIDsData: Data?
+
+        init(scopeKey: String, settingsData: Data, updatedAt: Date = Date()) {
+            self.scopeKey = scopeKey
+            self.settingsData = settingsData
+            self.updatedAt = updatedAt
+        }
+
+        var memberBookIDs: Set<UUID> {
+            get { Set(memberBookIDsData.flatMap { try? JSONDecoder().decode([UUID].self, from: $0) } ?? []) }
+            set { memberBookIDsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue.sorted { $0.uuidString < $1.uuidString }) }
+        }
+    }
+}
+
 typealias BookRecord = LibrarySchemaV4.BookRecord
 typealias BookmarkRecord = LibrarySchemaV4.BookmarkRecord
 typealias FolderRecord = LibrarySchemaV3.FolderRecord
@@ -726,16 +756,21 @@ typealias TagRecord = LibrarySchemaV3.TagRecord
 typealias AnnotationRecord = LibrarySchemaV4.AnnotationRecord
 typealias CollectionRecord = LibrarySchemaV3.CollectionRecord
 typealias PendingPreferencesRecord = LibrarySchemaV3.PendingPreferencesRecord
+typealias ViewerSettingsOverrideRecord = LibrarySchemaV5.ViewerSettingsOverrideRecord
+/// The schema the library store opens with.
+typealias LibraryCurrentSchema = LibrarySchemaV5
 
 enum LibraryMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self]
+        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self, LibrarySchemaV5.self]
     }
     static var stages: [MigrationStage] {
         [
             MigrationStage.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
             MigrationStage.lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
-            MigrationStage.lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self)
+            MigrationStage.lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
+            // Adds only the override entity; every existing record is carried over as is.
+            MigrationStage.lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchemaV5.self)
         ]
     }
 }
