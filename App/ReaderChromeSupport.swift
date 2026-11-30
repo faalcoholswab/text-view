@@ -710,13 +710,13 @@ struct ReaderJumpReturnButton: View {
         let hint: LocalizedStringKey = back ? "이동하기 전에 읽던 곳으로 돌아가요." : "돌아가기 전에 보던 곳으로 다시 가요."
         Button(action: action) {
             Label(title, systemImage: back ? "arrow.uturn.backward" : "arrow.uturn.forward")
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, ReadingSpacing.item)
-            .frame(minHeight: ReadingSpacing.minTouchTarget)
-            .background(palette.chromeBackground, in: Capsule())
-            .overlay { Capsule().strokeBorder(palette.chromeBorder, lineWidth: 1) }
-            .contentShape(Capsule())
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, ReadingSpacing.item)
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .background(palette.chromeBackground, in: Capsule())
+                .overlay { Capsule().strokeBorder(palette.chromeBorder, lineWidth: 1) }
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.accent)
