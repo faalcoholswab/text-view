@@ -735,8 +735,15 @@ final class EPUBViewerViewModel {
 
     /// Crossing a chapter edge while turning pages: forward opens the next chapter at its first
     /// page, backward opens the previous one at its last page.
+    ///
+    /// While a chapter is still loading the turn is taken and dropped: `nextChapter` and
+    /// `previousChapter` count from the chapter being loaded, so a second quick press (or a tap
+    /// before a reopened book shows its saved page) would skip a whole chapter and then save that
+    /// place as the reading position.
     @discardableResult
     func turnChapter(_ step: Int) -> Bool {
+        guard canNavigate else { return false }
+        if chapterStatus == .loading { return true }
         guard let chapter = step < 0 ? previousChapter : nextChapter else { return false }
         if speech.isActive, speech.allowsManualPageTurn {
             restartSpeechOnChapter(chapter, progress: step < 0 ? 1 : 0)
@@ -747,7 +754,8 @@ final class EPUBViewerViewModel {
     }
 
     /// One page (or screen) in `step`'s direction; the web view crosses chapter edges itself.
-    /// Before its script is ready, the turn moves a whole chapter.
+    /// Before its script is ready (shown without a bridge report, or failed), the turn moves a whole
+    /// chapter; while the chapter is still loading it does nothing (`turnChapter`).
     @discardableResult
     func turnPage(_ step: Int) -> Bool {
         guard canNavigate else { return false }
