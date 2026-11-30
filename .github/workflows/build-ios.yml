@@ -1,11 +1,9 @@
 name: Build unsigned iOS IPA
 
+# Runs only when started by hand (Actions > Build unsigned iOS IPA > Run workflow): macOS minutes
+# count ten times against the free Actions quota, so pushes and pull requests no longer build.
 on:
   workflow_dispatch:
-  push:
-    # Branch pushes only: a version tag points at a commit whose branch push was already built.
-    branches: ["**"]
-  pull_request:
 
 permissions:
   contents: read
