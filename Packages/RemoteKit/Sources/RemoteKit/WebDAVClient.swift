@@ -239,8 +239,9 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         } catch let error as RemoteLibraryError {
             // A lost MOVE response leaves the staging URL's ownership uncertain.
             if case .connectionFailed = error { throw error }
-            if let tag = RemoteHTTPClient.entityTag(putStreamed.response[header: "etag"]) {
-                try? await removeStagedUpload(at: pendingURL, on: server, matching: tag)
+            if RemoteHTTPClient.entityTag(putStreamed.response[header: "etag"]) != nil {
+                // If-Match compares strongly (RFC 9110 §13.1.1), so a weak tag never matches; the staging name is this upload's own.
+                try? await removeStagedUpload(at: pendingURL, on: server, matching: RemoteHTTPClient.strongETag(putStreamed.response))
             }
             throw error
         }
@@ -270,8 +271,10 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         }
     }
 
-    private func removeStagedUpload(at stagedURL: URL, on server: RemoteServer, matching tag: String) async throws {
-        let deleteRequest = RemoteHTTPRequest(method: "DELETE", url: stagedURL, headerFields: ["if-match": tag])
+    private func removeStagedUpload(at stagedURL: URL, on server: RemoteServer, matching tag: String?) async throws {
+        let deleteRequest = RemoteHTTPRequest(
+            method: "DELETE", url: stagedURL, headerFields: tag.map { ["if-match": $0] } ?? [:]
+        )
         func remove() async throws {
             let streamed = try await http.send(deleteRequest, on: server, allowsRedirect: { _ in false })
             await streamed.cancelBody()

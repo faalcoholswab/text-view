@@ -4,7 +4,8 @@ import Foundation
 /// (a spread) on a landscape screen where two comfortable columns fit at the text size. All
 /// values are points (CSS pixels in EPUB).
 public enum TextSpreadLayout {
-    /// A spread column holds at least this many ems of the text size.
+    /// A spread shows only where two columns of this many ems of the text size fit; each column
+    /// is still at most `maximumLineWidth`, so at large text sizes it holds fewer ems.
     public static let minimumColumnEms: Double = 22
     /// Lines never get longer than this, as in scroll mode.
     public static let maximumLineWidth: Double = 760

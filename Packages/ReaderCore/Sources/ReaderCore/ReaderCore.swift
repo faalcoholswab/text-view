@@ -140,12 +140,6 @@ public struct Book: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-public enum ReadingPosition: Codable, Sendable, Hashable {
-    case textByteOffset(UInt64)
-    case pageIndex(UInt64)
-    case epubLocation(String)
-}
-
 public struct ReadingProgress: Codable, Sendable, Hashable {
     public let bookID: UUID
     public private(set) var byteOffset: UInt64
@@ -820,8 +814,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     }
 
     public struct Comic: Codable, Sendable, Hashable {
-        public typealias ReadingDirection = ComicReadingDirection
-
         public var readingDirection: ComicReadingDirection
         public var fitMode: ComicFitMode
         /// Two-page spreads: never, in landscape / wide layouts only, or always.

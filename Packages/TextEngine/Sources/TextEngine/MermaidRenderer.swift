@@ -609,12 +609,10 @@ struct MermaidSVG {
         body += "/>"
     }
 
-    mutating func rect(x: Double, y: Double, width: Double, height: Double, radius: Double = 0, fillOpacity: Double = 0.07,
-                       dashed: Bool = false) {
+    mutating func rect(x: Double, y: Double, width: Double, height: Double, radius: Double = 0, fillOpacity: Double = 0.07) {
         body += "<rect x=\"\(MermaidLayout.n(x))\" y=\"\(MermaidLayout.n(y))\" width=\"\(MermaidLayout.n(width))\" height=\"\(MermaidLayout.n(height))\""
         if radius > 0 { body += " rx=\"\(MermaidLayout.n(radius))\"" }
         body += " fill=\"currentColor\" fill-opacity=\"\(fillOpacity)\" stroke=\"currentColor\" stroke-width=\"1.2\""
-        if dashed { body += " stroke-dasharray=\"4 3\"" }
         body += "/>"
     }
 
@@ -882,7 +880,7 @@ enum MermaidSequenceLayout {
                 let inset = Double(frames.count) * 8
                 let frameLeft = left + inset, frameWidth = right - left - 2 * inset
                 var frameMarkup = MermaidSVG(width: 0, height: 0, index: index)
-                frameMarkup.rect(x: frameLeft, y: frame.start, width: frameWidth, height: y - frame.start, fillOpacity: frame.kind.isEmpty ? 0.05 : 0.02, dashed: false)
+                frameMarkup.rect(x: frameLeft, y: frame.start, width: frameWidth, height: y - frame.start, fillOpacity: frame.kind.isEmpty ? 0.05 : 0.02)
                 if !frame.kind.isEmpty {
                     let tag = frame.kind + (frame.label.isEmpty ? "" : " [\(frame.label)]")
                     frameMarkup.text([tag], x: frameLeft + 6, y: frame.start + 12, anchor: "start", bold: true, size: 12)

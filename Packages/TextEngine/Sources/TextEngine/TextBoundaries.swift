@@ -1,6 +1,7 @@
 enum TextBoundaries {
     // Invalid widths group exactly the valid prefix of a broken UTF-8 scalar,
     // matching Swift's replacement semantics. A sample may end on that prefix.
+    @inline(__always)
     static func utf8<Bytes: RandomAccessCollection>(_ bytes: Bytes, at i: Int) -> (width: Int, invalid: Bool)
     where Bytes.Index == Int, Bytes.Element == UInt8 {
         let width: Int
@@ -42,9 +43,21 @@ enum TextBoundaries {
         return (0xA1...0xFE).contains(trail)
     }
 
+    static func isBig5Pair(_ lead: UInt8, _ trail: UInt8) -> Bool {
+        (0x81...0xFE).contains(lead) && ((0x40...0x7E).contains(trail) || (0xA1...0xFE).contains(trail))
+    }
+
+    /// `legacy(.big5, ...).width`.
+    static func big5Width<Bytes: RandomAccessCollection>(_ bytes: Bytes, at i: Int) -> Int
+    where Bytes.Index == Int, Bytes.Element == UInt8 {
+        guard bytes.endIndex - i >= 2 else { return 1 }
+        return isBig5Pair(bytes[i], bytes[i + 1]) ? 2 : 1
+    }
+
     /// The same structural units drive decoding, seeking and source-offset mapping.
     /// An unmapped but well-formed unit consumes its full width; an invalid lead
     /// consumes one byte, so it cannot swallow the following ASCII.
+    @inline(__always)
     static func legacy<Bytes: RandomAccessCollection>(
         _ encoding: TextEncodingKind, in bytes: Bytes, at index: Int
     ) -> (width: Int, invalid: Bool, incomplete: Bool)
@@ -118,12 +131,16 @@ enum TextBoundaries {
     static func isHighSurrogate(_ unit: UInt16) -> Bool { (0xD800...0xDBFF).contains(unit) }
     static func isLowSurrogate(_ unit: UInt16) -> Bool { (0xDC00...0xDFFF).contains(unit) }
 
+    @inline(__always)
     static func width<Bytes: RandomAccessCollection>(_ encoding: TextEncodingKind, in bytes: Bytes, at index: Int) -> Int
     where Bytes.Index == Int, Bytes.Element == UInt8 {
         let remaining = bytes.endIndex - index
         switch encoding {
         case .utf8: return utf8(bytes, at: index).width
-        case .cp949, .shiftJIS, .eucJP, .gb18030, .big5:
+        // The same widths as `legacy`, for the two-byte schemes most files use.
+        case .cp949: return cp949Width(bytes, at: index)
+        case .big5: return big5Width(bytes, at: index)
+        case .shiftJIS, .eucJP, .gb18030:
             return legacy(encoding, in: bytes, at: index).width
         case .windows1252: return 1
         case .utf32LE, .utf32BE: return min(4, remaining)

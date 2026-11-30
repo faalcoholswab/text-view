@@ -794,15 +794,13 @@ struct MarkupElement: Sendable {
     /// `strict` instead throws `NotWellFormed` for an end tag whose qualified name (case-sensitive)
     /// does not close the innermost open element, an element still open at EOF, nesting deeper
     /// than `maxDepth`, or markup cut off by EOF. DTDs and entities stay unexpanded either way.
-    /// `checksXMLConformance` (with `strict`) additionally throws `NotWellFormed` for any
-    /// `XMLConformance` violation.
     static func parse(
-        _ data: Data, html: Bool = false, strict: Bool = false, checksXMLConformance: Bool = false,
+        _ data: Data, html: Bool = false, strict: Bool = false,
         budget: Budget = .metadata, discardingTextIn: Set<String> = []
     ) throws -> MarkupElement {
         var tokenizer = MarkupTokenizer(
             data: data, rawTextElements: html ? ["script", "style"] : [], strict: strict,
-            checksXMLConformance: checksXMLConformance, budget: budget
+            budget: budget
         )
         var stack = [MarkupElement(localName: "#document", attributes: [])]
         // Open elements per name, so an unmatched end tag is rejected without scanning the stack.

@@ -120,8 +120,6 @@ public struct ProCatalog: Sendable, Hashable, Codable {
 
     public var productIDs: [String] { products.map(\.id.rawValue) }
 
-    public static let subscriptionGroupName = "Text View Pro"
-
     public static let standard = ProCatalog(products: [
         ProProduct(
             id: .lifetime,

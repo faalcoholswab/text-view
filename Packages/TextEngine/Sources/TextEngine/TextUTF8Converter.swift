@@ -641,23 +641,35 @@ public enum TextUTF8Converter {
             try Task.checkCancellation()
             guard current.byteRange.lowerBound == sourcePosition else { throw TextUTF8ConversionError.sourceChanged }
             sourceHash.update(bytes)
-            var index = 0
-            for scalar in current.text.unicodeScalars {
-                guard index < bytes.count else { throw TextLoadingError.readFailed }
-                if sourcePosition - sourceOffsets[sourceOffsets.count - 1] >= TextOffsetMap.spacing {
-                    sourceOffsets.append(sourcePosition)
-                    utf8Offsets.append(utf8Position)
+            var text = current.text
+            // Walk the decoded UTF-8 storage and the source bytes together, a scalar at a time.
+            let paired = text.withUTF8 { decoded in
+                bytes.withUnsafeBufferPointer { source in
+                    var index = 0
+                    var cursor = 0
+                    while cursor < decoded.count {
+                        guard index < source.count else { return false }
+                        if sourcePosition - sourceOffsets[sourceOffsets.count - 1] >= TextOffsetMap.spacing {
+                            sourceOffsets.append(sourcePosition)
+                            utf8Offsets.append(utf8Position)
+                        }
+                        let lead = decoded[cursor]
+                        let scalarWidth = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4
+                        let width = TextBoundaries.width(encoding, in: source, at: index)
+                        if lead == 0xEF, decoded[cursor + 1] == 0xBF, decoded[cursor + 2] == 0xBD,
+                           !isLiteralReplacement(Array(source[index..<(index + width)])[...], as: encoding) {
+                            replacements += 1
+                        }
+                        cursor += scalarWidth
+                        index += width
+                        sourcePosition += UInt64(width)
+                        utf8Position += UInt64(scalarWidth)
+                    }
+                    return index == source.count
                 }
-                let width = TextBoundaries.width(encoding, in: bytes, at: index)
-                if scalar == "\u{FFFD}", !isLiteralReplacement(bytes[index..<(index + width)], as: encoding) {
-                    replacements += 1
-                }
-                index += width
-                sourcePosition += UInt64(width)
-                utf8Position += UInt64(UTF8.width(scalar))
             }
-            guard index == bytes.count else { throw TextLoadingError.readFailed }
-            let encoded = Data(current.text.utf8)
+            guard paired else { throw TextLoadingError.readFailed }
+            let encoded = text.withUTF8 { Data($0) }
             utf8Hash.update(encoded)
             try sink.write(contentsOf: encoded)
             read = try await loader.chunkWithSourceBytes(after: current)

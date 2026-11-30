@@ -25,6 +25,17 @@ public struct TextChunk: Sendable, Hashable {
 
     fileprivate func utf16ByteOffsets(sourceBytes: ArraySlice<UInt8>) throws -> [UInt64] {
         guard sourceBytes.count == byteRange.count else { throw TextLoadingError.readFailed }
+        let encoding = encoding
+        let base = byteRange.lowerBound
+        let fast = text.utf8.withContiguousStorageIfAvailable { decoded in
+            sourceBytes.withUnsafeBufferPointer { source in
+                Self.utf16ByteOffsets(decoded: decoded, source: source, encoding: encoding, base: base)
+            }
+        }
+        if let fast {
+            guard let offsets = fast else { throw TextLoadingError.readFailed }
+            return offsets
+        }
         var offsets: [UInt64] = []
         offsets.reserveCapacity(text.utf16.count)
         var index = sourceBytes.startIndex
@@ -37,6 +48,55 @@ public struct TextChunk: Sendable, Hashable {
         }
         guard index == sourceBytes.endIndex else { throw TextLoadingError.readFailed }
         return offsets
+    }
+
+    /// The loop above over the decoded text's UTF-8 storage and the raw bytes together; nil when
+    /// they do not pair up.
+    @inline(__always)
+    private static func utf16ByteOffsets(
+        decoded: UnsafeBufferPointer<UInt8>, source: UnsafeBufferPointer<UInt8>, encoding: TextEncodingKind, base: UInt64
+    ) -> [UInt64]? {
+        var failed = false
+        if case .utf8 = encoding, decoded.count == source.count,
+           source.isEmpty || memcmp(decoded.baseAddress!, source.baseAddress!, source.count) == 0 {
+            // Valid UTF-8: every scalar's source byte is its lead byte.
+            return [UInt64](unsafeUninitializedCapacity: TextUnits.utf16Count(decoded)) { out, initialized in
+                for index in 0..<source.count {
+                    let byte = source[index]
+                    guard byte & 0xC0 != 0x80 else { continue }
+                    out[initialized] = base + UInt64(index)
+                    initialized += 1
+                    if byte >= 0xF0 {
+                        out[initialized] = base + UInt64(index)
+                        initialized += 1
+                    }
+                }
+            }
+        }
+        let offsets = [UInt64](unsafeUninitializedCapacity: TextUnits.utf16Count(decoded)) { out, initialized in
+            var cursor = 0
+            var index = 0
+            while cursor < decoded.count {
+                guard index < source.count else {
+                    failed = true
+                    return
+                }
+                let lead = decoded[cursor]
+                let byte = base + UInt64(index)
+                out[initialized] = byte
+                initialized += 1
+                if lead >= 0xF0 {
+                    out[initialized] = byte
+                    initialized += 1
+                    cursor += 4
+                } else {
+                    cursor += lead < 0x80 ? 1 : lead < 0xE0 ? 2 : 3
+                }
+                index += TextBoundaries.width(encoding, in: source, at: index)
+            }
+            failed = index != source.count
+        }
+        return failed ? nil : offsets
     }
 
     public static func == (lhs: TextChunk, rhs: TextChunk) -> Bool {
@@ -462,13 +522,21 @@ public actor FileTextChunkLoader {
     private static func lastBoundary(
         in bytes: [UInt8], encoding: TextEncodingKind, from start: Int, atOrBefore target: Int
     ) -> Int {
-        var index = start
-        while index < target {
-            let next = index + TextBoundaries.width(encoding, in: bytes, at: index)
-            guard next <= target else { break }
-            index = next
+        bytes.withUnsafeBufferPointer { bytes in
+            var index = start
+            if encoding.hasLegacyMultibyteUnits {
+                // A seek anchor is a whole unit in any walk, so the walk may resume after the last one.
+                var anchor = target - 1
+                while anchor >= start, !TextBoundaries.isLegacySeekAnchor(bytes[anchor], encoding: encoding) { anchor -= 1 }
+                if anchor >= start { index = anchor + 1 }
+            }
+            while index < target {
+                let next = index + TextBoundaries.width(encoding, in: bytes, at: index)
+                guard next <= target else { break }
+                index = next
+            }
+            return index
         }
-        return index
     }
 
     private func read(at offset: UInt64, count: Int, followedBy suffix: [UInt8] = []) throws -> [UInt8] {

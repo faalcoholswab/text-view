@@ -111,11 +111,11 @@ extension RemoteHTTPClient {
     @discardableResult
     func download(_ request: RemoteHTTPRequest, on server: RemoteServer, notFound: RemoteLibraryError, to url: URL,
                   maxBytes: UInt64, progress: RemoteDownloadProgressHandler?,
-                  bearerToken: String? = nil, cached: CachedDownload? = nil,
+                  bearerToken: String? = nil,
                   allowsRedirect: (URL) -> Bool = { _ in true }) async throws -> RemoteHTTPResponse {
         try await RemoteFileSink.write(to: url, maxBytes: maxBytes) { sink in
             try await stream(request, on: server, notFound: notFound, allowsRedirect: allowsRedirect,
-                             into: sink, progress: progress, bearerToken: bearerToken, cached: cached)
+                             into: sink, progress: progress, bearerToken: bearerToken, cached: nil)
         }
     }
 

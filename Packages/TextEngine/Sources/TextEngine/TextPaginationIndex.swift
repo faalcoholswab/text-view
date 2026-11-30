@@ -165,8 +165,12 @@ public struct TextPaginationIndex: Sendable, Equatable {
 
     public mutating func markComplete() {
         let contentStart = contentStartByteOffset
-        guard (pages.first?.startByteOffset ?? contentStart) == contentStart,
-              (pages.last?.endByteOffset ?? contentStart) == fileSize else { return }
+        var end = contentStart
+        for page in pages {
+            guard page.startByteOffset == end, page.startByteOffset < page.endByteOffset else { return }
+            end = page.endByteOffset
+        }
+        guard end == fileSize else { return }
         resolvedContentStart = contentStart
         isComplete = true
         resumeUnits = nil

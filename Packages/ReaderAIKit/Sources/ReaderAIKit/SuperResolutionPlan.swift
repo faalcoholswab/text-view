@@ -28,7 +28,6 @@ public struct SRTilePlan: Hashable, Sendable {
 
     public var columnCount: Int { columnStarts.count }
     public var rowCount: Int { rowStarts.count }
-    public var tileCount: Int { columnCount * rowCount }
 
     /// Tiles in row-major order, the order `SRBlendCanvas` needs them in.
     public var tiles: [SRTile] {

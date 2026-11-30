@@ -19,8 +19,6 @@ public enum CloudSyncMergeDecision: Sendable, Hashable {
 /// combining kinds (progress, statistics) join commutatively and idempotently, so every device
 /// picks the same winner whatever order records arrive in.
 public enum CloudSyncConflictResolver {
-    public static let progressTieWindow: TimeInterval = CloudReadingProgressMerge.window
-
     public static func resolve(local: CloudSyncEnvelope?, remote: CloudSyncEnvelope) -> CloudSyncMergeDecision {
         guard let local else { return .acceptRemote(remote) }
         if local == remote { return .unchanged }

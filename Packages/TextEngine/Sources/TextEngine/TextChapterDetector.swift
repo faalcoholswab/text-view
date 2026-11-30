@@ -58,6 +58,19 @@ public struct TextChapterRules: Sendable, Hashable {
         }
         self.prefixes = prefixes
         self.regexes = regexes
+        prefixHeads = prefixes.map { prefix in
+            prefix.utf8.first.flatMap { byte in
+                (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
+                    ? Self.asciiLowercased(byte) : nil
+            }
+        }
+    }
+
+    /// Each prefix's first unit when it is an ASCII letter or digit, lowercased.
+    private let prefixHeads: [UInt8?]
+
+    private static func asciiLowercased(_ byte: UInt8) -> UInt8 {
+        (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
     }
 
     /// The entries `init(parsing:)` reads from `raw`, trimmed, with `re:` directly before its pattern.
@@ -93,14 +106,26 @@ public struct TextChapterRules: Sendable, Hashable {
         }
     }
 
+    var isEmpty: Bool { prefixes.isEmpty && regexes.isEmpty }
+
     func droppedRules(in budget: Budget) -> [String] {
         zip(regexes, budget.dropped).compactMap { $1 ? $0.entry : nil }
     }
 
     /// The detector checks the UTF-16 line cap before evaluating user rules.
     fileprivate func matches(_ line: String, range: NSRange, budget: Budget?) -> Bool {
-        if prefixes.contains(where: { line.range(of: $0, options: [.anchored, .caseInsensitive]) != nil }) {
-            return true
+        // A printable ASCII first unit only ever matches its own letter, either case, and a line
+        // starting with a Hangul syllable or a CJK ideograph (0 here) matches no ASCII head.
+        let head: UInt8? = line.unicodeScalars.first.flatMap { scalar in
+            switch scalar.value {
+            case 0x21...0x7E: return Self.asciiLowercased(UInt8(scalar.value))
+            case 0xAC00...0xD7A3, 0x4E00...0x9FFF: return 0
+            default: return nil
+            }
+        }
+        for (prefix, prefixHead) in zip(prefixes, prefixHeads) {
+            if let head, let prefixHead, head != prefixHead { continue }
+            if line.range(of: prefix, options: [.anchored, .caseInsensitive]) != nil { return true }
         }
         guard !regexes.isEmpty else { return false }
 
@@ -256,13 +281,23 @@ public enum TextChapterDetector {
             }
         }
 
+        let anyRules = !rules.isEmpty
         func finishLine(nextOffset: UInt64) {
-            let raw = String(decoding: line, as: UTF16.self)
-            let first = raw.first { !$0.isWhitespace }
-            let isBlank = first == nil && !overlong
-            let continuesSentence = first.map { $0.isLowercase || continuationPunctuation.contains($0) } ?? false
-            resolvePending(followedByBlank: isBlank, continuesSentence: continuesSentence)
-            if !overlong, !isBlank, let heading = heading(in: raw, rules: rules, budget: budget) {
+            let isBlank: Bool
+            let mayBeHeading: Bool
+            if let start = simpleStart(of: line) {
+                isBlank = false
+                resolvePending(followedByBlank: false, continuesSentence: start.continuesSentence)
+                mayBeHeading = anyRules || mayStartBuiltInHeading(start.scalar)
+            } else {
+                let first = TextUnits.string(line).first { !$0.isWhitespace }
+                isBlank = first == nil && !overlong
+                let continuesSentence = first.map { $0.isLowercase || continuationPunctuation.contains($0) } ?? false
+                resolvePending(followedByBlank: isBlank, continuesSentence: continuesSentence)
+                mayBeHeading = true
+            }
+            if mayBeHeading, !overlong, !isBlank,
+               let heading = heading(in: TextUnits.string(line), rules: rules, budget: budget) {
                 pending = (heading, lineOffset, previousBlank)
             } else {
                 pending = nil
@@ -275,7 +310,7 @@ public enum TextChapterDetector {
 
         while !chunk.byteRange.isEmpty {
             try Task.checkCancellation()
-            let units = Array(chunk.text.utf16)
+            let units = TextUnits.utf16(chunk.text)
             var cursor = 0
             var starts = chunk.lineStarts.dropFirst()
             if trailingCR, units.first == 0x0A {
@@ -306,11 +341,80 @@ public enum TextChapterDetector {
         return chapters
     }
 
+    /// Whether a trimmed line starting with this scalar can match a built-in heading pattern
+    /// (Markdown, decorated, numbered or special). Every pattern is anchored at the start, and the
+    /// case-insensitive ones begin with ASCII letters no other scalar case-folds to.
+    private static func mayStartBuiltInHeading(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x23, 0x3D, 0x5B, 0x30...0x39, 0xFF10...0xFF19: return true
+        case 0x42, 0x43, 0x45, 0x50, 0x56, 0x62, 0x63, 0x65, 0x70, 0x76: return true
+        default: return headingStartScalars.contains(value)
+        }
+    }
+    private static let headingStartScalars = Set("제第외번프에零〇一二兩两三四五六七八九十百千萬万".unicodeScalars.map(\.value))
+
+    /// The first non-whitespace unit of `line` and whether it continues a sentence, when that unit
+    /// follows only spaces and tabs and is a one-scalar Character that is printable ASCII or a
+    /// Hangul syllable. Nil when Character rules must decide.
+    private static func simpleStart(of line: [UInt16]) -> (scalar: UInt32, continuesSentence: Bool)? {
+        var index = 0
+        while index < line.count, line[index] == 0x20 || line[index] == 0x09 { index += 1 }
+        guard index < line.count else { return nil }
+        let unit = line[index]
+        let isASCII = (0x21...0x7E).contains(unit)
+        guard isASCII || (0xAC00...0xD7A3).contains(unit) else { return nil }
+        // No scalar below U+0300 or Hangul syllable extends the Character before it.
+        if index + 1 < line.count {
+            let next = line[index + 1]
+            guard next < 0x300 || (0xAC00...0xD7A3).contains(next) else { return nil }
+        }
+        switch unit {
+        case 0x61...0x7A, 0x2C, 0x3B, 0x3A, 0x29, 0x5D, 0x7D: return (UInt32(unit), true)
+        default: return (UInt32(unit), false)
+        }
+    }
+
+    private static let whitespaces = CharacterSet.whitespaces
+    private static let asciiWhitespaces = (0..<128).map { whitespaces.contains(Unicode.Scalar(UInt8($0))) }
+
+    /// `raw.trimmingCharacters(in: .whitespaces)`, without bridging lines that need no trimming.
+    private static func trimmingWhitespaces(_ raw: String) -> String {
+        func isWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+            scalar.value < 0x80 ? asciiWhitespaces[Int(scalar.value)] : whitespaces.contains(scalar)
+        }
+        let scalars = raw.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, isWhitespace(scalars[start]) { start = scalars.index(after: start) }
+        while start < end {
+            let before = scalars.index(before: end)
+            guard isWhitespace(scalars[before]) else { break }
+            end = before
+        }
+        if start == scalars.startIndex && end == scalars.endIndex { return raw }
+        return String(scalars[start..<end])
+    }
+
+    /// False only when `heading(in:)` of these units, without rules, is certainly nil: too long, or
+    /// not starting (after whitespace) with a scalar a built-in heading can start with.
+    static func mayBeBuiltInHeading(_ units: ArraySlice<UInt16>) -> Bool {
+        guard units.count <= maxLineUnits else { return false }
+        // Whitespace is all in the BMP, and a surrogate cannot start a heading.
+        guard let first = units.first(where: { unit in
+            unit < 0x80 ? !asciiWhitespaces[Int(unit)] : Unicode.Scalar(unit).map { !whitespaces.contains($0) } ?? true
+        }) else { return false }
+        return mayStartBuiltInHeading(UInt32(first))
+    }
+
     static func heading(
         in raw: String, rules: TextChapterRules = .none, budget: TextChapterRules.Budget? = nil
     ) -> Heading? {
-        guard raw.utf16.count <= maxLineUnits else { return nil }
-        let line = raw.trimmingCharacters(in: .whitespaces)
+        // UTF-16 never needs more units than UTF-8 needs bytes; count units only for longer lines.
+        guard raw.utf8.count <= maxLineUnits || TextUnits.utf16Count(raw) <= maxLineUnits else { return nil }
+        let line = trimmingWhitespaces(raw)
+        guard let firstScalar = line.unicodeScalars.first else { return nil }
+        let builtIn = mayStartBuiltInHeading(firstScalar.value)
+        if !builtIn && rules.isEmpty { return nil }
         guard let first = line.first, !quotes.contains(first),
               !line.unicodeScalars.contains(where: { $0.value == 0xFFFD || ($0.value < 0x20 && $0.value != 0x09) }) else {
             return nil
@@ -328,6 +432,7 @@ public enum TextChapterDetector {
             return title.isEmpty ? nil : Heading(title: title)
         }
         if rules.matches(line, range: full, budget: budget) { return Heading(title: line) }
+        guard builtIn else { return nil }
 
         let numberMatch = englishOrBracketed.firstMatch(in: line, range: full)
         guard let prefix = unitHeadingPrefix(in: line, range: full)

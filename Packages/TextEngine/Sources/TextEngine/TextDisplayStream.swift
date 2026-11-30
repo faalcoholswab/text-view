@@ -128,7 +128,7 @@ public final class TextDisplayStream {
             }
             if let (chunk, chunkOffsets) = read, !chunk.byteRange.isEmpty {
                 next = .after(chunk)
-                let chunkUnits = chunk.text.utf16
+                let chunkUnits = TextUnits.utf16(chunk.text)
                 guard chunkUnits.count == chunkOffsets.count else { throw TextLoadingError.readFailed }
                 if reflow == .preserve {
                     units += chunkUnits
@@ -251,7 +251,7 @@ public final class TextDisplayStream {
         var offsets: [UInt64] = []
         for chunk in chunks.reversed() {
             offsets += try await loader.sourceByteOffsets(in: chunk)
-            units += chunk.text.utf16
+            units += TextUnits.utf16(chunk.text)
         }
         guard units.count == offsets.count else { throw TextLoadingError.readFailed }
         if let first = chunks.last, first.byteRange.lowerBound == contentStart, contentStart >= grid {

@@ -137,8 +137,8 @@ public enum CloudSyncCodeSignature {
             let offset: UInt64?
             let size: UInt64?
             if wide {
-                offset = bytes.u64(entry + 8, bigEndian: true)
-                size = bytes.u64(entry + 16, bigEndian: true)
+                offset = bytes.bigEndianU64(entry + 8)
+                size = bytes.bigEndianU64(entry + 16)
             } else {
                 offset = bytes.u32(entry + 8, bigEndian: true).map(UInt64.init)
                 size = bytes.u32(entry + 12, bigEndian: true).map(UInt64.init)
@@ -249,8 +249,8 @@ private struct Bytes {
         read(offset, width: 4, bigEndian: bigEndian).map { UInt32(truncatingIfNeeded: $0) }
     }
 
-    func u64(_ offset: Int, bigEndian: Bool) -> UInt64? {
-        read(offset, width: 8, bigEndian: bigEndian)
+    func bigEndianU64(_ offset: Int) -> UInt64? {
+        read(offset, width: 8, bigEndian: true)
     }
 
     private func read(_ offset: Int, width: Int, bigEndian: Bool) -> UInt64? {

@@ -30,13 +30,27 @@ struct LegacyTextMappings {
         return LegacyTextMappings(data: data)
     }()
 
-    private let data: Data
+    /// The little-endian grid values and GB18030 range records, unpacked once: reading `Data`
+    /// byte by byte dominated decoding.
+    private let grid: [UInt16]
+    private let ranges: [UInt32]
+
+    private init(data: Data) {
+        let bytes = [UInt8](data)
+        grid = stride(from: 0, to: Self.gbRangeStart, by: 2).map { UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8 }
+        ranges = stride(from: Self.gbRangeStart, to: bytes.count, by: 4).map {
+            UInt32(bytes[$0]) | UInt32(bytes[$0 + 1]) << 8 | UInt32(bytes[$0 + 2]) << 16 | UInt32(bytes[$0 + 3]) << 24
+        }
+    }
 
     /// Only called on structurally valid units. Unassigned positions return nil.
-    func scalar(in bytes: ArraySlice<UInt8>, at index: Int, width: Int, encoding: TextEncodingKind) -> Unicode.Scalar? {
+    @inline(__always)
+    func scalar<Bytes: RandomAccessCollection>(
+        in bytes: Bytes, at index: Int, width: Int, encoding: TextEncodingKind
+    ) -> Unicode.Scalar? where Bytes.Index == Int, Bytes.Element == UInt8 {
         let lead = bytes[index]
         if lead < 0x80 { return Unicode.Scalar(lead) }
-        if encoding == .shiftJIS && width == 1 {
+        if case .shiftJIS = encoding, width == 1 {
             switch lead {
             case 0x80: return "\u{0080}"
             case 0xA0: return "\u{F8F0}"
@@ -66,29 +80,63 @@ struct LegacyTextMappings {
         case .big5: lookup = Self.big5.index(lead: lead, trail: trail)
         default: preconditionFailure("Expected a legacy multibyte encoding")
         }
-        let value = Int(data[lookup]) | Int(data[lookup + 1]) << 8
+        let value = Int(grid[lookup / 2])
         return value == 0 ? nil : Unicode.Scalar(value)
+    }
+
+    /// Decodes CP949 or Big5, whose units are a byte below 0x80 or a lead and trail pair, to the
+    /// same text as `TextBoundaries.legacy` units looked up through `scalar(in:)`.
+    func decodePairs(_ source: UnsafeBufferPointer<UInt8>, big5: Bool) -> String {
+        let table = big5 ? Self.big5 : Self.korean
+        let base = table.offset / 2 - table.leads.lowerBound * table.trails.count - table.trails.lowerBound
+        let trailCount = table.trails.count
+        return grid.withUnsafeBufferPointer { grid in
+            // A unit decodes to at most three UTF-8 bytes per source byte.
+            String(unsafeUninitializedCapacity: source.count * 3) { out in
+                var o = 0
+                var index = 0
+                let count = source.count
+                while index < count {
+                    let lead = source[index]
+                    if lead < 0x80 {
+                        out[o] = lead
+                        o += 1
+                        index += 1
+                        continue
+                    }
+                    var value: UInt32 = 0
+                    if index + 1 < count {
+                        let trail = source[index + 1]
+                        if big5 ? TextBoundaries.isBig5Pair(lead, trail) : TextBoundaries.isCP949Pair(lead, trail) {
+                            value = UInt32(grid[base + Int(lead) * trailCount + Int(trail)])
+                            index += 1
+                        }
+                    }
+                    // Like `Unicode.Scalar(_:)`, a surrogate value is not a scalar.
+                    let valid = value != 0 && !(0xD800...0xDFFF).contains(value)
+                    o += UTF8Output.write(valid ? value : 0xFFFD, to: out, at: o)
+                    index += 1
+                }
+                return o
+            }
+        }
     }
 
     private func gbScalar(at pointer: Int) -> Unicode.Scalar? {
         var low = 0
-        var high = (data.count - Self.gbRangeStart) / 12
+        var high = ranges.count / 3
         while low < high {
             let mid = low + (high - low) / 2
-            let index = Self.gbRangeStart + mid * 12
-            let first = readUInt32(at: index)
+            let index = mid * 3
+            let first = Int(ranges[index])
             if pointer < first {
                 high = mid
-            } else if pointer > readUInt32(at: index + 4) {
+            } else if pointer > Int(ranges[index + 1]) {
                 low = mid + 1
             } else {
-                return Unicode.Scalar(readUInt32(at: index + 8) + pointer - first)
+                return Unicode.Scalar(Int(ranges[index + 2]) + pointer - first)
             }
         }
         return nil
-    }
-
-    private func readUInt32(at index: Int) -> Int {
-        Int(data[index]) | Int(data[index + 1]) << 8 | Int(data[index + 2]) << 16 | Int(data[index + 3]) << 24
     }
 }

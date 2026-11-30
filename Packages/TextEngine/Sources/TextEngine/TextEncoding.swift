@@ -139,18 +139,18 @@ struct TextEncodingProbe {
     }
 
     private static let legacyCandidates: [TextEncodingKind] = [.cp949, .shiftJIS, .eucJP, .gb18030, .big5, .windows1252]
-    private static let korean = Set(("이가은는을를에의도한하다있없고지나사람말그것들게되수보아우리너글국세계문장소설했"
+    private static let korean = ScalarBits(("이가은는을를에의도한하다있없고지나사람말그것들게되수보아우리너글국세계문장소설했"
         + "안녕제화회권부편절막시작처음첫마지금앞뒤끝밤낮눈빛길집달해별산바다봄여름가을겨울"
         + "가장작큰좋많적같다시새더그런저여기거이야읽쓰생각마음하늘날물손속밖동남북서중분").unicodeScalars)
-    private static let japanese = Set("のにはをがでとてたしならないするますですかもれこれいることあるからまで日本語物語東京今日".unicodeScalars)
-    private static let commonHan = Set(("的一是不了在人有我他這这個个上中大來来到時时為为說说能生家看下多明日文字故事世界城市"
+    private static let japanese = ScalarBits("のにはをがでとてたしならないするますですかもれこれいることあるからまで日本語物語東京今日".unicodeScalars)
+    private static let commonHan = ScalarBits(("的一是不了在人有我他這这個个上中大來来到時时為为說说能生家看下多明日文字故事世界城市"
         + "你也和好很孩子小前年今天天地氣气山水百里心同回高見见山海新老春夏秋冬快慢東东西南北京都城第章上下"
         + "学學校門门國国民們们长長夜光月開开進进主意思知名書书話话請请再自只次道方行入出手走正真分原用全樂乐"
         + "而以就要可以如但又與与些其成過过什麼么得無无最常現现實实當当特別别兩两動动然後后經经過过").unicodeScalars)
-    private static let simplified = Set("这国们说话书门马风云见让时发后过还东车里个么开关头听学电体万别应长无间问简读汉语龙边广亲从样与对当线书乐".unicodeScalars)
-    private static let traditional = Set("這國們說話書門馬風雲見讓時發後過還東車裡個麼開關頭聽學電體萬別應長無間問簡讀漢語龍邊廣親從樣與對當線臺灣樂".unicodeScalars)
-    private static let westernPunctuation = Set("€‘’“”–—…•".unicodeScalars)
-    private static let westernExtendedLetters = Set("ŒœŠšŽžŸ".unicodeScalars)
+    private static let simplified = ScalarBits("这国们说话书门马风云见让时发后过还东车里个么开关头听学电体万别应长无间问简读汉语龙边广亲从样与对当线书乐".unicodeScalars)
+    private static let traditional = ScalarBits("這國們說話書門馬風雲見讓時發後過還東車裡個麼開關頭聽學電體萬別應長無間問簡讀漢語龍邊廣親從樣與對當線臺灣樂".unicodeScalars)
+    private static let westernPunctuation = ScalarBits("€‘’“”–—…•".unicodeScalars)
+    private static let westernExtendedLetters = ScalarBits("ŒœŠšŽžŸ".unicodeScalars)
 
     private static func guessLegacy(_ bytes: [UInt8], incompleteAllowed: Bool) -> TextEncodingKind? {
         var best: (kind: TextEncodingKind, score: Int)?
@@ -169,6 +169,9 @@ struct TextEncodingProbe {
             }
             guard let text = try? TextDecoder.decode(bytes[..<end], as: kind) else { continue }
             let scalars = text.unicodeScalars
+            // Hoisted: comparing raw-value enums with == compares their raw strings.
+            let isKorean = kind == .cp949, isGB18030 = kind == .gb18030, isBig5 = kind == .big5
+            let isJapanese = kind == .shiftJIS || kind == .eucJP, isWestern = kind == .windows1252
             var score = 0
             var evidence = 0
             var replacements = 0
@@ -185,18 +188,18 @@ struct TextEncodingProbe {
                     break
                 case 0...0x1F, 0x7F...0x9F, 0xE000...0xF8FF, 0xF0000...0xFFFFD, 0x100000...0x10FFFD:
                     score -= 18
-                case 0xAC00...0xD7A3 where kind == .cp949:
+                case 0xAC00...0xD7A3 where isKorean:
                     unit = .hangul
                     score += korean.contains(scalar) ? 11 : hangulShapeScore(scalar)
                     evidence += 1
                 case 0x3041...0x3096, 0x30A1...0x30FA, 0x30FC:
-                    if kind == .shiftJIS || kind == .eucJP {
+                    if isJapanese {
                         score += japanese.contains(scalar) ? 11 : 7
                         evidence += 1
                     }
                 case 0xFF61...0xFF9F:
                     unit = .halfwidthKana
-                    if kind == .shiftJIS || kind == .eucJP {
+                    if isJapanese {
                         // Halfwidth runs alone are weak evidence: a Han pair can
                         // decode into two halfwidth singles and inflate the score.
                         score += previous == .halfwidthKana ? 1 : 2
@@ -206,19 +209,19 @@ struct TextEncodingProbe {
                     unit = .han
                     hanCount += 1
                     score += commonHan.contains(scalar) ? 7 : 3
-                    if kind == .gb18030 && simplified.contains(scalar) { variantScore += 3 }
-                    if kind == .big5 && traditional.contains(scalar) { variantScore += 3 }
-                    if kind == .gb18030 && traditional.contains(scalar) { variantScore -= 2 }
-                    if kind == .big5 && simplified.contains(scalar) { variantScore -= 2 }
-                    if (kind == .shiftJIS || kind == .eucJP) && japanese.contains(scalar) { score += 3 }
+                    if isGB18030 && simplified.contains(scalar) { variantScore += 3 }
+                    if isBig5 && traditional.contains(scalar) { variantScore += 3 }
+                    if isGB18030 && traditional.contains(scalar) { variantScore -= 2 }
+                    if isBig5 && simplified.contains(scalar) { variantScore -= 2 }
+                    if isJapanese && japanese.contains(scalar) { score += 3 }
                     evidence += 1
                 case 0x3000...0x303F, 0xFF01...0xFF60:
                     score += 2
                 default:
-                    if kind == .windows1252, hasASCIILetters, westernPunctuation.contains(scalar) {
+                    if isWestern, hasASCIILetters, westernPunctuation.contains(scalar) {
                         score += 6
                         evidence += 1
-                    } else if kind == .windows1252, hasASCIILetters,
+                    } else if isWestern, hasASCIILetters,
                               westernExtendedLetters.contains(scalar)
                                 || (0xC0...0xFF).contains(scalar.value) && scalar.properties.isAlphabetic {
                         score += 3
@@ -229,7 +232,7 @@ struct TextEncodingProbe {
                 }
                 // Mixed-script Korean is valid, but a script switch inside
                 // a word is less evidence than ordinary Hangul or Han words.
-                if kind == .cp949, (previous == .hangul && unit == .han) || (previous == .han && unit == .hangul) {
+                if isKorean, (previous == .hangul && unit == .han) || (previous == .han && unit == .hangul) {
                     score -= 6
                 }
                 previous = unit
@@ -247,6 +250,22 @@ struct TextEncodingProbe {
     }
 
     private enum ScriptUnit { case hangul, han, halfwidthKana }
+
+    /// Membership of BMP scalars, one bit each: the scoring loop tests several sets per scalar.
+    private struct ScalarBits {
+        private var words = [UInt64](repeating: 0, count: 0x10000 / 64)
+
+        init(_ scalars: String.UnicodeScalarView) {
+            for scalar in scalars {
+                precondition(scalar.value < 0x10000, "Only BMP scalars")
+                words[Int(scalar.value >> 6)] |= 1 << (scalar.value & 63)
+            }
+        }
+
+        func contains(_ scalar: Unicode.Scalar) -> Bool {
+            scalar.value < 0x10000 && words[Int(scalar.value >> 6)] & (1 << (scalar.value & 63)) != 0
+        }
+    }
 
     private static func hangulShapeScore(_ scalar: Unicode.Scalar) -> Int {
         let syllable = scalar.value - 0xAC00

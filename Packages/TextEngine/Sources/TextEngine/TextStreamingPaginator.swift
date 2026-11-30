@@ -93,7 +93,7 @@ public enum TextStreamingPaginator {
                     spanEnd = Self.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
                 }
                 let end = spanEnd ?? stream.units.count
-                let text = String(decoding: stream.units[cursor..<end], as: UTF16.self)
+                let text = TextUnits.string(stream.units[cursor..<end])
                 length = min(max(1, try fitter.pageLength(of: text, beginsParagraph: beginsParagraph)), end - cursor)
                 let reachesDocumentEnd = end == stream.units.count && stream.isAtEnd
                 if length < end - cursor || reachesDocumentEnd || span >= maximumSpanUnits { break }
@@ -143,7 +143,7 @@ public enum TextStreamingPaginator {
         var length: Int
         while true {
             let end = spanEnd(in: units, from: start, span: span, isAtEnd: true) ?? units.count
-            let text = String(decoding: units[start..<end], as: UTF16.self)
+            let text = TextUnits.string(units[start..<end])
             length = min(max(1, try fitter.pageLength(of: text, beginsParagraph: beginsParagraph)), end - start)
             if length < end - start || end == units.count || span >= maximumSpanUnits { break }
             span = min(span * 2, maximumSpanUnits)

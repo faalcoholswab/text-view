@@ -96,6 +96,6 @@ public struct PageCurlGeometry: Equatable, Sendable {
         let axis = axis(at: progress)
         let rolled = min(axis, Double.pi * radius / 2)
         // The cylinder's crest, or the lifted edge before it rolls that far.
-        return max(0, axis - radius * sin(rolled / radius))
+        return min(width, max(0, axis - radius * sin(rolled / radius)))
     }
 }

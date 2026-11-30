@@ -212,13 +212,6 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
         return Self.folding(deviceID: deviceID, versions: versions(at: Self.legacyTimestamp), deletedThrough: cutoff)
     }
 
-    func omittingRedundantHistory(at _: Date) -> Self {
-        guard history != nil, !hasProvenance else { return self }
-        var result = self
-        result.history = nil
-        return result
-    }
-
     private static func folding(deviceID: String, versions: [Version], deletedThrough: TimeInterval?) -> Self {
         var byTime: [TimeInterval: Version] = [:]
         for version in versions

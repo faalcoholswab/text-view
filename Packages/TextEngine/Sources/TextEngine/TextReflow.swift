@@ -49,14 +49,14 @@ public enum TextReflow {
     }
 
     private static func sample(from chunk: TextChunk, in content: Range<UInt64>) -> String {
-        let units = Array(chunk.text.utf16)
+        let units = TextUnits.utf16(chunk.text)
         // A sample can start/end mid-line; avoid treating fragments as short lines.
         let start = chunk.byteRange.lowerBound == content.lowerBound ? 0 : chunk.lineStarts.dropFirst().first?.utf16Offset
         guard let start else { return "" }
         let end = chunk.byteRange.upperBound == content.upperBound ? units.count
             : (units.lastIndex(where: TextLineBreak.contains).map { $0 + 1 } ?? start)
         guard start < end else { return "" }
-        return String(decoding: units[start..<end], as: UTF16.self)
+        return TextUnits.string(units[start..<end])
     }
 
     /// Samples are independent spans of complete lines (never joined to one another).
@@ -69,7 +69,7 @@ public enum TextReflow {
         var widths: [Int] = []
         var opportunities = 0
         for sample in samples {
-            let units = Array(sample.utf16)
+            let units = TextUnits.utf16(sample)
             forEachBreak(in: units) { line, next in
                 guard canJoin(line, next) else { return }
                 opportunities += 1
@@ -156,10 +156,12 @@ public enum TextReflow {
               !structureStart.contains(units[line.trimmed.lowerBound]) else { return nil }
         let trailing = units[line.trimmed].last { !closingPunctuation.contains($0) }
         guard let trailing, !sentenceEnd.contains(trailing) else { return nil }
-        let left = String(decoding: units[line.trimmed], as: UTF16.self)
-        let right = String(decoding: units[next.trimmed], as: UTF16.self)
-        guard TextChapterDetector.heading(in: left) == nil, TextChapterDetector.heading(in: right) == nil else { return nil }
-        return left.count
+        func isHeading(_ range: Range<Int>) -> Bool {
+            TextChapterDetector.mayBeBuiltInHeading(units[range])
+                && TextChapterDetector.heading(in: TextUnits.string(units[range])) != nil
+        }
+        guard !isHeading(line.trimmed), !isHeading(next.trimmed) else { return nil }
+        return TextUnits.simpleCharacterCount(units[line.trimmed]) ?? TextUnits.string(units[line.trimmed]).count
     }
 
     private static func minimumWidth(for width: Int) -> Int { width - width / 5 }
