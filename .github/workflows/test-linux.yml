@@ -1,15 +1,8 @@
 name: Swift package tests
 
+# Runs only when started by hand (Actions > Swift package tests > Run workflow) while the free
+# Actions quota is used up; pushes and pull requests no longer start it.
 on:
-  push:
-    branches: ["**"]
-    paths:
-      - "Packages/**"
-      - "Tests/RemoteStreamingIntegration/**"
-      - ".github/workflows/test-linux.yml"
-  # No path filter on PRs: branch protection requires swift-test and swift-test-darwin,
-  # and a skipped workflow would leave those checks pending on App-only PRs.
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -42,8 +35,7 @@ jobs:
           swift test --package-path Tests/RemoteStreamingIntegration
 
   # macOS minutes count ten times against the free Actions quota, so this job runs only when the
-  # workflow is started by hand; on pushes and pull requests it is skipped, which still satisfies
-  # branch protection's required check.
+  # workflow is started by hand, also if push and pull request triggers come back.
   swift-test-darwin:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
