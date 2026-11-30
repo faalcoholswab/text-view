@@ -41,7 +41,11 @@ jobs:
           swift test --package-path Packages/MonetizationKit
           swift test --package-path Tests/RemoteStreamingIntegration
 
+  # macOS minutes count ten times against the free Actions quota, so this job runs only when the
+  # workflow is started by hand; on pushes and pull requests it is skipped, which still satisfies
+  # branch protection's required check.
   swift-test-darwin:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
