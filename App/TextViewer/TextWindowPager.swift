@@ -14,7 +14,7 @@ final class TextWindowPager {
     let typesetting: TextPageTypesetting
     /// The pages are the book index's.
     let isExact: Bool
-    private struct Cuts: Sendable {
+    fileprivate struct Cuts: Sendable {
         var starts: [Int]
         var isComplete: Bool
         var estimate = 512
@@ -32,8 +32,10 @@ final class TextWindowPager {
     var end: Int { cuts.end }
     private let fitter: any TextPageFitting & Sendable
 
-    init(document: TextViewerDocument, units: [UInt16], typesetting: TextPageTypesetting) {
+    /// `prepared` is this document's `precut` result; its pages are used when cut for `typesetting`.
+    init(document: TextViewerDocument, typesetting: TextPageTypesetting, prepared: TextPreparedPages? = nil) {
         self.document = document
+        let units = prepared?.units ?? Array(document.text.utf16)
         self.units = units
         self.typesetting = typesetting
         fitter = typesetting.fitter
@@ -43,10 +45,38 @@ final class TextWindowPager {
                 starts: exact.ranges.map { document.characterIndex(atOrAfter: $0.lowerBound) }, isComplete: true, end: end
             )
             isExact = true
+        } else if let prepared, prepared.typesetting == typesetting {
+            cuts = prepared.cuts
+            isExact = false
         } else {
             cuts = Cuts(starts: [0], isComplete: end == 0, end: end)
             isExact = false
         }
+    }
+
+    /// Cuts a provisional window's first pages off the main thread, exactly as a pager for
+    /// `typesetting` would: through the page holding the place `opening` shows and the two after
+    /// it (the screen's pages and where the last ends), or every page for `.end`.
+    nonisolated static func precut(
+        _ document: TextViewerDocument, typesetting: TextPageTypesetting, opening: TextOpening
+    ) throws -> TextPreparedPages {
+        let units = Array(document.text.utf16)
+        let end = min(document.navigableLength, units.count)
+        var cuts = Cuts(starts: [0], isComplete: end == 0, end: end)
+        let fitter = typesetting.fitter
+        let target: Int
+        switch opening {
+        case .start: target = 0
+        case .end: target = .max
+        case .offset(let offset): target = document.character(atOrAfter: offset)
+        }
+        while !cuts.isComplete {
+            let page = cuts.starts.lastIndex { $0 <= target } ?? 0
+            if cuts.starts.count > page + 2 { break }
+            try Task.checkCancellation()
+            _ = cutNext(&cuts, document: document, units: units, fitter: fitter)
+        }
+        return TextPreparedPages(typesetting: typesetting, units: units, cuts: cuts)
     }
 
     /// Whether `character` is shown by one of this window's pages (not layout context past them).
@@ -147,4 +177,11 @@ final class TextWindowPager {
             completion()
         }
     }
+}
+
+/// A window's first pages and display units, cut off the main thread (`TextWindowPager.precut`).
+struct TextPreparedPages: Sendable {
+    let typesetting: TextPageTypesetting
+    let units: [UInt16]
+    fileprivate let cuts: TextWindowPager.Cuts
 }

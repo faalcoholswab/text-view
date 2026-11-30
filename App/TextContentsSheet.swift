@@ -67,7 +67,7 @@ struct TextContentsSheet: View {
         let defaultRules = settings.value.text.chapterKeywords
         return TextChapterKeywordsEditor(keywords: Binding(
             get: { bookRules.effectiveRules(for: id, default: defaultRules) },
-            set: { bookRules.setRules($0, for: id) }
+            set: { bookRules.setRules($0, for: id, default: defaultRules) }
         ))
     }
 

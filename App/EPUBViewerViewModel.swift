@@ -439,9 +439,6 @@ final class EPUBViewerViewModel {
         return abs(delta) < tolerance ? 0 : (delta < 0 ? -1 : 1)
     }
 
-    /// Moves to a whole-book fraction from the book slider; inside the shown chapter this only
-    /// scrolls (or turns pages) without reloading it. A release on the shown page (or the exact
-    /// scroll position) does nothing; a seek inside a chapter still loading waits for it to show.
     /// Where the reader was before the last jump (contents, search, bookmark, slider, link), for the
     /// bar's return button.
     private(set) var jumpReturn = ReaderJumpReturn<EPUBLocation>()
@@ -462,16 +459,20 @@ final class EPUBViewerViewModel {
         jumpReturn.willJump(from: location, at: ProcessInfo.processInfo.systemUptime)
     }
 
+    /// Moves to a whole-book fraction from the book slider; inside the shown chapter this only
+    /// scrolls (or turns pages) without reloading it. A release on the shown page (or the exact
+    /// scroll position) does nothing; a seek inside a chapter still loading waits for it to show.
     func go(toBookFraction fraction: Double) {
         guard canNavigate, let book else { return }
-        noteJump()
         let target = EPUBLocation(bookFraction: fraction, chapterCount: book.chapterCount)
         if target.chapterIndex == shownChapter, chapterStatus == .loading {
+            noteJump()
             pendingSeek = target
             return
         }
         // Packing quantizes progress to millionths, so anything closer is the same position.
         guard order(of: target, tolerance: 1e-6) != 0 || chapterStatus != .shown else { return }
+        noteJump()
         go(chapter: target.chapterIndex, target: .progress(target.chapterProgress))
     }
 

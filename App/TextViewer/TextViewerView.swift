@@ -109,7 +109,8 @@ struct TextViewerView: View {
                     model.start(
                         mode: TextReaderSettingsObservers.readingMode(settings.value),
                         lineBreakMode: settings.value.text.lineBreakMode,
-                        detectsChapters: settings.value.text.autoDetectTextChapters
+                        detectsChapters: settings.value.text.autoDetectTextChapters,
+                        vertical: verticalWriting
                     )
                 }
             }
@@ -546,13 +547,17 @@ struct TextViewerView: View {
     @ViewBuilder
     private func content(_ palette: ReaderPalette, frame: TextReadingFrame) -> some View {
         GeometryReader { geometry in
-            if model.loadError == nil, let document = model.document, !model.anchors.isEmpty {
-                let margin = min(CGFloat(settings.value.text.verticalMargin), max(0, (geometry.size.height - 44) / 2))
-                textContent(document, palette: palette, frame: frame, margin: margin)
+            let margin = min(CGFloat(settings.value.text.verticalMargin), max(0, (geometry.size.height - 44) / 2))
+            ZStack {
+                layoutProbe(palette, frame: frame, margin: margin)
                     .padding(.vertical, margin)
-            } else {
-                placeholder(palette)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if model.loadError == nil, let document = model.document, !model.anchors.isEmpty {
+                    textContent(document, palette: palette, frame: frame, margin: margin)
+                        .padding(.vertical, margin)
+                } else {
+                    placeholder(palette)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
     }
@@ -604,42 +609,78 @@ struct TextViewerView: View {
         }
     }
 
-    private func textContent(
-        _ document: TextViewerDocument, palette: ReaderPalette, frame: TextReadingFrame, margin: CGFloat
-    ) -> some View {
-        let displayID = model.displayID
-        // Screen distances from the top and bottom edges to the text view.
+    /// Screen distances from the top and bottom edges to the text view, and what of it the bars cover.
+    private func viewportCovers(frame: TextReadingFrame, margin: CGFloat) -> TextViewportCovers {
         let textTop = frame.top + margin
         let aboveSafeBottom = frame.bottom + margin - frame.safeBottom
-        let speechCover = model.speech.isActive ? max(0, hudHeights.speech - aboveSafeBottom) : 0
         let progressHeight = chrome.isPinned ? min(hudHeights.progress, frame.hudHeightLimit) : hudHeights.progress
-        let progressCover = max(0, progressHeight - aboveSafeBottom)
-        let reversed = settings.value.reader.reverseTapZones
-        let paged = pagedReading
-        let vertical = verticalWriting
-        // A turn that had to load this window arrives with the turn's own transition and announcement.
-        let slides = paged && pageTurnAnimated
-        let curl = pageTurn == .curl
-        let shownBottomCover = model.speech.isActive ? max(0, hudHeights.bottom - aboveSafeBottom) : progressCover
-        let shownTopCover = max(0, frame.safeTop + hudHeights.top - textTop)
+        let progress = max(0, progressHeight - aboveSafeBottom)
+        return TextViewportCovers(
+            textTop: textTop,
+            speech: model.speech.isActive ? max(0, hudHeights.speech - aboveSafeBottom) : 0,
+            progress: progress,
+            shownBottom: model.speech.isActive ? max(0, hudHeights.bottom - aboveSafeBottom) : progress,
+            shownTop: max(0, frame.safeTop + hudHeights.top - textTop)
+        )
+    }
+
+    private func viewportStyle(_ palette: ReaderPalette, frame: TextReadingFrame) -> TextViewportStyle {
         var textSettings = settings.value.text
         // A spread kept from an earlier Pro period shows single pages again without Pro.
         if !pro.allows(.twoPageSpread) { textSettings.pageSpread = .off }
-        let style = TextViewportStyle(
+        return TextViewportStyle(
             settings: textSettings, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
-            paged: paged,
+            paged: pagedReading,
             text: UIColor(palette.text), tint: UIColor(palette.accent), highlight: UIColor(palette.highlight),
             paper: UIColor(palette.background),
             landscape: TextSpreadLayout.isLandscape(
                 readerWidth: Double(frame.screen.width), readerHeight: Double(frame.screen.height)
             )
         )
+    }
+
+    /// Sits where the text view does, also before the first window, and reports how a window
+    /// shown now would be laid out, so the model typesets it off the main thread.
+    private func layoutProbe(_ palette: ReaderPalette, frame: TextReadingFrame, margin: CGFloat) -> some View {
+        let covers = viewportCovers(frame: frame, margin: margin)
+        return TextLayoutProbeRepresentable(
+            style: viewportStyle(palette, frame: frame), vertical: verticalWriting,
+            obstructions: TextPageObstructions(
+                speechActive: model.speech.isActive, speech: covers.speech, shownBottom: covers.shownBottom,
+                shownTop: covers.shownTop, chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned
+            ),
+            onLayout: { model.didLayout($0) }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func textContent(
+        _ document: TextViewerDocument, palette: ReaderPalette, frame: TextReadingFrame, margin: CGFloat
+    ) -> some View {
+        let displayID = model.displayID
+        let prepared = model.preparedWindow(for: displayID)
+        let covers = viewportCovers(frame: frame, margin: margin)
+        let textTop = covers.textTop
+        let speechCover = covers.speech
+        let progressCover = covers.progress
+        let reversed = settings.value.reader.reverseTapZones
+        let paged = pagedReading
+        let vertical = verticalWriting
+        // A turn that had to load this window arrives with the turn's own transition and announcement.
+        let slides = paged && pageTurnAnimated
+        let curl = pageTurn == .curl
+        let shownBottomCover = covers.shownBottom
+        let shownTopCover = covers.shownTop
+        let style = viewportStyle(palette, frame: frame)
         // Vertical pages lie right to left, so a swipe toward the left goes back.
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
         return Group {
             if vertical {
                 VerticalTextPageRepresentable(
-                    handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID, opening: model.opening,
+                    handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID,
+                    prepared: prepared, opening: model.opening,
                     arrival: slides ? model.arrivalDirection : 0, announcesArrival: model.arrivalDirection != 0,
                     hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
@@ -656,7 +697,8 @@ struct TextViewerView: View {
                 )
             } else {
                 TextViewportRepresentable(
-                    handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID, opening: model.opening,
+                    handle: viewport, autoScroll: model.autoScroll, document: document, displayID: displayID,
+                    prepared: prepared, opening: model.opening,
                     arrival: slides ? model.arrivalDirection : 0, announcesArrival: paged && model.arrivalDirection != 0,
                     hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
@@ -901,7 +943,9 @@ private struct TextReaderSettingsObservers: ViewModifier {
             }
             .onChange(of: settings.value.readingMode) { _, _ in model.changeMode(Self.readingMode(settings.value)) }
             .onChange(of: settings.value.text.writingDirection) { _, _ in
-                model.changeWritingDirection(mode: Self.readingMode(settings.value))
+                model.changeWritingDirection(
+                    mode: Self.readingMode(settings.value), vertical: settings.value.text.writingDirection == .vertical
+                )
             }
             .onChange(of: settings.value.text.lineBreakMode) { _, mode in
                 model.setLineBreakMode(mode)
@@ -1012,6 +1056,14 @@ private struct TextWindowLoadingIndicator: View {
                 if !Task.isCancelled, model.isLoading { visible = true }
             }
     }
+}
+
+private struct TextViewportCovers {
+    let textTop: CGFloat
+    let speech: CGFloat
+    let progress: CGFloat
+    let shownBottom: CGFloat
+    let shownTop: CGFloat
 }
 
 /// Where the text sits on screen: `top` and `bottom` are its distances from the screen edges.

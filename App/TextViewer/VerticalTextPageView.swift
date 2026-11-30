@@ -191,6 +191,8 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     private var style: TextViewportStyle?
     private var needsTypesetting = true
     private var pager: TextWindowPager?
+    /// This document's first pages, cut off the main thread.
+    var preparedPages: TextPreparedPages?
     /// The text areas of the shown pages, in reading order (a spread's first page on the right).
     private var pageRects: [CGRect] = []
     private var pageIndex = 0
@@ -386,10 +388,16 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     /// The shown pages' text areas in reading order: the reader's side margins (a spread's
     /// columns, its first page on the right, as vertical pages lie), clear of the bars that stay up.
     private func textRects(_ style: TextViewportStyle) -> [CGRect] {
-        let columns = style.columns(forWidth: bounds.width)
-        let top = retainedChrome ? shownTopCover : 0
-        let bottom = retainedChrome ? max(speechCover, shownBottomCover) : speechCover
-        let height = max(1, bounds.height - top - bottom)
+        Self.textRects(
+            style, size: bounds.size, top: retainedChrome ? shownTopCover : 0,
+            bottom: retainedChrome ? max(speechCover, shownBottomCover) : speechCover
+        )
+    }
+
+    /// The text areas of a view of `size` whose pages clear `top` and `bottom`.
+    static func textRects(_ style: TextViewportStyle, size: CGSize, top: CGFloat, bottom: CGFloat) -> [CGRect] {
+        let columns = style.columns(forWidth: size.width)
+        let height = max(1, size.height - top - bottom)
         return (0..<columns.count).reversed().map {
             CGRect(x: CGFloat(columns.columnX($0)), y: top, width: CGFloat(columns.columnWidth), height: height)
         }
@@ -415,7 +423,7 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
             let typesetting = TextPageTypesetting(style: style, vertical: true, pageSize: size)
             if pager?.typesetting != typesetting {
                 stopPagination()
-                pager = TextWindowPager(document: document, units: Array(document.text.utf16), typesetting: typesetting)
+                pager = TextWindowPager(document: document, typesetting: typesetting, prepared: preparedPages)
                 recut = true
             }
         }
@@ -807,6 +815,8 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
     let autoScroll: SmoothAutoScrollController
     let document: TextViewerDocument
     let displayID: Int
+    /// This window's typesetting done off the main thread, if any.
+    let prepared: TextPreparedWindow?
     let opening: TextOpening
     let arrival: Int
     let announcesArrival: Bool
@@ -854,6 +864,7 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
         view.onTurn = onTurn
         view.onSpeechSpread = onSpeechSpread
         view.onLookup = onLookup
+        view.preparedPages = prepared?.pages
         view.pageCurl = curl
         view.hasPrecedingWindow = hasPreceding
         view.hasFollowingWindow = hasFollowing

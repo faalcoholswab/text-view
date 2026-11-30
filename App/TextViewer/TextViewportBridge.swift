@@ -123,6 +123,8 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let autoScroll: SmoothAutoScrollController
     let document: TextViewerDocument
     let displayID: Int
+    /// This window's typesetting done off the main thread, if any.
+    let prepared: TextPreparedWindow?
     let opening: TextOpening
     let arrival: Int
     let announcesArrival: Bool
@@ -155,7 +157,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let onSpeechSpread: (UInt64) -> Void
 
     func makeCoordinator() -> TextAutoScrollLease { TextAutoScrollLease() }
-    func makeUIView(context: Context) -> TextViewport { TextViewport(displayID: displayID) }
+    func makeUIView(context: Context) -> TextViewport { TextViewport(displayID: displayID, prepared: prepared?.scroll) }
     static func dismantleUIView(_ view: TextViewport, coordinator: TextAutoScrollLease) {
         view.stopPagination()
         coordinator.detach()
@@ -170,6 +172,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
         handle.view = view
         view.onPosition = onPosition
         view.onPage = onPage
+        view.preparedPages = prepared?.pages
         view.onEdge = onEdge
         view.onManualNavigation = onManualNavigation
         view.onTap = onTap

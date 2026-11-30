@@ -31,10 +31,12 @@ final class TextChapterBookRules {
         rules(for: bookID) ?? defaultRules
     }
 
-    /// Gives the book rules of its own, or with nil makes it follow the default rules again.
-    func setRules(_ rules: String?, for bookID: UUID) {
+    /// Gives the book rules of its own, or with nil makes it follow the default rules again. Rules
+    /// equal to `defaultRules` also follow the default, so later edits of the default reach the book.
+    func setRules(_ rules: String?, for bookID: UUID, default defaultRules: String? = nil) {
         let key = bookID.uuidString
-        let normalized = rules.map(ViewerSettings.Text.normalizedChapterKeywords)
+        var normalized = rules.map(ViewerSettings.Text.normalizedChapterKeywords)
+        if normalized == defaultRules { normalized = nil }
         guard rulesByBook[key] != normalized else { return }
         rulesByBook[key] = normalized
         save()

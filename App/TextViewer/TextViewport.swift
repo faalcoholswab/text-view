@@ -60,6 +60,11 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var shownPage: NSRange?
     private var storageBase = 0
     private var storageHoldsWindow = false
+    /// The storage was typeset off the main thread with this typesetting and text color; the
+    /// first configure keeps that layout when its style matches.
+    private var preparedText: (typesetting: TextPageTypesetting, color: UIColor)?
+    /// This document's first pages, cut off the main thread.
+    var preparedPages: TextPreparedPages?
     /// The shown page is a single line taller than the page; it scrolls so none of it is cut off.
     private var shownPageOversized = false
     /// The y of the shown page's first line in the layout, and the furthest an oversized page scrolls.
@@ -119,18 +124,28 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private static let pageSlideKey = "pageSlide"
     private static let pageSlideDuration: CFTimeInterval = 0.28
 
-    init(displayID: Int) {
+    /// `prepared` is the window's whole text already laid out off the main thread for scrolling.
+    init(displayID: Int, prepared: TextPreparedScroll? = nil) {
         self.displayID = displayID
-        let storage = NSTextStorage()
-        readerStorage = storage
-        // Keep TextKit 1 explicit: its line fragments drive stepping, paging and source-anchor tracking.
-        let manager = PageLayoutManager()
-        pageLayout = manager
-        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        storage.addLayoutManager(manager)
-        manager.addTextContainer(container)
-        container.widthTracksTextView = true
-        container.lineFragmentPadding = 0
+        let container: NSTextContainer
+        if let prepared, let parts = prepared.take() {
+            readerStorage = parts.storage
+            pageLayout = parts.manager
+            container = parts.container
+            preparedText = (prepared.typesetting, prepared.color)
+            storageHoldsWindow = true
+        } else {
+            let storage = NSTextStorage()
+            readerStorage = storage
+            // Keep TextKit 1 explicit: its line fragments drive stepping, paging and source-anchor tracking.
+            let manager = PageLayoutManager()
+            pageLayout = manager
+            container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+            storage.addLayoutManager(manager)
+            manager.addTextContainer(container)
+            container.widthTracksTextView = true
+            container.lineFragmentPadding = 0
+        }
         super.init(frame: .zero, textContainer: container)
         isEditable = false
         isSelectable = true
@@ -286,27 +301,35 @@ final class TextViewport: UITextView, UITextViewDelegate {
         stopPagination()
         pager = nil
         if !style.paged {
-            let attributes = style.attributes
-            readerStorage.beginEditing()
-            if !storageHoldsWindow {
-                readerStorage.replaceCharacters(in: NSRange(location: 0, length: readerStorage.length), with: document.text)
-                storageHoldsWindow = true
-                storageBase = 0
-                shownPage = nil
+            if let preparedText, preparedText.typesetting == TextPageTypesetting(
+                style: style, vertical: false, pageSize: preparedText.typesetting.pageSize
+            ) {
+                // Rewriting the attributes would lay the whole window out again here.
+                if preparedText.color != style.text { pageLayout.overrideTextColor = style.text }
+            } else {
+                let attributes = style.attributes
+                readerStorage.beginEditing()
+                if !storageHoldsWindow {
+                    readerStorage.replaceCharacters(in: NSRange(location: 0, length: readerStorage.length), with: document.text)
+                    storageHoldsWindow = true
+                    storageBase = 0
+                    shownPage = nil
+                }
+                readerStorage.setAttributes(attributes, range: NSRange(location: 0, length: readerStorage.length))
+                if let wordKern = style.wordSpacingPoints {
+                    TextPageTypesetting.widenWordSpaces(readerStorage, by: wordKern, kern: attributes[.kern] as? CGFloat)
+                }
+                if let continuation = document.leadingContinuation,
+                   let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle, paragraph.firstLineHeadIndent != 0,
+                   let unindented = paragraph.mutableCopy() as? NSMutableParagraphStyle {
+                    unindented.firstLineHeadIndent = 0
+                    readerStorage.addAttribute(.paragraphStyle, value: unindented, range: continuation)
+                }
+                readerStorage.endEditing()
             }
-            readerStorage.setAttributes(attributes, range: NSRange(location: 0, length: readerStorage.length))
-            if let wordKern = style.wordSpacingPoints {
-                TextPageTypesetting.widenWordSpaces(readerStorage, by: wordKern, kern: attributes[.kern] as? CGFloat)
-            }
-            if let continuation = document.leadingContinuation,
-               let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle, paragraph.firstLineHeadIndent != 0,
-               let unindented = paragraph.mutableCopy() as? NSMutableParagraphStyle {
-                unindented.firstLineHeadIndent = 0
-                readerStorage.addAttribute(.paragraphStyle, value: unindented, range: continuation)
-            }
-            readerStorage.endEditing()
             updateAnnotationPaint()
         }
+        preparedText = nil
         textRevision += 1
         pageGeometry = nil
         setNeedsLayout()
@@ -339,16 +362,18 @@ final class TextViewport: UITextView, UITextViewDelegate {
         isUpdatingScrollGeometry = true
         defer { isUpdatingScrollGeometry = wasUpdating }
         if let style, bounds.width > 0 {
-            let columns = style.columns(forWidth: bounds.width)
             let top = paged && retainedChrome ? shownTopCover : 0
-            // Pages lie in reading order: in a right-to-left interface the first one is on the right.
-            let own = columns.count == 2 && style.rightToLeft ? 1 : 0
-            let left = CGFloat(columns.columnX(own))
-            let insets = UIEdgeInsets(
-                top: top, left: left, bottom: 0, right: bounds.width - left - CGFloat(columns.columnWidth)
-            )
+            let layout = Self.columnInsets(style, width: bounds.width, top: top)
+            let insets = layout.insets
             if textContainerInset != insets { textContainerInset = insets }
-            arrangeCompanion(columns.count == 2 ? columns : nil, column: 1 - own, top: top)
+            // A prepared container keeps the width it was laid out at until the view's differs.
+            if !paged, !textContainer.widthTracksTextView {
+                let width = Self.textArea(insets: insets, size: bounds.size, bottom: 0).width
+                if textContainer.size.width != width {
+                    textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+                }
+            }
+            arrangeCompanion(layout.columns.count == 2 ? layout.columns : nil, column: 1 - layout.own, top: top)
         }
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -385,12 +410,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     private func layoutPages() {
         guard let document, let style else { return }
-        let insets = textContainerInset
-        let geometry = PageGeometry(
-            width: max(1, bounds.width - insets.left - insets.right),
-            height: max(1, bounds.height - insets.top - pageBottomCover),
-            textRevision: textRevision
-        )
+        let area = Self.textArea(insets: textContainerInset, size: bounds.size, bottom: pageBottomCover)
+        let geometry = PageGeometry(width: area.width, height: area.height, textRevision: textRevision)
         let position = pendingPosition
         guard geometry != pageGeometry || position != nil else { return }
         // A new page size keeps the source character the reader was at, not the old page start.
@@ -405,7 +426,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         let recut = pager?.typesetting != typesetting
         if recut {
             stopPagination()
-            let pager = TextWindowPager(document: document, units: Array(document.text.utf16), typesetting: typesetting)
+            let pager = TextWindowPager(document: document, typesetting: typesetting, prepared: preparedPages)
             self.pager = pager
             shownPage = nil
         }
@@ -444,6 +465,25 @@ final class TextViewport: UITextView, UITextViewDelegate {
     }
 
     private var pageBottomCover: CGFloat { retainedChrome ? max(speechCover, shownBottomCover) : speechCover }
+
+    /// The text container insets of a view `width` wide whose text clears `top`, the spread's
+    /// columns, and the one this view shows (the companion shows the other).
+    static func columnInsets(
+        _ style: TextViewportStyle, width: CGFloat, top: CGFloat
+    ) -> (insets: UIEdgeInsets, columns: TextSpreadLayout.Columns, own: Int) {
+        let columns = style.columns(forWidth: width)
+        // Pages lie in reading order: in a right-to-left interface the first one is on the right.
+        let own = columns.count == 2 && style.rightToLeft ? 1 : 0
+        let left = CGFloat(columns.columnX(own))
+        let insets = UIEdgeInsets(top: top, left: left, bottom: 0, right: width - left - CGFloat(columns.columnWidth))
+        return (insets, columns, own)
+    }
+
+    /// The text area inside `insets` of a view of `size`, clear of `bottom`: a page's size, and
+    /// the width scrolling lays the text out at.
+    static func textArea(insets: UIEdgeInsets, size: CGSize, bottom: CGFloat) -> CGSize {
+        CGSize(width: max(1, size.width - insets.left - insets.right), height: max(1, size.height - insets.top - bottom))
+    }
 
     /// Indexed windows pair pages as the book does (spreads start at even book pages); others
     /// from their first page.
@@ -1285,6 +1325,42 @@ final class TextViewport: UITextView, UITextViewDelegate {
     @objc private func swiped(_ gesture: UISwipeGestureRecognizer) {
         guard paged, !(leader ?? self).hasTextInteraction else { return }
         onSwipe?(gesture.direction == .left)
+    }
+}
+
+/// A window's whole text laid out for scrolling at `typesetting.pageSize.width`, built and laid
+/// out on one background thread, then used only by the one `TextViewport` that takes it (TextKit 1
+/// objects may live on any thread while a single thread uses them at a time).
+final class TextPreparedScroll: @unchecked Sendable {
+    let typesetting: TextPageTypesetting
+    let color: UIColor
+    private var parts: (storage: NSTextStorage, manager: PageLayoutManager, container: NSTextContainer)?
+
+    init(_ document: TextViewerDocument, typesetting: TextPageTypesetting, color: UIColor) throws {
+        self.typesetting = typesetting
+        self.color = color
+        // The attributes `TextViewport.configure` gives a scrolling window, from the same values.
+        let storage = NSTextStorage(attributedString: typesetting.attributedString(
+            document.text, beginsParagraph: document.leadingContinuation == nil, color: color
+        ))
+        let manager = PageLayoutManager()
+        let container = NSTextContainer(
+            size: CGSize(width: typesetting.pageSize.width, height: CGFloat.greatestFiniteMagnitude)
+        )
+        // A tracking container would take the view's width before its insets and lose this layout.
+        container.widthTracksTextView = false
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(manager)
+        manager.addTextContainer(container)
+        try Task.checkCancellation()
+        manager.ensureLayout(for: container)
+        parts = (storage, manager, container)
+    }
+
+    @MainActor
+    fileprivate func take() -> (storage: NSTextStorage, manager: PageLayoutManager, container: NSTextContainer)? {
+        defer { parts = nil }
+        return parts
     }
 }
 

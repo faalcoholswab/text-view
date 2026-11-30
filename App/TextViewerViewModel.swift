@@ -722,6 +722,13 @@ final class TextViewerViewModel {
     @ObservationIgnored private var automaticReflowPlan: TextReflow.Plan?
     /// The typesetting the shown pages were cut with, as the page view reported it.
     @ObservationIgnored private var pageLayout: TextPageTypesetting?
+    /// How a window shown now is laid out; a loaded window is typeset for it off the main thread
+    /// before it is shown.
+    @ObservationIgnored private var windowLayout: TextWindowLayout?
+    /// Windows show in vertical writing, cut by the vertical cutter.
+    @ObservationIgnored private var verticalWriting = false
+    /// That typesetting of the shown window, for the view of its display.
+    @ObservationIgnored private var shownPreparation: (displayID: Int, window: TextPreparedWindow)?
     /// Pages the reader shows at once (2 in a spread); indexed windows then hold whole spreads.
     @ObservationIgnored private var pagesPerScreen = 1
     @ObservationIgnored private var measuredWindowPages: [(range: Range<UInt64>, count: Int)] = []
@@ -844,11 +851,13 @@ final class TextViewerViewModel {
     func start(
         mode: ViewerSettings.ReadingMode,
         lineBreakMode: ViewerSettings.Text.LineBreakMode = .original,
-        detectsChapters: Bool = true
+        detectsChapters: Bool = true,
+        vertical: Bool = false
     ) {
         guard !active else { return }
         active = true
         self.mode = mode
+        verticalWriting = vertical
         self.lineBreakMode = lineBreakMode
         self.detectsChapters = detectsChapters
         resetContents()
@@ -892,8 +901,9 @@ final class TextViewerViewModel {
 
     /// Horizontal and vertical pages are cut differently (and vertical is always paged); reopen the
     /// window where the reader is.
-    func changeWritingDirection(mode: ViewerSettings.ReadingMode) {
+    func changeWritingDirection(mode: ViewerSettings.ReadingMode, vertical: Bool) {
         self.mode = mode
+        verticalWriting = vertical
         if mode == .scroll { pagePosition = nil }
         let anchor = readingAnchor ?? visibleOffset ?? byteOffset
         invalidatePagination()
@@ -928,16 +938,18 @@ final class TextViewerViewModel {
 
     func seek(to fraction: Double) {
         guard canNavigate, fraction.isFinite else { return }
-        noteJump()
         let ratio = min(max(fraction, 0), 1)
         // The page number changes only when the destination page reports itself on screen
         // (`didPaginate`), never while the old page is still shown.
         if let index = exactNavigationIndex {
             // Exact pages: the slider lands on a page start.
             let target = min(max(Int((ratio * Double(index.pageCount - 1)).rounded()), 0), index.pageCount - 1)
+            if index.pageIndex(forByteOffset: byteOffset) != target { noteJump() }
             request(.exact(start: target, open: target, direction: 0, followsSpeech: false))
             return
         }
+        // A slider released where it started moves nothing, so it leaves no place to return to.
+        if ratio != self.fraction { noteJump() }
         request(.seek(ratio == 1 ? fileSize : UInt64(ratio * Double(fileSize))))
     }
 
@@ -1100,6 +1112,15 @@ final class TextViewerViewModel {
             setPosition(position)
         }
         if showsEnd { library.readerDidShowEnd(for: selection.id) }
+    }
+
+    /// The layout a window shown now gets (`TextLayoutProbe`), reported also before the first window.
+    func didLayout(_ layout: TextWindowLayout) {
+        windowLayout = layout
+    }
+
+    func preparedWindow(for displayID: Int) -> TextPreparedWindow? {
+        shownPreparation?.displayID == displayID ? shownPreparation?.window : nil
     }
 
     @discardableResult
@@ -1667,6 +1688,7 @@ final class TextViewerViewModel {
         chunks = []
         anchors = []
         document = nil
+        shownPreparation = nil
         visibleOffset = nil
         readingAnchor = nil
     }
@@ -1727,6 +1749,7 @@ final class TextViewerViewModel {
         loadError = nil
         let currentDocument = document
         let targetMode = mode
+        let targetVertical = verticalWriting
         let targetLineBreakMode = lineBreakMode
         // An exact window is cut from this index; a newer generation drops the result.
         let exactRequest: (index: TextPaginationIndex, generation: Int, wholeSpreads: Bool)? = {
@@ -1830,6 +1853,34 @@ final class TextViewerViewModel {
                     }
                 }
                 try Task.checkCancellation()
+                let windowOpening: TextOpening
+                switch movement {
+                case .exact:
+                    // The view opens on the page holding the anchor and keeps it; the reading
+                    // position saved is the page start.
+                    windowOpening = .offset(exactAnchor ?? exactOpening ?? document.firstByteOffset)
+                case .previous, .previousTo:
+                    windowOpening = .end
+                case let .continueBackward(_, kept):
+                    windowOpening = .offset(kept)
+                case .seek where offset < size && document.contains(offset):
+                    // A seek (a direction switch keeping the reading anchor, the slider) opens on the
+                    // page holding its byte, which the view keeps as its anchor.
+                    windowOpening = .offset(offset)
+                default:
+                    windowOpening = offset == size ? .end : .start
+                }
+                // The shown window stays on screen, still responsive, while the new one is typeset.
+                var preparedWindow: TextPreparedWindow?
+                if !movement.followsSpeech || speech.isActive, let layout = windowLayout {
+                    let scrolling = targetMode == .scroll
+                    preparedWindow = try await Self.detached {
+                        try TextPreparedWindow.make(
+                            document, opening: windowOpening, layout: layout, scrolling: scrolling, vertical: targetVertical
+                        )
+                    }
+                    try Task.checkCancellation()
+                }
                 isSpeechWindowLoading = false
                 if movement.followsSpeech, !speech.isActive {
                     isLoading = false
@@ -1847,26 +1898,12 @@ final class TextViewerViewModel {
                 chunks = page
                 anchors = pageAnchors
                 self.document = document
-                switch movement {
-                case .exact:
-                    // The view opens on the page holding the anchor and keeps it; the reading
-                    // position saved is the page start.
-                    opening = .offset(exactAnchor ?? exactOpening ?? document.firstByteOffset)
-                case .previous, .previousTo:
-                    opening = .end
-                case let .continueBackward(_, kept):
-                    opening = .offset(kept)
-                case .seek where offset < size && document.contains(offset):
-                    // A seek (a direction switch keeping the reading anchor, the slider) opens on the
-                    // page holding its byte, which the view keeps as its anchor.
-                    opening = .offset(offset)
-                default:
-                    opening = offset == size ? .end : .start
-                }
+                opening = windowOpening
                 arrivalDirection = movement.turnDirection
                 visibleOffset = nil
                 readingAnchor = exactAnchor
                 if targetMode == .scroll { pagePosition = nil }
+                shownPreparation = preparedWindow.map { (displayID: displayID + 1, window: $0) }
                 displayID += 1
                 isLoading = false
                 scanContents(snapshot: snapshot, encoding: detection.encoding)
