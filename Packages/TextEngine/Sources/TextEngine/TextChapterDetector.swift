@@ -23,8 +23,15 @@ public struct TextChapterDetection: Sendable, Hashable, Codable {
 
 public struct TextChapterRules: Sendable, Hashable {
     public static let none = Self(parsing: "")
-    /// Time one `re:` rule may spend over a whole scan before the scan drops it.
+    /// Time one `re:` rule may spend over a whole scan before the scan drops it, on top of
+    /// `defaultRegexLineAllowance` for every line it was tried on.
     public static let defaultRegexScanBudget: Duration = .milliseconds(250)
+    /// Extra scan time a `re:` rule earns per line it is tried on. A fixed budget alone dropped
+    /// ordinary rules part way through long novels (hundreds of thousands of short lines at a few
+    /// microseconds each, measured on the wall clock while the paginator also runs); a rule is now
+    /// dropped only when it costs well above that on average, as a backtracking pattern that hits
+    /// the 5 ms per-line cap does within a few hundred lines.
+    public static let defaultRegexLineAllowance: Duration = .microseconds(40)
 
     private struct UserRegex: Sendable, Hashable {
         let entry: String
@@ -63,17 +70,26 @@ public struct TextChapterRules: Sendable, Hashable {
         }
     }
 
-    /// Time each `re:` rule has used in one scan. A rule over the limit is skipped for the rest of
-    /// that scan, so a slow pattern costs a bounded time per scan rather than up to 5 ms per line.
+    /// Time each `re:` rule has used in one scan. A rule over its limit (`limit` plus `lineAllowance`
+    /// for each line it was tried on) is skipped for the rest of that scan, so a slow pattern costs
+    /// a bounded time per line on average rather than up to 5 ms per line.
     final class Budget {
         let limit: Duration
+        let lineAllowance: Duration
         fileprivate var spent: [Duration]
+        fileprivate var tried: [Int]
         fileprivate var dropped: [Bool]
 
-        init(rules: TextChapterRules, limit: Duration) {
+        init(rules: TextChapterRules, limit: Duration, lineAllowance: Duration = .zero) {
             self.limit = limit
+            self.lineAllowance = lineAllowance
             spent = Array(repeating: .zero, count: rules.regexes.count)
+            tried = Array(repeating: 0, count: rules.regexes.count)
             dropped = Array(repeating: false, count: rules.regexes.count)
+        }
+
+        fileprivate func allowance(_ index: Int) -> Duration {
+            limit + lineAllowance * tried[index]
         }
     }
 
@@ -95,7 +111,10 @@ public struct TextChapterRules: Sendable, Hashable {
             // at Foundation's progress callbacks, including on cancellation.
             let start = clock.now
             var deadline = start + .milliseconds(5)
-            if let budget { deadline = min(deadline, start + (budget.limit - budget.spent[index])) }
+            if let budget {
+                budget.tried[index] += 1
+                deadline = min(deadline, start + (budget.allowance(index) - budget.spent[index]))
+            }
             var matched = false
             rule.regex.enumerateMatches(in: line, options: .reportProgress, range: range) { result, _, stop in
                 matched = result != nil
@@ -105,7 +124,7 @@ public struct TextChapterRules: Sendable, Hashable {
             }
             if let budget {
                 budget.spent[index] += clock.now - start
-                if budget.spent[index] >= budget.limit { budget.dropped[index] = true }
+                if budget.spent[index] >= budget.allowance(index) { budget.dropped[index] = true }
             }
             if matched { return true }
             if Task.isCancelled { return false }
@@ -187,15 +206,17 @@ public enum TextChapterDetector {
     }
 
     /// Like `detect`, and also names the `re:` rules dropped after using `regexBudget` of time in
-    /// this scan; chapters they matched before that stay in the result.
+    /// this scan plus `regexLineAllowance` for each line they were tried on; chapters they matched
+    /// before that stay in the result.
     public static func detection(
         fileURL: URL, encodingOverride: TextEncodingKind? = nil,
         chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
         rules: TextChapterRules = .none,
-        regexBudget: Duration = TextChapterRules.defaultRegexScanBudget
+        regexBudget: Duration = TextChapterRules.defaultRegexScanBudget,
+        regexLineAllowance: Duration = TextChapterRules.defaultRegexLineAllowance
     ) async throws -> TextChapterDetection {
         let loader = try FileTextChunkLoader(fileURL: fileURL, encodingOverride: encodingOverride, chunkSize: chunkSize)
-        let budget = TextChapterRules.Budget(rules: rules, limit: regexBudget)
+        let budget = TextChapterRules.Budget(rules: rules, limit: regexBudget, lineAllowance: regexLineAllowance)
         do {
             let chapters = try await scan(loader, rules: rules, budget: budget)
             await loader.close()

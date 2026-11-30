@@ -1935,7 +1935,11 @@ final class TextViewerViewModel {
             fileURL: snapshot.url, encodingOverride: encoding, rules: TextChapterRules(parsing: keywords)
         )
         try Task.checkCancellation()
-        if let key, let token { _ = try? cache.storeChapters(detection, for: key, token: token) }
+        // A rule dropped for time depends on how busy the device was during this scan, so that
+        // result is not kept: the next open scans again instead of keeping the cut-short contents.
+        if let key, let token, detection.slowRules.isEmpty {
+            _ = try? cache.storeChapters(detection, for: key, token: token)
+        }
         return detection
     }
 

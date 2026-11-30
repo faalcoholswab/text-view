@@ -2,7 +2,7 @@ import Foundation
 
 public struct TextChapterCacheKey: Sendable {
     // Bump when chapter detection changes in a way that affects cached results.
-    private static let detectorVersion = "1"
+    private static let detectorVersion = "2"
 
     let documentID: String
     let digest: String

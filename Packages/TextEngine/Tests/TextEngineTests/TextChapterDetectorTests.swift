@@ -235,6 +235,33 @@ final class TextChapterDetectorTests: XCTestCase {
         XCTAssertEqual(result.chapters.map(\.title), ["ACT 500", "ACT 1000", "ACT 1500", "ACT 2000"])
     }
 
+    func testScanBudgetGrowsWithTheLinesARuleIsTriedOn() async throws {
+        // A long hard-wrapped novel: the fixed part of the budget alone is far too small for this
+        // many lines, but an ordinary rule stays within its per-line allowance to the very end.
+        let lines = (1...30_000).map { $0.isMultiple(of: 10_000) ? "\($0 / 10_000). 장 제목" : "평범한 본문 줄 \($0)" }
+        let url = try waveFile(Array(lines.joined(separator: "\n").utf8))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try await TextChapterDetector.detection(
+            fileURL: url, encodingOverride: .utf8, rules: TextChapterRules(parsing: #"re:^\d+\.\s"#),
+            regexBudget: .microseconds(1), regexLineAllowance: .milliseconds(1)
+        )
+        XCTAssertEqual(result.slowRules, [])
+        XCTAssertEqual(result.chapters.map(\.title), ["1. 장 제목", "2. 장 제목", "3. 장 제목"])
+    }
+
+    func testSlowRegexIsStillDroppedWithThePerLineAllowance() async throws {
+        let slowLine = String(repeating: "a", count: 22) + "!"
+        let lines = Array(repeating: slowLine, count: 400) + ["aaaa"]
+        let url = try waveFile(Array(lines.joined(separator: "\n").utf8))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try await TextChapterDetector.detection(
+            fileURL: url, encodingOverride: .utf8, rules: TextChapterRules(parsing: "re:^(a+)+$"),
+            regexBudget: .milliseconds(20)
+        )
+        XCTAssertEqual(result.slowRules, ["re:^(a+)+$"])
+        XCTAssertEqual(result.chapters.map(\.title), [])
+    }
+
     func testCancellationThrowsWithoutPublishingChapters() async throws {
         let url = try waveFile(Array("# Heading".utf8))
         defer { try? FileManager.default.removeItem(at: url) }
