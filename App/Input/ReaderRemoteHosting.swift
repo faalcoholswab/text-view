@@ -4,8 +4,10 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Runs the Bonjour remote host while this device allows it, Pro includes it, the scene is in
-    /// front, and the app lock is open (a locked app must not be controlled or describe the open book).
+    /// Runs the Bonjour remote host while this device allows it, Pro includes it, the scene is not in
+    /// the background, and the app lock is open (a locked app must not be controlled or describe the
+    /// open book). Control Center, Notification Center and other brief interruptions only make the
+    /// scene inactive, so they no longer drop the connected remote.
     @MainActor
     func readerRemoteHosting(privacyLock: PrivacyLockManager, proAccess: ProAccessStore) -> some View {
         modifier(ReaderRemoteHosting(privacyLock: privacyLock, proAccess: proAccess))
@@ -23,7 +25,7 @@ private struct ReaderRemoteHosting: ViewModifier {
     func body(content: Content) -> some View {
         // A host enabled during a Pro period stays configured but stops advertising without Pro.
         let enabled = ReaderRemoteHostPreference.shared.isEnabled && proAccess.allowsInOpenReader(.bonjourRemote)
-            && scenePhase == .active && !privacyLock.isLocked
+            && scenePhase != .background && !privacyLock.isLocked
         let pendingNotice = didEnableHost && scenePhase == .active && !privacyLock.isLocked
             ? ReaderRemoteHost.shared.pairingNotices.first : nil
         content

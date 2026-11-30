@@ -197,7 +197,15 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
 
     /// A reader under the privacy lock is not being read, so it never keeps the screen on.
     private var wantsAwake: Bool {
-        enabled && scenePhase == .active && !(privacyLock?.isLocked ?? false)
+        (enabled || remoteIsTurningPages) && scenePhase == .active && !(privacyLock?.isLocked ?? false)
+    }
+
+    /// Another device is connected as a page-turning remote. Auto-Lock would background the app and
+    /// with it stop the remote host, so the screen stays on while it is in use; remote page turns
+    /// count as interactions, so the usual idle limit still lets it sleep once reading stops.
+    /// The host is not touched while hosting is off (its first use reads the Keychain).
+    private var remoteIsTurningPages: Bool {
+        ReaderRemoteHostPreference.shared.isEnabled && ReaderRemoteHost.shared.connectedRemotes > 0
     }
 
     func body(content: Content) -> some View {
