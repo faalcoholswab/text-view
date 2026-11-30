@@ -4,6 +4,8 @@ import TextEngine
 
 @MainActor
 struct TextContentsSheet: View {
+    /// The open book: rules edited here are its own (`TextChapterBookRules`), not the default rules.
+    let bookID: UUID
     let contents: TextViewerViewModel.Contents
     let byteOffset: UInt64
     /// `re:` rules the detector dropped for being too slow.
@@ -33,7 +35,10 @@ struct TextContentsSheet: View {
         let current = currentChapter
         ScrollViewReader { proxy in
             List {
-                if showsRules { rulesEditor.id(RowID.rules) }
+                if showsRules {
+                    rulesEditor.id(RowID.rules)
+                    rulesScopeRow
+                }
                 ruleStatusRows
                 contentsRows(current: current)
             }
@@ -55,9 +60,37 @@ struct TextContentsSheet: View {
         }
     }
 
+    /// Applying here gives this book rules of its own; the default rules in 보기 설정 stay as they are.
     private var rulesEditor: some View {
-        @Bindable var store = settings
-        return TextChapterKeywordsEditor(keywords: $store.value.text.chapterKeywords)
+        let bookRules = TextChapterBookRules.shared
+        let id = bookID
+        let defaultRules = settings.value.text.chapterKeywords
+        return TextChapterKeywordsEditor(keywords: Binding(
+            get: { bookRules.effectiveRules(for: id, default: defaultRules) },
+            set: { bookRules.setRules($0, for: id) }
+        ))
+    }
+
+    private var rulesScopeRow: some View {
+        let bookRules = TextChapterBookRules.shared
+        let ownsRules = bookRules.rules(for: bookID) != nil
+        return VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            Group {
+                if ownsRules {
+                    Text("이 책은 자기 규칙을 써요. 다른 책에는 영향이 없어요.")
+                } else {
+                    Text("여기서 적용한 규칙은 이 책에만 쓰여요. 다른 책은 보기 설정의 기본 규칙을 따라요.")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if ownsRules {
+                Button("기본 규칙 따르기") { bookRules.setRules(nil, for: bookID) }
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    .accessibilityHint("이 책의 규칙을 지우고 보기 설정의 기본 규칙으로 목차를 다시 찾아요.")
+            }
+        }
     }
 
     @ViewBuilder

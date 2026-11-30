@@ -540,7 +540,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             return !name.isEmpty && name.utf8.count <= 256 ? name : nil
         }
 
-        private static func normalizedChapterKeywords(_ value: String) -> String {
+        public static func normalizedChapterKeywords(_ value: String) -> String {
             var result = ""
             var length = 0
             for character in value {

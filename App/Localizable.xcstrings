@@ -3553,6 +3553,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "默认（0 em）"}}
       }
     },
+    "기본 규칙 따르기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기본 규칙 따르기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Use Default Rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "基本ルールに従う"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用默认规则"}}
+      }
+    },
     "기본 글꼴": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "기본 글꼴"}},
@@ -9201,6 +9209,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "这些设置仅适用于当前打开的文档。"}}
       }
     },
+    "여기서 적용한 규칙은 이 책에만 쓰여요. 다른 책은 보기 설정의 기본 규칙을 따라요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "여기서 적용한 규칙은 이 책에만 쓰여요. 다른 책은 보기 설정의 기본 규칙을 따라요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Rules you apply here are used for this book only. Other books follow the default rules in View Settings."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ここで適用したルールはこの本だけに使われます。ほかの本は表示設定の基本ルールに従います。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在此应用的规则只用于本书。其他书沿用视图设置中的默认规则。"}}
+      }
+    },
     "여러 TXT 파일을 UTF-8로 한 번에 바꾸고 원본은 백업으로 남겨요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "여러 TXT 파일을 UTF-8로 한 번에 바꾸고 원본은 백업으로 남겨요."}},
@@ -10577,12 +10593,28 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "这本书不包含目录信息。"}}
       }
     },
+    "이 책은 자기 규칙을 써요. 다른 책에는 영향이 없어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책은 자기 규칙을 써요. 다른 책에는 영향이 없어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This book uses its own rules. Other books are not affected."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本は独自のルールを使っています。ほかの本には影響しません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "本书使用自己的规则，不影响其他书。"}}
+      }
+    },
     "이 책을 삭제할까요?": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이 책을 삭제할까요?"}},
         "en": {"stringUnit": {"state": "translated", "value": "Delete this book?"}},
         "ja": {"stringUnit": {"state": "translated", "value": "この本を削除しますか？"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "要删除这本书吗？"}}
+      }
+    },
+    "이 책의 규칙을 지우고 보기 설정의 기본 규칙으로 목차를 다시 찾아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책의 규칙을 지우고 보기 설정의 기본 규칙으로 목차를 다시 찾아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Removes this book's rules and finds the contents again with the default rules from View Settings."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本のルールを消し、表示設定の基本ルールで目次を探し直します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除本书的规则，并用视图设置中的默认规则重新检测目录。"}}
       }
     },
     "이 책의 음성": {

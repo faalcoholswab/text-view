@@ -1052,6 +1052,7 @@ extension LibrarySession {
                 : Set(ids.filter { catalogRowsByID[$0] == nil })
             if !deleted.isEmpty {
                 attachedSettings?.forgetBooks(deleted)
+                TextChapterBookRules.shared.forgetBooks(deleted)
                 // Converted EPUB copies go with the managed files through the writer's deletion journal.
                 try? await PDFOCRReflowService.shared.evictThrowing(bookIDs: deleted)
                 await AIVaultTransition.didDeleteBooks(deleted)

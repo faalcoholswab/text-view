@@ -227,7 +227,7 @@ struct TextViewerView: View {
             }
         ) {
             TextContentsSheet(
-                contents: model.contents, byteOffset: model.byteOffset,
+                bookID: model.selection.id, contents: model.contents, byteOffset: model.byteOffset,
                 slowRules: model.slowChapterRules, refreshing: model.isRefreshingContents
             ) { offset in
                 sheet = nil
@@ -880,12 +880,19 @@ private struct TextReaderSettingsObservers: ViewModifier {
     let settings: ViewerSettingsStore
     let model: TextViewerViewModel
 
+    /// The book's own chapter rules (set from its contents sheet), else the default rules.
+    private var chapterRules: String {
+        TextChapterBookRules.shared.effectiveRules(
+            for: model.selection.id, default: settings.value.text.chapterKeywords
+        )
+    }
+
     func body(content: Content) -> some View {
         content
             .onChange(of: settings.value.text.autoDetectTextChapters) { _, enabled in
                 model.setChapterDetection(enabled)
             }
-            .onChange(of: settings.value.text.chapterKeywords, initial: true) { _, keywords in
+            .onChange(of: chapterRules, initial: true) { _, keywords in
                 model.setChapterKeywords(keywords)
             }
             .onChange(of: settings.value.readingMode) { _, _ in model.changeMode(Self.readingMode(settings.value)) }
