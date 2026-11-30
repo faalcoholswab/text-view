@@ -45,6 +45,9 @@ struct RootTabView: View {
     @State private var importUpgrade: ImportUpgrade?
     private let ecosystemPublisher = EcosystemSnapshotPublisher.shared
     private let readerLaunch = ReaderLaunchCoordinator.shared
+    private let launchRestore = ReaderLaunchRestore()
+    /// The last open book is reopened at most once per launch, in the first scene that can.
+    @MainActor private static var launchRestoreHandled = false
     @State private var shortcutTTS: ShortcutTTS?
     @State private var webBookmark: WebBookmark?
     @State private var confirmsDiscardPausedShares = false
@@ -163,7 +166,7 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        let tabs = withSpotlightOpening(tabContent)
+        let tabs = withLaunchRestore(withSpotlightOpening(tabContent))
         return withOnboarding(withPresentations(withWatchObservers(withShortcutObservers(withEcosystemObservers(withLifecycleObservers(tabs))))))
     }
 
@@ -376,6 +379,32 @@ struct RootTabView: View {
         guard canOpenSpotlightBook, let id = LibrarySpotlight.shared.takeOpenRequest(),
               let book = library.publicBookForSpotlight(id) else { return }
         if showsOnboarding { showsOnboarding = false }
+        openBook(book, publicOnly: true)
+    }
+
+    /// Reopening the book that was open when the app last went away follows the Spotlight rules:
+    /// library books only, never with the app lock on, and never over another reader or opening.
+    private var canRestoreLaunchBook: Bool {
+        !Self.launchRestoreHandled && canOpenSpotlightBook && !hasPresentedReader
+    }
+
+    private func withLaunchRestore<Content: View>(_ content: Content) -> some View {
+        content.task(id: canRestoreLaunchBook) {
+            guard canRestoreLaunchBook else { return }
+            // A file, link, shortcut or search result that launched the app arrives just after the
+            // library opens; it comes first.
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled, canRestoreLaunchBook else { return }
+            restoreLaunchBook()
+        }
+    }
+
+    private func restoreLaunchBook() {
+        Self.launchRestoreHandled = true
+        guard let id = launchRestore.takeBookToRestore(), !showsOnboarding, importCount == 0,
+              readerLaunch.pending == nil, LibrarySpotlight.shared.pendingOpen == nil,
+              !incoming.hasQueuedInteractive, shortcutTTS == nil,
+              let book = library.publicBookForSpotlight(id) else { return }
         openBook(book, publicOnly: true)
     }
 
@@ -957,10 +986,19 @@ struct RootTabView: View {
             }, onReachEnd: { [weak navigation] in
                 navigation?.offersNext = true
             })
-            reading = ReaderPresentation(
+            let presentation = ReaderPresentation(
                 model: model, obstruction: ReaderObstruction(), isSecretVault: isPrivate,
                 annotation: annotation, bookNavigation: navigation
             )
+            reading = presentation
+            // Remembered for the next launch only once it has stayed open, so a book that closes the
+            // app while opening is not reopened every launch.
+            let bookID = selection.id
+            Task {
+                try? await Task.sleep(for: ReaderLaunchRestore.recordDelay)
+                guard reading?.id == presentation.id, presentedBookID == bookID else { return }
+                launchRestore.readerDidOpen(bookID, isPrivate: isPrivate)
+            }
         }
     }
 
@@ -1050,7 +1088,7 @@ struct RootTabView: View {
         let view = readerView(presentation.model)
         switch (presentation.model, presentation.libraryTextSearchTarget) {
         case let (.text(model), .text(offset)?):
-            view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.jump(to: offset) })
+            view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.jump(to: offset, remembersOrigin: false) })
         case let (.epub(model), .chapter(chapter, target)?):
             view.modifier(LibraryTextSearchArrival(ready: model.canNavigate) { model.go(chapter: chapter, target: target) })
         case let (.pdf(model), .pdf(location)?):
@@ -1061,6 +1099,7 @@ struct RootTabView: View {
     }
 
     private func readerDidDismiss() {
+        launchRestore.readerDidClose()
         let closed = presentedBookID
         if let closed { settings.endReading(bookID: closed) }
         if let closed, shortcutTTS?.bookID == closed, queuedBook?.book.id != closed { shortcutTTS = nil }

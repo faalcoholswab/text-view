@@ -230,7 +230,7 @@ struct EPUBViewerView: View {
             removeBookmark: { model.session.deleteBookmark($0) },
             jumpToAnnotation: { annotation in
                 sheet = nil
-                model.go(to: annotation)
+                model.jump(to: annotation)
             }
         ) {
             EPUBContentsList(rows: model.book?.toc ?? [], currentChapter: model.shownChapter) { row in
@@ -789,6 +789,10 @@ private struct EPUBReaderProgressControls: View {
         .padding(.vertical, ReadingSpacing.tight)
         .foregroundStyle(palette.text)
         .readerHUDSurface(palette, edge: .bottom, speechActive: model.speech.isActive)
+        .readerJumpReturn(model.jumpReturnDirection, palette: palette) {
+            noteInteraction()
+            model.returnFromJump()
+        }
         .onDisappear { scrubbing = false }
     }
 

@@ -100,6 +100,49 @@ final class PDFViewerViewModel {
         marginCrop = crop
     }
 
+    /// Where the reader was before the last jump (contents, search, bookmark, slider, thumbnails),
+    /// for the bar's return button.
+    private(set) var jumpReturn = ReaderJumpReturn<Int>()
+
+    var jumpReturnDirection: ReaderJumpDirection? {
+        canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
+    }
+
+    /// Goes back to where the reader was before the last jump, or forward again after going back.
+    func returnFromJump() {
+        guard canNavigate, let target = jumpReturn.take(current: currentPage) else { return }
+        go(to: target)
+    }
+
+    /// Keeps the shown page for the return button. Moves of `minimumDistance` pages or less
+    /// (a step button, a short drag) are page turns, not jumps.
+    private func noteJump(to page: Int, minimumDistance: Int = 0) {
+        guard canNavigate, abs(page - currentPage) > minimumDistance else { return }
+        jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// A page the reader chose from the slider or the thumbnails.
+    func scrub(to page: Int) {
+        noteJump(to: page, minimumDistance: 1)
+        go(to: page)
+    }
+
+    /// A page the reader chose from the contents or a bookmark.
+    func jump(toPage page: Int) {
+        noteJump(to: page)
+        go(to: page)
+    }
+
+    func jump(to hit: PDFSearchLocation) {
+        noteJump(to: hit.pageIndex)
+        go(to: hit)
+    }
+
+    func jump(to annotation: BookAnnotation) {
+        if case let .pdfPage(index, _) = annotation.anchor { noteJump(to: index) }
+        go(to: annotation)
+    }
+
     /// A programmatic jump; the view applies it and answers with `didLand` or `didGiveUp`. The
     /// page controls show the target at once, but progress is saved only on that answer, so
     /// closing before the jump arrives keeps the last page actually seen.
@@ -174,6 +217,7 @@ final class PDFViewerViewModel {
     func flushProgress() { session.flushProgress() }
 
     func close() {
+        jumpReturn.clear()
         autoScroll.stop()
         search.reset()
         thumbnails.close()

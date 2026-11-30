@@ -696,6 +696,51 @@ extension View {
     }
 }
 
+/// Pill over the bottom bar that returns to the reading place before a jump (contents, search,
+/// bookmark, slider, link), or, after going back, forward again to where the jump landed.
+@MainActor
+struct ReaderJumpReturnButton: View {
+    let direction: ReaderJumpDirection
+    let palette: ReaderPalette
+    let action: () -> Void
+
+    var body: some View {
+        let back = direction == .back
+        let title: LocalizedStringKey = back ? "원래 자리로" : "이동한 곳으로"
+        let hint: LocalizedStringKey = back ? "이동하기 전에 읽던 곳으로 돌아가요." : "돌아가기 전에 보던 곳으로 다시 가요."
+        Button(action: action) {
+            Label(title, systemImage: back ? "arrow.uturn.backward" : "arrow.uturn.forward")
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, ReadingSpacing.item)
+            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            .background(palette.chromeBackground, in: Capsule())
+            .overlay { Capsule().strokeBorder(palette.chromeBorder, lineWidth: 1) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.accent)
+        .accessibilityHint(Text(hint))
+    }
+}
+
+extension View {
+    /// Floats `ReaderJumpReturnButton` just above this view (the reader's bottom bar), at the leading edge.
+    @MainActor
+    func readerJumpReturn(
+        _ direction: ReaderJumpDirection?, palette: ReaderPalette, action: @escaping () -> Void
+    ) -> some View {
+        overlay(alignment: .topLeading) {
+            if let direction {
+                ReaderJumpReturnButton(direction: direction, palette: palette, action: action)
+                    .padding(.leading, ReadingSpacing.item)
+                    .alignmentGuide(.top) { $0[.bottom] + ReadingSpacing.compact }
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
 /// Floating top bar shared by the viewers: close button, book title, and the viewer's actions.
 @MainActor
 struct ReaderTopBar<Actions: View>: View {

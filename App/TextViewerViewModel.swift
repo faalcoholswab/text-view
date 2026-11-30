@@ -928,6 +928,7 @@ final class TextViewerViewModel {
 
     func seek(to fraction: Double) {
         guard canNavigate, fraction.isFinite else { return }
+        noteJump()
         let ratio = min(max(fraction, 0), 1)
         // The page number changes only when the destination page reports itself on screen
         // (`didPaginate`), never while the old page is still shown.
@@ -940,7 +941,33 @@ final class TextViewerViewModel {
         request(.seek(ratio == 1 ? fileSize : UInt64(ratio * Double(fileSize))))
     }
 
-    func jump(to offset: UInt64) {
+    /// Where the reader was before the last jump (contents, search, bookmark, slider), for the
+    /// bar's return button.
+    private(set) var jumpReturn = ReaderJumpReturn<UInt64>()
+
+    var jumpReturnDirection: ReaderJumpDirection? {
+        canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
+    }
+
+    /// Goes back to where the reader was before the last jump, or forward again after going back.
+    func returnFromJump() {
+        guard canNavigate, let target = jumpReturn.take(current: byteOffset) else { return }
+        move(to: target)
+    }
+
+    /// `remembersOrigin` keeps the current reading place for the return button; arrivals the
+    /// reader did not choose here (a library search opening the book, fast reading's exit) pass false.
+    func jump(to offset: UInt64, remembersOrigin: Bool = true) {
+        guard canNavigate else { return }
+        if remembersOrigin { noteJump() }
+        move(to: offset)
+    }
+
+    private func noteJump() {
+        jumpReturn.willJump(from: byteOffset, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func move(to offset: UInt64) {
         guard canNavigate else { return }
         if let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: offset) {
             request(.exact(start: page, open: page, direction: 0, followsSpeech: false, anchor: offset))
@@ -984,7 +1011,7 @@ final class TextViewerViewModel {
         setPosition(target, immediately: true)
         // Still on the shown page: nothing to open, and its reports keep the cursor saved.
         if let visibleOffset, self.document?.navigates(target) == true, visibleOffset == target { return }
-        jump(to: target)
+        jump(to: target, remembersOrigin: false)
     }
 
     /// The window before this one, opening on its last page. `boundary` (a page start in the
@@ -1604,6 +1631,7 @@ final class TextViewerViewModel {
 
     /// Closes the open snapshot, its loader and every cache and window made from it.
     private func closeDocument(purgeDiskIndex: Bool = false) {
+        jumpReturn.clear()
         loadTask?.cancel()
         loadTask = nil
         cancelAdjacentWindowPrefetch()

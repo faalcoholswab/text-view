@@ -21,6 +21,7 @@ struct SettingsView: View {
     @Environment(CloudSyncCoordinator.self) private var cloudSync: CloudSyncCoordinator?
     @Environment(ProAccessStore.self) private var injectedProAccess: ProAccessStore?
     @State private var storage = SettingsCacheState()
+    @AppStorage(ReaderLaunchRestore.enabledKey) private var restoresLastBook = ReaderLaunchRestore.enabledByDefault
 
     private var proAccess: ProAccessStore? { injectedProAccess ?? ProAccessStore.current }
 
@@ -121,6 +122,19 @@ struct SettingsView: View {
                     "읽기 보조와 표시", systemImage: "eye",
                     value: aids.isEmpty ? String(localized: "모두 꺼짐") : aids.joined(separator: " · ")
                 )
+            }
+            Toggle(isOn: $restoresLastBook) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("다시 열면 읽던 책 열기")
+                        Text("앱을 완전히 닫았다가 열면 마지막에 보던 책을 바로 열어요. 비밀 서재의 책이나 앱 잠금을 켠 때는 열지 않아요.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "book.closed")
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
             }
             speech
             NavigationLink {

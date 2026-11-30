@@ -501,6 +501,10 @@ struct TextViewerView: View {
             }
             .background { hudHeight(for: \.bottom) }
             .readerHUDSurface(palette, edge: .bottom, speechActive: model.speech.isActive)
+            .readerJumpReturn(chrome.isVisible ? model.jumpReturnDirection : nil, palette: palette) {
+                chrome.noteInteraction()
+                model.returnFromJump()
+            }
             .transition(.identity)
         }
     }

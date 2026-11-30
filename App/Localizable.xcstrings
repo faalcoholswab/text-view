@@ -15680,6 +15680,54 @@
         "ja": {"stringUnit": {"state": "translated", "value": "グレー"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "灰色"}}
       }
+    },
+    "원래 자리로": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원래 자리로"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Back to where I was"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "元の位置へ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "回到原处"}}
+      }
+    },
+    "이동한 곳으로": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동한 곳으로"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Back to the jump"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動先へ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "回到跳转处"}}
+      }
+    },
+    "이동하기 전에 읽던 곳으로 돌아가요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동하기 전에 읽던 곳으로 돌아가요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Returns to where you were reading before the jump."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動する前に読んでいた位置に戻ります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "返回跳转前正在阅读的位置。"}}
+      }
+    },
+    "돌아가기 전에 보던 곳으로 다시 가요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "돌아가기 전에 보던 곳으로 다시 가요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Goes back to the place you jumped to."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "戻る前に見ていた位置へもう一度移動します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "再次前往返回前查看的位置。"}}
+      }
+    },
+    "다시 열면 읽던 책 열기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 열면 읽던 책 열기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reopen the last book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "起動時に読んでいた本を開く"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重新打开时继续上次的书"}}
+      }
+    },
+    "앱을 완전히 닫았다가 열면 마지막에 보던 책을 바로 열어요. 비밀 서재의 책이나 앱 잠금을 켠 때는 열지 않아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "앱을 완전히 닫았다가 열면 마지막에 보던 책을 바로 열어요. 비밀 서재의 책이나 앱 잠금을 켠 때는 열지 않아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "When you fully close the app and open it again, the book you were reading opens right away. Books in the Secret Vault aren't reopened, and nothing reopens while App Lock is on."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アプリを完全に閉じてから開くと、最後に読んでいた本をすぐに開きます。シークレット書庫の本や、アプリロックがオンのときは開きません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "完全关闭应用后再次打开时，会直接打开上次阅读的书。私密书库中的书以及开启 App 锁时不会打开。"}}
+      }
     }
   },
   "version": "1.0"

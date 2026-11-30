@@ -200,7 +200,11 @@ struct PDFViewerView: View {
             thumbnailsObscured: readingObstructed,
             go: { page in
                 chrome.noteInteraction()
-                model.go(to: page)
+                model.scrub(to: page)
+            },
+            returnFromJump: {
+                chrome.noteInteraction()
+                model.returnFromJump()
             },
             scrubbingChanged: { scrubbing = $0 },
             thumbnailScrubbingChanged: { thumbnailScrubbing = $0 }
@@ -337,7 +341,7 @@ struct PDFViewerView: View {
             if let url = model.document?.documentURL {
                 PDFSearchSheet(controller: model.search, fileURL: url) { hit in
                     sheet = nil
-                    model.go(to: hit)
+                    model.jump(to: hit)
                 }
             }
         case .navigation:
@@ -354,17 +358,17 @@ struct PDFViewerView: View {
             library: library, book: model.selection.book, annotations: annotations,
             jumpToBookmark: { bookmark in
                 sheet = nil
-                model.go(to: bookmark.pageIndex)
+                model.jump(toPage: bookmark.pageIndex)
             },
             removeBookmark: { model.session.deleteBookmark($0) },
             jumpToAnnotation: { annotation in
                 sheet = nil
-                model.go(to: annotation)
+                model.jump(to: annotation)
             }
         ) {
             PDFOutlineList(rows: model.outline) { page in
                 sheet = nil
-                model.go(to: page)
+                model.jump(toPage: page)
             }
         }
     }
@@ -522,6 +526,7 @@ private struct PDFBottomChrome: View {
     let showsThumbnails: Bool
     let thumbnailsObscured: Bool
     let go: (Int) -> Void
+    let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
     let thumbnailScrubbingChanged: (Bool) -> Void
 
@@ -544,6 +549,7 @@ private struct PDFBottomChrome: View {
         }
         .padding(.vertical, ReadingSpacing.tight)
         .readerHUDSurface(palette, edge: .bottom)
+        .readerJumpReturn(model.jumpReturnDirection, palette: palette, action: returnFromJump)
     }
 }
 

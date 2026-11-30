@@ -478,6 +478,26 @@ final class ComicViewerViewModel {
         updateVisibleDecodeFailure()
     }
 
+    /// Where the reader was before the last jump (slider, bookmark), for the bar's return button.
+    private(set) var jumpReturn = ReaderJumpReturn<Int>()
+
+    var jumpReturnDirection: ReaderJumpDirection? {
+        canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
+    }
+
+    /// Goes back to where the reader was before the last jump, or forward again after going back.
+    func returnFromJump() {
+        guard canNavigate, let target = jumpReturn.take(current: currentPage) else { return }
+        go(to: target)
+    }
+
+    /// Keeps the shown page for the return button before a move to `page` the reader chose. Moves
+    /// of `minimumScreens` screens or less (a step button, a short drag) are page turns, not jumps.
+    func rememberJump(to page: Int, minimumScreens: Int = 0) {
+        guard canNavigate, slotDistance(to: page) > minimumScreens else { return }
+        jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
+    }
+
     func go(to page: Int) {
         guard canNavigate else { return }
         autoScroll.stop()
@@ -519,6 +539,7 @@ final class ComicViewerViewModel {
     func close() {
         guard active else { return }
         active = false
+        jumpReturn.clear()
         autoScroll.stop()
         openTask?.cancel()
         openTask = nil

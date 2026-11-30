@@ -106,6 +106,7 @@ struct ComicViewerView: View {
                     if let bookID = model.bookmarkBookID {
                         BookmarkList(library: library, bookID: bookID) { bookmark in
                             sheet = nil
+                            model.rememberJump(to: bookmark.pageIndex)
                             model.go(to: bookmark.pageIndex)
                         } remove: { model.deleteBookmark($0) }
                         .navigationTitle("책갈피")
@@ -231,7 +232,12 @@ struct ComicViewerView: View {
     ) -> some View {
         ComicPositionChrome(
             model: model, palette: palette, direction: direction, visible: chrome.isVisible && !model.autoScroll.isActive,
-            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive, go: go, scrubbingChanged: { isScrubbing = $0 }
+            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive, go: go,
+            returnFromJump: { [chrome] in
+                chrome.noteInteraction()
+                model.returnFromJump()
+            },
+            scrubbingChanged: { isScrubbing = $0 }
         )
             .overlay(alignment: .top) {
                 topBar(palette)
@@ -418,6 +424,7 @@ private struct ComicPositionChrome: View {
     let visible: Bool
     let showsStatusFooter: Bool
     let go: (Int) -> Void
+    let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -430,12 +437,17 @@ private struct ComicPositionChrome: View {
                     PageReaderControls(
                         page: model.currentSlot, pageCount: model.slotCount, enabled: model.canNavigate,
                         rightToLeft: direction == .rightToLeft, palette: palette,
-                        go: { slot in go(model.anchorPage(forSlot: slot)) },
+                        go: { slot in
+                            let page = model.anchorPage(forSlot: slot)
+                            model.rememberJump(to: page, minimumScreens: 1)
+                            go(page)
+                        },
                         scrubbingChanged: scrubbingChanged,
                         span: { slot in model.pageSpan(forSlot: slot) }
                     )
                     .padding(.vertical, ReadingSpacing.tight)
                     .readerHUDSurface(palette, edge: .bottom)
+                    .readerJumpReturn(model.jumpReturnDirection, palette: palette, action: returnFromJump)
                     .onDisappear { scrubbingChanged(false) }
                     .transition(.opacity)
                 } else if !visible, showsStatusFooter {

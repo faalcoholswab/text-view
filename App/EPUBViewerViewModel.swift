@@ -442,8 +442,29 @@ final class EPUBViewerViewModel {
     /// Moves to a whole-book fraction from the book slider; inside the shown chapter this only
     /// scrolls (or turns pages) without reloading it. A release on the shown page (or the exact
     /// scroll position) does nothing; a seek inside a chapter still loading waits for it to show.
+    /// Where the reader was before the last jump (contents, search, bookmark, slider, link), for the
+    /// bar's return button.
+    private(set) var jumpReturn = ReaderJumpReturn<EPUBLocation>()
+
+    var jumpReturnDirection: ReaderJumpDirection? {
+        canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
+    }
+
+    /// Goes back to where the reader was before the last jump, or forward again after going back.
+    func returnFromJump() {
+        guard canNavigate, displayConfirmed, let target = jumpReturn.take(current: location) else { return }
+        go(to: target)
+    }
+
+    /// Keeps the reading place on screen for the return button, before a jump the reader chose.
+    private func noteJump() {
+        guard canNavigate, displayConfirmed else { return }
+        jumpReturn.willJump(from: location, at: ProcessInfo.processInfo.systemUptime)
+    }
+
     func go(toBookFraction fraction: Double) {
         guard canNavigate, let book else { return }
+        noteJump()
         let target = EPUBLocation(bookFraction: fraction, chapterCount: book.chapterCount)
         if target.chapterIndex == shownChapter, chapterStatus == .loading {
             pendingSeek = target
@@ -487,6 +508,7 @@ final class EPUBViewerViewModel {
     }
 
     func open(_ jump: EPUBQuickJump) {
+        noteJump()
         go(to: jump.location)
     }
 
@@ -727,6 +749,12 @@ final class EPUBViewerViewModel {
         go(chapter: clamped.chapterIndex, target: .progress(clamped.chapterProgress))
     }
 
+    /// A highlight or note chosen from the list, remembered for the return button.
+    func jump(to annotation: BookAnnotation) {
+        noteJump()
+        go(to: annotation)
+    }
+
     func go(to annotation: BookAnnotation) {
         guard case let .epubChapter(chapter, start, end, context) = annotation.anchor else { return }
         if showsRawMarkdown { leaveRawMarkdown() }
@@ -925,11 +953,13 @@ final class EPUBViewerViewModel {
 
     func open(_ row: EPUBTOCRow) {
         guard let chapter = row.chapterIndex else { return }
+        noteJump()
         go(chapter: chapter, target: row.fragment.map(EPUBScrollTarget.fragment) ?? .progress(0))
     }
 
     func jump(to bookmark: Bookmark) {
         if showsRawMarkdown { leaveRawMarkdown() }
+        noteJump()
         go(to: bookmark.epubLocation)
     }
 
@@ -972,6 +1002,7 @@ final class EPUBViewerViewModel {
                 session.notice = String(localized: "링크가 가리키는 곳을 이 책 안에서 찾을 수 없어요.")
                 return
             }
+            noteJump()
             go(chapter: target.chapterIndex, target: target.fragment.map(EPUBScrollTarget.fragment) ?? .progress(0))
         }
     }
@@ -1273,6 +1304,7 @@ final class EPUBViewerViewModel {
         let truncated = searchGroups.reduce(0) { $0 + $1.results.count } >= EPUBSearchEngine.defaultMaxResults
             && searchGroups.last?.id == result.chapterIndex
         let expected = truncated ? nil : searchGroups.first { $0.id == result.chapterIndex }?.results.count
+        noteJump()
         go(chapter: result.chapterIndex, target: .text(
             query: searchQuery, occurrence: result.occurrenceIndex, expectedCount: expected
         ))
