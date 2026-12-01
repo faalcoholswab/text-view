@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public struct TextScrollLineCache<Layout: Equatable> {
     private var last: (layout: Layout, rect: CGRect, character: Int)?
