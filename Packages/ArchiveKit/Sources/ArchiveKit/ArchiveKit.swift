@@ -119,6 +119,11 @@ extension ArchiveReading {
             .filter(\.isImagePage)
             .sorted { ArchivePathOrder.areInIncreasingOrder($0.path, $1.path) }
     }
+
+    public func firstImagePage() throws -> ArchiveEntry? {
+        try listEntries().lazy.filter(\.isImagePage)
+            .min { ArchivePathOrder.areInIncreasingOrder($0.path, $1.path) }
+    }
 }
 
 public enum StreamingComicValidation: Equatable, Sendable {

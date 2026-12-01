@@ -22,18 +22,21 @@ final class ArchiveKitTests: XCTestCase {
     }
 
     func testImagePagesFilterAndSortNumericNames() throws {
+        let cover = ArchiveEntry(path: "volume/page1.png", kind: .file)
         let archive: any ArchiveReading = try InMemoryArchive(entries: [
             .init(entry: .init(path: "volume/page10.jpg", kind: .file)),
             .init(entry: .init(path: "volume/page2.JPG", kind: .file)),
-            .init(entry: .init(path: "volume/page1.png", kind: .file)),
+            .init(entry: cover),
+            .init(entry: .init(path: cover.path, kind: .file)),
             .init(entry: .init(path: "volume/info.txt", kind: .file)),
             .init(entry: .init(path: "volume/page0.jpg", kind: .directory)),
             .init(entry: .init(path: "volume/page3.jpg", kind: .other)),
         ], limits: limits)
 
         XCTAssertEqual(try archive.imagePages().map(\.path), [
-            "volume/page1.png", "volume/page2.JPG", "volume/page10.jpg",
+            "volume/page1.png", "volume/page1.png", "volume/page2.JPG", "volume/page10.jpg",
         ])
+        XCTAssertEqual(try archive.firstImagePage()?.id, cover.id)
     }
 
     func testReadEnforcesOutputCapAndRejectsMissingOrNonFileIDs() throws {

@@ -672,7 +672,7 @@ enum CoverStore {
             return extractPDF(url, size: size, maxPixels: maxPixels)
         case .comicArchive:
             guard let archive = try? ArchiveOpener(fileURL: url).open(limits: .comicBook), !Task.isCancelled,
-                  let first = (try? archive.imagePages())?.first,
+                  let first = try? archive.firstImagePage(),
                   let data = try? archive.readEntry(id: first.id, maxOutputBytes: maxImageBytes) else { return nil }
             return decodeImage(data, maxPixels: maxPixels)
         case .fb2, .mobi:
