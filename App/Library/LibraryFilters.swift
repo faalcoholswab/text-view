@@ -100,6 +100,7 @@ extension LibraryView {
         private var cachedCountsScope: LibraryOrganizer.Scope?
         private var cachedFormatCounts: [FormatCount] = []
         private var cachedFolderBookCounts: [UUID: Int] = [:]
+        private var cachedRowsByID: [UUID: LibraryCatalogRow] = [:]
         private var cachedQueryKey: QueryKey?
         private var cachedResult: FilteredLibrary?
         private var recentEvaluatedAt: Date?
@@ -109,6 +110,7 @@ extension LibraryView {
             cachedCountsVersion = nil
             cachedFormatCounts = []
             cachedFolderBookCounts = [:]
+            cachedRowsByID = [:]
             cachedQueryKey = nil
             cachedResult = nil
             recentEvaluatedAt = nil
@@ -148,7 +150,10 @@ extension LibraryView {
             } else {
                 var counts: [BookFormat: Int] = [:]
                 var folderCounts: [UUID: Int] = [:]
+                var rowsByID: [UUID: LibraryCatalogRow] = [:]
+                rowsByID.reserveCapacity(records.count)
                 for record in records {
+                    rowsByID[record.id] = record
                     counts[record.book.format, default: 0] += 1
                     if let folderID = record.book.folderID { folderCounts[folderID, default: 0] += 1 }
                 }
@@ -160,6 +165,7 @@ extension LibraryView {
                 cachedCountsScope = organization.scope
                 cachedFormatCounts = formatCounts
                 cachedFolderBookCounts = folderCounts
+                cachedRowsByID = rowsByID
             }
 
             let effectiveFormat: BookFormat?
@@ -169,7 +175,7 @@ extension LibraryView {
                 effectiveFormat = nil
             }
 
-            let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+            let byID = cachedRowsByID
             let collectionRecords = organization.collectionBookIDs.map { ids in ids.compactMap { byID[$0] } }
             let candidates = (collectionRecords ?? records).filter { record in
                 (organization.folderID == nil || organization.folderID == record.book.folderID) &&
