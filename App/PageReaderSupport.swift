@@ -166,9 +166,7 @@ final class PageReaderSession {
             pendingProgress = nil
             let chapterWrite = pendingChapterWrite
             pendingChapterWrite = nil
-            library.enqueueReaderWrite(for: selection.id, progress: progress) {
-                _ = try await $0.updateProgress(progress)
-            } onFailure: { [weak self] in
+            library.enqueueReaderProgress(progress) { [weak self] in
                 guard let self else { return }
                 if let chapterWrite {
                     // Requeued only while no newer chapter save exists and the reader is still there.
@@ -271,7 +269,7 @@ final class PageReaderSession {
                 slot.release()
                 return
             }
-            slot.fill(progress: progress) { _ = try await $0.updateProgress(progress) } onFailure: { [weak self] in
+            slot.fill(progress: progress) { [weak self] in
                 self?.notice = "읽던 위치를 저장하지 못했어요."
             }
         }
@@ -287,7 +285,7 @@ final class PageReaderSession {
 
     private func scheduleProgressFlush(for progress: ReadingProgress) {
         let book = selection.book
-        if LibrarySession.isFinished(progress, format: book.format, fileSize: book.fileSizeBytes) {
+        if progress.isFinished(format: book.format, fileSize: book.fileSizeBytes) {
             flushProgress()
             return
         }

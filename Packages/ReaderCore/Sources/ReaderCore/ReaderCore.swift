@@ -1572,6 +1572,21 @@ extension ReadingProgress {
 
     public var pageIndex: Int { Int(clamping: byteOffset) }
 
+    public static let chapterEndProgress = 0.995
+
+    public func isFinished(format: BookFormat, fileSize: UInt64) -> Bool {
+        switch format {
+        case .comicArchive, .pdf:
+            return fraction == 1
+        case .plainText:
+            return fileSize > 0 && byteOffset == fileSize
+        case .epub, .html, .markdown, .fb2, .docx, .mobi:
+            let location = epubLocation
+            let fractionIfLast = location.bookFraction(chapterCount: location.chapterIndex + 1)
+            return location.chapterProgress >= Self.chapterEndProgress && abs(fraction - fractionIfLast) < 1e-9
+        }
+    }
+
     /// Text positions are byte offsets; page positions keep their index and fraction because
     /// the page count is only known once the document is open (a page needs at least one byte).
     public func validated(format: BookFormat, fileSize: UInt64) -> ReadingProgress {

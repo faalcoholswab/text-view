@@ -13,15 +13,16 @@ extension LibraryStoreActor {
                             observedAt: Date, deadline: ContinuousClock.Instant,
                             lastPushed: RemoteProgressEcho? = nil) throws {
         try Task.checkCancellation()
-        guard ContinuousClock.now < deadline, let current = try remoteSyncSelection(expected.id),
-              current.book.relativePath == expected.relativePath,
-              current.book.contentSHA256 == expected.contentSHA256,
-              let seed = RemoteProgressMapping.seed(state, book: current.book, local: current.progress,
+        guard ContinuousClock.now < deadline else { return }
+        let record = try recordedProgressBook(expected.id, replayingReplacement: true)
+        guard !record.isSecretVault, record.relativePath == expected.relativePath,
+              record.contentSHA256 == expected.contentSHA256,
+              let seed = RemoteProgressMapping.seed(state, book: record.snapshot, local: record.progress,
                                                     chapterCount: chapterCount, observedAt: observedAt,
                                                     lastPushed: lastPushed) else { return }
         try RemoteProgressSyncService.$applyingRemoteProgress.withValue(true) {
             guard ContinuousClock.now < deadline else { return }
-            _ = try updateProgress(seed)
+            _ = try updateProgress(seed, on: record, checkingCompletion: false)
         }
     }
 }

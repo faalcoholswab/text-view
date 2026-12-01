@@ -132,7 +132,7 @@ public enum RemoteProgressMapping {
                             lastPushed: RemoteProgressEcho? = nil,
                             allowsRegression: Bool = false) -> RemoteProgressState.Position? {
         guard !book.isSecretVault, book.id == local.bookID else { return nil }
-        let finished = isFinished(local, book: book)
+        let finished = local.isFinished(format: book.format, fileSize: book.fileSizeBytes)
         guard state.supportsPageUpdates || finished else { return nil }
         let count = state.pageCount
         let index: Int?
@@ -184,15 +184,6 @@ public enum RemoteProgressMapping {
         return remote.pageIndex.flatMap { $0 >= 0 ? min($0, count - 1) : nil }
     }
 
-    private static func isFinished(_ progress: ReadingProgress, book: Book) -> Bool {
-        if book.format.isPageBased { return progress.fraction == 1 }
-        if !book.format.usesChapterLocation {
-            return book.fileSizeBytes > 0 && progress.byteOffset == book.fileSizeBytes
-        }
-        let location = progress.epubLocation
-        return location.chapterProgress >= 0.995 &&
-            abs(progress.fraction - location.bookFraction(chapterCount: location.chapterIndex + 1)) < 1e-9
-    }
 }
 
 enum RemoteProgressDate {

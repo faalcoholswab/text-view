@@ -712,34 +712,56 @@ actor LibraryStoreActor {
     }
 
     func readingSelection(_ id: UUID) throws -> ReadingSelection {
-        // A reader must never open a replaced TXT file with the record of the old one.
-        reconcileTextReplacement(for: id)
-        try requireRecordedTextFile(id)
-        let book = try require(id)
+        let book = try recordedProgressBook(id, replayingReplacement: true)
         return ReadingSelection(book: book.snapshot, progress: book.progress)
+    }
+
+    func recordedProgressBook(_ id: UUID, replayingReplacement: Bool) throws -> BookRecord {
+        let book = try lookup(id)
+        if let backups = pendingTextReplacement(id) {
+            guard replayingReplacement, let journal = backups.journal(bookID: id.uuidString) else {
+                throw LibraryStoreError.textRecoveryPending
+            }
+            reconcile(journal, backups: backups) { book }
+            try requireRecordedTextFile(id)
+        }
+        guard let book else { throw LibraryStoreError.bookNotFound }
+        return book
+    }
+
+    private func pendingTextReplacement(_ id: UUID) -> TextUTF8BackupStore? {
+        guard let backups = try? TextConversionPaths.store(create: false), backups.hasJournal(bookID: id.uuidString)
+        else { return nil }
+        return backups
     }
 
     /// Throws while a TXT replacement of the book is journaled but not recorded: its offsets
     /// belong to neither file for sure.
     private func requireRecordedTextFile(_ id: UUID) throws {
-        if let backups = try? TextConversionPaths.store(create: false), backups.hasJournal(bookID: id.uuidString) {
-            throw LibraryStoreError.textRecoveryPending
-        }
+        if pendingTextReplacement(id) != nil { throw LibraryStoreError.textRecoveryPending }
     }
 
-    @discardableResult
-    func updateProgress(_ progress: ReadingProgress) throws -> Bool {
-        // A superseded task must not overwrite the position flushed by a newer one.
+    func updateProgress(_ progress: ReadingProgress, checkingCompletion: Bool) throws -> Date? {
         try Task.checkCancellation()
-        try requireRecordedTextFile(progress.bookID)
-        let book = try require(progress.bookID)
-        if let stored = book.progressUpdatedAt, stored > progress.updatedAt { return false }
-        let valid = progress.validated(format: book.format, fileSize: UInt64(clamping: book.fileSizeBytes))
-        guard book.progress?.hasSameReadingPosition(as: valid) != true else { return false }
-        setProgress(valid, on: book)
+        let book = try recordedProgressBook(progress.bookID, replayingReplacement: checkingCompletion)
+        return try updateProgress(progress, on: book, checkingCompletion: checkingCompletion)
+    }
+
+    func updateProgress(_ progress: ReadingProgress, on book: BookRecord, checkingCompletion: Bool) throws -> Date? {
+        try Task.checkCancellation()
+        if let stored = book.progressUpdatedAt, stored > progress.updatedAt { return nil }
+        let size = UInt64(clamping: book.fileSizeBytes)
+        let format = book.format
+        let previous = book.progress
+        let valid = progress.validated(format: format, fileSize: size)
+        guard previous?.hasSameReadingPosition(as: valid) != true else { return nil }
+        setValidatedProgress(valid, on: book)
         try save()
         RemoteProgressSyncService.didSave(valid, isSecretVault: book.isSecretVault, store: self)
-        return true
+        guard checkingCompletion, previous?.updatedAt != valid.updatedAt,
+              valid.isFinished(format: format, fileSize: size), previous?.isFinished(format: format, fileSize: size) != true
+        else { return nil }
+        return valid.updatedAt
     }
 
     func setEncoding(_ encodingID: String?, for id: UUID) throws {
@@ -1022,19 +1044,17 @@ actor LibraryStoreActor {
                 Self.logger.error("An interrupted TXT restore copy could not be removed; it is retried next launch.")
             }
         }
-        for journal in backups.journals() { reconcile(journal, backups: backups) }
-    }
-
-    private func reconcileTextReplacement(for id: UUID) {
-        guard let backups = try? TextConversionPaths.store(create: false),
-              let journal = backups.journal(bookID: id.uuidString) else { return }
-        reconcile(journal, backups: backups)
+        for journal in backups.journals() {
+            reconcile(journal, backups: backups) {
+                try UUID(uuidString: journal.bookID).flatMap { try lookup($0) }
+            }
+        }
     }
 
     /// Replays a journal only on verified facts: the library file is verifiably the replacement
     /// (apply, from a backup and map checked first) or verifiably the file it replaced (abandon).
     /// Anything else keeps the journal and the backup, and the book stays closed.
-    private func reconcile(_ journal: TextConversionJournal, backups: TextUTF8BackupStore) {
+    private func reconcile(_ journal: TextConversionJournal, backups: TextUTF8BackupStore, findBook: () throws -> BookRecord?) {
         do {
             let library = try LibraryPaths.directory(create: false)
             guard let staging = journal.stagingURL(in: library) else {
@@ -1042,7 +1062,7 @@ actor LibraryStoreActor {
                 Self.logger.error("A TXT replacement journal names no valid file; it and its backup are kept.")
                 return
             }
-            guard let id = UUID(uuidString: journal.bookID), let book = try lookup(id) else {
+            guard let book = try findBook() else {
                 // The book was deleted: nothing refers to these files. The staging file goes first,
                 // so a failure keeps the journal that finds it.
                 try TextUTF8BackupStore.removeFile(staging)
@@ -1460,6 +1480,10 @@ actor LibraryStoreActor {
 
     private func setProgress(_ progress: ReadingProgress, on book: BookRecord) {
         let valid = progress.validated(format: book.format, fileSize: UInt64(clamping: book.fileSizeBytes))
+        setValidatedProgress(valid, on: book)
+    }
+
+    private func setValidatedProgress(_ valid: ReadingProgress, on book: BookRecord) {
         book.progressByteOffset = Int64(clamping: valid.byteOffset)
         book.progressFraction = valid.fraction
         book.progressUpdatedAt = valid.updatedAt

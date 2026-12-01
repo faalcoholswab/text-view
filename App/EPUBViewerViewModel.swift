@@ -1085,7 +1085,7 @@ final class EPUBViewerViewModel {
         let reported = EPUBLocation(chapterIndex: display.chapterIndex, chapterProgress: progress)
         recordPosition(reported, text: text, chapterCount: book.chapterCount, seed: ready)
         if !paged, reported.chapterIndex == book.chapterCount - 1,
-           reported.chapterProgress >= LibrarySession.chapterEndProgress {
+           reported.chapterProgress >= ReadingProgress.chapterEndProgress {
             session.didShowEnd()
         }
         // The script is ready now (the web view marks it before reporting), so the seek moves in place.

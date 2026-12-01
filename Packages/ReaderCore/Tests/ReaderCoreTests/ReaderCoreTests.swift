@@ -123,6 +123,29 @@ final class ReaderCoreTests: XCTestCase {
         XCTAssertEqual(text.fraction, 0.004)
     }
 
+    func testNearEndPositionOnlyFinishesAtTheFormatsOwnEnd() {
+        let id = UUID()
+        let near = ReadingProgress(bookID: id, byteOffset: 98, fraction: 0.99)
+        let end = ReadingProgress(bookID: id, byteOffset: 99, fraction: 1)
+        for format in [BookFormat.pdf, .comicArchive] {
+            XCTAssertFalse(near.isFinished(format: format, fileSize: 1_000))
+            XCTAssertTrue(end.isFinished(format: format, fileSize: 1_000))
+        }
+        XCTAssertFalse(end.isFinished(format: .plainText, fileSize: 100))
+        XCTAssertTrue(end.isFinished(format: .plainText, fileSize: 99))
+        let empty = ReadingProgress(bookID: id, byteOffset: 0, fraction: 1)
+        XCTAssertFalse(empty.isFinished(format: .plainText, fileSize: 0))
+
+        let beforeLast = ReadingProgress(bookID: id, location: .init(chapterIndex: 198, chapterProgress: 1), chapterCount: 200)
+        let notAtBottom = ReadingProgress(bookID: id, location: .init(chapterIndex: 199, chapterProgress: 0.99), chapterCount: 200)
+        let bottom = ReadingProgress(bookID: id, location: .init(chapterIndex: 199, chapterProgress: 0.995), chapterCount: 200)
+        for format in [BookFormat.epub, .html, .markdown, .fb2, .docx, .mobi] {
+            XCTAssertFalse(beforeLast.isFinished(format: format, fileSize: 1))
+            XCTAssertFalse(notAtBottom.isFinished(format: format, fileSize: 1))
+            XCTAssertTrue(bottom.isFinished(format: format, fileSize: 1))
+        }
+    }
+
     func testPageBookmarkStoresIndexInByteOffset() throws {
         let bookmark = Bookmark(bookID: UUID(), pageIndex: 12, previewText: " 13쪽 ")
         XCTAssertEqual(bookmark.pageIndex, 12)

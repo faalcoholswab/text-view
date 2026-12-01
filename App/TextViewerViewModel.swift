@@ -1711,9 +1711,7 @@ final class TextViewerViewModel {
         let progressToWrite = pendingProgress
         if let progress = progressToWrite {
             pendingProgress = nil
-            library.enqueueReaderWrite(for: selection.id, progress: progress) {
-                _ = try await $0.updateProgress(progress)
-            } onFailure: { [weak self] in
+            library.enqueueReaderProgress(progress) { [weak self] in
                 guard let self else { return }
                 if active, byteOffset == progress.byteOffset, pendingProgress == nil { pendingProgress = progress }
                 notice = String(localized: "읽던 위치를 저장하지 못했어요.")
@@ -2258,7 +2256,7 @@ final class TextViewerViewModel {
             pendingProgress = ReadingProgress(bookID: selection.id, byteOffset: next, fraction: fraction)
         }
         guard let progress = pendingProgress else { return }
-        if immediately || LibrarySession.isFinished(progress, format: .plainText, fileSize: fileSize) {
+        if immediately || progress.isFinished(format: .plainText, fileSize: fileSize) {
             flushProgress()
             return
         }

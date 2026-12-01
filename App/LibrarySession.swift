@@ -9,7 +9,6 @@ import SwiftData
 final class ReaderWriteSlot {
     struct Content {
         let progress: ReadingProgress
-        let operation: @Sendable (LibraryStoreActor) async throws -> Void
         let onFailure: @MainActor () -> Void
     }
 
@@ -17,12 +16,8 @@ final class ReaderWriteSlot {
     private var value: Content?
     private var waiter: CheckedContinuation<Content?, Never>?
 
-    func fill(
-        progress: ReadingProgress,
-        _ operation: @escaping @Sendable (LibraryStoreActor) async throws -> Void,
-        onFailure: @escaping @MainActor () -> Void
-    ) {
-        resolve(Content(progress: progress, operation: operation, onFailure: onFailure))
+    func fill(progress: ReadingProgress, onFailure: @escaping @MainActor () -> Void) {
+        resolve(Content(progress: progress, onFailure: onFailure))
     }
 
     func release() { resolve(nil) }
@@ -99,6 +94,11 @@ final class LibrarySession {
     private struct PendingReaderWrite {
         let token: UUID
         let task: Task<Void, Never>
+    }
+
+    private enum ReaderWrite {
+        case progress(ReadingProgress)
+        case other(@Sendable (LibraryStoreActor) async throws -> Void)
     }
 
     private struct ReaderCompletion {
@@ -358,12 +358,21 @@ final class LibrarySession {
     func enqueueReaderWrite(
         for id: UUID,
         retries: Int = 0,
-        progress: ReadingProgress? = nil,
         _ operation: @escaping @Sendable (LibraryStoreActor) async throws -> Void,
         onFailure: @escaping @MainActor () -> Void
     ) {
+        enqueueReaderWrite(for: id, retries: retries, write: .other(operation), onFailure: onFailure)
+    }
+
+    func enqueueReaderProgress(_ progress: ReadingProgress, onFailure: @escaping @MainActor () -> Void) {
+        enqueueReaderWrite(for: progress.bookID, retries: 0, write: .progress(progress), onFailure: onFailure)
+    }
+
+    private func enqueueReaderWrite(
+        for id: UUID, retries: Int, write: ReaderWrite, onFailure: @escaping @MainActor () -> Void
+    ) {
         guard canWrite else {
-            if progress != nil { failedReaderPositions.insert(id) }
+            if case .progress = write { failedReaderPositions.insert(id) }
             onFailure()
             return
         }
@@ -372,7 +381,7 @@ final class LibrarySession {
         let task = Task {
             await predecessor?.value
             defer { finishReaderWrite(id, token: token) }
-            await performReaderWrite(id, token: token, retries: retries, progress: progress, operation, onFailure: onFailure)
+            await performReaderWrite(id, token: token, retries: retries, write: write, onFailure: onFailure)
         }
         readerWrites[id] = PendingReaderWrite(token: token, task: task)
     }
@@ -399,7 +408,7 @@ final class LibrarySession {
             expiry.cancel()
             guard let content else { return }
             await performReaderWrite(
-                id, token: token, retries: retries, progress: content.progress, content.operation, onFailure: content.onFailure
+                id, token: token, retries: retries, write: .progress(content.progress), onFailure: content.onFailure
             )
         }
         readerWrites[id] = PendingReaderWrite(token: token, task: task)
@@ -407,32 +416,28 @@ final class LibrarySession {
     }
 
     private func performReaderWrite(
-        _ id: UUID, token: UUID, retries: Int, progress: ReadingProgress?,
-        _ operation: @Sendable (LibraryStoreActor) async throws -> Void,
+        _ id: UUID, token: UUID, retries: Int, write: ReaderWrite,
         onFailure: @MainActor () -> Void
     ) async {
         var attempt = 0
         while true {
             do {
                 let actor = try await store()
-                var before: ReadingSelection?
-                if readerCompletion?.bookID == id, readerCompletion?.reported == false,
-                   readerCompletion?.completesAtShownEnd == false, let progress, progress.fraction >= 0.98 {
-                    before = try? await actor.readingSelection(id)
-                }
-                try await operation(actor)
-                if progress != nil { failedReaderPositions.remove(id) }
-                if readerCompletion?.bookID == id, let before, !Self.isFinished(before),
-                   let after = try? await actor.readingSelection(id),
-                   let saved = after.progress, saved.updatedAt != before.progress?.updatedAt,
-                   Self.isFinished(after) {
-                    reportReaderCompletion(for: id, at: saved.updatedAt)
+                switch write {
+                case let .progress(progress):
+                    let checkCompletion = readerCompletion?.bookID == id && readerCompletion?.reported == false
+                        && readerCompletion?.completesAtShownEnd == false && progress.fraction >= 0.98
+                    let finishedAt = try await actor.updateProgress(progress, checkingCompletion: checkCompletion)
+                    failedReaderPositions.remove(id)
+                    if let finishedAt { reportReaderCompletion(for: id, at: finishedAt) }
+                case let .other(operation):
+                    try await operation(actor)
                 }
                 return
             } catch {
                 Self.logger.error("Reader write failed: \(String(describing: error), privacy: .private)")
                 guard attempt < retries, readerWrites[id]?.token == token else {
-                    if progress != nil { failedReaderPositions.insert(id) }
+                    if case .progress = write { failedReaderPositions.insert(id) }
                     onFailure()
                     return
                 }
@@ -505,28 +510,6 @@ final class LibrarySession {
 
     func refreshReaderCatalog(for id: UUID) async {
         await refreshCatalogNow(bookID: id)
-    }
-
-    private static func isFinished(_ selection: ReadingSelection) -> Bool {
-        guard let progress = selection.progress else { return false }
-        return isFinished(progress, format: selection.book.format, fileSize: selection.book.fileSizeBytes)
-    }
-
-    static let chapterEndProgress = 0.995
-
-    static func isFinished(_ progress: ReadingProgress, format: BookFormat, fileSize: UInt64) -> Bool {
-        switch format {
-        case .comicArchive, .pdf:
-            return progress.fraction == 1
-        case .plainText:
-            return fileSize > 0 && progress.byteOffset == fileSize
-        case .epub, .html, .markdown, .fb2, .docx, .mobi:
-            // Require the last chapter as well as a near-bottom location: the book fraction
-            // alone can get close to 1 before the last chapter in a long book.
-            let location = progress.epubLocation
-            let fractionIfLast = location.bookFraction(chapterCount: location.chapterIndex + 1)
-            return location.chapterProgress >= chapterEndProgress && abs(progress.fraction - fractionIfLast) < 1e-9
-        }
     }
 
     func drainReaderWrites(for id: UUID) async {
