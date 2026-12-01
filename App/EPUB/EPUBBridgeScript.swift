@@ -135,8 +135,8 @@ enum EPUBBridgeScript {
         // and its visible images have loaded and no relayout is due, so late content can no longer
         // add pages after the shown one.
         showsEnd(state) {
-          return !!state.loaded && !state.relayoutDue && !state.fontsLoading && !state.imagesPending &&
-            (!state.paged || state.screen >= state.screens - 1);
+          return !!state.loaded && !state.relayoutDue && !state.fontsLoading &&
+            (!state.paged || state.screen >= state.screens - 1) && !state.imagesPending;
         },
       };
       // END spreadPaging
@@ -1371,10 +1371,12 @@ enum EPUBBridgeScript {
         const shows = spreadPaging.showsEnd({
           loaded: documentLoaded, relayoutDue: !!relayoutFrame || !!imageRelayoutTimer,
           fontsLoading: !!document.fonts && document.fonts.status === 'loading',
-          // Only an image on the shown screen counts: a lazy one on a skipped spread may never load.
-          imagesPending: Array.from(document.images || []).some(image => !image.complete &&
-            Array.from(image.getClientRects()).some(rect =>
-              rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 0 && rect.top < window.innerHeight)),
+          get imagesPending() {
+            // A lazy image on a skipped spread may never load.
+            return Array.prototype.some.call(document.images || [], image => !image.complete &&
+              Array.prototype.some.call(image.getClientRects(), rect =>
+                rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 0 && rect.top < window.innerHeight));
+          },
           paged: isPaged(), screen: currentPage, screens: pageCount,
         });
         if (!shows) { lastPageToken = null; return; }

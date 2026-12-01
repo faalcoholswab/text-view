@@ -115,6 +115,40 @@ check('late images add pages: the old last screen is no longer the end',
   !paging.showsEnd({ ...settledEnd, screens: 7 }));
 check('an unpaged SVG chapter ends once settled', paging.showsEnd({ ...settledEnd, paged: false, screen: 0, screens: 1 }));
 
+// Run the bridge's notification state machine, including the DOM work it requests.
+{
+  const body = source.match(/let lastPageToken = null;[\s\S]*?\n      }/)[0];
+  let screen = 1, imageReads = 0, rectReads = 0, reports = 0;
+  const outside = { left: 100, right: 110, top: 0, bottom: 5 };
+  const inside = { left: 99, right: 110, top: 0, bottom: 5 };
+  const images = Array.from({ length: 128 }, () => ({
+    complete: false, getClientRects() { rectReads++; return [outside]; }
+  }));
+  const document = { fonts: { status: 'loaded' }, get images() { imageReads++; return images; } };
+  const run = new Function('spreadPaging', 'document', 'screen', 'post', `
+    const layout = { paged: true }, documentLoaded = true, relayoutFrame = 0, imageRelayoutTimer = 0;
+    const window = { innerWidth: 100, innerHeight: 100 }, token = 1, isPaged = () => true, pageCount = 3;
+    let currentPage;
+    ${body}
+    return () => { currentPage = screen(); checkLastPage(); };
+  `)(paging, document, () => screen, message => { if (message.type === 'lastPage') reports++; });
+  run();
+  check('middle screen does not query image layout', !imageReads && !rectReads && !reports,
+    `images=${imageReads}, rects=${rectReads}, reports=${reports}`);
+  screen = 2;
+  run(); run();
+  check('offscreen images permit one last-page report', reports === 1);
+  images[0].getClientRects = () => [outside, inside];
+  run();
+  check('pending visible image defers last-page report', reports === 1);
+  images[0].complete = true;
+  run();
+  check('settling a visible image re-arms the same token', reports === 2);
+  screen = 1; run();
+  screen = 2; run();
+  check('return to last screen re-arms the same token', reports === 3);
+}
+
 // Fixed layout: the package says so, or a viewport meta declares a pixel page size. The server's
 // injected tag comes first and never counts.
 const server = 'width=device-width, initial-scale=1';
