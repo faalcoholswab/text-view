@@ -351,7 +351,8 @@ actor RemoteProgressSyncService {
     private func remoteState(_ origin: RemoteOriginStore.Origin, id: UUID, using session: Session,
                              store: LibraryStoreActor) async throws -> (RemoteProgressState, KavitaClient.ProgressContext?) {
         guard try await store.remoteSyncSelection(id) != nil,
-              let latestOrigin = try await origins.origin(for: id), latestOrigin.item == origin.item else {
+              let latestOrigin = try await origins.origin(for: id), latestOrigin.item == origin.item,
+              latestOrigin.matches(session.server) else {
             throw CancellationError()
         }
         try checkSyncAllowed(id)
@@ -360,7 +361,7 @@ actor RemoteProgressSyncService {
         }
         if let kavita = session.library as? KavitaClient {
             let context: KavitaClient.ProgressContext
-            if let cached = origin.kavita {
+            if let cached = latestOrigin.kavita {
                 context = cached
             } else {
                 context = try await kavita.progressContext(for: origin.item, on: session.server)
