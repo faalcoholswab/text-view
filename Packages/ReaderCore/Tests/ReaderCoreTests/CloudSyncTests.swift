@@ -212,6 +212,48 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).map(\.envelope.recordID), [record.recordID])
     }
 
+    func testPartialOmissionsQueueInOrderAndParkChildrenWithoutDeletingPreparedStats() throws {
+        let book = Book(title: "책", format: .epub, relativePath: "Library/a.epub", fileSizeBytes: 1, addedAt: base)
+        let books = try bookRecords(book, key: bookKey, fraction: 0.5)
+        let removed = try folderRecord("삭제", id: UUID(), modified: 0)
+        let added = try folderRecord("추가", id: UUID(), modified: 1)
+        let stats = try CloudSyncLocalRecord.make(
+            .readingStats, key: "A", payload: contribution("A", ["2024-03-01": 60]), createdAt: base
+        )
+        var initial = CloudSyncJournal()
+        for n in 0..<256 {
+            let unrelated = CloudSyncEnvelope(
+                recordID: "folder.unrelated-\(n)", recordKind: .folder, updatedAt: base, deviceID: "B"
+            )
+            initial.enqueue(unrelated, localDigest: "kept")
+        }
+        initial.captureLocalChanges(
+            books + [removed, stats], scope: .partial(bookKeys: [bookKey], recordIDs: [removed.recordID, stats.recordID]),
+            availableBookKeys: [bookKey], deviceID: "A", now: base
+        )
+        let named: Set<String> = [added.recordID, removed.recordID, stats.recordID, "folder.unknown", books[0].recordID]
+        let scopes: [CloudSyncCaptureScope] = [
+            .partial(bookKeys: [], recordIDs: named.union(books.map(\.recordID))),
+            .partial(bookKeys: [bookKey], recordIDs: named)
+        ]
+        for scope in scopes {
+            var journal = initial
+            let result = journal.captureLocalChanges(
+                [added], scope: scope, availableBookKeys: [], deviceID: "A", now: base.addingTimeInterval(60),
+                statisticsAreSnapshots: true
+            )
+            XCTAssertEqual(result.queued, [added.recordID, books[0].recordID, removed.recordID])
+            let generations = try result.queued.map { try XCTUnwrap(journal.pendingUploadGeneration(for: $0)) }
+            XCTAssertEqual(generations, generations.sorted())
+            XCTAssertEqual(journal.mirror[books[0].recordID]?.envelope.isDeleted, true)
+            XCTAssertEqual(journal.mirror[removed.recordID]?.envelope.isDeleted, true)
+            XCTAssertEqual(journal.mirror[stats.recordID], initial.mirror[stats.recordID])
+            XCTAssertTrue(journal.applyRequests(availableBookKeys: []).isEmpty)
+            XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).map(\.envelope.recordID),
+                           [books[1].recordID, books[2].recordID])
+        }
+    }
+
     func testCloudVersionWinsFirstSightingOfUntimestampedRecord() throws {
         let tag = BookTag(name: "원격", createdAt: base)
         let remote = try CloudSyncEnvelope.make(.tag, key: CloudSyncEntityKey.make(tag.id), payload: tag, updatedAt: base, deviceID: "B")
@@ -294,9 +336,22 @@ final class CloudSyncTests: XCTestCase {
         journal.acknowledge(meta, serverSystemFields: Data([7]))
         _ = journal.recordFailure(recordID: records[2].recordID, now: base)
 
-        let result = journal.captureLocalChanges([], scope: scope, availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base)
-        XCTAssertEqual(Set(result.deletes), Set(records.map(\.recordID)))
-        XCTAssertTrue(result.queued.isEmpty)
+        let collection = BookCollection(name: "목록", bookIDs: [], createdAt: base, updatedAt: base)
+        let remote = try CloudSyncEnvelope.make(
+            .collection, key: CloudSyncEntityKey.make(collection.id),
+            payload: CloudCollectionPayload(collection: collection, bookKeys: [key, "public"]), updatedAt: base, deviceID: "B"
+        )
+        journal.receive(remote)
+        journal.markApplied(applied(remote, digest: "local", unresolved: CloudSyncUnresolvedReferences(bookKeys: [key])))
+        let result = journal.captureLocalChanges(
+            [], scope: .partial(bookKeys: [], recordIDs: []), availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base
+        )
+        XCTAssertEqual(result.deletes, records.map(\.recordID).sorted())
+        XCTAssertEqual(result.queued, [remote.recordID])
+        let scrubbed = try XCTUnwrap(journal.batchEnvelope(for: remote.recordID, now: base))
+        XCTAssertEqual(try scrubbed.decodePayload(CloudCollectionPayload.self).bookKeys, ["public"])
+        XCTAssertNil(journal.mirror[remote.recordID]?.unresolved)
+        journal.acknowledge(scrubbed, serverSystemFields: nil)
         XCTAssertTrue(journal.pending.isEmpty)
         for record in records {
             XCTAssertNil(journal.batchEnvelope(for: record.recordID, now: base.addingTimeInterval(3600)))

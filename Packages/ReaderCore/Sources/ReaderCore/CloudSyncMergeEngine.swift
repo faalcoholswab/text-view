@@ -834,11 +834,8 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
                 result.queued.append(record.recordID)
             }
         }
-        for (id, entry) in mirror.sorted(by: { $0.key < $1.key }) where !seen.contains(id) && scope.covers(entry.envelope) {
-            let kind = entry.envelope.recordKind
-            if statisticsAreSnapshots, kind == .readingStats { continue }
-            guard entry.localDigest != nil, !entry.envelope.isDeleted else { continue }
-            if kind.isBookScoped, !(entry.envelope.bookKey.map(availableBookKeys.contains) ?? true) {
+        for (id, entry) in missingEntries(in: scope, seen: seen, statisticsAreSnapshots: statisticsAreSnapshots) {
+            if entry.envelope.recordKind.isBookScoped, !(entry.envelope.bookKey.map(availableBookKeys.contains) ?? true) {
                 // The book is gone here; its records stay in the cloud for other devices.
                 mirror[id]?.localDigest = nil
                 mirror[id]?.needsApply = true
@@ -848,6 +845,29 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
             if commitLocal(entry.envelope.tombstone(at: stamp, deviceID: deviceID), digest: nil) { result.queued.append(id) }
         }
         return result
+    }
+
+    private func missingEntries(
+        in scope: CloudSyncCaptureScope, seen: Set<String>, statisticsAreSnapshots: Bool
+    ) -> [(id: String, entry: MirrorEntry)] {
+        func canBeMissing(_ entry: MirrorEntry) -> Bool {
+            entry.localDigest != nil && !entry.envelope.isDeleted
+                && !(statisticsAreSnapshots && entry.envelope.recordKind == .readingStats)
+        }
+
+        var missing: [(id: String, entry: MirrorEntry)] = []
+        switch scope {
+        case let .partial(bookKeys, recordIDs) where bookKeys.isEmpty:
+            for id in recordIDs where !seen.contains(id) {
+                if let entry = mirror[id], canBeMissing(entry) { missing.append((id, entry)) }
+            }
+        default:
+            for (id, entry) in mirror where !seen.contains(id) && canBeMissing(entry) && scope.covers(entry.envelope) {
+                missing.append((id, entry))
+            }
+        }
+        missing.sort { $0.id < $1.id }
+        return missing
     }
 
     /// Withdraws every record of books that became hidden here, and resumes books that left it.
@@ -861,34 +881,42 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         withdrawnBookKeys.formUnion(newlyHidden)
         result.queued += scrubReadingStats()
         for key in newlyHidden { deferredBookRecords[key] = nil }
-        for (id, entry) in mirror.sorted(by: { $0.key < $1.key }) {
-            let kind = entry.envelope.recordKind
-            if kind == .collection {
+        let scope = CloudSyncCaptureScope.partial(bookKeys: newlyHidden, recordIDs: [])
+        var affected: [(id: String, entry: MirrorEntry)] = []
+        for (id, entry) in mirror {
+            if scope.covers(entry.envelope) {
+                affected.append((id, entry))
+            } else if entry.envelope.recordKind == .collection {
+                var updated = entry
                 if var unresolved = entry.unresolved, !unresolved.bookKeys.isEmpty {
                     let filtered = unresolved.bookKeys.filter { !newlyHidden.contains($0) }
                     if filtered.count != unresolved.bookKeys.count {
                         unresolved.bookKeys = filtered
-                        mirror[id]?.unresolved = unresolved.isEmpty ? nil : unresolved
+                        updated.unresolved = unresolved.isEmpty ? nil : unresolved
                     }
                 }
                 if !entry.envelope.isDeleted,
                    var collection = try? entry.envelope.decodePayload(CloudCollectionPayload.self) {
-                    let filteredMembers = collection.bookKeys.filter { !newlyHidden.contains($0) }
-                    if filteredMembers.count != collection.bookKeys.count,
-                       let scrubbed = try? CloudSyncCoding.encode({
-                           collection.bookKeys = filteredMembers
-                           return collection
-                       }()) {
-                        var updatedEnvelope = entry.envelope
-                        updatedEnvelope.payload = scrubbed
-                        mirror[id]?.envelope = updatedEnvelope
-                        replacePending(updatedEnvelope)
-                        result.queued.append(id)
+                    let memberCount = collection.bookKeys.count
+                    collection.bookKeys.removeAll(where: newlyHidden.contains)
+                    if collection.bookKeys.count != memberCount, let scrubbed = try? CloudSyncCoding.encode(collection) {
+                        updated.envelope.payload = scrubbed
                     }
                 }
+                if updated != entry { affected.append((id, updated)) }
             }
-            guard kind.isBookScoped || kind == .bookMeta, let key = entry.envelope.bookKey,
-                  newlyHidden.contains(key) else { continue }
+        }
+        affected.sort { $0.id < $1.id }
+        for (id, entry) in affected {
+            let kind = entry.envelope.recordKind
+            if kind == .collection {
+                if entry.envelope.payload != mirror[id]?.envelope.payload {
+                    replacePending(entry.envelope)
+                    result.queued.append(id)
+                }
+                mirror[id] = entry
+                continue
+            }
             locallyWithdrawnRecordIDs.insert(id)
             pendingDeletionChecks[id] = nil
             if kind == .bookMeta, !entry.envelope.isDeleted,
