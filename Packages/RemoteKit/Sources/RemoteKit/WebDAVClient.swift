@@ -6,6 +6,11 @@ import Glibc
 import Foundation
 import ReaderCore
 
+/// Owns a finalized regular file in private storage. Its path and bytes must not change during upload.
+@_spi(FullLibraryBackup) public protocol FinalizedWebDAVArchive: Sendable {
+    var archiveFileURL: URL { get }
+}
+
 /// WebDAV directory listing (PROPFIND, Depth 1), file downloads, and the library backup file.
 ///
 /// Item keys are canonical percent-encoded absolute paths on the server endpoint's origin
@@ -199,32 +204,57 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         from fileURL: URL, named fileName: String = WebDAVClient.archiveFileName,
         on server: RemoteServer, progress: RemoteUploadProgressHandler? = nil
     ) async throws {
-        guard RemotePath.isSafeName(fileName), fileURL.isFileURL else {
-            throw RemoteLibraryError.invalidTemporaryFileURL
-        }
+        guard fileURL.isFileURL else { throw RemoteLibraryError.invalidTemporaryFileURL }
+        try await uploadArchive(.external(fileURL), named: fileName, on: server, progress: progress)
+    }
+
+    @_spi(FullLibraryBackup) public func uploadFinalizedArchive(
+        _ archive: any FinalizedWebDAVArchive, named fileName: String = WebDAVClient.archiveFileName,
+        on server: RemoteServer, progress: RemoteUploadProgressHandler? = nil
+    ) async throws {
+        defer { withExtendedLifetime(archive) {} }
+        try await uploadArchive(.finalized(archive), named: fileName, on: server, progress: progress)
+    }
+
+    private enum ArchiveSource {
+        case external(URL)
+        case finalized(any FinalizedWebDAVArchive)
+    }
+
+    private func uploadArchive(
+        _ source: ArchiveSource, named fileName: String, on server: RemoteServer, progress: RemoteUploadProgressHandler?
+    ) async throws {
+        guard RemotePath.isSafeName(fileName) else { throw RemoteLibraryError.invalidTemporaryFileURL }
         let root = try rootSegments(of: server)
         let directoryKey = RemotePath.key(root, isDirectory: true)
         let finalKey = RemotePath.key(root + [fileName], isDirectory: false)
         let finalURL = try url(for: finalKey, on: server)
         let pendingKey = RemotePath.key(root + [".text-view-backup-\(UUID().uuidString).upload"], isDirectory: false)
         let pendingURL = try url(for: pendingKey, on: server)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        guard mkdir(directory.path, 0o700) == 0 else { throw RemoteLibraryError.invalidTemporaryFileURL }
-        defer { _ = rmdir(directory.path) }
-        let snapshot = directory.appendingPathComponent("archive")
-        try await Self.copyArchive(from: fileURL, to: snapshot)
-        defer { _ = unlink(snapshot.path) }
-        let putRequest = RemoteHTTPRequest(
-            method: "PUT", url: pendingURL, headerFields: ["content-type": "application/zip", "if-none-match": "*"],
-            bodyFileURL: snapshot
-        )
-        let putStreamed = try await http.send(
-            putRequest, on: server, uploadProgress: progress, allowsRedirect: { _ in false }
-        )
-        await putStreamed.cancelBody()
-        try RemoteHTTPClient.check(
-            putStreamed.response, accept: [200, 201, 204], notFound: .directoryNotFound(directoryKey)
-        )
+        func put(_ file: URL) async throws -> RemoteHTTPResponse {
+            let request = RemoteHTTPRequest(
+                method: "PUT", url: pendingURL, headerFields: ["content-type": "application/zip", "if-none-match": "*"],
+                bodyFileURL: file
+            )
+            let streamed = try await http.send(request, on: server, uploadProgress: progress, allowsRedirect: { _ in false })
+            await streamed.cancelBody()
+            try RemoteHTTPClient.check(streamed.response, accept: [200, 201, 204], notFound: .directoryNotFound(directoryKey))
+            return streamed.response
+        }
+
+        let putResponse: RemoteHTTPResponse
+        switch source {
+        case let .finalized(archive):
+            putResponse = try await put(archive.archiveFileURL)
+        case let .external(fileURL):
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            guard mkdir(directory.path, 0o700) == 0 else { throw RemoteLibraryError.invalidTemporaryFileURL }
+            defer { _ = rmdir(directory.path) }
+            let snapshot = directory.appendingPathComponent("archive")
+            try await Self.copyArchive(from: fileURL, to: snapshot)
+            defer { _ = unlink(snapshot.path) }
+            putResponse = try await put(snapshot)
+        }
         try Task.checkCancellation()
         do {
             let moveRequest = RemoteHTTPRequest(
@@ -239,9 +269,9 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         } catch let error as RemoteLibraryError {
             // A lost MOVE response leaves the staging URL's ownership uncertain.
             if case .connectionFailed = error { throw error }
-            if RemoteHTTPClient.entityTag(putStreamed.response[header: "etag"]) != nil {
+            if RemoteHTTPClient.entityTag(putResponse[header: "etag"]) != nil {
                 // If-Match compares strongly (RFC 9110 §13.1.1), so a weak tag never matches; the staging name is this upload's own.
-                try? await removeStagedUpload(at: pendingURL, on: server, matching: RemoteHTTPClient.strongETag(putStreamed.response))
+                try? await removeStagedUpload(at: pendingURL, on: server, matching: RemoteHTTPClient.strongETag(putResponse))
             }
             throw error
         }

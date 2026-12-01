@@ -906,15 +906,15 @@ struct LibraryBackupSettingsView: View {
                     readingStatsProvenance: statsProvenance, authorization: vaultAuthorization,
                     uncommittedViewerSettings: bookSettings
                 )
-                let workspace = try BackupWorkspace()
-                let skipped = try await FullLibraryBackup.create(plan, in: workspace, progress: reportProgress())
+                let archive = try await FullLibraryBackup.create(plan, progress: reportProgress())
+                let skipped = archive.skipped
                 try Task.checkCancellation()
                 try vaultAuthorization?.check()
                 if includesVault && !library.isVaultUnlocked { throw LibraryOrganizationError.vaultLocked }
                 if let server {
                     workLabel = String(localized: "NAS에 전체 백업을 올리는 중…")
                     let name = try await RemoteBackupService.uploadArchive(
-                        workspace, isComplete: skipped == 0, to: server, servers: remoteServers,
+                        archive, to: server, servers: remoteServers,
                         progress: reportProgress()
                     )
                     if skipped > 0 {
@@ -923,6 +923,7 @@ struct LibraryBackupSettingsView: View {
                         showNotice(String(localized: "‘\(server.name)’에 전체 백업을 저장했어요."))
                     }
                 } else {
+                    let workspace = archive.workspace
                     var url = workspace.archive
                     if skipped > 0 {
                         let renamed = workspace.directory.appendingPathComponent("TextView-백업-일부.tvbackup")

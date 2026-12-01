@@ -1,6 +1,10 @@
 import Foundation
 import ReaderCore
-import RemoteKit
+@_spi(FullLibraryBackup) import RemoteKit
+
+extension FullLibraryBackup.FinalizedArchive: FinalizedWebDAVArchive {
+    var archiveFileURL: URL { workspace.archive }
+}
 
 enum RemoteBackupService {
     private static let maxBytes = 32 * 1024 * 1024
@@ -24,12 +28,12 @@ enum RemoteBackupService {
     /// never replaces the latest complete backup. Returns the published name.
     @discardableResult
     static func uploadArchive(
-        _ workspace: BackupWorkspace, isComplete: Bool, to server: RemoteServer, servers: RemoteServerStore,
+        _ archive: FullLibraryBackup.FinalizedArchive, to server: RemoteServer, servers: RemoteServerStore,
         progress: @escaping BackupProgressHandler
     ) async throws -> String {
         let client = try await webDAVClient(for: server, servers: servers)
-        let name = WebDAVClient.archiveFileName(isComplete: isComplete)
-        try await client.uploadArchive(from: workspace.archive, named: name, on: server) { sent, total in
+        let name = WebDAVClient.archiveFileName(isComplete: archive.skipped == 0)
+        try await client.uploadFinalizedArchive(archive, named: name, on: server) { sent, total in
             progress(BackupProgress(completed: sent, total: total))
         }
         return name

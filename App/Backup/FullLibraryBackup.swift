@@ -195,6 +195,16 @@ struct PreparedFullBackup: Sendable {
 }
 
 enum FullLibraryBackup {
+    struct FinalizedArchive: Sendable {
+        let workspace: BackupWorkspace
+        let skipped: Int
+
+        fileprivate init(workspace: BackupWorkspace, skipped: Int) {
+            self.workspace = workspace
+            self.skipped = skipped
+        }
+    }
+
     static let manifestPath = "manifest.json"
     static let maxArchiveBytes: UInt64 = (1 << 40) + (1 << 30)
     private static let maxPayloadBytes: UInt64 = 1 << 40
@@ -207,12 +217,13 @@ enum FullLibraryBackup {
     )
 
     static func create(
-        _ plan: FullBackupPlan, in workspace: BackupWorkspace, progress: @escaping BackupProgressHandler
-    ) async throws -> Int {
+        _ plan: FullBackupPlan, progress: @escaping BackupProgressHandler
+    ) async throws -> FinalizedArchive {
         guard UInt64(plan.sources.count) < maxEntries, plan.estimatedBytes <= maxPayloadBytes else {
             throw FullBackupError.tooLarge
         }
         // Peak use is the whole archive plus one book's temporary copy (availableBytes keeps a reserve).
+        let workspace = try BackupWorkspace()
         let largestSource = plan.sources.map(\.book.fileSizeBytes).max() ?? 0
         let (peakBytes, overflow) = plan.estimatedBytes.addingReportingOverflow(largestSource)
         guard !overflow, peakBytes <= (try BackupStorageBudget.availableBytes(in: workspace.directory)) else {
@@ -259,7 +270,7 @@ enum FullLibraryBackup {
             guard UInt64(manifest.count) <= maxManifestBytes else { throw FullBackupError.tooLarge }
             try await writer.addData(manifest, path: manifestPath, compression: .deflate)
             try await writer.finalize()
-            return missing.count
+            return FinalizedArchive(workspace: workspace, skipped: missing.count)
         } catch {
             await writer.cancel()
             // The ZIP writer reports a full disk as a plain POSIX error.

@@ -1,17 +1,19 @@
 import Foundation
 import ReaderCore
 import XCTest
-@testable import RemoteKit
+@_spi(FullLibraryBackup) @testable import RemoteKit
 
 final class R1bWebDAVTests: XCTestCase {
-    func testUploadReplaysSnapshotAfterSourceIsReplaced() async throws {
+    func testUploadReplaysSnapshotAfterSourceIsOverwrittenInPlace() async throws {
         let server = try makeServer(.webDAV, "https://dav.example.test/books/")
         let source = try makeScratchDirectory().appendingPathComponent("backup")
         let original = Data("original archive".utf8)
         try original.write(to: source)
         let transport = MockHTTPTransport { _, index in
             if index == 0 {
-                try Data("replacement".utf8).write(to: source, options: .atomic)
+                let handle = try FileHandle(forWritingTo: source)
+                defer { try? handle.close() }
+                try handle.write(contentsOf: Data("replacement".utf8))
                 return .status(401, headers: ["www-authenticate": "Basic realm=\"backup\""])
             }
             return .status(201)
@@ -23,6 +25,56 @@ final class R1bWebDAVTests: XCTestCase {
         let snapshot = try XCTUnwrap(transport.requests.first?.bodyFileURL)
         XCTAssertNotEqual(snapshot, source)
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshot.path))
+    }
+
+    private final class OwnedArchive: FinalizedWebDAVArchive {
+        let archiveFileURL: URL
+
+        init(at url: URL, bytes: Data) throws {
+            archiveFileURL = url
+            try bytes.write(to: url)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: archiveFileURL) }
+    }
+
+    func testFinalizedArchiveIsItsOwnReplayFileUntilPublicationFinishes() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books/")
+        let url = try makeScratchDirectory().appendingPathComponent("backup")
+        let bytes = Data([0x50, 0x4b, 0x00, 0xff])
+        let transport = MockHTTPTransport { _, index in
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+            return index == 0 ? .status(401, headers: ["www-authenticate": "Basic realm=\"backup\""]) : .status(201)
+        }
+        try await WebDAVClient(transport: transport, credential: mufasa).uploadFinalizedArchive(
+            OwnedArchive(at: url, bytes: bytes), on: server
+        )
+        XCTAssertEqual(transport.requests.map(\.method), ["PUT", "PUT", "MOVE"])
+        XCTAssertEqual(transport.requests.map(\.bodyFileURL), [url, url, nil])
+        XCTAssertEqual(transport.requestFileBodies, [bytes, bytes, nil])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testCancelledFinalizedUploadDoesNotPublishOrUnlinkCallersArchive() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books/")
+        let url = try makeScratchDirectory().appendingPathComponent("backup")
+        let bytes = Data([0xff, 0x00, 0xfe])
+        let archive = try OwnedArchive(at: url, bytes: bytes)
+        defer { withExtendedLifetime(archive) {} }
+        let transport = MockHTTPTransport { _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return .status(201)
+        }
+        let upload = Task {
+            try await WebDAVClient(transport: transport, credential: nil).uploadFinalizedArchive(archive, on: server)
+        }
+        do {
+            try await upload.value
+            XCTFail("Cancelled PUT was published")
+        } catch is CancellationError {}
+        XCTAssertEqual(transport.requests.map(\.method), ["PUT"])
+        XCTAssertEqual(transport.requests.map(\.bodyFileURL), [url])
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
     }
 
     func testStagingCleanupRequiresAConfirmedPUTAndMatchesItsETag() async throws {
