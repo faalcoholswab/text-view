@@ -149,6 +149,31 @@ check('an unpaged SVG chapter ends once settled', paging.showsEnd({ ...settledEn
   check('return to last screen re-arms the same token', reports === 3);
 }
 
+{
+  const geometry = source.slice(source.indexOf('const scroller ='), source.indexOf('const scrollToProgress ='));
+  const layout = { paged: false, verticalWriting: false };
+  let extent = 500, reads = 0;
+  const root = {
+    scrollTop: 0, scrollLeft: 0,
+    get scrollHeight() { reads++; return extent; },
+    get scrollWidth() { reads++; return extent; }
+  };
+  const measure = new Function('document', 'window', 'layout', 'SVG', `${geometry}; return measured;`)(
+    { documentElement: root }, { innerHeight: 100, innerWidth: 200 }, layout, 'svg'
+  );
+  for (const [vertical, position, span, expected] of [
+    [false, 100, 500, 0.25], [true, -225, 500, 0.75], [false, -20, 500, 0],
+    [true, -400, 500, 1], [false, 0, 100, 0]
+  ]) {
+    layout.verticalWriting = vertical;
+    root.scrollLeft = root.scrollTop = position;
+    extent = span;
+    reads = 0;
+    check(`scroll progress uses one extent sample (${vertical}, ${position}, ${span})`,
+      measure() === expected && reads === 1, `extent reads=${reads}`);
+  }
+}
+
 // Fixed layout: the package says so, or a viewport meta declares a pixel page size. The server's
 // injected tag comes first and never counts.
 const server = 'width=device-width, initial-scale=1';

@@ -245,8 +245,8 @@ enum EPUBBridgeScript {
       const maxScroll = () => Math.max(0, verticalWriting()
         ? scroller().scrollWidth - pageWidth() : scroller().scrollHeight - window.innerHeight);
       // vertical-rl starts at the right edge (zero) and WebKit scrolls left into negative X.
-      const clampDistance = (distance) => Math.min(maxScroll(), Math.max(0, distance));
-      const scrollDistance = () => clampDistance(verticalWriting() ? -scroller().scrollLeft : scroller().scrollTop);
+      const clampDistance = (distance, max = maxScroll()) => Math.min(max, Math.max(0, distance));
+      const scrollDistance = (max) => clampDistance(verticalWriting() ? -scroller().scrollLeft : scroller().scrollTop, max);
       const moveAlongFlow = (distance, animated, y = scroller().scrollTop) => {
         const next = clampDistance(distance);
         if (verticalWriting()) { moveTo(-next, clampInlineScroll(y), animated); } else { moveTo(0, next, animated); }
@@ -278,7 +278,7 @@ enum EPUBBridgeScript {
       const measured = () => {
         if (isPaged()) { return spreadPaging.progress(currentPage, pageCount, columnCount, screenColumns); }
         const max = maxScroll();
-        return max <= 0 ? 0 : scrollDistance() / max;
+        return max <= 0 ? 0 : scrollDistance(max) / max;
       };
       const scrollToProgress = (p) => {
         const clamped = Math.min(1, Math.max(0, p));
