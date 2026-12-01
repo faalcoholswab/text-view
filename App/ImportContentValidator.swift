@@ -65,13 +65,12 @@ enum ImportContentValidator {
     }
 
     static func verifyStaged(
-        _ file: URL, format: BookFormat, expectedDigest: Data? = nil, changed: FileImportError,
-        allowsDiskCache: Bool = true
+        _ file: URL, format: BookFormat, expectedDigest: Data? = nil, changed: FileImportError
     ) throws -> VerifiedContent {
         try CoordinatedFileRead.read(file) { input, _ in
             guard LibraryPaths.isSameLocation(input, file) else { throw changed }
             let verified = try verifyReadable(
-                input, format: format, expectedDigest: expectedDigest, changed: changed, allowsDiskCache: allowsDiskCache
+                input, format: format, expectedDigest: expectedDigest, changed: changed
             )
             // The journal expects the staged spelling, not the coordinator's equivalent URL.
             return VerifiedContent(file: file, identity: verified.identity, digest: verified.digest, coverJPEG: verified.coverJPEG)
@@ -81,7 +80,7 @@ enum ImportContentValidator {
     /// Caller owns coordination and, for externally picked URLs, the security scope.
     static func verifyReadable(
         _ input: URL, format: BookFormat, expectedDigest: Data? = nil, changed: FileImportError,
-        extractCover: Bool = true, allowsDiskCache: Bool = true
+        extractCover: Bool = true
     ) throws -> VerifiedContent {
         try Task.checkCancellation()
         guard let before = try FileIdentity(of: input), before.size > 0 else { throw FileImportError.emptyFile }
@@ -92,7 +91,7 @@ enum ImportContentValidator {
         guard let digest = try FileDigest.sha256(at: input, byteCount: before.size),
               expectedDigest == nil || expectedDigest == digest,
               try FileIdentity(of: input) == before else { throw changed }
-        let epub = try validate(input, format: format, allowsDiskCache: allowsDiskCache)
+        let epub = try validate(input, format: format)
         let cover = extractCover ? epub.flatMap { CoverStore.makeJPEG(from: $0) } : nil
         try Task.checkCancellation()
         guard try FileIdentity(of: input) == before else { throw changed }
@@ -136,9 +135,9 @@ enum ImportContentValidator {
     }
 
     /// Returns an already validated EPUB package so the caller can extract its cover without reopening the ZIP.
-    private static func validate(_ file: URL, format: BookFormat, allowsDiskCache: Bool) throws -> EPUBPackage? {
+    private static func validate(_ file: URL, format: BookFormat) throws -> EPUBPackage? {
         switch format {
-        case .comicArchive: try validateComic(file, allowsDiskCache: allowsDiskCache)
+        case .comicArchive: try validateComic(file)
         case .pdf: try validatePDF(file)
         case .epub: return try validateEPUB(file)
         case .html:
@@ -187,14 +186,27 @@ enum ImportContentValidator {
         }
     }
 
-    /// One pass over every image entry: each is inflated exactly once (so a CRC or stream error
-    /// anywhere rejects the archive), and until some image has decoded, each read entry is also
-    /// tried as a tiny thumbnail. An entry over the viewer's per-page cap is rejected outright,
-    /// since the viewer could never show it. Bounded by `ArchiveOpenLimits.comicBook` (20k
-    /// entries, 4 GiB in total) and the per-page cap; one page is in memory at a time, and the
-    /// pass stops on cancellation.
-    private static func validateComic(_ file: URL, allowsDiskCache: Bool) throws {
-        let archive = try ComicArchive(fileURL: file, allowsDiskCache: allowsDiskCache)
+    private static func validateComic(_ file: URL) throws {
+        #if canImport(libarchive)
+        do {
+            if let result = try LibArchiveReader.validateRAR5Comic(
+                fileURL: file, limits: .comicBook, maxPageBytes: ComicImageDecoder.maxEntryBytes,
+                canDecode: ComicImageDecoder.canDecode
+            ) {
+                switch result {
+                case .readable: return
+                case .noPages: throw FileImportError.comicWithoutImages
+                case .unreadablePages: throw FileImportError.comicImagesUnreadable
+                case .pageTooLarge: throw FileImportError.comicPageTooLarge
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ComicArchive.importError(for: error)
+        }
+        #endif
+        let archive = try ComicArchive(fileURL: file, allowsDiskCache: false)
         var decoded = false
         // Display order is natural filename order; validation must follow archive order
         // so a solid codec can advance without restarting for out-of-order names.
@@ -276,8 +288,7 @@ enum RecoveryContentCheck {
         }
         // No journal is needed: until atomic replacement, the original is still recoverable.
         let content = try ImportContentValidator.verifyStaged(
-            staged, format: book.format, expectedDigest: expectedDigest, changed: conflict,
-            allowsDiskCache: !book.isSecretVault
+            staged, format: book.format, expectedDigest: expectedDigest, changed: conflict
         )
         guard content.identity.size == originalIdentity.size else { throw conflict }
         copied = false

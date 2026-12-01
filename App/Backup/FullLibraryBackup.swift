@@ -485,7 +485,7 @@ enum FullLibraryBackup {
                 try authorization?.check()
                 let verified = try ImportContentValidator.verifyReadable(
                     file, format: book.format, expectedDigest: digest, changed: .invalidFile,
-                    extractCover: false, allowsDiskCache: !book.isSecretVault
+                    extractCover: false
                 )
                 files[book.bookID] = PreparedFullBackup.File(
                     url: file, identity: verified.identity, digest: verified.digest

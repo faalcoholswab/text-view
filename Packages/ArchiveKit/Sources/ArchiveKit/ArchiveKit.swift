@@ -23,6 +23,12 @@ public struct ArchiveEntry: Codable, Sendable, Hashable, Identifiable {
         self.path = path
         self.kind = kind
     }
+
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "bmp"]
+
+    fileprivate var isImagePage: Bool {
+        kind == .file && Self.imageExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
 }
 
 public struct ArchiveOpenLimits: Sendable, Hashable {
@@ -109,12 +115,29 @@ extension ArchiveReading {
 
     /// Selects image entries and sorts their full paths numerically, ignoring case.
     public func imagePages() throws -> [ArchiveEntry] {
-        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "bmp"]
-        return try listEntries()
-            .filter {
-                $0.kind == .file && imageExtensions.contains(($0.path as NSString).pathExtension.lowercased())
-            }
+        try listEntries()
+            .filter(\.isImagePage)
             .sorted { ArchivePathOrder.areInIncreasingOrder($0.path, $1.path) }
+    }
+}
+
+public enum StreamingComicValidation: Equatable, Sendable {
+    case noPages, unreadablePages, readable, pageTooLarge
+
+    /// Both callbacks consume and validate the current member to EOF; only `probe` retains its bytes.
+    public mutating func consume(
+        _ entry: ArchiveEntry, size: UInt64, maxPageBytes: UInt64,
+        probe: () throws -> Bool, drain: () throws -> Void
+    ) throws {
+        if entry.isImagePage {
+            if size > maxPageBytes {
+                self = .pageTooLarge
+            } else if self == .noPages || self == .unreadablePages {
+                self = try probe() ? .readable : .unreadablePages
+                return
+            }
+        }
+        try drain()
     }
 }
 

@@ -56,6 +56,40 @@ final class ArchiveKitTests: XCTestCase {
         }
     }
 
+    func testStreamingComicConsumesEveryMemberOnceEvenAfterAReadableOrOversizedPage() throws {
+        var result = StreamingComicValidation.noPages
+        var consumed: [String] = []
+        var probed: [String] = []
+        func member(_ path: String, size: UInt64, decodable: Bool = false, corrupt: Bool = false) throws {
+            func consumeToEOF() throws {
+                consumed.append(path)
+                if corrupt { throw ArchiveReadError.checksumMismatch }
+            }
+            try result.consume(ArchiveEntry(path: path, kind: .file), size: size, maxPageBytes: 4) {
+                try consumeToEOF()
+                probed.append(path)
+                return decodable
+            } drain: {
+                try consumeToEOF()
+            }
+        }
+        try member("notes.txt", size: 8)
+        XCTAssertEqual(result, .noPages)
+        try member("01.jpg", size: 1)
+        XCTAssertEqual(result, .unreadablePages)
+        try member("02.PNG", size: 4, decodable: true)
+        try member("03.gif", size: 2)
+        XCTAssertEqual(result, .readable)
+        try member("04.webp", size: 5)
+        try member("05.jpg", size: 3, decodable: true)
+        XCTAssertEqual(result, .pageTooLarge)
+        XCTAssertThrowsError(try member("tail.txt", size: 1, corrupt: true)) {
+            XCTAssertEqual($0 as? ArchiveReadError, .checksumMismatch)
+        }
+        XCTAssertEqual(consumed, ["notes.txt", "01.jpg", "02.PNG", "03.gif", "04.webp", "05.jpg", "tail.txt"])
+        XCTAssertEqual(probed, ["01.jpg", "02.PNG"])
+    }
+
     func testOpenRejectsUnsafePathsAndLinks() {
         for path in ["/outside.png", "../outside.png", "images/../outside.png", "images\\..\\outside.png",
                      "C:/outside.png", "/\u{301}outside.png"] {

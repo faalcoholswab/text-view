@@ -130,18 +130,48 @@ final class LibArchiveReader: ArchiveReading, @unchecked Sendable {
         source: FileSource, format: ArchiveFormat, limits: ArchiveOpenLimits,
         validatedHeader: SevenZipHeaderPreflight.Capture?
     ) throws -> [Record] {
+        var records: [Record] = []
+        try walk(source: source, format: format, limits: limits, validatedHeader: validatedHeader) { reader, header in
+            records.append(Record(entry: ArchiveEntry(path: header.path, kind: header.kind), metadata: header))
+            try reader.advancePast(size: header.size, limits: limits)
+        }
+        return records
+    }
+
+    static func validateRAR5Comic(
+        fileURL: URL, limits: ArchiveOpenLimits, maxPageBytes: UInt64, canDecode: (Data) -> Bool
+    ) throws -> StreamingComicValidation? {
+        let source = try FileSource(fileURL: fileURL, allowsDiskCache: false)
+        guard try ArchiveFormatDetector.detect(source: source) == .rar5 else { return nil }
+        var result = StreamingComicValidation.noPages
+        try walk(source: source, format: .rar5, limits: limits, validatedHeader: nil) { reader, header in
+            try autoreleasepool {
+                try result.consume(ArchiveEntry(path: header.path, kind: header.kind), size: header.size, maxPageBytes: maxPageBytes) {
+                    let bytes = try reader.read(size: header.size, maxOutputBytes: limits.maxEntryBytes, limits: limits)
+                    return canDecode(bytes)
+                } drain: {
+                    try reader.advancePast(size: header.size, limits: limits)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func walk(
+        source: FileSource, format: ArchiveFormat, limits: ArchiveOpenLimits,
+        validatedHeader: SevenZipHeaderPreflight.Capture?, visit: (NativeReader, Metadata) throws -> Void
+    ) throws {
+        // archive_read_open_fd borrows the FileHandle's descriptor.
+        defer { withExtendedLifetime(source.file) {} }
         let reader = try NativeReader(source: source, format: format, validatedHeader: validatedHeader)
         var security = ArchiveEntrySecurity(limits: limits)
-        var records: [Record] = []
         while let header = try reader.next() {
             try security.register(path: header.path, kind: header.kind, uncompressedBytes: header.size)
             // ZIP has stricter per-entry ratio checks in its authoritative Swift index.
             if format != .zip { try security.checkArchiveRatio(compressedBytes: source.byteCount) }
-            records.append(Record(entry: ArchiveEntry(path: header.path, kind: header.kind), metadata: header))
-            try reader.advancePast(size: header.size, limits: limits)
+            try visit(reader, header)
         }
         try reader.finish()
-        return records
     }
 
     /// Reads the same open inode that the native decoder will use, without moving its cursor.
