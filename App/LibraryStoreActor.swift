@@ -755,8 +755,10 @@ actor LibraryStoreActor {
         let previous = book.progress
         let valid = progress.validated(format: format, fileSize: size)
         guard previous?.hasSameReadingPosition(as: valid) != true else { return nil }
+        // Only a clean context makes this save exclusively a change to the three position fields.
+        let onlyProgress = cloudSync != nil && !modelContext.hasChanges
         setValidatedProgress(valid, on: book)
-        try save()
+        try save(progressOnly: onlyProgress ? book : nil)
         RemoteProgressSyncService.didSave(valid, isSecretVault: book.isSecretVault, store: self)
         guard checkingCompletion, previous?.updatedAt != valid.updatedAt,
               valid.isFinished(format: format, fileSize: size), previous?.isFinished(format: format, fileSize: size) != true
@@ -1519,21 +1521,33 @@ actor LibraryStoreActor {
         return record
     }
 
-    func save() throws {
+    func save() throws { try save(progressOnly: nil) }
+
+    private func save(progressOnly book: BookRecord?) throws {
         // iCloud sync learns what changed from the pending models, before they are saved.
-        let cloudChanges = cloudSync.map { _ in pendingCloudChanges() }
+        let progressID = book.flatMap { book -> UUID? in
+            guard let index = cloudSync?.index, index.vaultByBookID[book.bookID] == book.isSecretVault,
+                  index.keyByBookID[book.bookID] == CloudSyncBookKey.make(contentSHA256: book.contentSHA256, bookID: book.bookID)
+            else { return nil }
+            return book.bookID
+        }
+        let cloudChanges = progressID == nil ? cloudSync.map { _ in pendingCloudChanges() } : nil
         if let cloudChanges { publishProvisionalCloudVisibility(cloudChanges) }
         cloudSync?.saveMonitor.beginOwnSave()
         defer { cloudSync?.saveMonitor.endOwnSave() }
         do { try modelContext.save() }
         catch {
             modelContext.rollback()
-            if let tracking = cloudSync {
+            if cloudChanges != nil, let tracking = cloudSync {
                 tracking.visibility.update(hidden: tracking.index.hiddenKeys, available: tracking.index.availableKeys)
             }
             throw error
         }
         if let cloudChanges { noteCloudChanges(cloudChanges) }
+        if let progressID, !applyingCloudRecords {
+            cloudSync?.dirty.progressBookIDs.insert(progressID)
+            cloudSync?.handler()
+        }
     }
 }
 
@@ -1985,6 +1999,7 @@ struct CloudPendingChanges: Sendable {
 /// Changes since the previous export.
 struct CloudDirtySet: Sendable {
     var bookIDs = Set<UUID>()
+    var progressBookIDs = Set<UUID>()
     /// Books added, removed, re-keyed or moved in or out of the vault.
     var memberBookIDs = Set<UUID>()
     var bookKeys = Set<String>()
@@ -2231,14 +2246,24 @@ extension LibraryStoreActor {
         let index = tracking.index
         var bookKeys = dirty.bookKeys
         for id in dirty.bookIDs { if let key = index.keyByBookID[id] { bookKeys.insert(key) } }
+        let progressKeys = Set(dirty.progressBookIDs.compactMap { id -> String? in
+            guard let key = index.publicKey(of: id), index.representative(key) == id else { return nil }
+            return key
+        })
         var recordIDs = dirty.childRecordIDs
         var export = CloudLibraryExport(scope: .complete([]))
         export.availableBookKeys = index.availableKeys
         export.hiddenBookKeys = index.hiddenKeys
         export.hasNewBooks = dirty.hasNewBooks
-        for key in bookKeys.sorted() {
+        for key in bookKeys.union(progressKeys).sorted() {
             guard let id = index.representative(key), let record = try lookup(id) else { continue }
-            export.records.append(contentsOf: try Self.cloudRecords(for: record, book: record.snapshot, key: key))
+            if bookKeys.contains(key) {
+                export.records.append(contentsOf: try Self.cloudRecords(for: record, book: record.snapshot, key: key))
+            } else if let progress = try Self.cloudProgressRecord(record, key: key) {
+                // A book-wide scope would turn its unexported bookmarks and annotations into deletions.
+                recordIDs.insert(progress.recordID)
+                export.records.append(progress)
+            }
         }
         for id in dirty.folderIDs {
             recordIDs.insert(CloudSyncRecordKind.folder.recordName(key: CloudSyncEntityKey.make(id)))

@@ -212,6 +212,28 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).map(\.envelope.recordID), [record.recordID])
     }
 
+    func testProgressOnlyCaptureKeepsTheSameBooksUploadedBookmark() throws {
+        let book = Book(title: "책", format: .pdf, relativePath: "Library/a.pdf", fileSizeBytes: 100, addedAt: base)
+        let initial = try bookRecords(book, key: bookKey, fraction: 0.5)
+        var journal = CloudSyncJournal()
+        journal.captureLocalChanges(initial, scope: .partial(bookKeys: [bookKey], recordIDs: []),
+                                    availableBookKeys: [bookKey], deviceID: "A", now: base)
+        for record in initial {
+            journal.acknowledge(try XCTUnwrap(journal.batchEnvelope(for: record.recordID, now: base)), serverSystemFields: nil)
+        }
+        let later = base.addingTimeInterval(10)
+        let progress = try CloudSyncLocalRecord.make(
+            .readingProgress, key: bookKey,
+            payload: CloudReadingProgressPayload(bookKey: bookKey, byteOffset: 9, fraction: 1, updatedAt: later),
+            bookKey: bookKey, modifiedAt: later, createdAt: base
+        )
+        let updated = journal.captureLocalChanges([progress], scope: .partial(bookKeys: [], recordIDs: [progress.recordID]),
+                                                  availableBookKeys: [bookKey], deviceID: "A", now: later)
+        XCTAssertEqual(updated.queued, [progress.recordID])
+        let mark = try XCTUnwrap(initial.first { $0.kind == .bookmark })
+        XCTAssertEqual(journal.liveEnvelopes(of: .bookmark).map(\.recordID), [mark.recordID])
+    }
+
     func testPartialOmissionsQueueInOrderAndParkChildrenWithoutDeletingPreparedStats() throws {
         let book = Book(title: "책", format: .epub, relativePath: "Library/a.epub", fileSizeBytes: 1, addedAt: base)
         let books = try bookRecords(book, key: bookKey, fraction: 0.5)
