@@ -32,13 +32,14 @@ struct ReadingStatsDetailView: View {
         TimelineView(.everyMinute) { context in
             let calendar = ReadingStatsDates.calendar
             let stats = library.map { store.displayStats(in: $0) } ?? store.publicStats
+            let summary = stats.summary(now: context.date, calendar: calendar)
             List {
                 Section("요약") {
-                    ReadingStatsMetrics(summary: stats.summary(now: context.date, calendar: calendar))
+                    ReadingStatsMetrics(summary: summary)
                         .padding(.vertical, ReadingSpacing.tight)
                 }
                 Section {
-                    let today = stats.summary(now: context.date, calendar: calendar).todaySeconds
+                    let today = summary.todaySeconds
                     let goal = store.dailyGoalMinutes
                     let progress = min(today, Double(goal * 60))
                     ProgressView(value: progress, total: Double(goal * 60)) {
