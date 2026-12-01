@@ -23,6 +23,25 @@ final class PDFMarginCropMathTests: XCTestCase {
         XCTAssertEqual(crops, [0: expected, 1: expected, 2: expected, 3: expected])
     }
 
+    func testModeSwitchResumesAfterUnmeasurablePageWithoutRepeatingMeasurements() throws {
+        let sample: [PDFMarginCropMath.Page?] = [nil, book[1], book[2]]
+        let scan = PDFMarginCropMath.Measurements(pageCount: sample.count)
+        var requests: [Int] = []
+        func measure(_ i: Int) -> PDFMarginCropMath.Page? {
+            requests.append(i)
+            return sample[i]
+        }
+        XCTAssertNil(scan.advance(measuring: measure))
+        XCTAssertThrowsError(try scan.advance { _ in throw CancellationError() })
+        XCTAssertNil(scan.advance(measuring: measure))
+        let ready = try XCTUnwrap(scan.advance(measuring: measure))
+        XCTAssertEqual(PDFMarginCropMath.crops(for: .uniform, pages: ready), [:])
+        let reused = try XCTUnwrap(scan.advance(measuring: measure))
+        XCTAssertEqual(PDFMarginCropMath.crops(for: .oddEven, pages: reused).mapValues(\.bounds),
+                       [1: CGRect(x: 32, y: 64, width: 192, height: 128)])
+        XCTAssertEqual(requests, [0, 1, 2])
+    }
+
     func testOddAndEvenUseSeparateCropsStartingWithPageOne() {
         let crops = PDFMarginCropMath.crops(for: .oddEven, pages: book).mapValues(\.bounds)
         let odd = CGRect(x: 64, y: 32, width: 160, height: 192)

@@ -95,7 +95,7 @@ final class PDFViewerViewModel {
     func prepareMarginCrop(_ mode: ViewerSettings.PDF.MarginCropMode) async {
         guard mode != .off, marginCrop?.mode != mode, let document, let marginCropSource else { return }
         guard let crop = try? await PDFMarginCropScanner.prepare(
-            marginCropSource, mode: mode, pageCount: pageCount, measured: marginCrop?.pages
+            marginCropSource, mode: mode, pageCount: pageCount
         ), !Task.isCancelled, document === self.document else { return }
         marginCrop = crop
     }

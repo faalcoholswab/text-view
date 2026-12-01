@@ -25,6 +25,28 @@ public enum PDFMarginCropMath {
         public let bounds: CGRect
     }
 
+    /// Geometry only. Overlapping mode requests may finish the same scan, including unmeasurable pages.
+    public final class Measurements: @unchecked Sendable {
+        public let pageCount: Int
+        private let lock = NSLock()
+        private var pages: [Page?] = []
+
+        public init(pageCount: Int) {
+            self.pageCount = pageCount
+            pages.reserveCapacity(pageCount)
+        }
+
+        public func advance(measuring: (Int) throws -> Page?) rethrows -> [Page?]? {
+            try lock.withLock {
+                if pages.count < pageCount {
+                    let page = try measuring(pages.count)
+                    pages.append(page)
+                }
+                return pages.count == pageCount ? pages : nil
+            }
+        }
+    }
+
     /// Bitmap rows run top-down; PDF page coordinates start at the bottom left.
     public static func inkBounds(inRGBX pixels: UnsafeBufferPointer<UInt8>, width: Int, height: Int) -> CGRect {
         var minX = width

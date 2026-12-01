@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PDFKit
 import ReaderCore
 
@@ -8,25 +9,39 @@ enum PDFMarginCropScanner {
     struct Source: Sendable {
         let url: URL
         let fileAccess: BookFileAccess.Lease?
+        private let cache = OSAllocatedUnfairLock<(FileIdentity, PDFMarginCropMath.Measurements)?>(initialState: nil)
+
+        init(url: URL, fileAccess: BookFileAccess.Lease?) {
+            self.url = url
+            self.fileAccess = fileAccess
+        }
+
+        func measurements(for identity: FileIdentity?, count: Int) -> PDFMarginCropMath.Measurements {
+            guard let identity else { return .init(pageCount: count) }
+            return cache.withLock { cached in
+                if let (previous, measurements) = cached, previous == identity, measurements.pageCount == count {
+                    return measurements
+                }
+                let measurements = PDFMarginCropMath.Measurements(pageCount: count)
+                cached = (identity, measurements)
+                return measurements
+            }
+        }
     }
 
     // The worker owns this PDFDocument until preparation is complete; the viewer owns it after that.
     final class PreparedCrop: @unchecked Sendable {
         let mode: Mode
         let document: PDFDocument?
-        let pages: [PDFMarginCropMath.Page?]
 
-        init(mode: Mode, document: PDFDocument?, pages: [PDFMarginCropMath.Page?]) {
+        init(mode: Mode, document: PDFDocument?) {
             self.mode = mode
             self.document = document
-            self.pages = pages
         }
     }
 
     @MainActor
-    static func prepare(
-        _ source: Source, mode: Mode, pageCount: Int, measured: [PDFMarginCropMath.Page?]?
-    ) async throws -> PreparedCrop {
+    static func prepare(_ source: Source, mode: Mode, pageCount: Int) async throws -> PreparedCrop {
         let worker = Task.detached(priority: .utility) {
             defer { withExtendedLifetime(source.fileAccess) {} }
             let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -40,17 +55,21 @@ enum PDFMarginCropScanner {
             }
             var powerChanges = changes.makeAsyncIterator()
             try await waitForPower(&powerChanges)
+            let identity = try FileIdentity(of: source.url)
             guard let document = PDFDocument(url: source.url), !document.isLocked, document.pageCount == pageCount else {
-                return PreparedCrop(mode: mode, document: nil, pages: [])
+                return PreparedCrop(mode: mode, document: nil)
             }
 
-            var pages = measured ?? []
-            if pages.count != pageCount {
-                pages = []
-                pages.reserveCapacity(pageCount)
-                for index in 0..<pageCount {
-                    try await waitForPower(&powerChanges)
-                    pages.append(autoreleasepool { document.page(at: index).flatMap(measure) })
+            let measurements = source.measurements(for: identity, count: pageCount)
+            let pages: [PDFMarginCropMath.Page?]
+            while true {
+                try await waitForPower(&powerChanges)
+                if let all = try measurements.advance(measuring: { index in
+                    try Task.checkCancellation()
+                    return autoreleasepool { document.page(at: index).flatMap(measure) }
+                }) {
+                    pages = all
+                    break
                 }
             }
             try await waitForPower(&powerChanges)
@@ -60,7 +79,8 @@ enum PDFMarginCropScanner {
                 autoreleasepool { document.page(at: index)?.setBounds(crop.bounds, for: .cropBox) }
             }
             try Task.checkCancellation()
-            return PreparedCrop(mode: mode, document: crops.isEmpty ? nil : document, pages: pages)
+            guard try FileIdentity(of: source.url) == identity else { throw PageReaderError.fileUnavailable }
+            return PreparedCrop(mode: mode, document: crops.isEmpty ? nil : document)
         }
         return try await withTaskCancellationHandler {
             try await worker.value
