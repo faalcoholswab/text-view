@@ -211,6 +211,12 @@ public enum ComicMaskPanelExtractor {
         guard width > 0, height > 0, mask.count >= width * height else { return [] }
         var visited = [Bool](repeating: false, count: width * height)
         var stack: [Int] = []
+        func visit(_ index: Int) {
+            if !visited[index], mask[index] >= threshold {
+                visited[index] = true
+                stack.append(index)
+            }
+        }
         var result: [ComicPanelCandidate] = []
         for start in 0..<(width * height) where !visited[start] && mask[start] >= threshold {
             visited[start] = true
@@ -225,11 +231,10 @@ public enum ComicMaskPanelExtractor {
                 maxX = max(maxX, x)
                 minY = min(minY, y)
                 maxY = max(maxY, y)
-                for neighbour in neighbours(of: x, y, width: width, height: height)
-                where !visited[neighbour] && mask[neighbour] >= threshold {
-                    visited[neighbour] = true
-                    stack.append(neighbour)
-                }
+                if x > 0 { visit(index - 1) }
+                if x + 1 < width { visit(index + 1) }
+                if y > 0 { visit(index - width) }
+                if y + 1 < height { visit(index + width) }
             }
             let boxWidth = maxX - minX + 1
             let boxHeight = maxY - minY + 1
@@ -244,13 +249,4 @@ public enum ComicMaskPanelExtractor {
         return result
     }
 
-    private static func neighbours(of x: Int, _ y: Int, width: Int, height: Int) -> [Int] {
-        var list: [Int] = []
-        list.reserveCapacity(4)
-        if x > 0 { list.append(y * width + x - 1) }
-        if x + 1 < width { list.append(y * width + x + 1) }
-        if y > 0 { list.append((y - 1) * width + x) }
-        if y + 1 < height { list.append((y + 1) * width + x) }
-        return list
-    }
 }
