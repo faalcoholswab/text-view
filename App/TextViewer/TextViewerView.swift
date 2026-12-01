@@ -860,6 +860,8 @@ struct TextViewerView: View {
         if !model.anchors.isEmpty {
             guard let view, view.displayID == model.displayID, !view.hasTextInteraction else { return false }
         }
+        let turnDispatch = paged ? ReaderMetrics.begin("TXT Page Turn Dispatch") : nil
+        defer { turnDispatch?.end() }
         let wasVisible = chrome.isVisible
         // A turn always clears the bars, whatever the auto-hide timer setting; only a VoiceOver pin keeps them.
         chrome.hide()
@@ -1025,7 +1027,9 @@ private struct TextSpokenWordRelay: View {
             .accessibilityHidden(true)
             .onChange(of: model.spokenBytes, initial: true) { _, bytes in
                 handle.spokenBytes = bytes
-                handle.view?.setSpokenBytes(bytes)
+                guard let view = handle.view else { return }
+                if bytes != nil { ReaderMetrics.event("TXT TTS Follow Dispatch") }
+                view.setSpokenBytes(bytes)
             }
     }
 }

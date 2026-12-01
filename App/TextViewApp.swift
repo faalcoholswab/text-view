@@ -19,6 +19,7 @@ struct TextViewApp: App {
 
     init() {
         AppGroupContainer.prepareSnapshot()
+        _ = ReaderDailyMetrics.shared
         // Start observing thermal and power changes before any reader or decode queue reads the policy.
         _ = ReaderPowerPolicy.shared
         #if canImport(libarchive)

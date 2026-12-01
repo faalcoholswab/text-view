@@ -1756,6 +1756,8 @@ final class TextViewerViewModel {
         }()
         loadTask = Task {
             do {
+                let windowLoad = ReaderMetrics.begin("TXT Window Load")
+                defer { windowLoad?.end() }
                 if !hasCurrentSnapshot {
                     let latest: ReadingSelection
                     do {

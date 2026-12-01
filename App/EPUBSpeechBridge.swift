@@ -56,6 +56,7 @@ final class EPUBSpeechBridge {
     func follow(_ position: TTSReaderPosition, token: Int) {
         guard isSpeechSnapshot, let webView = snapshotView, focus.surface === webView, let snapshotID else { return }
         let range = position.spokenRange
+        ReaderMetrics.event("EPUB/HTML TTS Follow Dispatch")
         webView.callAsyncJavaScript(
             "window.__tvSpeech?.follow(id, start, end, token); return null;",
             arguments: ["id": snapshotID, "start": range.location, "end": NSMaxRange(range), "token": token],

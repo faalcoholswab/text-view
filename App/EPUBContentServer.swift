@@ -335,6 +335,8 @@ final class EPUBContentServer: Sendable {
         guard chapterPaths.indices.contains(index) else { throw EPUBServeError.notFound }
         let key = EPUBPreparedChapterKey(chapter: index, mode: mode)
         return try await preparedChapters.value(for: key) { [self] in
+            let preparation = ReaderMetrics.begin("EPUB/HTML Chapter Preparation")
+            defer { preparation?.end() }
             switch mode {
             case .richWithImages:
                 switch content {
