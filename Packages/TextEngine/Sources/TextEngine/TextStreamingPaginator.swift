@@ -56,6 +56,7 @@ public enum TextStreamingPaginator {
         var pageStart = await loader.contentRange.lowerBound
         var index = TextPaginationIndex(fingerprint: fingerprint, fileSize: fileSize, contentStartByteOffset: pageStart)
         var cursor = 0
+        var paragraphs = ParagraphScan()
         var beginsParagraph = true
         var estimate = initialPageEstimate
         var totalUnits = 0
@@ -87,10 +88,10 @@ public enum TextStreamingPaginator {
             var span = min(max(min(estimate, maximumSpanUnits) * 2, 64), maximumSpanUnits)
             var length: Int
             while true {
-                var spanEnd = Self.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
+                var spanEnd = paragraphs.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
                 while spanEnd == nil {
                     try await refill()
-                    spanEnd = Self.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
+                    spanEnd = paragraphs.spanEnd(in: stream.units, from: cursor, span: span, isAtEnd: stream.isAtEnd)
                 }
                 let end = spanEnd ?? stream.units.count
                 let text = TextUnits.string(stream.units[cursor..<end])
@@ -120,6 +121,7 @@ public enum TextStreamingPaginator {
             if cursor > dropConsumedAboveUnits {
                 stream.dropFirst(cursor)
                 cursor = 0
+                paragraphs = ParagraphScan()
             }
             if let checkpoint, pageEnd < fileSize {
                 index.resumeUnits = totalUnits
@@ -140,9 +142,10 @@ public enum TextStreamingPaginator {
     ) throws -> Int {
         guard start < units.count else { return 0 }
         var span = min(max(estimate * 2, 64), maximumSpanUnits)
+        var paragraphs = ParagraphScan()
         var length: Int
         while true {
-            let end = spanEnd(in: units, from: start, span: span, isAtEnd: true) ?? units.count
+            let end = paragraphs.spanEnd(in: units, from: start, span: span, isAtEnd: true) ?? units.count
             let text = TextUnits.string(units[start..<end])
             length = min(max(1, try fitter.pageLength(of: text, beginsParagraph: beginsParagraph)), end - start)
             if length < end - start || end == units.count || span >= maximumSpanUnits { break }
@@ -152,16 +155,37 @@ public enum TextStreamingPaginator {
         return length
     }
 
-    /// Where a page's measured span ends: the first paragraph end at or after `start + span`
-    /// within `maximumSpanUnits` of `start`, else exactly that limit (never inside a surrogate
-    /// pair), else the text end once nothing follows. Nil while more text is needed to decide.
-    static func spanEnd(in units: [UInt16], from start: Int, span: Int, isAtEnd: Bool) -> Int? {
-        let limit = start + maximumSpanUnits
-        if let end = paragraphEnd(in: units, atOrAfter: start + span), end <= limit { return end }
-        if units.count > limit {
-            return TextBoundaries.isLowSurrogate(units[limit]) ? limit - 1 : limit
+    private struct ParagraphScan {
+        // Reusable across appends, but not a buffer drop. An unresolved trailing CR stays outside.
+        private var breakFree = 0..<0
+
+        mutating func end(in units: [UInt16], atOrAfter position: Int, limit: Int) -> Int? {
+            let start = max(0, position)
+            let stop = min(limit, units.count)
+            guard start < stop else { return nil }
+            var index = breakFree.contains(start) ? breakFree.upperBound : start
+            defer { breakFree = start..<index }
+            while index < stop {
+                switch units[index] {
+                case 0x0A, 0x2029: return index + 1
+                case 0x0D:
+                    guard index + 1 < units.count else { return nil }
+                    if units[index + 1] != 0x0A { return index + 1 }
+                default: break
+                }
+                index += 1
+            }
+            return nil
         }
-        return isAtEnd ? units.count : nil
+
+        mutating func spanEnd(in units: [UInt16], from start: Int, span: Int, isAtEnd: Bool) -> Int? {
+            let limit = start + TextStreamingPaginator.maximumSpanUnits
+            if let paragraphEnd = end(in: units, atOrAfter: start + span, limit: limit) { return paragraphEnd }
+            if units.count > limit {
+                return TextBoundaries.isLowSurrogate(units[limit]) ? limit - 1 : limit
+            }
+            return isAtEnd ? units.count : nil
+        }
     }
 
     /// The text a page view lays out to show the page `pageStart..<pageEnd` of `units` exactly as
@@ -170,8 +194,9 @@ public enum TextStreamingPaginator {
     public static func layoutEnd(in units: [UInt16], pageStart: Int, pageEnd: Int) -> Int {
         guard pageEnd < units.count else { return units.count }
         if pageEnd > pageStart, beginsParagraph(after: pageEnd, in: units) { return pageEnd }
-        let end = paragraphEnd(in: units, atOrAfter: pageEnd) ?? units.count
-        return max(pageEnd, min(end, pageStart + maximumSpanUnits, units.count))
+        let limit = min(pageStart + maximumSpanUnits, units.count)
+        var paragraphs = ParagraphScan()
+        return paragraphs.end(in: units, atOrAfter: pageEnd, limit: limit) ?? max(pageEnd, limit)
     }
 
     /// Whether a page starting at `position` starts a paragraph: after a line break or at the start.
@@ -187,14 +212,7 @@ public enum TextStreamingPaginator {
     /// The index right after the first line break at or after `position`. A CR directly followed
     /// by LF ends after the LF; a CR in the final unit is not used, since an LF may follow it.
     public static func paragraphEnd(in units: [UInt16], atOrAfter position: Int) -> Int? {
-        var index = max(0, position)
-        while index < units.count {
-            switch units[index] {
-            case 0x0A, 0x2029: return index + 1
-            case 0x0D where index + 1 < units.count && units[index + 1] != 0x0A: return index + 1
-            default: index += 1
-            }
-        }
-        return nil
+        var paragraphs = ParagraphScan()
+        return paragraphs.end(in: units, atOrAfter: position, limit: units.count)
     }
 }

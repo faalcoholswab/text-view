@@ -550,6 +550,32 @@ final class TextStreamingPaginatorTests: XCTestCase {
         }
     }
 
+    func testLookaheadRechecksChunkFinalCRAndFindsAnEarlierBreakOnTheNextPage() async throws {
+        let firstLine = String(repeating: "a", count: 1600) + "\n"
+        let firstChunk = firstLine + String(repeating: "b", count: 2494) + "\r"
+        for continuation in ["", "\n"] {
+            let bytes = Array((firstChunk + continuation + "tail").utf8)
+            let url = try file(bytes)
+            let fitter = FixedFitter(units: 256, seen: .init())
+            _ = try await TextStreamingPaginator.paginate(
+                fileURL: url, encoding: .utf8, reflow: .preserve, fingerprint: fingerprint(UInt64(bytes.count)),
+                fitter: fitter, chunkSize: firstChunk.utf8.count
+            )
+            let offers = fitter.seen.texts.prefix(2).map(\.0)
+            XCTAssertEqual(offers, [firstChunk + continuation, String(firstLine.dropFirst(256))])
+        }
+    }
+
+    func testDistantBreakDoesNotMoveThePageCutIntoASurrogatePair() throws {
+        let prefix = String(repeating: "x", count: TextStreamingPaginator.maximumSpanUnits - 1)
+        let units = Array((prefix + "😀\u{2029}tail").utf16)
+        let length = try TextStreamingPaginator.pageLength(
+            in: units, from: 0, beginsParagraph: true, fitter: FixedFitter(units: .max, seen: .init())
+        )
+        XCTAssertEqual(length, prefix.utf16.count)
+        XCTAssertEqual(TextStreamingPaginator.paragraphEnd(in: units, atOrAfter: 0), prefix.utf16.count + 3)
+    }
+
     func testTextWithoutLineBreaksIsMeasuredInBoundedSpans() async throws {
         let text = String(repeating: "줄바꿈이전혀없는아주긴글😀", count: 12_000)
         let bytes = Array(text.utf8)
