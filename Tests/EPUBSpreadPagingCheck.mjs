@@ -174,6 +174,38 @@ check('an unpaged SVG chapter ends once settled', paging.showsEnd({ ...settledEn
   }
 }
 
+{
+  const body = source.match(/function visibleText\(anchor\) \{[\s\S]*?\n      }/)[0];
+  let reads = 0;
+  const text = data => ({
+    nodeType: 3, length: data.length, get data() { reads += data.length; return data; },
+    substringData(start, count) {
+      const part = data.slice(start, start + count); reads += part.length; return part;
+    }
+  });
+  let nodes = [];
+  const element = { nodeType: 1, get textContent() { return nodes.map(n => n.data).join(''); } };
+  const document = {
+    caretRangeFromPoint: () => ({ startContainer: element }),
+    createTreeWalker: () => { const it = nodes.values(); return { nextNode: () => it.next().value }; }
+  };
+  const preview = new Function('document', 'window', 'NodeFilter', 'verticalWriting', `${body}; return visibleText;`)(
+    document, { innerWidth: 390 }, { SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8 }, () => vertical
+  );
+  let vertical = false;
+  nodes = [text(' \n가'), text('나다'), text('\t\u00a0라  '), text('마'.repeat(65536))];
+  check('long paragraph preview stops reading after enough text across nodes',
+    preview(null) === '가나다 라 ' + '마'.repeat(154) && reads < 65536, `read ${reads} units`);
+  vertical = true;
+  const anchor = data => ({ startContainer: text('서문' + data), startOffset: 2 });
+  const prefix = '나'.repeat(159);
+  check('vertical preview preserves the cutoff space only when followed by text',
+    preview(anchor(prefix + ' '.repeat(500) + '끝')) === prefix + ' ' &&
+    preview(anchor(prefix + ' '.repeat(500))) === prefix);
+  nodes = [text(' 대체\n 문구 ')];
+  check('empty vertical selection falls back to visible text', preview(anchor('\t')) === '대체 문구');
+}
+
 // Fixed layout: the package says so, or a viewport meta declares a pixel page size. The server's
 // injected tag comes first and never counts.
 const server = 'width=device-width, initial-scale=1';

@@ -886,9 +886,24 @@ enum EPUBBridgeScript {
       }
 
       function visibleText(anchor) {
+        const prefix = (root, offset = 0) => {
+          const limit = 160;
+          const walker = root.nodeType === 1
+            ? document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION) : null;
+          let result = '';
+          for (let node = walker ? walker.nextNode() : root; node; node = walker?.nextNode(), offset = 0) {
+            for (; offset < node.length; offset += limit) {
+              const part = node.substringData(offset, limit).replace(/\s+/g, ' ');
+              result += !result || result.endsWith(' ') ? part.trimStart() : part;
+              // A space at the cutoff belongs to the preview only if more non-space text follows.
+              if (result.trimEnd().length >= limit) { return result.slice(0, limit); }
+            }
+          }
+          return result.trimEnd();
+        };
         if (verticalWriting() && anchor) {
-          const text = anchor.startContainer.data.slice(anchor.startOffset).replace(/\s+/g, ' ').trim();
-          if (text) { return text.slice(0, 160); }
+          const text = prefix(anchor.startContainer, anchor.startOffset);
+          if (text) { return text; }
         }
         if (!document.caretRangeFromPoint) { return ''; }
         const xs = [window.innerWidth / 2, Math.min(48, window.innerWidth / 4)];
@@ -898,8 +913,8 @@ enum EPUBBridgeScript {
             const node = range ? range.startContainer : null;
             const element = node ? (node.nodeType === 3 ? node.parentElement : node) : null;
             if (!element || element === document.body || element === document.documentElement) { continue; }
-            const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
-            if (text) { return text.slice(0, 160); }
+            const text = prefix(element);
+            if (text) { return text; }
           }
         }
         return '';
