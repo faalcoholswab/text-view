@@ -731,12 +731,15 @@ extension View {
         _ direction: ReaderJumpDirection?, palette: ReaderPalette, action: @escaping () -> Void
     ) -> some View {
         overlay(alignment: .topLeading) {
-            if let direction {
-                ReaderJumpReturnButton(direction: direction, palette: palette, action: action)
-                    .padding(.leading, ReadingSpacing.item)
-                    .alignmentGuide(.top) { $0[.bottom] + ReadingSpacing.compact }
-                    .transition(.opacity)
+            // SwiftUI ignores an alignment guide set inside `if` (FB13676056), so the stack carries it.
+            ZStack {
+                if let direction {
+                    ReaderJumpReturnButton(direction: direction, palette: palette, action: action)
+                        .transition(.opacity)
+                }
             }
+            .padding(.leading, ReadingSpacing.item)
+            .alignmentGuide(.top) { $0[.bottom] + ReadingSpacing.compact }
         }
     }
 }
