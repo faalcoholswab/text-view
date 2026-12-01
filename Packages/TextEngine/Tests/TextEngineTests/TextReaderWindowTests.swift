@@ -3,6 +3,26 @@ import TextEngine
 import XCTest
 
 final class TextReaderWindowTests: XCTestCase {
+    func testAutoScrollReusesOnlyTheInteriorOfALineInTheSameLayout() {
+        var cache = TextScrollLineCache<Int>()
+        var lookups = 0
+        func step(_ y: CGFloat, _ revision: Int, _ top: CGFloat, _ character: Int) -> Int {
+            cache.character(at: y, layout: revision) {
+                lookups += 1
+                return (CGRect(x: 0, y: top, width: 200, height: 12), character)
+            }
+        }
+        XCTAssertEqual(step(2, 1, 0, 0), 0)
+        XCTAssertEqual(step(9, 1, 0, 0), 0)
+        XCTAssertEqual(lookups, 1)
+        XCTAssertEqual(step(12, 1, 12, 8), 8)
+        XCTAssertEqual(step(16, 1, 12, 8), 8)
+        XCTAssertEqual(step(16, 2, 14, 5), 5)
+        XCTAssertEqual(step(51, 2, 50, 23), 23)
+        XCTAssertEqual(step(30, 2, 14, 5), 5)
+        XCTAssertEqual(step(18, 2, 17, 9), 9)
+    }
+
     private struct FixedFitter: TextPageFitting {
         let units: Int
         func pageLength(of text: String, beginsParagraph: Bool) throws -> Int { min(units, text.utf16.count) }

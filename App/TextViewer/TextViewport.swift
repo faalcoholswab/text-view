@@ -1,5 +1,6 @@
 import Foundation
 import ReaderCore
+import TextEngine
 import UIKit
 
 /// Shows one loaded window. Scrolling shows all of it in a scroll view. Paging shows one page at a
@@ -15,6 +16,12 @@ final class TextViewport: UITextView, UITextViewDelegate {
         let viewportSize: CGSize
         let contentSize: CGSize
         let insets: UIEdgeInsets
+    }
+    private struct AutoScrollLineLayout: Equatable {
+        let geometry: ScrollGeometry
+        let containerWidth: CGFloat
+        let textInsets: UIEdgeInsets
+        let textRevision: Int
     }
     /// The page area and text the pages were cut for; any change cuts them again.
     private struct PageGeometry: Equatable {
@@ -35,6 +42,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var speechHighlight: NSRange?
     private var annotations: [BookAnnotation] = []
     private var scrollReference: (offset: CGFloat, geometry: ScrollGeometry)?
+    private var autoScrollLine = TextScrollLineCache<AutoScrollLineLayout>()
     private var isUpdatingScrollGeometry = false
     private var lastReport: (offset: UInt64, atEnd: Bool)?
     private var pendingReport: (offset: UInt64, userMoved: Bool, atEnd: Bool)?
@@ -983,7 +991,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         }, setOffset: { [weak self] offset in
             guard let self else { return }
             setReadingOffset(offset, animated: false)
-            reportPosition(followingSpeech: true)
+            reportPosition(autoScrolling: true)
         })
     }
 
@@ -1024,15 +1032,21 @@ final class TextViewport: UITextView, UITextViewDelegate {
         return (rect, range)
     }
 
-    private func topCharacter() -> Int {
-        guard let line = line(at: clampedOffset + 0.01) else { return 0 }
-        return layoutManager.characterRange(forGlyphRange: line.glyphs, actualGlyphRange: nil).location
+    private func resolvedTopLine(at y: CGFloat) -> (rect: CGRect, character: Int)? {
+        guard let line = line(at: y) else { return nil }
+        return (line.rect, layoutManager.characterRange(forGlyphRange: line.glyphs, actualGlyphRange: nil).location)
+    }
+
+    private func topCharacter(reusing layout: AutoScrollLineLayout? = nil) -> Int {
+        let y = clampedOffset + 0.01
+        guard let layout else { return resolvedTopLine(at: y)?.character ?? 0 }
+        return autoScrollLine.character(at: y, layout: layout) { resolvedTopLine(at: y) }
     }
 
     /// Reports the reading character's source byte, whether the window's final line is on screen,
     /// and while paging the page number. A speech follow updates the anchor without becoming
     /// a reader-initiated movement (including when it happens inside layout).
-    private func reportPosition(settled: Bool = false, followingSpeech: Bool = false) {
+    private func reportPosition(settled: Bool = false, followingSpeech: Bool = false, autoScrolling: Bool = false) {
         // A spread's second page reports through its leader, which reports both pages.
         if let leader {
             leader.reportPosition(settled: settled, followingSpeech: followingSpeech)
@@ -1069,7 +1083,14 @@ final class TextViewport: UITextView, UITextViewDelegate {
             scrollReference = (y, geometry)
             // A restyle can wrap the same source character onto a line that starts earlier.
             // Keep that source character until a reader action moves the viewport.
-            if moved || followingSpeech || readingCharacter == nil { readingCharacter = topCharacter() }
+            if autoScrolling {
+                readingCharacter = topCharacter(reusing: AutoScrollLineLayout(
+                    geometry: geometry, containerWidth: textContainer.size.width,
+                    textInsets: textContainerInset, textRevision: textRevision
+                ))
+            } else if moved || followingSpeech || readingCharacter == nil {
+                readingCharacter = topCharacter()
+            }
             atEnd = endOffset - y < 1
         }
         // Paged reading saves the shown page's start (what reopening shows); the reading anchor
