@@ -841,7 +841,7 @@ final class ComicViewerViewModel {
         )
         guard next != window || reloadRequested else { return }
         reloadRequested = false
-        if next.target != window?.target { deferredBitmapCosts.removeAll() }
+        if !next.target.hasSameBitmap(as: window?.target) { deferredBitmapCosts.removeAll() }
         if let previous = window?.target.correction, previous != correction {
             for running in enhancing.values { running.task.cancel() }
             enhancing.removeAll()
@@ -851,11 +851,12 @@ final class ComicViewerViewModel {
             focus: next.focus, visible: demand, count: pageCount, forward: next.forward, prefetch: next.prefetch
         )
         let current = Set(demand.filter { index in
-            if pages[index]?.isCorrectionFallback != true {
-                if pageTargets[index] == decodeTarget { return true }
-                // Don't spend a decode downgrading an already displayed full-resolution page, unless
-                // the screen must shrink to fit the byte budget.
-                if memoryScale >= 1, pageTargets[index] == fullTarget, case .ready? = pages[index] { return true }
+            if let displayed = pageTargets[index], pages[index]?.isCorrectionFallback != true {
+                if case .ready? = pages[index] {
+                    if decodeTarget.hasSameBitmap(as: displayed) { return true }
+                    // Keep a displayed full-resolution page unless the screen must shrink to fit.
+                    if memoryScale >= 1, fullTarget.hasSameBitmap(as: displayed) { return true }
+                } else if displayed == decodeTarget { return true }
             }
             guard !focus.contains(index), let cost = deferredBitmapCosts[index] else { return false }
             return ComicPageCache.shared.pinnedCost - bitmapCost(at: index) + cost > ComicPageCache.byteBudget
@@ -994,11 +995,11 @@ final class ComicViewerViewModel {
         for neighbour in neighbours {
             guard case let .ready(page)? = pages[neighbour], let neighbourKey = pageKeys[neighbour] else { continue }
             proposal[neighbourKey] = nil
-            if pageTargets[neighbour] == decodedTarget { deferredBitmapCosts[neighbour] = page.cost }
+            if decodedTarget.hasSameBitmap(as: pageTargets[neighbour]) { deferredBitmapCosts[neighbour] = page.cost }
             removeDisplayedPage(at: neighbour)
             if cache.pin(proposal) { return accept() }
         }
-        for partner in focus where partner != index && pageTargets[partner] != decodedTarget {
+        for partner in focus where partner != index && !decodedTarget.hasSameBitmap(as: pageTargets[partner]) {
             guard let partnerKey = pageKeys[partner] else { continue }
             proposal[partnerKey] = nil
             removeDisplayedPage(at: partner)
@@ -1009,7 +1010,7 @@ final class ComicViewerViewModel {
         }
         // The screen's pages at this target exceed the budget together. Partners not decoded at
         // this target yet are assumed as large as the largest one that is.
-        let settled = focus.filter { $0 == index || pageTargets[$0] == decodedTarget }.count
+        let settled = focus.filter { $0 == index || decodedTarget.hasSameBitmap(as: pageTargets[$0]) }.count
         let largest = proposal.values.map(\.cost).max() ?? cost
         let required = proposal.values.reduce(0) { $0 + $1.cost } + (focus.count - settled) * largest
         let shrink = (Double(ComicPageCache.byteBudget) * 0.9 / Double(max(required, 1))).squareRoot()

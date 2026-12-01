@@ -11,7 +11,7 @@ import UIKit
 /// What a page is decoded for: the on-screen pixel viewport and how the page is fitted into it.
 struct ComicDecodeTarget: Equatable, Sendable {
     let pixelWidth: Int
-    let pixelHeight: Int
+    private(set) var pixelHeight: Int
     let fitMode: ComicFitMode
     /// Vertical reading never shows a page wider than the viewport.
     let limitsWidth: Bool
@@ -21,8 +21,19 @@ struct ComicDecodeTarget: Equatable, Sendable {
     let marginMode: ComicMarginCropMode
     let correction: ComicImageCorrectionPreset
 
+    // Fit-width decoding depends on width alone, but layout and AI still use the actual viewport.
+    private var bitmapIdentity: Self {
+        var identity = self
+        if fitMode == .fitWidth { identity.pixelHeight = 0 }
+        return identity
+    }
+
+    func hasSameBitmap(as other: Self?) -> Bool {
+        bitmapIdentity == other?.bitmapIdentity
+    }
+
     var cacheKey: String {
-        "\(pixelWidth)x\(pixelHeight)|\(fitMode.rawValue)|\(limitsWidth)|\(displayScale)|\(decodeScale)|\(marginMode.rawValue)|\(correction.rawValue)"
+        "\(pixelWidth)x\(bitmapIdentity.pixelHeight)|\(fitMode.rawValue)|\(limitsWidth)|\(displayScale)|\(decodeScale)|\(marginMode.rawValue)|\(correction.rawValue)"
     }
 
     func scaledForDecoding(by scale: Double, correction: ComicImageCorrectionPreset) -> Self {
@@ -628,7 +639,7 @@ final class ComicImagePipeline {
         skipping current: Set<Int>, deliver: @escaping @MainActor (Int, ComicPageImage) -> Void
     ) {
         guard !isClosed else { return }
-        if target != self.target { cancel() }
+        if !target.hasSameBitmap(as: self.target) { cancel() }
         self.target = target
         self.reader = reader
         self.isRemote = isRemote
