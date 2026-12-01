@@ -184,13 +184,17 @@ check('an unpaged SVG chapter ends once settled', paging.showsEnd({ ...settledEn
     }
   });
   let nodes = [];
-  const element = { nodeType: 1, get textContent() { return nodes.map(n => n.data).join(''); } };
+  class Element {
+    nodeType = 1;
+    get textContent() { return nodes.map(n => n.data).join(''); }
+  }
+  const element = new Element();
   const document = {
     caretRangeFromPoint: () => ({ startContainer: element }),
     createTreeWalker: () => { const it = nodes.values(); return { nextNode: () => it.next().value }; }
   };
-  const preview = new Function('document', 'window', 'NodeFilter', 'verticalWriting', `${body}; return visibleText;`)(
-    document, { innerWidth: 390 }, { SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8 }, () => vertical
+  const preview = new Function('document', 'window', 'Element', 'NodeFilter', 'verticalWriting', `${body}; return visibleText;`)(
+    document, { innerWidth: 390 }, Element, { SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8 }, () => vertical
   );
   let vertical = false;
   nodes = [text(' \n가'), text('나다'), text('\t\u00a0라  '), text('마'.repeat(65536))];
@@ -204,6 +208,10 @@ check('an unpaged SVG chapter ends once settled', paging.showsEnd({ ...settledEn
     preview(anchor(prefix + ' '.repeat(500))) === prefix);
   nodes = [text(' 대체\n 문구 ')];
   check('empty vertical selection falls back to visible text', preview(anchor('\t')) === '대체 문구');
+  vertical = false;
+  element.nodeType = { name: 'nodeType' };
+  element.length = 1;
+  check('form text is readable with a control named nodeType', preview(null) === '대체 문구');
 }
 
 // Fixed layout: the package says so, or a viewport meta declares a pixel page size. The server's

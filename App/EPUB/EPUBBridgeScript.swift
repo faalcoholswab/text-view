@@ -888,7 +888,7 @@ enum EPUBBridgeScript {
       function visibleText(anchor) {
         const prefix = (root, offset = 0) => {
           const limit = 160;
-          const walker = root.nodeType === 1
+          const walker = root instanceof Element
             ? document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION) : null;
           let result = '';
           for (let node = walker ? walker.nextNode() : root; node; node = walker?.nextNode(), offset = 0) {
