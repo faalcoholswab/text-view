@@ -1539,7 +1539,7 @@ actor LibraryStoreActor {
         catch {
             modelContext.rollback()
             if cloudChanges != nil, let tracking = cloudSync {
-                tracking.visibility.update(hidden: tracking.index.hiddenKeys, available: tracking.index.availableKeys)
+                tracking.visibility.update(hidden: tracking.hiddenKeys, available: tracking.availableKeys)
             }
             throw error
         }
@@ -2016,24 +2016,20 @@ struct CloudDirtySet: Sendable {
 final class CloudSyncSaveMonitor: @unchecked Sendable {
     private let lock = NSLock()
     private var ownSaves = 0
-    private var externalSave = false
+    private var fullExportRequired = false
+
+    var needsFullExport: Bool { lock.withLock { fullExportRequired } }
 
     func beginOwnSave() { lock.withLock { ownSaves += 1 } }
     func endOwnSave() { lock.withLock { ownSaves -= 1 } }
+    func setFullExportRequired(_ required: Bool) { lock.withLock { fullExportRequired = required } }
 
     /// Returns true when the save was not one of the store's own.
     func noteDidSave() -> Bool {
         lock.withLock {
             guard ownSaves == 0 else { return false }
-            externalSave = true
+            fullExportRequired = true
             return true
-        }
-    }
-
-    func takeExternalSave() -> Bool {
-        lock.withLock {
-            defer { externalSave = false }
-            return externalSave
         }
     }
 }
@@ -2079,6 +2075,18 @@ struct CloudSyncTracking {
     var observer: NSObjectProtocol?
     var index = CloudBookIndex()
     var dirty = CloudDirtySet()
+    private(set) var availableKeys = Set<String>()
+    private(set) var hiddenKeys = Set<String>()
+
+    mutating func publishIndexedVisibility() {
+        availableKeys = index.availableKeys
+        hiddenKeys = index.hiddenKeys
+        visibility.update(hidden: hiddenKeys, available: availableKeys)
+    }
+
+    func export(scope: CloudSyncCaptureScope) -> CloudLibraryExport {
+        CloudLibraryExport(scope: scope, availableBookKeys: availableKeys, hiddenBookKeys: hiddenKeys)
+    }
 }
 
 extension LibraryStoreActor {
@@ -2098,7 +2106,7 @@ extension LibraryStoreActor {
                 isVault: record.isSecretVault
             )
         }
-        visibility.update(hidden: tracking.index.hiddenKeys, available: tracking.index.availableKeys)
+        tracking.publishIndexedVisibility()
         let monitor = tracking.saveMonitor
         tracking.observer = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: modelContext, queue: nil
@@ -2128,8 +2136,8 @@ extension LibraryStoreActor {
         guard let tracking = cloudSync, !changes.books.isEmpty else { return }
         let next = tracking.index.applying(changes)
         tracking.visibility.update(
-            hidden: tracking.index.hiddenKeys.union(next.hiddenKeys),
-            available: tracking.index.availableKeys.intersection(next.availableKeys)
+            hidden: tracking.hiddenKeys.union(next.hiddenKeys),
+            available: tracking.availableKeys.intersection(next.availableKeys)
         )
     }
 
@@ -2181,7 +2189,7 @@ extension LibraryStoreActor {
             if old != book.key || wasVault != book.isVault { tracking.dirty.memberBookIDs.insert(book.id) }
         }
         if !changes.books.isEmpty {
-            tracking.visibility.update(hidden: tracking.index.hiddenKeys, available: tracking.index.availableKeys)
+            tracking.publishIndexedVisibility()
         }
         if local {
             tracking.dirty.bookIDs.formUnion(changes.childBookIDs)
@@ -2202,8 +2210,7 @@ extension LibraryStoreActor {
     /// Every synced record; also the start of every session.
     func cloudSyncFullExport(token: UInt64) throws -> CloudLibraryExport {
         var tracking = try cloudTracking(token)
-        _ = tracking.saveMonitor.takeExternalSave()
-        tracking.dirty = CloudDirtySet()
+        tracking.saveMonitor.setFullExportRequired(true)
         var index = CloudBookIndex()
         let books = try modelContext.fetch(FetchDescriptor<BookRecord>())
         for record in books {
@@ -2213,11 +2220,9 @@ extension LibraryStoreActor {
             )
         }
         tracking.index = index
-        tracking.visibility.update(hidden: index.hiddenKeys, available: index.availableKeys)
+        tracking.publishIndexedVisibility()
         cloudSync = tracking
-        var export = CloudLibraryExport(scope: .complete(CloudLibraryExport.kinds))
-        export.availableBookKeys = index.availableKeys
-        export.hiddenBookKeys = index.hiddenKeys
+        var export = tracking.export(scope: .complete(CloudLibraryExport.kinds))
         export.hasNewBooks = true
         for record in books {
             guard let key = index.publicKey(of: record.bookID), index.representative(key) == record.bookID else { continue }
@@ -2232,6 +2237,9 @@ extension LibraryStoreActor {
         for collection in try modelContext.fetch(FetchDescriptor<CollectionRecord>()) {
             export.records.append(try Self.cloudCollectionRecord(collection.snapshot, index: index))
         }
+        tracking.dirty = CloudDirtySet()
+        tracking.saveMonitor.setFullExportRequired(false)
+        cloudSync = tracking
         return export
     }
 
@@ -2239,10 +2247,8 @@ extension LibraryStoreActor {
     /// itemized, so it makes this a complete export.
     func cloudSyncChanges(token: UInt64) throws -> CloudLibraryExport {
         var tracking = try cloudTracking(token)
-        if tracking.saveMonitor.takeExternalSave() { return try cloudSyncFullExport(token: token) }
+        if tracking.saveMonitor.needsFullExport { return try cloudSyncFullExport(token: token) }
         let dirty = tracking.dirty
-        tracking.dirty = CloudDirtySet()
-        cloudSync = tracking
         let index = tracking.index
         var bookKeys = dirty.bookKeys
         for id in dirty.bookIDs { if let key = index.keyByBookID[id] { bookKeys.insert(key) } }
@@ -2251,12 +2257,13 @@ extension LibraryStoreActor {
             return key
         })
         var recordIDs = dirty.childRecordIDs
-        var export = CloudLibraryExport(scope: .complete([]))
-        export.availableBookKeys = index.availableKeys
-        export.hiddenBookKeys = index.hiddenKeys
+        var export = tracking.export(scope: .partial(bookKeys: [], recordIDs: []))
         export.hasNewBooks = dirty.hasNewBooks
         for key in bookKeys.union(progressKeys).sorted() {
-            guard let id = index.representative(key), let record = try lookup(id) else { continue }
+            guard let id = index.representative(key) else { continue }
+            guard let record = try lookup(id), !record.isSecretVault,
+                  CloudSyncBookKey.make(contentSHA256: record.contentSHA256, bookID: id) == key
+            else { return try cloudSyncFullExport(token: token) }
             if bookKeys.contains(key) {
                 export.records.append(contentsOf: try Self.cloudRecords(for: record, book: record.snapshot, key: key))
             } else if let progress = try Self.cloudProgressRecord(record, key: key) {
@@ -2288,15 +2295,16 @@ extension LibraryStoreActor {
             }
         }
         export.scope = .partial(bookKeys: bookKeys, recordIDs: recordIDs)
+        tracking.dirty = CloudDirtySet()
+        cloudSync = tracking
         return export
     }
 
     /// The current local versions of these records, to resolve stale applies again.
     func cloudRecords(for envelopes: [CloudSyncEnvelope], token: UInt64) throws -> CloudLibraryExport {
-        let index = try cloudTracking(token).index
-        var export = CloudLibraryExport(scope: .partial(bookKeys: [], recordIDs: Set(envelopes.map(\.recordID))))
-        export.availableBookKeys = index.availableKeys
-        export.hiddenBookKeys = index.hiddenKeys
+        let tracking = try cloudTracking(token)
+        let index = tracking.index
+        var export = tracking.export(scope: .partial(bookKeys: [], recordIDs: Set(envelopes.map(\.recordID))))
         var cache: [String: CloudBookRecordCache] = [:]
         for envelope in envelopes {
             if let record = try localCloudRecord(envelope, index: index, cache: &cache) { export.records.append(record) }

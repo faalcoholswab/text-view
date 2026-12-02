@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public enum PDFMarginCropMath {
     private static let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -10,19 +13,40 @@ public enum PDFMarginCropMath {
 
         public init(box: CGRect, rotation: Int, rasterInk: CGRect, protectedBounds: CGRect = .null) {
             self.box = box
-            self.rotation = rotation
+            self.rotation = rotation % 360
+            guard PDFMarginCropMath.isUsableBox(box), self.rotation.isMultiple(of: 90),
+                  rasterInk.isNull || PDFMarginCropMath.isFinite(rasterInk),
+                  protectedBounds.isNull || PDFMarginCropMath.isFinite(protectedBounds) else {
+                content = PDFMarginCropMath.unit
+                return
+            }
             let protected = protectedBounds.intersection(box)
             let normalized = protected.isEmpty ? .null : CGRect(
                 x: (protected.minX - box.minX) / box.width, y: (protected.minY - box.minY) / box.height,
                 width: protected.width / box.width, height: protected.height / box.height
             )
-            content = PDFMarginCropMath.rotate(rasterInk.union(normalized).intersection(PDFMarginCropMath.unit), degrees: rotation)
+            content = PDFMarginCropMath.rotate(rasterInk.union(normalized).intersection(PDFMarginCropMath.unit), degrees: self.rotation)
         }
     }
 
     public struct Crop: Sendable, Equatable {
         public let original: CGRect
         public let bounds: CGRect
+    }
+
+    public struct MeasurementSource<Identity: Equatable & Sendable>: Sendable {
+        private let identity: Identity?
+        private let scan: Measurements
+
+        public init(beforeOpen: Identity?, afterOpen: Identity?, pageCount: Int) {
+            identity = beforeOpen == afterOpen ? beforeOpen : nil
+            scan = Measurements(pageCount: pageCount)
+        }
+
+        public func measurements(for current: Identity?, pageCount: Int) -> Measurements? {
+            guard let identity, identity == current, scan.pageCount == pageCount else { return nil }
+            return scan
+        }
     }
 
     /// Geometry only. Overlapping mode requests may finish the same scan, including unmeasurable pages.
@@ -33,7 +57,6 @@ public enum PDFMarginCropMath {
 
         public init(pageCount: Int) {
             self.pageCount = pageCount
-            pages.reserveCapacity(pageCount)
         }
 
         public func advance(measuring: (Int) throws -> Page?) rethrows -> [Page?]? {
@@ -45,6 +68,16 @@ public enum PDFMarginCropMath {
                 return pages.count == pageCount ? pages : nil
             }
         }
+    }
+
+    public static func isUsableBox(_ box: CGRect) -> Bool {
+        isFinite(box) && box.maxX > box.origin.x && box.maxY > box.origin.y
+    }
+
+    private static func isFinite(_ rect: CGRect) -> Bool {
+        !rect.isInfinite && rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width.isFinite && rect.size.height.isFinite
+            && (rect.origin.x + rect.size.width).isFinite && (rect.origin.y + rect.size.height).isFinite
     }
 
     /// Bitmap rows run top-down; PDF page coordinates start at the bottom left.
@@ -89,6 +122,7 @@ public enum PDFMarginCropMath {
             }
         }
         var crops: [Int: Crop] = [:]
+        var invalidGroups = Set<Int>()
         for (index, page) in pages.enumerated() {
             guard let page else { continue }
             let group = separatesParity ? index % 2 : 0
@@ -99,9 +133,14 @@ public enum PDFMarginCropMath {
                 x: page.box.minX + rect.minX * page.box.width, y: page.box.minY + rect.minY * page.box.height,
                 width: rect.width * page.box.width, height: rect.height * page.box.height
             ).intersection(page.box)
-            if bounds != page.box { crops[index] = Crop(original: page.box, bounds: bounds) }
+            guard isUsableBox(bounds), bounds != page.box else {
+                if mode != .perPage { invalidGroups.insert(group) }
+                continue
+            }
+            crops[index] = Crop(original: page.box, bounds: bounds)
         }
-        return crops
+        guard !invalidGroups.isEmpty else { return crops }
+        return crops.filter { !invalidGroups.contains(separatesParity ? $0.key % 2 : 0) }
     }
 
     private static func rotate(_ rect: CGRect, degrees: Int) -> CGRect {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import PDFKit
@@ -38,6 +39,7 @@ final class PDFViewerViewModel {
 
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var marginCropSource: PDFMarginCropScanner.Source?
+    @ObservationIgnored private var marginCropRetryNeeded = false
     @ObservationIgnored private var active = false
     @ObservationIgnored private var requestToken = 0
     @ObservationIgnored private var displayConfirmed = false
@@ -50,11 +52,13 @@ final class PDFViewerViewModel {
         let document: PDFDocument
         let fileSize: UInt64
         let outline: [PDFOutlineRow]
+        let marginCropSource: PDFMarginCropScanner.Source
 
-        init(document: PDFDocument, fileSize: UInt64, outline: [PDFOutlineRow]) {
+        init(document: PDFDocument, fileSize: UInt64, outline: [PDFOutlineRow], marginCropSource: PDFMarginCropScanner.Source) {
             self.document = document
             self.fileSize = fileSize
             self.outline = outline
+            self.marginCropSource = marginCropSource
         }
     }
 
@@ -93,11 +97,15 @@ final class PDFViewerViewModel {
     }
 
     func prepareMarginCrop(_ mode: ViewerSettings.PDF.MarginCropMode) async {
-        guard mode != .off, marginCrop?.mode != mode, let document, let marginCropSource else { return }
-        guard let crop = try? await PDFMarginCropScanner.prepare(
+        guard mode != .off, marginCrop?.mode != mode || marginCropRetryNeeded,
+              let document, let marginCropSource else { return }
+        if marginCrop?.mode == mode { marginCrop = nil }
+        let crop = try? await PDFMarginCropScanner.prepare(
             marginCropSource, mode: mode, pageCount: pageCount
-        ), !Task.isCancelled, document === self.document else { return }
-        marginCrop = crop
+        )
+        guard !Task.isCancelled, document === self.document else { return }
+        marginCropRetryNeeded = crop == nil
+        marginCrop = crop ?? .init(mode: mode, document: nil)
     }
 
     /// Where the reader was before the last jump (contents, search, bookmark, slider, thumbnails),
@@ -233,6 +241,7 @@ final class PDFViewerViewModel {
         zoomScale = nil
         outline = []
         marginCropSource = nil
+        marginCropRetryNeeded = false
         marginCrop = nil
         document = nil
     }
@@ -255,7 +264,7 @@ final class PDFViewerViewModel {
                 displayConfirmed = false
                 if let url = document.documentURL {
                     thumbnails.open(fileURL: url, fileAccess: latest.fileAccess)
-                    marginCropSource = PDFMarginCropScanner.Source(url: url, fileAccess: latest.fileAccess)
+                    marginCropSource = opened.marginCropSource
                 }
                 self.document = document
                 request(currentPage)
@@ -284,12 +293,17 @@ final class PDFViewerViewModel {
             try Task.checkCancellation()
             defer { withExtendedLifetime(selection.fileAccess) {} }
             let file = try PageReaderFile.locate(selection)
+            let beforeOpen = try? FileIdentity(of: file.url)
             guard let document = PDFDocument(url: file.url) else { throw FileImportError.damagedPDF }
             if document.isLocked { throw FileImportError.passwordProtectedPDF }
             guard document.pageCount > 0 else { throw FileImportError.emptyPDF }
             let outline = try Self.outlineRows(of: document)
             try Task.checkCancellation()
-            return OpenedPDF(document: document, fileSize: file.size, outline: outline)
+            let source = PDFMarginCropScanner.Source(
+                url: file.url, fileAccess: selection.fileAccess,
+                geometry: .init(beforeOpen: beforeOpen, afterOpen: try? FileIdentity(of: file.url), pageCount: document.pageCount)
+            )
+            return OpenedPDF(document: document, fileSize: file.size, outline: outline, marginCropSource: source)
         }
         return try await withTaskCancellationHandler {
             try await worker.value

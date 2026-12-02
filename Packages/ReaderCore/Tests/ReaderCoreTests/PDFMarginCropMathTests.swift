@@ -1,5 +1,9 @@
+import Foundation
 import XCTest
 import ReaderCore
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 final class PDFMarginCropMathTests: XCTestCase {
     private let box = CGRect(x: 0, y: 0, width: 256, height: 256)
@@ -25,21 +29,35 @@ final class PDFMarginCropMathTests: XCTestCase {
 
     func testModeSwitchResumesAfterUnmeasurablePageWithoutRepeatingMeasurements() throws {
         let sample: [PDFMarginCropMath.Page?] = [nil, book[1], book[2]]
-        let scan = PDFMarginCropMath.Measurements(pageCount: sample.count)
+        let source = PDFMarginCropMath.MeasurementSource(beforeOpen: "A", afterOpen: "A", pageCount: sample.count)
+        let scan = try XCTUnwrap(source.measurements(for: "A", pageCount: sample.count))
         var requests: [Int] = []
         func measure(_ i: Int) -> PDFMarginCropMath.Page? {
             requests.append(i)
             return sample[i]
         }
         XCTAssertNil(scan.advance(measuring: measure))
-        XCTAssertThrowsError(try scan.advance { _ in throw CancellationError() })
         XCTAssertNil(scan.advance(measuring: measure))
-        let ready = try XCTUnwrap(scan.advance(measuring: measure))
+        XCTAssertThrowsError(try scan.advance { _ in throw CancellationError() })
+        XCTAssertNil(source.measurements(for: "B", pageCount: sample.count))
+        XCTAssertNil(source.measurements(for: nil, pageCount: sample.count))
+        XCTAssertNil(source.measurements(for: "A", pageCount: sample.count + 1))
+        let resumed = try XCTUnwrap(source.measurements(for: "A", pageCount: sample.count))
+        let ready = try XCTUnwrap(resumed.advance(measuring: measure))
         XCTAssertEqual(PDFMarginCropMath.crops(for: .uniform, pages: ready), [:])
         let reused = try XCTUnwrap(scan.advance(measuring: measure))
         XCTAssertEqual(PDFMarginCropMath.crops(for: .oddEven, pages: reused).mapValues(\.bounds),
                        [1: CGRect(x: 32, y: 64, width: 192, height: 128)])
         XCTAssertEqual(requests, [0, 1, 2])
+    }
+
+    func testUnidentifiedOrReplacedFileAtOpenCannotSupplyMeasurements() {
+        typealias Source = PDFMarginCropMath.MeasurementSource<String>
+        let unidentified = Source(beforeOpen: nil, afterOpen: nil, pageCount: 1)
+        XCTAssertNil(unidentified.measurements(for: nil, pageCount: 1))
+        let replaced = Source(beforeOpen: "A", afterOpen: "B", pageCount: 1)
+        XCTAssertNil(replaced.measurements(for: "A", pageCount: 1))
+        XCTAssertNil(replaced.measurements(for: "B", pageCount: 1))
     }
 
     func testOddAndEvenUseSeparateCropsStartingWithPageOne() {
@@ -89,6 +107,32 @@ final class PDFMarginCropMathTests: XCTestCase {
             for: .uniform, pages: [book[0], page(CGRect(x: 0, y: 0, width: 1, height: 1))]
         ).isEmpty)
         XCTAssertTrue(PDFMarginCropMath.crops(for: .uniform, pages: [page(.null)]).isEmpty)
+    }
+
+    func testTinyCropThatCollapsesInPageCoordinatesKeepsOriginalBox() {
+        let ink = CGRect(x: 0.125, y: 0.25, width: 0.25, height: 0.5)
+        let measured = PDFMarginCropMath.Page(
+            box: CGRect(x: 1, y: 0, width: CGFloat(1).ulp, height: 256), rotation: 0, rasterInk: ink
+        )
+        XCTAssertTrue(PDFMarginCropMath.crops(for: .perPage, pages: [measured]).isEmpty)
+        XCTAssertTrue(PDFMarginCropMath.crops(for: .uniform, pages: [page(ink), measured]).isEmpty)
+        XCTAssertEqual(
+            PDFMarginCropMath.crops(for: .oddEven, pages: [page(ink), page(ink), measured]).mapValues(\.bounds),
+            [1: CGRect(x: 32, y: 64, width: 64, height: 128)]
+        )
+    }
+
+    func testInvalidPageGeometryPreventsSharedCrops() {
+        let ink = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        let cases = [
+            PDFMarginCropMath.Page(box: .zero, rotation: 0, rasterInk: ink),
+            PDFMarginCropMath.Page(box: CGRect(x: CGFloat.nan, y: 0, width: 256, height: 256), rotation: 0, rasterInk: ink),
+            PDFMarginCropMath.Page(box: CGRect(x: 0, y: 0, width: 256, height: CGFloat.infinity), rotation: 0, rasterInk: ink),
+            PDFMarginCropMath.Page(box: box, rotation: .min, rasterInk: ink)
+        ]
+        for measured in cases {
+            XCTAssertTrue(PDFMarginCropMath.crops(for: .uniform, pages: [book[0], measured]).isEmpty)
+        }
     }
 
     func testInkDetectionKeepsColoredMarksAndConvertsTopDownRowsToPDFCoordinates() {

@@ -1,5 +1,5 @@
+import CoreGraphics
 import Foundation
-import os
 import PDFKit
 import ReaderCore
 
@@ -9,24 +9,7 @@ enum PDFMarginCropScanner {
     struct Source: Sendable {
         let url: URL
         let fileAccess: BookFileAccess.Lease?
-        private let cache = OSAllocatedUnfairLock<(FileIdentity, PDFMarginCropMath.Measurements)?>(initialState: nil)
-
-        init(url: URL, fileAccess: BookFileAccess.Lease?) {
-            self.url = url
-            self.fileAccess = fileAccess
-        }
-
-        func measurements(for identity: FileIdentity?, count: Int) -> PDFMarginCropMath.Measurements {
-            guard let identity else { return .init(pageCount: count) }
-            return cache.withLock { cached in
-                if let (previous, measurements) = cached, previous == identity, measurements.pageCount == count {
-                    return measurements
-                }
-                let measurements = PDFMarginCropMath.Measurements(pageCount: count)
-                cached = (identity, measurements)
-                return measurements
-            }
-        }
+        let geometry: PDFMarginCropMath.MeasurementSource<FileIdentity>
     }
 
     // The worker owns this PDFDocument until preparation is complete; the viewer owns it after that.
@@ -46,6 +29,7 @@ enum PDFMarginCropScanner {
             defer { withExtendedLifetime(source.fileAccess) {} }
             let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let center = NotificationCenter.default
+            _ = ProcessInfo.processInfo.thermalState
             let tokens = [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange].map {
                 center.addObserver(forName: $0, object: nil, queue: nil) { _ in signal.yield(()) }
             }
@@ -55,12 +39,13 @@ enum PDFMarginCropScanner {
             }
             var powerChanges = changes.makeAsyncIterator()
             try await waitForPower(&powerChanges)
-            let identity = try FileIdentity(of: source.url)
-            guard let document = PDFDocument(url: source.url), !document.isLocked, document.pageCount == pageCount else {
-                return PreparedCrop(mode: mode, document: nil)
+            guard let identity = try FileIdentity(of: source.url),
+                  let measurements = source.geometry.measurements(for: identity, pageCount: pageCount),
+                  let document = PDFDocument(url: source.url), !document.isLocked, document.pageCount == pageCount,
+                  try FileIdentity(of: source.url) == identity else {
+                throw PageReaderError.fileUnavailable
             }
 
-            let measurements = source.measurements(for: identity, count: pageCount)
             let pages: [PDFMarginCropMath.Page?]
             while true {
                 try await waitForPower(&powerChanges)
@@ -101,11 +86,17 @@ enum PDFMarginCropScanner {
 
     private static func measure(_ page: PDFPage) -> PDFMarginCropMath.Page? {
         let box = page.bounds(for: .cropBox)
-        let longest = max(box.width, box.height)
-        guard !box.isEmpty, !box.isInfinite, longest.isFinite, let pageRef = page.pageRef else { return nil }
+        guard PDFMarginCropMath.isUsableBox(box), let pageRef = page.pageRef else { return nil }
 
+        let longest = max(box.width, box.height)
         let width = max(1, Int((box.width / longest * 512).rounded()))
         let height = max(1, Int((box.height / longest * 512).rounded()))
+        let scaleX = CGFloat(width) / box.width
+        let scaleY = CGFloat(height) / box.height
+        let offsetX = -box.minX * scaleX
+        let offsetY = -box.minY * scaleY
+        guard scaleX.isFinite, scaleY.isFinite, offsetX.isFinite, offsetY.isFinite else { return nil }
+
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
         guard let context = CGContext(
@@ -114,8 +105,7 @@ enum PDFMarginCropScanner {
         ), let data = context.data else { return nil }
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
-        context.scaleBy(x: CGFloat(width) / box.width, y: CGFloat(height) / box.height)
-        context.translateBy(x: -box.minX, y: -box.minY)
+        context.concatenate(CGAffineTransform(a: scaleX, b: 0, c: 0, d: scaleY, tx: offsetX, ty: offsetY))
         context.drawPDFPage(pageRef)
         let ink = withExtendedLifetime(context) {
             PDFMarginCropMath.inkBounds(
