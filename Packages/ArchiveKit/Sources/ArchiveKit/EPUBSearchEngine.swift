@@ -154,13 +154,13 @@ public enum EPUBSearchEngine {
             let scalar = scalars[index]
             let next = scalars.index(after: index)
             if (65...90).contains(scalar.value) {
-                result.unicodeScalars.append(contentsOf: scalars[run..<index])
+                result += Substring(scalars[run..<index])
                 result.unicodeScalars.append(Unicode.Scalar(scalar.value + 32)!)
                 run = next
-            } else if !scalar.isASCII, scalar.properties.changesWhenLowercased {
+            } else if !scalar.isASCII, !isCaseless(scalar.value), scalar.properties.changesWhenLowercased {
                 let lower = scalar.properties.lowercaseMapping
                 if lower.utf16.count == (scalar.value <= 0xFFFF ? 1 : 2) {
-                    result.unicodeScalars.append(contentsOf: scalars[run..<index])
+                    result += Substring(scalars[run..<index])
                     result += lower
                     run = next
                 }
@@ -169,8 +169,17 @@ public enum EPUBSearchEngine {
             steps += 1
         }
         if run == scalars.startIndex { return text }
-        result.unicodeScalars.append(contentsOf: scalars[run..<scalars.endIndex])
+        result += Substring(scalars[run..<scalars.endIndex])
         return result
+    }
+
+    static func isCaseless(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x2000...0x206F, 0x3000...0x30FF, 0x3130...0x318F, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7A3:
+            return true
+        default:
+            return false
+        }
     }
 
     public static func normalized(_ text: String) -> String {

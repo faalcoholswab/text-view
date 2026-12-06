@@ -466,25 +466,12 @@ struct MDBlockParser {
             }
             let indent = Self.indent(line)
             if indent >= 4, paragraph.isEmpty {
-                var code: [Line] = []
-                while index < lines.count, Self.isBlank(lines[index]) || Self.indent(lines[index]) >= 4 {
-                    code.append(Self.dropIndent(lines[index], 4))
-                    index += 1
-                }
-                while let last = code.last, Self.isBlank(last) { code.removeLast() }
-                blocks.append(.code(info: "", text: code.map { Self.string($0) }.joined(separator: "\n")))
+                blocks.append(Self.indentedCode(lines, from: &index))
                 continue
             }
             if let fence = Self.fence(line) {
                 flush()
-                index += 1
-                var code: [Line] = []
-                while index < lines.count, !Self.isFenceClose(lines[index], fence) {
-                    code.append(Self.dropIndent(lines[index], fence.indent))
-                    index += 1
-                }
-                index += 1
-                blocks.append(.code(info: fence.info, text: code.map { Self.string($0) }.joined(separator: "\n")))
+                blocks.append(Self.fencedCode(lines, from: &index, fence: fence))
                 continue
             }
             if let (level, text) = Self.atxHeading(line) {
@@ -508,22 +495,7 @@ struct MDBlockParser {
             }
             if Self.isBlockQuote(line), depth < limits.maxNesting {
                 flush()
-                var inner: [Line] = []
-                while index < lines.count {
-                    let current = lines[index]
-                    if Self.isBlockQuote(current) {
-                        var rest = Array(current.dropFirst(Self.indent(current) + 1))
-                        if rest.first == 0x20 { rest.removeFirst() }
-                        inner.append(rest)
-                    } else if !Self.isBlank(current), let last = inner.last, !Self.isBlank(last),
-                              !Self.interruptsParagraph(current), Self.fence(last) == nil {
-                        inner.append(current)
-                    } else {
-                        break
-                    }
-                    index += 1
-                }
-                blocks.append(.quote(parse(inner, depth: depth + 1)))
+                blocks.append(.quote(parse(Self.quotedLines(lines, from: &index), depth: depth + 1)))
                 continue
             }
             if let marker = Self.listMarker(line), depth < limits.maxNesting,
@@ -534,28 +506,11 @@ struct MDBlockParser {
             }
             if line.contains(UInt8(ascii: "|")), index + 1 < lines.count,
                let alignments = Self.tableAlignments(lines[index + 1]),
-               alignments.count == Self.splitRow(Self.string(line)).count, alignments.count <= limits.maxTableColumns {
+               case let header = Self.splitRow(Self.string(line)),
+               alignments.count == header.count, alignments.count <= limits.maxTableColumns {
                 flush()
-                let header = Self.splitRow(Self.string(line))
-                var rows: [[String]] = []
                 index += 2
-                guard remainingTableCells >= header.count else {
-                    exceededTableBudget = true
-                    return blocks
-                }
-                remainingTableCells -= header.count
-                while index < lines.count, !Self.isBlank(lines[index]), !Self.interruptsParagraph(lines[index]) {
-                    guard remainingTableCells >= header.count else {
-                        exceededTableBudget = true
-                        return blocks
-                    }
-                    remainingTableCells -= header.count
-                    var cells = Self.splitRow(Self.string(lines[index]), maxCells: header.count)
-                    if cells.count > header.count { cells.removeLast(cells.count - header.count) }
-                    while cells.count < header.count { cells.append("") }
-                    rows.append(cells)
-                    index += 1
-                }
+                guard let rows = tableRows(lines, from: &index, columns: header.count) else { return blocks }
                 blocks.append(.table(MDTable(header: header, alignments: alignments, rows: rows)))
                 continue
             }
@@ -569,6 +524,68 @@ struct MDBlockParser {
         }
         flush()
         return blocks
+    }
+
+    private static func indentedCode(_ lines: [Line], from index: inout Int) -> MDBlock {
+        var code: [Line] = []
+        while index < lines.count, isBlank(lines[index]) || indent(lines[index]) >= 4 {
+            code.append(dropIndent(lines[index], 4))
+            index += 1
+        }
+        while let last = code.last, isBlank(last) { code.removeLast() }
+        return .code(info: "", text: code.map { string($0) }.joined(separator: "\n"))
+    }
+
+    private static func fencedCode(_ lines: [Line], from index: inout Int, fence: Fence) -> MDBlock {
+        index += 1
+        var code: [Line] = []
+        while index < lines.count, !isFenceClose(lines[index], fence) {
+            code.append(dropIndent(lines[index], fence.indent))
+            index += 1
+        }
+        index += 1
+        return .code(info: fence.info, text: code.map { string($0) }.joined(separator: "\n"))
+    }
+
+    private static func quotedLines(_ lines: [Line], from index: inout Int) -> [Line] {
+        var inner: [Line] = []
+        while index < lines.count {
+            let current = lines[index]
+            if isBlockQuote(current) {
+                var rest = Array(current.dropFirst(indent(current) + 1))
+                if rest.first == 0x20 { rest.removeFirst() }
+                inner.append(rest)
+            } else if !isBlank(current), let last = inner.last, !isBlank(last),
+                      !interruptsParagraph(current), fence(last) == nil {
+                inner.append(current)
+            } else {
+                break
+            }
+            index += 1
+        }
+        return inner
+    }
+
+    private mutating func tableRows(_ lines: [Line], from index: inout Int, columns: Int) -> [[String]]? {
+        var rows: [[String]] = []
+        guard remainingTableCells >= columns else {
+            exceededTableBudget = true
+            return nil
+        }
+        remainingTableCells -= columns
+        while index < lines.count, !Self.isBlank(lines[index]), !Self.interruptsParagraph(lines[index]) {
+            guard remainingTableCells >= columns else {
+                exceededTableBudget = true
+                return nil
+            }
+            remainingTableCells -= columns
+            var cells = Self.splitRow(Self.string(lines[index]), maxCells: columns)
+            if cells.count > columns { cells.removeLast(cells.count - columns) }
+            while cells.count < columns { cells.append("") }
+            rows.append(cells)
+            index += 1
+        }
+        return rows
     }
 
     private mutating func parseList(_ lines: [Line], from index: inout Int, first: Marker, depth: Int) -> MDList {
@@ -682,29 +699,7 @@ struct MDOutput {
 
     mutating func escaped(_ text: String) {
         guard !exceeded else { return }
-        var cost = 0
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "&": cost += 5
-            case "<", ">": cost += 4
-            case "\"": cost += 6
-            case "'": cost += 5
-            default:
-                switch scalar.value {
-                case 0x00...0x08, 0x0B...0x0C, 0x0E...0x1F, 0xFFFE...0xFFFF: break
-                case 0..<0x80: cost += 1
-                case 0..<0x800: cost += 2
-                case 0..<0x10000: cost += 3
-                default: cost += 4
-                }
-            }
-            if cost > remaining {
-                exceeded = true
-                return
-            }
-        }
-        guard reserve(cost) else { return }
-        html += MDText.escape(text)
+        self += MDText.escape(text)
     }
 
     private mutating func reserve(_ bytes: Int) -> Bool {
@@ -857,24 +852,66 @@ struct MDSlugger {
 }
 
 enum MDText {
+    static func string<C: Collection>(_ scalars: C) -> String where C.Element == Unicode.Scalar {
+        String(unsafeUninitializedCapacity: scalars.count * 4) { buffer in
+            var count = 0
+            for scalar in scalars {
+                let value = scalar.value
+                switch value {
+                case 0..<0x80:
+                    buffer[count] = UInt8(value)
+                    count += 1
+                case 0..<0x800:
+                    buffer[count] = UInt8(0xC0 | value >> 6)
+                    buffer[count + 1] = UInt8(0x80 | value & 0x3F)
+                    count += 2
+                case 0..<0x10000:
+                    buffer[count] = UInt8(0xE0 | value >> 12)
+                    buffer[count + 1] = UInt8(0x80 | value >> 6 & 0x3F)
+                    buffer[count + 2] = UInt8(0x80 | value & 0x3F)
+                    count += 3
+                default:
+                    buffer[count] = UInt8(0xF0 | value >> 18)
+                    buffer[count + 1] = UInt8(0x80 | value >> 12 & 0x3F)
+                    buffer[count + 2] = UInt8(0x80 | value >> 6 & 0x3F)
+                    buffer[count + 3] = UInt8(0x80 | value & 0x3F)
+                    count += 4
+                }
+            }
+            return count
+        }
+    }
+
     static func escape(_ text: String) -> String {
-        var result = String.UnicodeScalarView()
+        guard text.utf8.contains(where: needsEscape) else { return text }
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
         for scalar in text.unicodeScalars {
             switch scalar {
-            case "&": result.append(contentsOf: "&amp;".unicodeScalars)
-            case "<": result.append(contentsOf: "&lt;".unicodeScalars)
-            case ">": result.append(contentsOf: "&gt;".unicodeScalars)
-            case "\"": result.append(contentsOf: "&quot;".unicodeScalars)
-            case "'": result.append(contentsOf: "&#39;".unicodeScalars)
+            case "&": result += "&amp;"
+            case "<": result += "&lt;"
+            case ">": result += "&gt;"
+            case "\"": result += "&quot;"
+            case "'": result += "&#39;"
             default:
                 switch scalar.value {
-                case 0x09, 0x0A, 0x0D: result.append(scalar)
+                case 0x09, 0x0A, 0x0D: result.unicodeScalars.append(scalar)
                 case 0x00...0x1F, 0xFFFE, 0xFFFF: continue
-                default: result.append(scalar)
+                default: result.unicodeScalars.append(scalar)
                 }
             }
         }
-        return String(result)
+        return result
+    }
+
+    // 0xEF leads every encoding of U+FFFE and U+FFFF.
+    private static func needsEscape(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x09, 0x0A, 0x0D: return false
+        case 0x00...0x1F, UInt8(ascii: "&"), UInt8(ascii: "<"), UInt8(ascii: ">"), UInt8(ascii: "\""), UInt8(ascii: "'"), 0xEF:
+            return true
+        default: return false
+        }
     }
 
     static func encodeFragment(_ fragment: String) -> String {
@@ -938,7 +975,7 @@ enum MDText {
             end += 1
         }
         guard end < scalars.count, scalars[end] == ";", end > index + 1 else { return nil }
-        let name = String(String.UnicodeScalarView(scalars[(index + 1)..<end]))
+        let name = string(scalars[(index + 1)..<end])
         if name.hasPrefix("#") {
             let digits = name.dropFirst()
             let value = digits.first == "x" || digits.first == "X" ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)

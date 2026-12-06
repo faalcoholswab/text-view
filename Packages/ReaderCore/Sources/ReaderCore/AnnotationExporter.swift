@@ -88,11 +88,14 @@ public enum AnnotationExporter {
         }
     }
 
-    private static func isoDate(_ date: Date) -> String { Date.ISO8601FormatStyle().format(date) }
+    private static let isoStyle = Date.ISO8601FormatStyle()
+
+    private static func isoDate(_ date: Date) -> String { isoStyle.format(date) }
 
     private static func quote(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+        let unified = text.utf8.contains(0x0D)
+            ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") : text
+        return unified.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
     }
 
     private static func csvField(_ text: String) -> String {
@@ -149,19 +152,34 @@ public struct AnnotationSearchFilter: Codable, Sendable, Hashable {
     ) -> [BookAnnotation] {
         let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let term = ReadingSearchTerm(query)
-        return annotations.filter { annotation in
-            guard let book = byID[annotation.bookID], scope.includes(book) else { return false }
-            return (bookID == nil || annotation.bookID == bookID)
-                && (color == nil || annotation.color == color)
-                && (kind == nil || annotation.kind == kind)
-                && term.matches(annotation.selectedText, annotation.noteText)
-        }.sorted { lhs, rhs in
-            if sortOrder == .position {
-                let a = Self.position(of: lhs.anchor), b = Self.position(of: rhs.anchor)
-                if a != b { return a < b }
-            }
-            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
-            return lhs.id.uuidString < rhs.id.uuidString
+        let byPosition = sortOrder == .position
+        return annotations.compactMap { annotation -> (key: SortKey, annotation: BookAnnotation)? in
+            guard let book = byID[annotation.bookID], scope.includes(book),
+                  bookID == nil || annotation.bookID == bookID,
+                  color == nil || annotation.color == color,
+                  kind == nil || annotation.kind == kind,
+                  term.matches(annotation.selectedText, annotation.noteText) else { return nil }
+            return (SortKey(annotation, byPosition: byPosition), annotation)
+        }
+        .sorted { $0.key.precedes($1.key) }
+        .map(\.annotation)
+    }
+
+    private struct SortKey {
+        let position: (Int, Int, UInt64, UInt64, Int, Int)?
+        let createdAt: Date
+        let id: String
+
+        init(_ annotation: BookAnnotation, byPosition: Bool) {
+            position = byPosition ? AnnotationSearchFilter.position(of: annotation.anchor) : nil
+            createdAt = annotation.createdAt
+            id = annotation.id.uuidString
+        }
+
+        func precedes(_ other: SortKey) -> Bool {
+            if let a = position, let b = other.position, a != b { return a < b }
+            if createdAt != other.createdAt { return createdAt > other.createdAt }
+            return id < other.id
         }
     }
 

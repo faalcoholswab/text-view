@@ -67,7 +67,7 @@ extension OPDSParser {
     }
 
     private static func atomRelations(_ link: SafeXMLElement) -> [Substring] {
-        (link.attributes["rel"] ?? "alternate").split(whereSeparator: \.isWhitespace)
+        (link.attributes["rel"] ?? "alternate").split(whereSeparator: RemoteText.isWhitespace)
     }
 
     private static func atomBase(_ element: SafeXMLElement, parent: URL) -> URL {

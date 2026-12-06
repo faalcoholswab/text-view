@@ -28,33 +28,81 @@ public enum EPUBParser {
         let version: EPUBVersion = (package.attribute("version") ?? "").hasPrefix("3") ? .epub3 : .epub2
         let fields = package.firstDescendant("metadata").map { metadataFields($0) } ?? []
         let metadata = readMetadata(fields, uniqueID: package.attribute("unique-identifier"))
-        let bookPrePaginated = fields.contains {
+        let bookPrePaginated = isPrePaginated(fields)
+        let manifest = try readManifest(manifestElement, packagePath: packagePath, index: index, limits: limits)
+        let obfuscated = try obfuscatedFonts(index: index, limits: limits, mediaTypeByPath: manifest.mediaTypeByPath)
+        func isReadable(_ item: EPUBManifestItem) -> Bool {
+            isPresent(item, in: index) && !EPUBArchiveIndex.refusesReading(item.path, obfuscatedFonts: obfuscated)
+        }
+
+        let spine = package.firstDescendant("spine")
+        let spineItems = readSpine(spine, manifest: manifest, bookPrePaginated: bookPrePaginated, isReadable: isReadable)
+        var chapters = spineItems.chapters
+        let chapterIndexByPath = spineItems.chapterIndexByPath
+        guard !chapters.isEmpty else { throw EPUBError.emptySpine }
+
+        let toc: [EPUBTOCEntry]
+        let tocSource: EPUBTOCSource
+        if let declared = try declaredTOC(spine: spine, manifest: manifest, chapterIndexByPath: chapterIndexByPath,
+                                          index: index, limits: limits) {
+            toc = declared.entries
+            tocSource = declared.source
+            assignTitles(from: toc, to: &chapters)
+        } else {
+            toc = spineTOC(chapterCount: chapters.count, limits: limits)
+            tocSource = .spine
+        }
+
+        return EPUBPackage(
+            index: index, version: version, packagePath: packagePath, metadata: metadata,
+            manifest: manifest.items, chapters: chapters, toc: toc, tocSource: tocSource,
+            coverPath: coverPath(metadataFields: fields, manifest: manifest.items, manifestByID: manifest.byID,
+                                 packagePath: packagePath, index: index, isReadable: isReadable),
+            chapterIndexByPath: chapterIndexByPath, mediaTypeByPath: manifest.mediaTypeByPath,
+            obfuscatedFonts: obfuscated, limits: limits
+        )
+    }
+
+    private struct Manifest {
+        var items: [EPUBManifestItem] = []
+        var byID: [String: EPUBManifestItem] = [:]
+        var mediaTypeByPath: [String: String] = [:]
+        var fallbackByID: [String: String] = [:]
+    }
+
+    private static func isPresent(_ item: EPUBManifestItem, in index: EPUBArchiveIndex) -> Bool {
+        index.existingPath(item.path) == item.path
+    }
+
+    private static func isPrePaginated(_ fields: [MarkupElement]) -> Bool {
+        fields.contains {
             $0.localName == "meta" && $0.attribute("property") == "rendition:layout"
                 && $0.textContent(limit: maxMetadataFieldBytes).trimmingCharacters(in: .whitespacesAndNewlines)
                     == "pre-paginated"
         }
+    }
 
-        let maxManifestItems = Int(clamping: limits.archive.maxEntryCount)
+    private static func readManifest(
+        _ element: MarkupElement, packagePath: String, index: EPUBArchiveIndex, limits: EPUBLimits
+    ) throws -> Manifest {
+        let maxItems = Int(clamping: limits.archive.maxEntryCount)
         let maxRetainedBytes = Int(clamping: limits.archive.maxIndexNameBytes)
-        let manifestItems = manifestElement.descendants("item")
-        let initialManifestCapacity = min(manifestItems.count, maxManifestItems)
+        let elements = element.descendants("item")
+        let initialCapacity = min(elements.count, maxItems)
         let packageBase = EPUBPath.BaseDirectory(filePath: packagePath)
         var retainedBytes = 0
-        var manifest: [EPUBManifestItem] = []
-        manifest.reserveCapacity(initialManifestCapacity)
-        var manifestByID: [String: EPUBManifestItem] = [:]
-        manifestByID.reserveCapacity(initialManifestCapacity)
-        var mediaTypeByPath: [String: String] = [:]
-        mediaTypeByPath.reserveCapacity(initialManifestCapacity)
-        var fallbackByID: [String: String] = [:]
-        for item in manifestItems {
-            guard let id = item.attribute("id"), !id.isEmpty, manifestByID[id] == nil,
+        var manifest = Manifest()
+        manifest.items.reserveCapacity(initialCapacity)
+        manifest.byID.reserveCapacity(initialCapacity)
+        manifest.mediaTypeByPath.reserveCapacity(initialCapacity)
+        for item in elements {
+            guard let id = item.attribute("id"), !id.isEmpty, manifest.byID[id] == nil,
                   let href = item.attribute("href"),
                   let decoded = EPUBPath.percentDecode(EPUBPath.split(href).path),
                   let normalized = EPUBPath.normalize(decoded, relativeTo: packageBase),
                   !normalized.isEmpty, let path = index.existingPath(normalized) else { continue }
             retainedBytes += id.utf8.count + path.utf8.count
-            guard manifest.count < maxManifestItems, retainedBytes <= maxRetainedBytes else {
+            guard manifest.items.count < maxItems, retainedBytes <= maxRetainedBytes else {
                 throw EPUBError.malformedPackageDocument
             }
             let mediaType = EPUBMediaType.mimeType(forPath: path, declared: item.attribute("media-type"))
@@ -63,33 +111,32 @@ public enum EPUBParser {
                 ? []
                 : Set(propertiesAttr.split(whereSeparator: \.isWhitespace).map(String.init))
             let entry = EPUBManifestItem(id: id, path: path, mediaType: mediaType, properties: properties)
-            manifest.append(entry)
-            manifestByID[id] = entry
-            if mediaTypeByPath[path] == nil { mediaTypeByPath[path] = mediaType }
-            if let fallback = item.attribute("fallback"), !fallback.isEmpty { fallbackByID[id] = fallback }
+            manifest.items.append(entry)
+            manifest.byID[id] = entry
+            if manifest.mediaTypeByPath[path] == nil { manifest.mediaTypeByPath[path] = mediaType }
+            if let fallback = item.attribute("fallback"), !fallback.isEmpty { manifest.fallbackByID[id] = fallback }
         }
-        let obfuscated = try obfuscatedFonts(index: index, limits: limits, mediaTypeByPath: mediaTypeByPath)
-        func isReadable(_ item: EPUBManifestItem) -> Bool {
-            index.existingPath(item.path) == item.path
-                && !EPUBArchiveIndex.refusesReading(item.path, obfuscatedFonts: obfuscated)
-        }
+        return manifest
+    }
 
-        let spine = package.firstDescendant("spine")
+    private static func readSpine(
+        _ spine: MarkupElement?, manifest: Manifest, bookPrePaginated: Bool,
+        isReadable: (EPUBManifestItem) -> Bool
+    ) -> (chapters: [EPUBChapter], chapterIndexByPath: [String: Int]) {
         let itemrefs = spine?.descendants("itemref") ?? []
-        let initialSpineCapacity = min(itemrefs.count, manifest.count)
+        let initialCapacity = min(itemrefs.count, manifest.items.count)
         var chapters: [EPUBChapter] = []
-        chapters.reserveCapacity(initialSpineCapacity)
+        chapters.reserveCapacity(initialCapacity)
         var spineIDs: Set<String> = []
-        spineIDs.reserveCapacity(initialSpineCapacity)
+        spineIDs.reserveCapacity(initialCapacity)
         var chapterIndexBySpinePath: [String: Int] = [:]
-        chapterIndexBySpinePath.reserveCapacity(initialSpineCapacity)
+        chapterIndexBySpinePath.reserveCapacity(initialCapacity)
         var chapterIndexByPath: [String: Int] = [:]
-        chapterIndexByPath.reserveCapacity(initialSpineCapacity)
+        chapterIndexByPath.reserveCapacity(initialCapacity)
         for itemref in itemrefs {
-            guard let idref = itemref.attribute("idref"), let primary = manifestByID[idref],
+            guard let idref = itemref.attribute("idref"), let primary = manifest.byID[idref],
                   !spineIDs.contains(primary.id),
-                  let item = spineDocument(primary, manifestByID: manifestByID, fallbackByID: fallbackByID,
-                                           isReadable: isReadable) else { continue }
+                  let item = spineDocument(primary, manifest: manifest, isReadable: isReadable) else { continue }
             spineIDs.insert(primary.id)
             if isReadable(primary), chapterIndexBySpinePath[primary.path] == nil {
                 chapterIndexBySpinePath[primary.path] = chapters.count
@@ -103,60 +150,50 @@ public enum EPUBParser {
                 isLinear: itemref.attribute("linear")?.lowercased() != "no", title: nil, isPrePaginated: prePaginated
             ))
         }
-        guard !chapters.isEmpty else { throw EPUBError.emptySpine }
         chapterIndexByPath.merge(chapterIndexBySpinePath) { _, spineItem in spineItem }
+        return (chapters, chapterIndexByPath)
+    }
 
+    private static func declaredTOC(
+        spine: MarkupElement?, manifest: Manifest, chapterIndexByPath: [String: Int],
+        index: EPUBArchiveIndex, limits: EPUBLimits
+    ) throws -> (entries: [EPUBTOCEntry], source: EPUBTOCSource)? {
         var builder = TOCBuilder(index: index, chapterIndexByPath: chapterIndexByPath, limits: limits)
-        var tocSource = EPUBTOCSource.spine
-        if let nav = manifest.first(where: { $0.properties.contains("nav") && EPUBMediaType.isHTML($0.mediaType) }),
-           index.existingPath(nav.path) == nav.path {
+        if let nav = manifest.items.first(where: {
+            $0.properties.contains("nav") && EPUBMediaType.isHTML($0.mediaType)
+        }), isPresent(nav, in: index) {
             try builder.readNavigationDocument(at: nav.path)
-            if !builder.entries.isEmpty { tocSource = .navigationDocument }
+            if !builder.entries.isEmpty { return (builder.entries, .navigationDocument) }
         }
-        if builder.entries.isEmpty {
-            builder.reset()
-            let ncxID = spine?.attribute("toc")
-            let ncx = ncxID.flatMap { manifestByID[$0] }
-                ?? manifest.first { $0.mediaType == "application/x-dtbncx+xml" }
-            if let ncx, index.existingPath(ncx.path) == ncx.path {
-                try builder.readNCX(at: ncx.path)
-                if !builder.entries.isEmpty { tocSource = .ncx }
-            }
+        builder.reset()
+        let ncx = spine?.attribute("toc").flatMap { manifest.byID[$0] }
+            ?? manifest.items.first { $0.mediaType == "application/x-dtbncx+xml" }
+        if let ncx, isPresent(ncx, in: index) {
+            try builder.readNCX(at: ncx.path)
+            if !builder.entries.isEmpty { return (builder.entries, .ncx) }
         }
-        let toc: [EPUBTOCEntry]
-        if builder.entries.isEmpty {
-            let count = min(chapters.count, max(0, limits.maxTOCEntries))
-            var fallbackTOC: [EPUBTOCEntry] = []
-            fallbackTOC.reserveCapacity(count)
-            for i in 0..<count {
-                fallbackTOC.append(EPUBTOCEntry(id: i, title: "\(i + 1)장", depth: 0, chapterIndex: i, fragment: nil))
-            }
-            toc = fallbackTOC
-        } else {
-            toc = builder.entries
-            var assignedTitles = Set<Int>()
-            assignedTitles.reserveCapacity(min(chapters.count, toc.count))
-            for entry in toc {
-                if let chapter = entry.chapterIndex, chapters.indices.contains(chapter),
-                   assignedTitles.insert(chapter).inserted {
-                    let current = chapters[chapter]
-                    chapters[chapter] = EPUBChapter(
-                        index: current.index, manifestID: current.manifestID, path: current.path,
-                        mediaType: current.mediaType, isLinear: current.isLinear, title: entry.title,
-                        isPrePaginated: current.isPrePaginated
-                    )
-                }
-            }
-        }
+        return nil
+    }
 
-        return EPUBPackage(
-            index: index, version: version, packagePath: packagePath, metadata: metadata,
-            manifest: manifest, chapters: chapters, toc: toc, tocSource: tocSource,
-            coverPath: coverPath(metadataFields: fields, manifest: manifest, manifestByID: manifestByID,
-                                 packagePath: packagePath, index: index, isReadable: isReadable),
-            chapterIndexByPath: chapterIndexByPath, mediaTypeByPath: mediaTypeByPath,
-            obfuscatedFonts: obfuscated, limits: limits
-        )
+    private static func spineTOC(chapterCount: Int, limits: EPUBLimits) -> [EPUBTOCEntry] {
+        (0..<min(chapterCount, max(0, limits.maxTOCEntries))).map {
+            EPUBTOCEntry(id: $0, title: "\($0 + 1)장", depth: 0, chapterIndex: $0, fragment: nil)
+        }
+    }
+
+    private static func assignTitles(from toc: [EPUBTOCEntry], to chapters: inout [EPUBChapter]) {
+        var assignedTitles = Set<Int>()
+        assignedTitles.reserveCapacity(min(chapters.count, toc.count))
+        for entry in toc {
+            guard let chapter = entry.chapterIndex, chapters.indices.contains(chapter),
+                  assignedTitles.insert(chapter).inserted else { continue }
+            let current = chapters[chapter]
+            chapters[chapter] = EPUBChapter(
+                index: current.index, manifestID: current.manifestID, path: current.path,
+                mediaType: current.mediaType, isLinear: current.isLinear, title: entry.title,
+                isPrePaginated: current.isPrePaginated
+            )
+        }
     }
 
     static func document(
@@ -175,14 +212,13 @@ public enum EPUBParser {
     }
 
     private static func spineDocument(
-        _ primary: EPUBManifestItem, manifestByID: [String: EPUBManifestItem], fallbackByID: [String: String],
-        isReadable: (EPUBManifestItem) -> Bool
+        _ primary: EPUBManifestItem, manifest: Manifest, isReadable: (EPUBManifestItem) -> Bool
     ) -> EPUBManifestItem? {
         var item = primary
         var visited: Set<String> = []
         while visited.count <= maxFallbackChain, visited.insert(item.id).inserted {
             if EPUBMediaType.isChapterDocument(item.mediaType), isReadable(item) { return item }
-            guard let next = fallbackByID[item.id].flatMap({ manifestByID[$0] }) else { return nil }
+            guard let next = manifest.fallbackByID[item.id].flatMap({ manifest.byID[$0] }) else { return nil }
             item = next
         }
         return nil

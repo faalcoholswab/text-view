@@ -18,7 +18,26 @@ struct SafeXMLElement: Sendable, Hashable {
         children.first { $0.name == name && $0.namespace == namespace }
     }
 
-    var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedText: String { RemoteText.trimmed(text) }
+}
+
+enum RemoteText {
+    static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || (0x09...0x0D).contains(byte)
+    }
+
+    static func trimmed<S: StringProtocol>(_ text: S) -> String {
+        guard let first = text.unicodeScalars.first, let last = text.unicodeScalars.last else { return "" }
+        if first.isASCII, last.isASCII, !isASCIIWhitespace(UInt8(first.value)), !isASCIIWhitespace(UInt8(last.value)) {
+            return String(text)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func isWhitespace(_ character: Character) -> Bool {
+        if let ascii = character.asciiValue { return isASCIIWhitespace(ascii) }
+        return character.isWhitespace
+    }
 }
 
 enum SafeXML {

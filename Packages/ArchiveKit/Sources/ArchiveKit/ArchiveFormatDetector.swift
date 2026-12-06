@@ -285,145 +285,179 @@ public enum SevenZipHeaderPreflight {
             var hasDigest = false
         }
 
-        mutating func streams(
-            packedRegion: UInt64, entryLimit: UInt64, encodedCaps: (packed: UInt64, unpacked: UInt64)? = nil
-        ) throws -> (packOffset: UInt64, packedBytes: UInt64, unpackedBytes: UInt64, coder: MetadataCoder?,
-                     packCRC: UInt32?, unpackedCRC: UInt32?) {
-            let encoded = encodedCaps != nil
+        typealias EncodedCaps = (packed: UInt64, unpacked: UInt64)
+
+        struct Streams {
             var packOffset: UInt64 = 0
             var packedBytes: UInt64 = 0
             var unpackedBytes: UInt64 = 0
             var coder: MetadataCoder?
             var packCRC: UInt32?
             var unpackedCRC: UInt32?
+        }
+
+        private struct Digests {
+            let bitmap: ArraySlice<UInt8>?
+            let values: ArraySlice<UInt8>
+
+            var first: UInt32? { values.isEmpty ? nil : values.zipUInt32(at: 0) }
+        }
+
+        mutating func streams(
+            packedRegion: UInt64, entryLimit: UInt64, encodedCaps: EncodedCaps? = nil
+        ) throws -> Streams {
+            var info = Streams()
             if tag == 0x06 {
                 _ = try byte()
-                packOffset = try number()
-                guard packOffset <= packedRegion else { throw ArchiveOpenError.corruptedArchive }
-                let count = try number()
-                if encoded, count != 1 { throw ArchiveOpenError.unsupportedArchive }
-                if !encoded { try checkCount(count, limit: min(entryLimit, UInt64.max / 4) * 4) }
-                try expect(0x09)
-                for _ in 0..<count {
-                    try Task.checkCancellation()
-                    let size = try number()
-                    guard size <= packedRegion - packOffset - packedBytes else { throw ArchiveOpenError.corruptedArchive }
-                    packedBytes += size
-                }
-                if let encodedCaps { try checkSize(packedBytes, limit: encodedCaps.packed) }
-                if tag == 0x0a {
-                    _ = try byte()
-                    let digest = try digests(count)
-                    if encoded, !digest.values.isEmpty { packCRC = digest.values.zipUInt32(at: 0) }
-                }
-                try expect(0x00)
+                try packInfo(&info, packedRegion: packedRegion, entryLimit: entryLimit, encodedCaps: encodedCaps)
             }
             var folders: [Folder] = []
             if tag == 0x07 {
                 _ = try byte()
-                try expect(0x0b)
-                let count = try number()
-                if encoded, count != 1 { throw ArchiveOpenError.unsupportedArchive }
-                if !encoded { try checkCount(count, limit: entryLimit) }
-                guard try byte() == 0 else { throw ArchiveOpenError.unsupportedArchive }
-                for _ in 0..<count {
-                    try Task.checkCancellation()
-                    let coderCount = try number()
-                    guard (1...4).contains(coderCount) else { throw ArchiveOpenError.unsupportedArchive }
-                    var inputs: UInt64 = 0
-                    var outputs: UInt64 = 0
-                    for _ in 0..<coderCount {
-                        let flags = try byte()
-                        guard flags & 0xc0 == 0, flags & 0x0f != 0 else { throw ArchiveOpenError.unsupportedArchive }
-                        let method = try take(UInt64(flags & 0x0f))
-                        if method.elementsEqual([0x06, 0xf1, 0x07, 0x01]) { throw ArchiveOpenError.encryptedArchive }
-                        let ins = flags & 0x10 == 0 ? 1 : try number()
-                        let outs = flags & 0x10 == 0 ? 1 : try number()
-                        guard (1...4).contains(ins), (1...4).contains(outs) else { throw ArchiveOpenError.unsupportedArchive }
-                        inputs += ins
-                        outputs += outs
-                        let properties = try take(flags & 0x20 == 0 ? 0 : number())
-                        if encoded {
-                            guard coderCount == 1, inputs == 1, outputs == 1 else { throw ArchiveOpenError.unsupportedArchive }
-                            coder = try metadataCoder(method, properties: properties)
-                        }
-                    }
-                    let bindings = outputs - 1
-                    guard inputs > bindings else { throw ArchiveOpenError.corruptedArchive }
-                    for _ in 0..<bindings {
-                        guard try number() < inputs, try number() < outputs else { throw ArchiveOpenError.corruptedArchive }
-                    }
-                    if inputs - bindings > 1 {
-                        for _ in 0..<(inputs - bindings) {
-                            guard try number() < inputs else { throw ArchiveOpenError.corruptedArchive }
-                        }
-                    }
-                    folders.append(Folder(outputs: outputs))
-                }
-                try expect(0x0c)
-                for folder in folders {
-                    try Task.checkCancellation()
-                    for _ in 0..<folder.outputs {
-                        let size = try number()
-                        if let encodedCaps {
-                            try checkSize(size, limit: encodedCaps.unpacked)
-                            unpackedBytes = size
-                        }
-                    }
-                }
-                if tag == 0x0a {
-                    _ = try byte()
-                    let digest = try digests(count)
-                    if encoded, !digest.values.isEmpty { unpackedCRC = digest.values.zipUInt32(at: 0) }
-                    let defined = digest.bitmap
-                    let bits = defined?.startIndex ?? 0
-                    for i in folders.indices {
-                        folders[i].hasDigest = defined.map { $0[bits + i / 8] & (0x80 >> (i % 8)) != 0 } ?? true
-                    }
-                }
-                try expect(0x00)
+                folders = try unpackInfo(&info, entryLimit: entryLimit, encodedCaps: encodedCaps)
             }
-            if encoded, (packedBytes == 0 || unpackedBytes == 0 || folders.count != 1) {
+            let encoded = encodedCaps != nil
+            if encoded, (info.packedBytes == 0 || info.unpackedBytes == 0 || folders.count != 1) {
                 throw ArchiveOpenError.corruptedArchive
             }
             if tag == 0x08 {
                 _ = try byte()
-                var streamCount: UInt64 = 0
-                var sizes: UInt64 = 0
-                var neededDigests: UInt64 = 0
-                let explicitCounts = tag == 0x0d
-                if explicitCounts { _ = try byte() }
-                let cap = encoded ? 1 : entryLimit
-                for folder in folders {
-                    try Task.checkCancellation()
-                    let count: UInt64 = explicitCounts ? try number() : 1
-                    guard count <= cap - streamCount else { throw ArchiveOpenError.entryCountLimitExceeded(limit: cap) }
-                    streamCount += count
-                    if count > 0 { sizes += count - 1 }
-                    if count != 1 || !folder.hasDigest { neededDigests += count }
-                }
-                if encoded, streamCount != 1 { throw ArchiveOpenError.unsupportedArchive }
-                if tag == 0x09 {
-                    _ = try byte()
-                    for _ in 0..<sizes {
-                        try Task.checkCancellation()
-                        _ = try number()
-                    }
-                } else if sizes != 0 {
-                    throw ArchiveOpenError.corruptedArchive
-                }
-                if tag == 0x0a {
-                    _ = try byte()
-                    let digest = try digests(neededDigests)
-                    if encoded, !digest.values.isEmpty { unpackedCRC = digest.values.zipUInt32(at: 0) }
-                }
-                try expect(0x00)
+                try substreamsInfo(&info, folders: folders, entryLimit: entryLimit, encoded: encoded)
             }
             try expect(0x00)
-            return (packOffset, packedBytes, unpackedBytes, coder, packCRC, unpackedCRC)
+            return info
         }
 
-        private mutating func digests(_ count: UInt64) throws -> (bitmap: ArraySlice<UInt8>?, values: ArraySlice<UInt8>) {
+        private func checkListCount(_ count: UInt64, encoded: Bool, limit: UInt64) throws {
+            if encoded, count != 1 { throw ArchiveOpenError.unsupportedArchive }
+            if !encoded { try checkCount(count, limit: limit) }
+        }
+
+        private mutating func packInfo(
+            _ info: inout Streams, packedRegion: UInt64, entryLimit: UInt64, encodedCaps: EncodedCaps?
+        ) throws {
+            let encoded = encodedCaps != nil
+            info.packOffset = try number()
+            guard info.packOffset <= packedRegion else { throw ArchiveOpenError.corruptedArchive }
+            let count = try number()
+            try checkListCount(count, encoded: encoded, limit: min(entryLimit, UInt64.max / 4) * 4)
+            try expect(0x09)
+            for _ in 0..<count {
+                try Task.checkCancellation()
+                let size = try number()
+                guard size <= packedRegion - info.packOffset - info.packedBytes else {
+                    throw ArchiveOpenError.corruptedArchive
+                }
+                info.packedBytes += size
+            }
+            if let encodedCaps { try checkSize(info.packedBytes, limit: encodedCaps.packed) }
+            if let digest = try digests(count), encoded, let crc = digest.first { info.packCRC = crc }
+            try expect(0x00)
+        }
+
+        private mutating func unpackInfo(
+            _ info: inout Streams, entryLimit: UInt64, encodedCaps: EncodedCaps?
+        ) throws -> [Folder] {
+            let encoded = encodedCaps != nil
+            try expect(0x0b)
+            let count = try number()
+            try checkListCount(count, encoded: encoded, limit: entryLimit)
+            guard try byte() == 0 else { throw ArchiveOpenError.unsupportedArchive }
+            var folders: [Folder] = []
+            for _ in 0..<count {
+                try Task.checkCancellation()
+                folders.append(try readFolder(encoded: encoded, coder: &info.coder))
+            }
+            try expect(0x0c)
+            for folder in folders {
+                try Task.checkCancellation()
+                for _ in 0..<folder.outputs {
+                    let size = try number()
+                    if let encodedCaps {
+                        try checkSize(size, limit: encodedCaps.unpacked)
+                        info.unpackedBytes = size
+                    }
+                }
+            }
+            if let digest = try digests(count) {
+                if encoded, let crc = digest.first { info.unpackedCRC = crc }
+                let bits = digest.bitmap?.startIndex ?? 0
+                for i in folders.indices {
+                    folders[i].hasDigest = digest.bitmap.map { $0[bits + i / 8] & (0x80 >> (i % 8)) != 0 } ?? true
+                }
+            }
+            try expect(0x00)
+            return folders
+        }
+
+        private mutating func readFolder(encoded: Bool, coder: inout MetadataCoder?) throws -> Folder {
+            let coderCount = try number()
+            guard (1...4).contains(coderCount) else { throw ArchiveOpenError.unsupportedArchive }
+            var inputs: UInt64 = 0
+            var outputs: UInt64 = 0
+            for _ in 0..<coderCount {
+                let flags = try byte()
+                guard flags & 0xc0 == 0, flags & 0x0f != 0 else { throw ArchiveOpenError.unsupportedArchive }
+                let method = try take(UInt64(flags & 0x0f))
+                if method.elementsEqual([0x06, 0xf1, 0x07, 0x01]) { throw ArchiveOpenError.encryptedArchive }
+                let ins = flags & 0x10 == 0 ? 1 : try number()
+                let outs = flags & 0x10 == 0 ? 1 : try number()
+                guard (1...4).contains(ins), (1...4).contains(outs) else { throw ArchiveOpenError.unsupportedArchive }
+                inputs += ins
+                outputs += outs
+                let properties = try take(flags & 0x20 == 0 ? 0 : number())
+                if encoded {
+                    guard coderCount == 1, inputs == 1, outputs == 1 else { throw ArchiveOpenError.unsupportedArchive }
+                    coder = try metadataCoder(method, properties: properties)
+                }
+            }
+            let bindings = outputs - 1
+            guard inputs > bindings else { throw ArchiveOpenError.corruptedArchive }
+            for _ in 0..<bindings {
+                guard try number() < inputs, try number() < outputs else { throw ArchiveOpenError.corruptedArchive }
+            }
+            if inputs - bindings > 1 {
+                for _ in 0..<(inputs - bindings) {
+                    guard try number() < inputs else { throw ArchiveOpenError.corruptedArchive }
+                }
+            }
+            return Folder(outputs: outputs)
+        }
+
+        private mutating func substreamsInfo(
+            _ info: inout Streams, folders: [Folder], entryLimit: UInt64, encoded: Bool
+        ) throws {
+            var streamCount: UInt64 = 0
+            var sizes: UInt64 = 0
+            var neededDigests: UInt64 = 0
+            let explicitCounts = tag == 0x0d
+            if explicitCounts { _ = try byte() }
+            let cap = encoded ? 1 : entryLimit
+            for folder in folders {
+                try Task.checkCancellation()
+                let count: UInt64 = explicitCounts ? try number() : 1
+                guard count <= cap - streamCount else { throw ArchiveOpenError.entryCountLimitExceeded(limit: cap) }
+                streamCount += count
+                if count > 0 { sizes += count - 1 }
+                if count != 1 || !folder.hasDigest { neededDigests += count }
+            }
+            if encoded, streamCount != 1 { throw ArchiveOpenError.unsupportedArchive }
+            if tag == 0x09 {
+                _ = try byte()
+                for _ in 0..<sizes {
+                    try Task.checkCancellation()
+                    _ = try number()
+                }
+            } else if sizes != 0 {
+                throw ArchiveOpenError.corruptedArchive
+            }
+            if let digest = try digests(neededDigests), encoded, let crc = digest.first { info.unpackedCRC = crc }
+            try expect(0x00)
+        }
+
+        private mutating func digests(_ count: UInt64) throws -> Digests? {
+            guard tag == 0x0a else { return nil }
+            _ = try byte()
             let flags = try byte()
             let bits = flags == 0 ? try take(count / 8 + (count % 8 == 0 ? 0 : 1)) : nil
             var defined = count
@@ -435,7 +469,7 @@ public enum SevenZipHeaderPreflight {
                 }
             }
             guard defined <= UInt64(bytes.count - position) / 4 else { throw ArchiveOpenError.corruptedArchive }
-            return (bits, try take(defined * 4))
+            return Digests(bitmap: bits, values: try take(defined * 4))
         }
 
         private func metadataCoder(_ method: ArraySlice<UInt8>, properties: ArraySlice<UInt8>) throws -> MetadataCoder {

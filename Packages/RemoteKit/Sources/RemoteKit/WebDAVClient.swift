@@ -477,7 +477,48 @@ struct HTTPDateParser {
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
     }
 
-    func date(from string: String) -> Date? { formatter.date(from: string) }
+    func date(from string: String) -> Date? { Self.canonicalIMFDate(string) ?? formatter.date(from: string) }
+
+    private static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map { Array($0.utf8) }
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .map { Array($0.utf8) }
+
+    // ICU resolves the parsed day of month over the weekday token, so a valid but wrong weekday is ignored.
+    static func canonicalIMFDate(_ string: String) -> Date? {
+        let b = Array(string.utf8)
+        guard b.count == 29, b[3] == 0x2C, b[4] == 0x20, b[7] == 0x20, b[11] == 0x20, b[16] == 0x20,
+              b[19] == 0x3A, b[22] == 0x3A, b[25] == 0x20, b[26] == 0x47, b[27] == 0x4D, b[28] == 0x54,
+              weekdays.contains(where: { $0.elementsEqual(b[0..<3]) }),
+              let month = months.firstIndex(where: { $0.elementsEqual(b[8..<11]) }).map({ $0 + 1 }),
+              let day = number(b[5..<7]), let year = number(b[12..<16]), let hour = number(b[17..<19]),
+              let minute = number(b[20..<22]), let second = number(b[23..<25]),
+              (1970...9999).contains(year), hour < 24, minute < 60, second < 60,
+              (1...daysIn(month: month, year: year)).contains(day) else { return nil }
+        let y = month <= 2 ? year - 1 : year
+        let era = y / 400
+        let yearOfEra = y - era * 400
+        let dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        let days = era * 146_097 + dayOfEra - 719_468
+        return Date(timeIntervalSince1970: TimeInterval(days * 86_400 + hour * 3_600 + minute * 60 + second))
+    }
+
+    private static func number(_ digits: ArraySlice<UInt8>) -> Int? {
+        var value = 0
+        for digit in digits {
+            guard (0x30...0x39).contains(digit) else { return nil }
+            value = value * 10 + Int(digit - 0x30)
+        }
+        return value
+    }
+
+    private static func daysIn(month: Int, year: Int) -> Int {
+        switch month {
+        case 2: return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
+    }
 
     // Range validators need exact IMF-fixdate (RFC 9110 §5.6.7); DateFormatter can normalize malformed fields.
     func strictDate(from string: String) -> Date? {

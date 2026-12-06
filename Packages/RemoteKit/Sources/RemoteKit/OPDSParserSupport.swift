@@ -9,13 +9,13 @@ extension OPDSParser {
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     static func nonempty(_ string: String?) -> String? {
-        guard let value = string?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        guard let value = string.map(RemoteText.trimmed), !value.isEmpty else { return nil }
         return value
     }
 
     static func normalizedMediaType(_ string: String) -> String {
-        (string.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        RemoteText.trimmed(string.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+            .lowercased()
     }
 
     static func isAcquisitionRelation(_ relation: Substring) -> Bool {
@@ -178,7 +178,7 @@ extension OPDSParser {
                 space = space || htmlBreaks.contains(tag)
                 continue
             }
-            if character.isWhitespace {
+            if RemoteText.isWhitespace(character) {
                 space = true
                 continue
             }

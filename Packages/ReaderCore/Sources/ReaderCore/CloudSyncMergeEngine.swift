@@ -445,122 +445,117 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         guard remote.version == CloudSyncEnvelope.currentVersion else { return .unchanged }
         let id = remote.recordID
         refreshDeletionCheck(after: remote, serverSystemFields: serverSystemFields)
+        let deferred: [DeferredBookRecord]
+        switch admitBookRecord(remote, serverSystemFields: serverSystemFields) {
+        case let .settled(decision): return decision
+        case let .admitted(replaying): deferred = replaying
+        }
         let kind = remote.recordKind
-        var deferred: [DeferredBookRecord] = []
-        if kind.isBookScoped || kind == .bookMeta, let key = remote.bookKey {
-            if hiddenBookKeys.contains(key) {
-                locallyWithdrawnRecordIDs.insert(id)
-                if kind == .bookMeta, !remote.isDeleted,
-                   let name = (try? remote.decodePayload(CloudBookMetaPayload.self))?.assetFileName {
-                    pendingAssetRemovals.insert(name)
-                }
-                mirror[id] = nil
-                pending[id] = nil
-                if pendingDeletes[id] == nil {
-                    pendingDeletes[id] = PendingDelete(
-                        recordType: kind.recordType, attempts: 0, notBefore: nil, generation: nextGeneration()
-                    )
-                }
-                return .revoked
-            }
-            let checkingMetadata = pendingDeletionChecks[CloudSyncRecordKind.bookMeta.recordName(key: key)] != nil
-            if kind != .bookMeta, checkingMetadata || stoppedBookKeys.contains(key) {
-                var records = deferredBookRecords[key, default: []]
-                if let index = records.lastIndex(where: { $0.envelope.recordID == id }), records[index].envelope == remote {
-                    if let serverSystemFields { records[index].serverSystemFields = serverSystemFields }
-                    records[index].predatesDeletionNotice = nil
-                } else {
-                    records.append(DeferredBookRecord(envelope: remote, serverSystemFields: serverSystemFields))
-                }
-                deferredBookRecords[key] = records
-                return .unchanged
-            }
-            if stoppedBookKeys.contains(key) {
-                guard !remote.isDeleted else { return .unchanged }
-                stoppedBookKeys.remove(key)
-                deferred = deferredBookRecords.removeValue(forKey: key) ?? []
-            }
-        }
         let excludedKeys = kind == .readingStats ? excludedReadingStatsBookKeys : hiddenBookKeys.union(withdrawnBookKeys)
-        var effectiveRemote = remote
-        var remoteWasScrubbed = false
-        if kind == .readingStats {
-            effectiveRemote = Self.scrubbingReadingStats(remote, excluding: excludedKeys)
-            remoteWasScrubbed = effectiveRemote != remote
-        } else if kind == .collection, !remote.isDeleted, !excludedKeys.isEmpty,
-                  var collection = try? remote.decodePayload(CloudCollectionPayload.self) {
-            let filtered = collection.bookKeys.filter { !excludedKeys.contains($0) }
-            if filtered.count != collection.bookKeys.count {
-                collection.bookKeys = filtered
-                if let encoded = try? CloudSyncCoding.encode(collection) {
-                    effectiveRemote.payload = encoded
-                    remoteWasScrubbed = true
-                }
-            }
-        }
-        var effectiveLocal = pending[id]?.envelope ?? mirror[id]?.envelope
-        if kind == .readingStats, let localEnv = effectiveLocal {
-            effectiveLocal = Self.scrubbingReadingStats(localEnv, excluding: excludedKeys)
-        } else if kind == .collection, var localEnv = effectiveLocal, !localEnv.isDeleted, !excludedKeys.isEmpty,
-                  var collection = try? localEnv.decodePayload(CloudCollectionPayload.self) {
-            let filtered = collection.bookKeys.filter { !excludedKeys.contains($0) }
-            if filtered.count != collection.bookKeys.count {
-                collection.bookKeys = filtered
-                if let encoded = try? CloudSyncCoding.encode(collection) {
-                    localEnv.payload = encoded
-                    effectiveLocal = localEnv
-                }
-            }
-        }
+        let effectiveRemote = Self.scrubbing(remote, as: kind, excluding: excludedKeys)
+        let effectiveLocal = (pending[id]?.envelope ?? mirror[id]?.envelope)
+            .map { Self.scrubbing($0, as: kind, excluding: excludedKeys) }
         let decision = CloudSyncConflictResolver.resolve(local: effectiveLocal, remote: effectiveRemote)
         var entry = mirror[id] ?? MirrorEntry(
             envelope: effectiveRemote, localDigest: nil, needsApply: false, serverSystemFields: nil, unresolved: nil
         )
         if let serverSystemFields { entry.serverSystemFields = serverSystemFields }
-        let finalDecision: CloudSyncMergeDecision
+        let finalDecision = settle(decision, entry: &entry, remote: effectiveRemote, remoteWasScrubbed: effectiveRemote != remote)
+        mirror[id] = entry
+        replay(deferred)
+        return finalDecision
+    }
+
+    private enum BookAdmission {
+        case admitted(replaying: [DeferredBookRecord])
+        case settled(CloudSyncMergeDecision)
+    }
+
+    private mutating func admitBookRecord(_ remote: CloudSyncEnvelope, serverSystemFields: Data?) -> BookAdmission {
+        let kind = remote.recordKind
+        guard kind.isBookScoped || kind == .bookMeta, let key = remote.bookKey else { return .admitted(replaying: []) }
+        if hiddenBookKeys.contains(key) { return .settled(revokeHiddenBookRecord(remote)) }
+        let checkingMetadata = pendingDeletionChecks[CloudSyncRecordKind.bookMeta.recordName(key: key)] != nil
+        if kind != .bookMeta, checkingMetadata || stoppedBookKeys.contains(key) {
+            deferBookRecord(remote, key: key, serverSystemFields: serverSystemFields)
+            return .settled(.unchanged)
+        }
+        guard stoppedBookKeys.contains(key) else { return .admitted(replaying: []) }
+        guard !remote.isDeleted else { return .settled(.unchanged) }
+        stoppedBookKeys.remove(key)
+        return .admitted(replaying: deferredBookRecords.removeValue(forKey: key) ?? [])
+    }
+
+    private mutating func revokeHiddenBookRecord(_ remote: CloudSyncEnvelope) -> CloudSyncMergeDecision {
+        let id = remote.recordID
+        locallyWithdrawnRecordIDs.insert(id)
+        if remote.recordKind == .bookMeta, !remote.isDeleted,
+           let name = (try? remote.decodePayload(CloudBookMetaPayload.self))?.assetFileName {
+            pendingAssetRemovals.insert(name)
+        }
+        mirror[id] = nil
+        pending[id] = nil
+        if pendingDeletes[id] == nil {
+            pendingDeletes[id] = PendingDelete(
+                recordType: remote.recordKind.recordType, attempts: 0, notBefore: nil, generation: nextGeneration()
+            )
+        }
+        return .revoked
+    }
+
+    private mutating func deferBookRecord(_ remote: CloudSyncEnvelope, key: String, serverSystemFields: Data?) {
+        var records = deferredBookRecords[key, default: []]
+        if let index = records.lastIndex(where: { $0.envelope.recordID == remote.recordID }), records[index].envelope == remote {
+            if let serverSystemFields { records[index].serverSystemFields = serverSystemFields }
+            records[index].predatesDeletionNotice = nil
+        } else {
+            records.append(DeferredBookRecord(envelope: remote, serverSystemFields: serverSystemFields))
+        }
+        deferredBookRecords[key] = records
+    }
+
+    private mutating func settle(
+        _ decision: CloudSyncMergeDecision, entry: inout MirrorEntry, remote: CloudSyncEnvelope, remoteWasScrubbed: Bool
+    ) -> CloudSyncMergeDecision {
+        let id = remote.recordID
+        let isStatistics = remote.recordKind == .readingStats
         switch decision {
         case .unchanged, .revoked:
-            if kind == .readingStats, entry.envelope != effectiveRemote { entry.needsApply = true }
-            entry.envelope = effectiveRemote
-            if pending[id]?.envelope == effectiveRemote || kind == .readingStats { pending[id] = nil }
-            if effectiveRemote.recordKind == .bookMeta, !effectiveRemote.isDeleted, let key = effectiveRemote.bookKey {
-                withdrawnBookKeys.remove(key)
-            }
-            if remoteWasScrubbed {
-                replacePending(effectiveRemote)
-                finalDecision = .merged(effectiveRemote)
-            } else {
-                finalDecision = decision
-            }
+            if isStatistics, entry.envelope != remote { entry.needsApply = true }
+            entry.envelope = remote
+            if pending[id]?.envelope == remote || isStatistics { pending[id] = nil }
+            restoreWithdrawnBook(remote)
+            guard remoteWasScrubbed else { return decision }
+            replacePending(remote)
+            return .merged(remote)
         case let .acceptRemote(winner):
             entry.envelope = winner
             entry.needsApply = true
-            if winner.recordKind == .bookMeta, !winner.isDeleted, let key = winner.bookKey {
-                withdrawnBookKeys.remove(key)
-            }
-            if remoteWasScrubbed {
-                replacePending(winner)
-                finalDecision = .merged(winner)
-            } else {
+            restoreWithdrawnBook(winner)
+            guard remoteWasScrubbed else {
                 pending[id] = nil
-                finalDecision = decision
+                return decision
             }
+            replacePending(winner)
+            return .merged(winner)
         case let .keepLocal(winner):
-            if kind == .readingStats, entry.envelope != winner { entry.needsApply = true }
+            if isStatistics, entry.envelope != winner { entry.needsApply = true }
             entry.envelope = winner
             if pending[id] == nil || pending[id]?.envelope != winner {
                 replacePending(winner)
             }
-            finalDecision = decision
+            return decision
         case let .merged(combined):
             entry.envelope = combined
             entry.needsApply = true
             replacePending(combined)
-            finalDecision = .merged(combined)
+            return .merged(combined)
         }
-        mirror[id] = entry
-        replay(deferred)
-        return finalDecision
+    }
+
+    private mutating func restoreWithdrawnBook(_ envelope: CloudSyncEnvelope) {
+        guard envelope.recordKind == .bookMeta, !envelope.isDeleted, let key = envelope.bookKey else { return }
+        withdrawnBookKeys.remove(key)
     }
 
     private mutating func replay(_ deferred: [DeferredBookRecord]) {
@@ -652,6 +647,28 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
 
     private var excludedReadingStatsBookKeys: Set<String> {
         hiddenBookKeys.union(withdrawnBookKeys).union(stoppedBookKeys)
+    }
+
+    private static func scrubbing(
+        _ envelope: CloudSyncEnvelope, as kind: CloudSyncRecordKind, excluding keys: Set<String>
+    ) -> CloudSyncEnvelope {
+        switch kind {
+        case .readingStats: return scrubbingReadingStats(envelope, excluding: keys)
+        case .collection: return scrubbingCollection(envelope, excluding: keys)
+        default: return envelope
+        }
+    }
+
+    private static func scrubbingCollection(_ envelope: CloudSyncEnvelope, excluding keys: Set<String>) -> CloudSyncEnvelope {
+        guard !envelope.isDeleted, !keys.isEmpty,
+              var collection = try? envelope.decodePayload(CloudCollectionPayload.self) else { return envelope }
+        let filtered = collection.bookKeys.filter { !keys.contains($0) }
+        guard filtered.count != collection.bookKeys.count else { return envelope }
+        collection.bookKeys = filtered
+        guard let encoded = try? CloudSyncCoding.encode(collection) else { return envelope }
+        var result = envelope
+        result.payload = encoded
+        return result
     }
 
     private static func scrubbingReadingStats(_ envelope: CloudSyncEnvelope, excluding keys: Set<String>) -> CloudSyncEnvelope {

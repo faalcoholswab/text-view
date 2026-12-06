@@ -255,33 +255,7 @@ public final class TransferSessionAuth: @unchecked Sendable {
         }
 
         if Self.constantTimeEquals(candidate, expectedPin) {
-            consumedPINs.insert(expectedPin)
-            consecutiveFailures = 0
-            if let client { clientFailures.removeValue(forKey: client) }
-            tokens.removeAll { $0.isExpired(at: currentTime) }
-
-            let token = Self.generateToken()
-            while tokens.count >= limits.maxActiveTokens {
-                tokens.removeFirst()
-            }
-            let lifetime = max(0, limits.tokenLifetimeSeconds)
-            tokens.append(TokenEntry(
-                token: token,
-                client: client,
-                expiresAt: currentTime.addingTimeInterval(lifetime),
-                idleExpiresAt: idleDeadline(from: currentTime)
-            ))
-
-            if consumedPINs.count == Self.maxConsumedPINs {
-                isExhausted = true
-                currentPin = nil
-                callbackPin = .some(nil)
-            } else {
-                let rotatedPin = unusedPIN()
-                currentPin = rotatedPin
-                callbackPin = .some(rotatedPin)
-            }
-            return .granted(token: token)
+            return grantToken(consuming: expectedPin, client: client, at: currentTime, callbackPin: &callbackPin)
         }
 
         consecutiveFailures += 1
@@ -324,6 +298,41 @@ public final class TransferSessionAuth: @unchecked Sendable {
         let remainingConsecutive = maxConsecutive - max(consecutiveFailures, clientCount)
         let remainingSession = maxSessionFailures - totalFailures
         return .rejected(remainingAttempts: min(remainingConsecutive, remainingSession))
+    }
+
+    private func grantToken(
+        consuming expectedPin: String,
+        client: String?,
+        at currentTime: Date,
+        callbackPin: inout String??
+    ) -> TransferAuthResult {
+        consumedPINs.insert(expectedPin)
+        consecutiveFailures = 0
+        if let client { clientFailures.removeValue(forKey: client) }
+        tokens.removeAll { $0.isExpired(at: currentTime) }
+
+        let token = Self.generateToken()
+        while tokens.count >= limits.maxActiveTokens {
+            tokens.removeFirst()
+        }
+        let lifetime = max(0, limits.tokenLifetimeSeconds)
+        tokens.append(TokenEntry(
+            token: token,
+            client: client,
+            expiresAt: currentTime.addingTimeInterval(lifetime),
+            idleExpiresAt: idleDeadline(from: currentTime)
+        ))
+
+        if consumedPINs.count == Self.maxConsumedPINs {
+            isExhausted = true
+            currentPin = nil
+            callbackPin = .some(nil)
+        } else {
+            let rotatedPin = unusedPIN()
+            currentPin = rotatedPin
+            callbackPin = .some(rotatedPin)
+        }
+        return .granted(token: token)
     }
 
     private static func boundedLockoutSeconds(_ seconds: Double) -> Double {

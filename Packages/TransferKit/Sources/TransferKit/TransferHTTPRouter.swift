@@ -71,68 +71,12 @@ public final class TransferHTTPRouter: Sendable {
         onReadActivity: @escaping @Sendable (ReadActivity) async -> Void = { _ in },
         isAllowedHost hostValidator: (@Sendable (String) -> Bool)? = nil
     ) async {
-        var parser = TransferHTTPRequestParser(limits: limits)
-        let chunkSize = max(1, limits.receiveChunkSize)
-
-        var parsedHead: TransferHTTPRequestHead?
-        var bodyPrefix = Data()
-
-        while parsedHead == nil {
-            if Task.isCancelled { return }
-            let received: Data?
-            do {
-                received = try await connection.receive(maximumLength: chunkSize)
-            } catch {
-                return
-            }
-
-            if let chunk = received {
-                if chunk.isEmpty {
-                    await Task.yield()
-                    continue
-                }
-                do {
-                    switch try parser.append(chunk) {
-                    case .needMoreData:
-                        continue
-                    case .complete(let head, let prefix):
-                        parsedHead = head
-                        bodyPrefix = prefix
-                    }
-                } catch let error as TransferHTTPParseError {
-                    await sendParseError(error, on: connection)
-                    return
-                } catch {
-                    await sendErrorJSON(status: 400, message: "잘못된 요청입니다.", on: connection)
-                    return
-                }
-            } else {
-                do {
-                    _ = try parser.finishAtEOF()
-                } catch let error as TransferHTTPParseError {
-                    await sendParseError(error, on: connection)
-                } catch {
-                    await sendErrorJSON(status: 400, message: "잘못된 요청입니다.", on: connection)
-                }
-                return
-            }
-        }
-
-        guard let head = parsedHead else { return }
+        guard let (head, bodyPrefix) = await readRequestHead(from: connection) else { return }
         if Task.isCancelled { return }
 
-        let hostChecks = [self.isAllowedHost, hostValidator].compactMap { $0 }
-        if !hostChecks.isEmpty {
-            let hosts = head.headerValues(for: "host")
-            guard hosts.count == 1 else {
-                await sendErrorJSON(status: 403, message: "허용되지 않은 Host 요청입니다.", on: connection)
-                return
-            }
-            let normalizedHost = hosts[0].lowercased()
-            for check in hostChecks where !check(normalizedHost) {
-                await sendErrorJSON(status: 403, message: "허용되지 않은 Host 요청입니다.", on: connection)
-                return
-            }
+        guard isAllowedHostRequest(head, hostValidator: hostValidator) else {
+            await sendErrorJSON(status: 403, message: "허용되지 않은 Host 요청입니다.", on: connection)
+            return
         }
 
         switch head.path {
@@ -177,6 +121,63 @@ public final class TransferHTTPRouter: Sendable {
                 await sendErrorJSON(status: 404, message: "요청한 경로를 찾을 수 없습니다.", on: connection)
             }
         }
+    }
+
+    private func readRequestHead(
+        from connection: some TransferConnection
+    ) async -> (TransferHTTPRequestHead, Data)? {
+        var parser = TransferHTTPRequestParser(limits: limits)
+        let chunkSize = max(1, limits.receiveChunkSize)
+
+        while true {
+            if Task.isCancelled { return nil }
+            let received: Data?
+            do {
+                received = try await connection.receive(maximumLength: chunkSize)
+            } catch {
+                return nil
+            }
+
+            guard let chunk = received else {
+                do {
+                    _ = try parser.finishAtEOF()
+                } catch let error as TransferHTTPParseError {
+                    await sendParseError(error, on: connection)
+                } catch {
+                    await sendErrorJSON(status: 400, message: "잘못된 요청입니다.", on: connection)
+                }
+                return nil
+            }
+            if chunk.isEmpty {
+                await Task.yield()
+                continue
+            }
+            do {
+                switch try parser.append(chunk) {
+                case .needMoreData:
+                    continue
+                case .complete(let head, let prefix):
+                    return (head, prefix)
+                }
+            } catch let error as TransferHTTPParseError {
+                await sendParseError(error, on: connection)
+                return nil
+            } catch {
+                await sendErrorJSON(status: 400, message: "잘못된 요청입니다.", on: connection)
+                return nil
+            }
+        }
+    }
+
+    private func isAllowedHostRequest(
+        _ head: TransferHTTPRequestHead, hostValidator: (@Sendable (String) -> Bool)?
+    ) -> Bool {
+        let hostChecks = [self.isAllowedHost, hostValidator].compactMap { $0 }
+        guard !hostChecks.isEmpty else { return true }
+        let hosts = head.headerValues(for: "host")
+        guard hosts.count == 1 else { return false }
+        let normalizedHost = hosts[0].lowercased()
+        return hostChecks.allSatisfy { $0(normalizedHost) }
     }
 
     private enum LibraryRoute {
@@ -419,7 +420,11 @@ public final class TransferHTTPRouter: Sendable {
             return
         }
 
-        switch auth.authenticate(pin: payload.pin, client: connection.remoteHost) {
+        await sendAuthResult(auth.authenticate(pin: payload.pin, client: connection.remoteHost), on: connection)
+    }
+
+    private func sendAuthResult(_ result: TransferAuthResult, on connection: some TransferConnection) async {
+        switch result {
         case .granted(let token):
             let payload = AuthSuccessPayload(ok: true, token: token)
             await sendJSON(status: 200, payload: payload, on: connection)
@@ -626,340 +631,98 @@ public final class TransferHTTPRouter: Sendable {
         bodyPrefix: Data,
         on connection: some TransferConnection
     ) async {
-        let sessionDir = temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        var fileHandle: FileHandle?
-        var shouldCleanup = false
+        var target = MultipartUploadTarget(
+            directory: temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        )
+        defer { target.discard() }
 
-        defer {
-            try? fileHandle?.close()
-            fileHandle = nil
-            if shouldCleanup {
-                try? FileManager.default.removeItem(at: sessionDir)
-            }
-        }
-
-        var reader = BodyReader(
-            connection: connection,
-            prefix: bodyPrefix,
-            remaining: contentLength,
-            chunkSize: max(1, limits.receiveChunkSize)
+        var scanner = MultipartScanner(
+            reader: BodyReader(
+                connection: connection,
+                prefix: bodyPrefix,
+                remaining: contentLength,
+                chunkSize: max(1, limits.receiveChunkSize)
+            ),
+            boundary: boundary
         )
 
-        let dashBoundary = Array("--\(boundary)".utf8)
-        let crlfDashBoundary = Array("\r\n--\(boundary)".utf8)
-        var buffer: [UInt8] = []
-
-        func pullMore() async throws -> Bool {
-            while true {
-                if Task.isCancelled { throw BodyReadError.cancelled }
-                guard let chunk = try await reader.nextChunk() else {
-                    return false
-                }
-                if !chunk.isEmpty {
-                    buffer.append(contentsOf: chunk)
-                    return true
-                }
-            }
-        }
-
-        // Drop padding as it arrives so even a long delimiter line stays bounded.
-        func finishClosingDelimiter() async throws -> Bool {
-            while true {
-                if let first = buffer.firstIndex(where: { $0 != 0x20 && $0 != 0x09 }) {
-                    guard buffer[first] == 0x0D else { return false }
-                    buffer.removeFirst(first)
-                    if buffer.count == 1 {
-                        guard try await pullMore() else { return false }
-                    }
-                    guard buffer[1] == 0x0A else { return false }
-
-                    buffer.removeAll()
-                    while try await reader.nextChunk() != nil {}
-                    return true
-                }
-                buffer.removeAll(keepingCapacity: true)
-                guard try await pullMore() else { return true }
-            }
-        }
-
-        let maxPreamble = max(1024, limits.multipartOverheadBytes)
-        var confirmedPreamble = 0
-        func discardPreamble(_ count: Int) -> Bool {
-            guard count <= maxPreamble - confirmedPreamble else { return false }
-            confirmedPreamble += count
-            buffer.removeFirst(count)
-            return true
-        }
-
         do {
-            var foundFirst = false
-            while buffer.count < dashBoundary.count && dashBoundary.starts(with: buffer) {
-                guard try await pullMore() else { break }
-            }
-            if buffer.starts(with: dashBoundary) {
-                while buffer.count < dashBoundary.count + 2 {
-                    guard try await pullMore() else { break }
-                }
-                let suffix = buffer.dropFirst(dashBoundary.count).prefix(2)
-                if suffix.elementsEqual([0x0D, 0x0A]) {
-                    buffer.removeFirst(dashBoundary.count + 2)
-                    foundFirst = true
-                } else if suffix.elementsEqual([0x2D, 0x2D]) {
-                    await sendErrorJSON(status: 400, message: "업로드할 파일이 없습니다.", on: connection)
-                    return
-                }
-            }
-
-            while !foundFirst {
-                if let idx = Self.findSubsequence(crlfDashBoundary, in: buffer) {
-                    guard discardPreamble(idx) else {
-                        await sendErrorJSON(status: 400, message: "멀티파트 형식이 올바르지 않습니다.", on: connection)
-                        return
-                    }
-                    while buffer.count < crlfDashBoundary.count + 2 {
-                        if !(try await pullMore()) {
-                            await sendErrorJSON(status: 400, message: "멀티파트 본문이 완전하지 않습니다.", on: connection)
-                            return
-                        }
-                    }
-                    let suffix0 = buffer[crlfDashBoundary.count]
-                    let suffix1 = buffer[crlfDashBoundary.count + 1]
-                    if suffix0 == 0x0D && suffix1 == 0x0A {
-                        buffer.removeFirst(crlfDashBoundary.count + 2)
-                        foundFirst = true
-                    } else if suffix0 == 0x2D && suffix1 == 0x2D {
-                        await sendErrorJSON(status: 400, message: "업로드할 파일이 없습니다.", on: connection)
-                        return
-                    } else if !discardPreamble(crlfDashBoundary.count) {
-                        await sendErrorJSON(status: 400, message: "멀티파트 형식이 올바르지 않습니다.", on: connection)
-                        return
-                    }
-                } else {
-                    let tail = buffer.suffix(crlfDashBoundary.count - 1)
-                    let suffixStart = tail.lastIndex(of: 0x0D).flatMap { start in
-                        crlfDashBoundary.starts(with: buffer[start...]) ? start : nil
-                    } ?? buffer.count
-                    guard discardPreamble(suffixStart) else {
-                        await sendErrorJSON(status: 400, message: "멀티파트 시작 경계를 찾지 못했습니다.", on: connection)
-                        return
-                    }
-                    if !(try await pullMore()) {
-                        await sendErrorJSON(status: 400, message: "멀티파트 경계를 찾지 못했습니다.", on: connection)
-                        return
-                    }
-                }
-            }
-        } catch BodyReadError.prematureEOF, BodyReadError.cancelled, BodyReadError.transport {
+            try await scanner.skipPreamble(limit: max(1024, limits.multipartOverheadBytes))
+            try await readMultipartParts(&scanner, into: &target)
+        } catch let failure as MultipartFailure {
+            await sendErrorJSON(status: failure.status, message: failure.message, on: connection)
             return
-        } catch {
-            return
-        }
-
-        var uploadedFileURL: URL?
-        var uploadedFileName: String?
-        var uploadedByteCount: UInt64 = 0
-        var hasSeenFilePart = false
-        var sawClosingDelimiter = false
-
-        let maxPartHeaderBytes = max(1024, limits.maxHeaderBytes)
-        let maxPartHeaderCount = max(1, limits.maxHeaderCount)
-        let maxFieldBytes = UInt64(max(1024, limits.multipartOverheadBytes))
-
-        do {
-            partLoop: while !sawClosingDelimiter {
-                var partHeaders: [TransferHTTPHeader] = []
-                var partHeaderBytes = 0
-
-                headerLoop: while true {
-                    if let lfIndex = buffer.firstIndex(of: 0x0A) {
-                        let lineLen = lfIndex + 1
-                        partHeaderBytes += lineLen
-                        if partHeaderBytes > maxPartHeaderBytes {
-                            await sendErrorJSON(status: 431, message: "멀티파트 헤더가 너무 큽니다.", on: connection)
-                            return
-                        }
-                        guard lfIndex > 0, buffer[lfIndex - 1] == 0x0D else {
-                            await sendErrorJSON(status: 400, message: "멀티파트 헤더 형식이 올바르지 않습니다.", on: connection)
-                            return
-                        }
-                        let line = Array(buffer[0..<(lfIndex - 1)])
-                        buffer.removeFirst(lineLen)
-
-                        if line.isEmpty {
-                            break headerLoop
-                        }
-                        if partHeaders.count >= maxPartHeaderCount {
-                            await sendErrorJSON(status: 431, message: "멀티파트 헤더 개수가 너무 많습니다.", on: connection)
-                            return
-                        }
-                        guard let header = Self.parseMultipartHeaderLine(line) else {
-                            await sendErrorJSON(status: 400, message: "멀티파트 헤더가 올바르지 않습니다.", on: connection)
-                            return
-                        }
-                        partHeaders.append(header)
-                    } else {
-                        if partHeaderBytes + buffer.count > maxPartHeaderBytes {
-                            await sendErrorJSON(status: 431, message: "멀티파트 헤더가 너무 큽니다.", on: connection)
-                            return
-                        }
-                        if !(try await pullMore()) {
-                            await sendErrorJSON(status: 400, message: "멀티파트 헤더가 완전하지 않습니다.", on: connection)
-                            return
-                        }
-                    }
-                }
-
-                guard let dispositionHeader = partHeaders.first(where: { $0.name.lowercased() == "content-disposition" }),
-                      let disposition = Self.parseContentDisposition(dispositionHeader.value) else {
-                    await sendErrorJSON(status: 400, message: "Content-Disposition 헤더가 올바르지 않습니다.", on: connection)
-                    return
-                }
-
-                let isFilePart: Bool
-                switch disposition.fileNameState {
-                case .none:
-                    isFilePart = false
-                case .invalid:
-                    await sendErrorJSON(status: 400, message: "파일 이름이 올바르지 않습니다.", on: connection)
-                    return
-                case .present(let rawName):
-                    isFilePart = true
-                    if hasSeenFilePart {
-                        await sendErrorJSON(status: 400, message: "한 번에 하나의 파일만 업로드할 수 있습니다.", on: connection)
-                        return
-                    }
-                    hasSeenFilePart = true
-
-                    let validatedName: String
-                    switch validateFileName(rawName) {
-                    case .success(let name):
-                        validatedName = name
-                    case .failure(let failure):
-                        await sendErrorJSON(status: failure.status, message: failure.message, on: connection)
-                        return
-                    }
-
-                    shouldCleanup = true
-                    let fileURL = sessionDir.appendingPathComponent(validatedName, isDirectory: false)
-                    try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
-                    guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
-                        await sendErrorJSON(status: 500, message: "임시 파일을 만들지 못했습니다.", on: connection)
-                        return
-                    }
-                    fileHandle = try FileHandle(forWritingTo: fileURL)
-                    uploadedFileURL = fileURL
-                    uploadedFileName = validatedName
-                }
-
-                var currentPartBytes: UInt64 = 0
-                let tailKeep = max(0, crlfDashBoundary.count - 1)
-
-                func consumePartSlice(_ slice: ArraySlice<UInt8>) async throws -> Bool {
-                    guard !slice.isEmpty else { return true }
-                    let (nextBytes, overflow) = currentPartBytes.addingReportingOverflow(UInt64(slice.count))
-                    if isFilePart {
-                        if overflow || nextBytes > policy.maxBytes {
-                            await sendErrorJSON(status: 413, message: "파일 크기가 허용 한도를 초과했습니다.", on: connection)
-                            return false
-                        }
-                        try fileHandle?.write(contentsOf: Data(slice))
-                        currentPartBytes = nextBytes
-                    } else {
-                        if overflow || nextBytes > maxFieldBytes {
-                            await sendErrorJSON(status: 413, message: "폼 필드가 너무 큽니다.", on: connection)
-                            return false
-                        }
-                        currentPartBytes = nextBytes
-                    }
-                    return true
-                }
-
-                bodyScanLoop: while true {
-                    if let idx = Self.findSubsequence(crlfDashBoundary, in: buffer) {
-                        if !(try await consumePartSlice(buffer[0..<idx])) {
-                            return
-                        }
-                        buffer.removeFirst(idx)
-
-                        while buffer.count < crlfDashBoundary.count + 2 {
-                            if !(try await pullMore()) {
-                                await sendErrorJSON(status: 400, message: "멀티파트 종료 경계가 누락되었습니다.", on: connection)
-                                return
-                            }
-                        }
-
-                        let suffix0 = buffer[crlfDashBoundary.count]
-                        let suffix1 = buffer[crlfDashBoundary.count + 1]
-                        if suffix0 == 0x0D && suffix1 == 0x0A {
-                            buffer.removeFirst(crlfDashBoundary.count + 2)
-                            break bodyScanLoop
-                        } else if suffix0 == 0x2D && suffix1 == 0x2D {
-                            buffer.removeFirst(crlfDashBoundary.count + 2)
-                            sawClosingDelimiter = true
-                            break bodyScanLoop
-                        } else {
-                            if !(try await consumePartSlice(buffer[0..<crlfDashBoundary.count])) {
-                                return
-                            }
-                            buffer.removeFirst(crlfDashBoundary.count)
-                        }
-                    } else {
-                        if buffer.count > tailKeep {
-                            let safeCount = buffer.count - tailKeep
-                            if !(try await consumePartSlice(buffer[0..<safeCount])) {
-                                return
-                            }
-                            buffer.removeFirst(safeCount)
-                        }
-                        if !(try await pullMore()) {
-                            await sendErrorJSON(status: 400, message: "멀티파트 종료 경계가 누락되었습니다.", on: connection)
-                            return
-                        }
-                    }
-                }
-
-                if isFilePart {
-                    try fileHandle?.close()
-                    fileHandle = nil
-                    uploadedByteCount = currentPartBytes
-                    if uploadedByteCount == 0 {
-                        await sendErrorJSON(status: 400, message: "빈 파일은 업로드할 수 없습니다.", on: connection)
-                        return
-                    }
-                }
-            }
-            guard try await finishClosingDelimiter() else {
-                await sendErrorJSON(status: 400, message: "멀티파트 종료 경계 형식이 올바르지 않습니다.", on: connection)
-                return
-            }
-        } catch BodyReadError.prematureEOF, BodyReadError.cancelled, BodyReadError.transport {
+        } catch is BodyReadError {
             return
         } catch {
             await sendErrorJSON(status: 500, message: "업로드 처리 중 오류가 발생했습니다.", on: connection)
             return
         }
 
-        guard hasSeenFilePart,
-              let fileURL = uploadedFileURL,
-              let fileName = uploadedFileName,
-              uploadedByteCount > 0 else {
+        guard let uploaded = target.uploadedFile else {
             await sendErrorJSON(status: 400, message: "업로드할 파일이 없습니다.", on: connection)
             return
         }
 
         if Task.isCancelled { return }
 
-        let uploaded = TransferUploadedFile(
-            fileURL: fileURL,
-            originalFileName: fileName,
-            byteCount: uploadedByteCount
-        )
         let outcome = await handleUpload(uploaded)
-
-        try? FileManager.default.removeItem(at: sessionDir)
-        shouldCleanup = false
+        target.discard()
 
         await sendUploadOutcome(outcome, on: connection)
+    }
+
+    private func readMultipartParts<Connection: TransferConnection>(
+        _ scanner: inout MultipartScanner<Connection>,
+        into target: inout MultipartUploadTarget
+    ) async throws {
+        let maxPartHeaderBytes = max(1024, limits.maxHeaderBytes)
+        let maxPartHeaderCount = max(1, limits.maxHeaderCount)
+        var sawClosingDelimiter = false
+        while !sawClosingDelimiter {
+            let headers = try await scanner.readPartHeaders(maxBytes: maxPartHeaderBytes, maxCount: maxPartHeaderCount)
+            var sink = try beginMultipartPart(headers: headers, target: &target)
+            sawClosingDelimiter = try await scanner.scanPartBody(into: &sink)
+            if sink.file != nil {
+                try target.finishFile(byteCount: sink.byteCount)
+            }
+        }
+        guard try await scanner.finishClosingDelimiter() else {
+            throw MultipartFailure(400, "멀티파트 종료 경계 형식이 올바르지 않습니다.")
+        }
+    }
+
+    private func beginMultipartPart(
+        headers: [TransferHTTPHeader],
+        target: inout MultipartUploadTarget
+    ) throws -> MultipartPartSink {
+        guard let dispositionHeader = headers.first(where: { $0.name.lowercased() == "content-disposition" }),
+              let disposition = Self.parseContentDisposition(dispositionHeader.value) else {
+            throw MultipartFailure(400, "Content-Disposition 헤더가 올바르지 않습니다.")
+        }
+
+        switch disposition.fileNameState {
+        case .none:
+            return MultipartPartSink(
+                limit: UInt64(max(1024, limits.multipartOverheadBytes)), limitMessage: "폼 필드가 너무 큽니다.", file: nil
+            )
+        case .invalid:
+            throw MultipartFailure(400, "파일 이름이 올바르지 않습니다.")
+        case .present(let rawName):
+            if target.hasSeenFilePart {
+                throw MultipartFailure(400, "한 번에 하나의 파일만 업로드할 수 있습니다.")
+            }
+            target.markFilePart()
+            switch validateFileName(rawName) {
+            case .success(let name):
+                return MultipartPartSink(
+                    limit: policy.maxBytes, limitMessage: "파일 크기가 허용 한도를 초과했습니다.",
+                    file: try target.createFile(named: name)
+                )
+            case .failure(let failure):
+                throw MultipartFailure(failure.status, failure.message)
+            }
+        }
     }
 
     private static func isAllowedOrigin(head: TransferHTTPRequestHead, requireOrigin: Bool = false) -> Bool {
@@ -1047,51 +810,6 @@ public final class TransferHTTPRouter: Sendable {
             if !valid { return false }
         }
         return true
-    }
-
-    private static func findSubsequence(_ needle: [UInt8], in haystack: [UInt8]) -> Int? {
-        guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
-        let first = needle[0]
-        let limit = haystack.count - needle.count
-        var index = 0
-        while index <= limit {
-            if haystack[index] == first {
-                var matched = true
-                for offset in 1..<needle.count {
-                    if haystack[index + offset] != needle[offset] {
-                        matched = false
-                        break
-                    }
-                }
-                if matched {
-                    return index
-                }
-            }
-            index += 1
-        }
-        return nil
-    }
-
-    private static func parseMultipartHeaderLine(_ bytes: [UInt8]) -> TransferHTTPHeader? {
-        guard let first = bytes.first, first != 0x20 && first != 0x09 else { return nil }
-        guard let colon = bytes.firstIndex(of: 0x3A) else { return nil }
-        let nameBytes = bytes[..<colon]
-        guard !nameBytes.isEmpty else { return nil }
-
-        var start = colon + 1
-        var end = bytes.count
-        while start < end && (bytes[start] == 0x20 || bytes[start] == 0x09) { start += 1 }
-        while end > start && (bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09) { end -= 1 }
-        let valueBytes = bytes[start..<end]
-        for b in valueBytes {
-            if !((b == 0x09) || (b >= 0x20 && b != 0x7F)) {
-                return nil
-            }
-        }
-        return TransferHTTPHeader(
-            name: String(decoding: nameBytes, as: UTF8.self),
-            value: String(decoding: valueBytes, as: UTF8.self)
-        )
     }
 
     private struct ParsedMediaType {
@@ -1406,13 +1124,13 @@ public final class TransferHTTPRouter: Sendable {
     }
 }
 
-private enum BodyReadError: Error {
+enum BodyReadError: Error {
     case prematureEOF
     case cancelled
     case transport
 }
 
-private struct BodyReader<Connection: TransferConnection> {
+struct BodyReader<Connection: TransferConnection> {
     let connection: Connection
     var prefix: Data
     var remaining: UInt64
@@ -1455,9 +1173,8 @@ private struct BodyReader<Connection: TransferConnection> {
             }
 
             let take = Int(min(UInt64(data.count), remaining))
-            let slice = data.prefix(take)
             remaining -= UInt64(take)
-            return Data(slice)
+            return take == data.count ? data : Data(data.prefix(take))
         }
     }
 }

@@ -67,13 +67,26 @@ public enum LibraryOrganizer {
     }
 
     public static func normalizedSeriesTitle(_ title: String) -> String {
-        title.folding(options: [.caseInsensitive, .widthInsensitive], locale: ReadingSearchTerm.locale)
-            .split(whereSeparator: \.isWhitespace).joined()
+        let folded = ReadingFold.asciiHangulLowercased(title)
+            ?? title.folding(options: [.caseInsensitive, .widthInsensitive], locale: ReadingSearchTerm.locale)
+        return folded.split(whereSeparator: \.isWhitespace).joined()
+    }
+
+    static func seriesKeys(_ books: [Book]) -> [String] {
+        var memo: [[UInt8]: String] = [:]
+        return books.map { book in
+            guard let title = book.seriesTitle, !title.isEmpty else { return "" }
+            let bytes = Array(title.utf8)
+            if let key = memo[bytes] { return key }
+            let key = normalizedSeriesTitle(title)
+            memo[bytes] = key
+            return key
+        }
     }
 
     public static func groupSeries(_ books: [Book], scope: Scope = .library) -> [SeriesItem] {
         let visible = books.filter(scope.includes)
-        let keyed = visible.map { book in (book, normalizedSeriesTitle(book.seriesTitle ?? "")) }
+        let keyed = Array(zip(visible, seriesKeys(visible)))
         let grouped = Dictionary(grouping: keyed.filter { !$0.1.isEmpty }, by: \.1)
         var emitted = Set<String>()
         return keyed.compactMap { book, key in
@@ -105,10 +118,12 @@ public enum LibraryOrganizer {
         public init(_ folders: [BookFolder]) {
             byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             byParent = Dictionary(grouping: byID.values, by: \.parentID).mapValues { siblings in
-                siblings.sorted {
-                    ($0.sortOrder, ReadingSearchTerm.fold($0.name), $0.name, $0.id.uuidString)
-                        < ($1.sortOrder, ReadingSearchTerm.fold($1.name), $1.name, $1.id.uuidString)
+                siblings.map { folder in
+                    (key: (folder.sortOrder, ReadingSearchTerm.fold(folder.name), folder.name, folder.id.uuidString),
+                     folder: folder)
                 }
+                .sorted { $0.key < $1.key }
+                .map(\.folder)
             }
         }
 
@@ -165,16 +180,92 @@ public enum LibraryOrganizer {
 struct ReadingSearchTerm {
     static let locale = Locale(identifier: "en_US_POSIX")
     private let needle: String
+    private let printableNeedle: [UInt8]?
+    private let printablePrefixTable: [Int]
 
     init(_ query: String) {
         needle = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let bytes = ReadingFold.printableLowercased(needle).map { Array($0.utf8) }
+        printableNeedle = bytes
+        printablePrefixTable = bytes.map(ReadingFold.prefixTable(for:)) ?? []
     }
 
     func matches(_ fields: String?...) -> Bool {
-        needle.isEmpty || fields.compactMap { $0 }.contains { Self.fold($0).contains(needle) }
+        needle.isEmpty || fields.contains { field in field.map(contains) ?? false }
+    }
+
+    // Both sides hold only single-scalar precomposed graphemes, so byte search agrees with Foundation's `contains`.
+    private func contains(_ field: String) -> Bool {
+        if let printableNeedle, var folded = ReadingFold.printableLowercased(field) {
+            return folded.withUTF8 { ReadingFold.containsBytes($0, printableNeedle, prefixTable: printablePrefixTable) }
+        }
+        return Self.fold(field).contains(needle)
     }
 
     static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
+        ReadingFold.asciiHangulLowercased(text)
+            ?? text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
+    }
+}
+
+enum ReadingFold {
+    // Matches Foundation's case, width and diacritic folding only for ASCII plus precomposed Hangul syllables.
+    static func asciiHangulLowercased(_ text: String) -> String? {
+        lowercased(text, allowingControls: true)
+    }
+
+    static func printableLowercased(_ text: String) -> String? {
+        lowercased(text, allowingControls: false)
+    }
+
+    static func prefixTable(for needle: [UInt8]) -> [Int] {
+        guard needle.count > 1 else { return [] }
+        var table = [Int](repeating: 0, count: needle.count)
+        var matched = 0
+        for index in 1..<needle.count {
+            while matched > 0, needle[index] != needle[matched] { matched = table[matched - 1] }
+            if needle[index] == needle[matched] { matched += 1 }
+            table[index] = matched
+        }
+        return table
+    }
+
+    static func containsBytes(_ haystack: UnsafeBufferPointer<UInt8>, _ needle: [UInt8], prefixTable: [Int]) -> Bool {
+        guard let first = needle.first else { return true }
+        guard haystack.count >= needle.count else { return false }
+        if needle.count == 1 { return haystack.contains(first) }
+        var matched = 0
+        var index = 0
+        let count = haystack.count
+        let limit = count - needle.count
+        while index < count {
+            if matched == 0 {
+                while index <= limit, haystack[index] != first { index += 1 }
+                if index > limit { return false }
+                matched = 1
+                index += 1
+            } else if haystack[index] == needle[matched] {
+                matched += 1
+                if matched == needle.count { return true }
+                index += 1
+            } else {
+                matched = prefixTable[matched - 1]
+            }
+        }
+        return false
+    }
+
+    private static func lowercased(_ text: String, allowingControls: Bool) -> String? {
+        var hasUppercase = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x41...0x5A: hasUppercase = true
+            case 0x20..<0x7F, 0xAC00...0xD7A3: continue
+            case 0..<0x80 where allowingControls: continue
+            default: return nil
+            }
+        }
+        guard hasUppercase else { return text }
+        return String(decoding: text.utf8.map { (0x41...0x5A).contains($0) ? $0 | 0x20 : $0 }, as: UTF8.self)
     }
 }

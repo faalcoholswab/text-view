@@ -19,7 +19,6 @@ struct ZipRecord: Sendable {
 }
 
 struct ZipDirectory {
-    private static let headerLength = 46
     static let endRecordLength = 22
 
     let start: UInt64
@@ -31,50 +30,81 @@ struct ZipDirectory {
     }
 
     private init(input: ZipInput, location: Location, limits: ArchiveOpenLimits) throws {
-        var offset = location.start
-        var security = ArchiveEntrySecurity(limits: limits)
-        var paths: [[String]: ZipEntryPath] = [:]
-        var entries: [ArchiveEntry] = []
-        var records: [ArchiveEntry.ID: ZipRecord] = [:]
-        var localMembers: [(offset: UInt64, minimumEnd: UInt64, id: ArchiveEntry.ID?)] = []
+        var collector = EntryCollector(limits: limits)
         var entryError: ArchiveOpenError?
-
+        var offset = location.start
         while offset < location.end {
             try Task.checkCancellation()
-            let remaining = location.end - offset
-            guard remaining >= 6 else {
-                throw InvalidDirectoryStructure()
+            guard let header = try CentralHeader(input: input, at: offset, location: location) else { break }
+            offset = header.next
+            // Opaque comments can frame a false directory, so entry errors wait for full framing.
+            guard entryError == nil else { continue }
+            do {
+                try collector.add(header)
+            } catch let error as ArchiveOpenError {
+                entryError = error
             }
-            let header = try input.read(at: offset, count: Int(min(UInt64(Self.headerLength), remaining)),
+        }
+        try Task.checkCancellation()
+        if let entryError { throw entryError }
+        guard collector.security.entryCount == location.count else { throw ArchiveOpenError.corruptedArchive }
+        try collector.rejectFilesUsedAsDirectories()
+        try collector.linkLocalMembers()
+        try Task.checkCancellation()
+        start = location.start
+        entries = collector.entries
+        records = collector.records
+    }
+
+    private struct InvalidDirectoryStructure: Error {}
+
+    private struct CentralHeader {
+        private static let length = 46
+
+        let next: UInt64
+        let name: ArraySlice<UInt8>
+        let extra: ZipExtraFields
+        let flags: UInt16
+        let method: UInt16
+        let crc: UInt32
+        let host: UInt8
+        let attributes: UInt32
+        let compressed: UInt64
+        let uncompressed: UInt64
+        let localOffset: UInt64
+        let disk: UInt32
+        let usesZip64Sizes: Bool
+
+        init?(input: ZipInput, at offset: UInt64, location: Location) throws {
+            let remaining = location.end - offset
+            guard remaining >= 6 else { throw InvalidDirectoryStructure() }
+            let header = try input.read(at: offset, count: Int(min(UInt64(Self.length), remaining)),
                                         before: location.end)
             let signature = header.zipUInt32(at: 0)
             if signature == 0x05054b50 {
-                guard UInt64(header.zipUInt16(at: 4)) == remaining - 6 else {
-                    throw InvalidDirectoryStructure()
-                }
-                break
+                guard UInt64(header.zipUInt16(at: 4)) == remaining - 6 else { throw InvalidDirectoryStructure() }
+                return nil
             }
-            guard header.count == Self.headerLength, signature == 0x02014b50 else {
-                throw InvalidDirectoryStructure()
-            }
+            guard header.count == Self.length, signature == 0x02014b50 else { throw InvalidDirectoryStructure() }
             let nameCount = Int(header.zipUInt16(at: 28))
             let extraCount = Int(header.zipUInt16(at: 30))
             let commentCount = UInt64(header.zipUInt16(at: 32))
-            let headerEnd = offset + UInt64(Self.headerLength)
+            let headerEnd = offset + UInt64(Self.length)
             let variableCount = nameCount + extraCount
             guard UInt64(variableCount) + commentCount <= location.end - headerEnd else {
                 throw InvalidDirectoryStructure()
             }
             let variable = try input.readBytes(at: headerEnd, count: variableCount, before: location.end)
-            offset = headerEnd + UInt64(variableCount) + commentCount
-
-            let extra: ZipExtraFields
-            let uncompressed32 = header.zipUInt32(at: 24)
+            next = headerEnd + UInt64(variableCount) + commentCount
+            name = variable.prefix(nameCount)
+            flags = header.zipUInt16(at: 8)
+            method = header.zipUInt16(at: 10)
+            crc = header.zipUInt32(at: 16)
+            host = header[header.startIndex + 5]
+            attributes = header.zipUInt32(at: 38)
             let compressed32 = header.zipUInt32(at: 20)
-            let uncompressed: UInt64
-            let compressed: UInt64
-            let localOffset: UInt64
-            let disk: UInt32
+            let uncompressed32 = header.zipUInt32(at: 24)
+            usesZip64Sizes = compressed32 == .max || uncompressed32 == .max
             do {
                 extra = try ZipExtraFields(variable.dropFirst(nameCount), rejectUnsupported: false)
                 var zip64 = Zip64Values(extra.zip64)
@@ -85,97 +115,110 @@ struct ZipDirectory {
             } catch ZipFileError.shortRead {
                 throw InvalidDirectoryStructure()
             }
-            // Opaque comments can frame a false directory, so entry errors wait for full framing.
-            guard entryError == nil else { continue }
-            do {
-                try security.countEntry()
-                try security.chargeNameBytes(UInt64(nameCount))
-                if let tag = extra.unsupportedTag { throw ArchiveOpenError.unsupportedEntryExtraField(tag) }
-                guard disk == 0 else { throw ArchiveOpenError.unsupportedArchive }
+        }
 
-                let name = variable.prefix(nameCount)
-                let flags = header.zipUInt16(at: 8)
-                let method = header.zipUInt16(at: 10)
-                let unicodePath = ZipEntryPath.unicodeOverride(for: name, flags: flags, field: extra.unicodePath)
-                if let unicodePath {
-                    try security.chargeNameBytes(UInt64(unicodePath.count))
-                    try ArchiveEntrySecurity.checkComponentLimit(unicodePath, limit: limits.maxPathComponents)
-                }
-                try ArchiveEntrySecurity.checkComponentLimit(name, limit: limits.maxPathComponents)
-                let path = try ZipEntryPath(name: name, flags: flags, unicodePath: unicodePath,
-                                            host: header[header.startIndex + 5], attributes: header.zipUInt32(at: 38))
-                guard paths.updateValue(path, forKey: path.collisionKey) == nil else {
-                    throw ArchiveOpenError.duplicatePath(path.value)
-                }
-                if path.needsCP437CollisionKey {
-                    try security.chargeNameBytes(UInt64(nameCount))
-                    let alternate = try ZipEntryPath.cp437CollisionKey(for: name)
-                    if alternate != path.collisionKey, paths.updateValue(path, forKey: alternate) != nil {
-                        throw ArchiveOpenError.duplicatePath(path.value)
-                    }
-                }
-                if !path.isIgnored, path.kind == .file, (flags & 0x0041 != 0 || method == 99) {
-                    throw ArchiveOpenError.encryptedArchive
-                }
-                try security.chargeUncompressedBytes(uncompressed)
-                guard !ArchiveEntrySecurity.ratioExceeded(uncompressed, compressed, limits: limits) else {
-                    throw ArchiveOpenError.compressionRatioExceeded(limit: limits.maxCompressionRatio)
-                }
-                let usesZip64Sizes = compressed32 == .max || uncompressed32 == .max
-                let descriptorLength = flags & 0x0008 == 0 ? 0 : (usesZip64Sizes ? 20 : 12)
-                let overhead = UInt64(ZipRecord.localHeaderLength + nameCount + descriptorLength)
-                // Local extras can differ, so the central record gives only a lower bound.
-                let overheadEnd = localOffset + min(overhead, UInt64.max - localOffset)
-                let minimumEnd = overheadEnd + min(compressed, UInt64.max - overheadEnd)
-                let entry: ArchiveEntry? = path.isIgnored ? nil : ArchiveEntry(path: path.value, kind: path.kind)
-                localMembers.append((localOffset, minimumEnd, entry?.id))
-                guard let entry else { continue }
-                entries.append(entry)
-                records[entry.id] = ZipRecord(
-                    entry: entry, name: Array(name), flags: flags, method: method, crc: header.zipUInt32(at: 16),
-                    compressed: compressed, uncompressed: uncompressed, localOffset: localOffset,
-                    usesZip64Sizes: usesZip64Sizes,
-                    hasZip64Extra: extra.zip64 != nil, usesUnicodeOverride: path.usesUnicodeOverride
-                )
-            } catch let error as ArchiveOpenError {
-                entryError = error
-            }
+        // Local extras can differ, so the central record gives only a lower bound.
+        var minimumLocalEnd: UInt64 {
+            let descriptorLength = flags & 0x0008 == 0 ? 0 : (usesZip64Sizes ? 20 : 12)
+            let overhead = UInt64(ZipRecord.localHeaderLength + name.count + descriptorLength)
+            let overheadEnd = localOffset + min(overhead, UInt64.max - localOffset)
+            return overheadEnd + min(compressed, UInt64.max - overheadEnd)
         }
-        try Task.checkCancellation()
-        if let entryError { throw entryError }
-        guard security.entryCount == location.count else { throw ArchiveOpenError.corruptedArchive }
-        let ordered = try paths.sorted { lhs, rhs in
-            try Task.checkCancellation()
-            return lhs.key.lexicographicallyPrecedes(rhs.key)
-        }
-        for (path, next) in zip(ordered, ordered.dropFirst()) {
-            try Task.checkCancellation()
-            if path.value.kind == .file, next.key.starts(with: path.key) {
-                throw ArchiveOpenError.duplicatePath(path.value.value)
-            }
-        }
-        let orderedMembers = try localMembers.sorted { lhs, rhs in
-            try Task.checkCancellation()
-            return lhs.offset < rhs.offset
-        }
-        var earlierMinimumEnd: UInt64 = 0
-        for (index, member) in orderedMembers.enumerated() {
-            try Task.checkCancellation()
-            let nextLocalOffset: UInt64? = index + 1 < orderedMembers.count ? orderedMembers[index + 1].offset : nil
-            guard nextLocalOffset != member.offset else { throw ArchiveOpenError.corruptedArchive }
-            if let id = member.id {
-                records[id]?.nextLocalOffset = nextLocalOffset
-                records[id]?.overlapsEarlierMember = member.offset < earlierMinimumEnd
-            }
-            earlierMinimumEnd = max(earlierMinimumEnd, member.minimumEnd)
-        }
-        try Task.checkCancellation()
-        start = location.start
-        self.entries = entries
-        self.records = records
     }
 
-    private struct InvalidDirectoryStructure: Error {}
+    private struct EntryCollector {
+        let limits: ArchiveOpenLimits
+        var security: ArchiveEntrySecurity
+        var paths: [[String]: ZipEntryPath] = [:]
+        var entries: [ArchiveEntry] = []
+        var records: [ArchiveEntry.ID: ZipRecord] = [:]
+        var localMembers: [(offset: UInt64, minimumEnd: UInt64, id: ArchiveEntry.ID?)] = []
+
+        init(limits: ArchiveOpenLimits) {
+            self.limits = limits
+            security = ArchiveEntrySecurity(limits: limits)
+        }
+
+        mutating func add(_ header: CentralHeader) throws {
+            try security.countEntry()
+            try security.chargeNameBytes(UInt64(header.name.count))
+            if let tag = header.extra.unsupportedTag { throw ArchiveOpenError.unsupportedEntryExtraField(tag) }
+            guard header.disk == 0 else { throw ArchiveOpenError.unsupportedArchive }
+            let path = try registerPath(header)
+            if !path.isIgnored, path.kind == .file, (header.flags & 0x0041 != 0 || header.method == 99) {
+                throw ArchiveOpenError.encryptedArchive
+            }
+            try security.chargeUncompressedBytes(header.uncompressed)
+            guard !ArchiveEntrySecurity.ratioExceeded(header.uncompressed, header.compressed, limits: limits) else {
+                throw ArchiveOpenError.compressionRatioExceeded(limit: limits.maxCompressionRatio)
+            }
+            let entry: ArchiveEntry? = path.isIgnored ? nil : ArchiveEntry(path: path.value, kind: path.kind)
+            localMembers.append((header.localOffset, header.minimumLocalEnd, entry?.id))
+            guard let entry else { return }
+            entries.append(entry)
+            records[entry.id] = ZipRecord(
+                entry: entry, name: Array(header.name), flags: header.flags, method: header.method, crc: header.crc,
+                compressed: header.compressed, uncompressed: header.uncompressed, localOffset: header.localOffset,
+                usesZip64Sizes: header.usesZip64Sizes,
+                hasZip64Extra: header.extra.zip64 != nil, usesUnicodeOverride: path.usesUnicodeOverride
+            )
+        }
+
+        private mutating func registerPath(_ header: CentralHeader) throws -> ZipEntryPath {
+            let name = header.name
+            let unicodePath = ZipEntryPath.unicodeOverride(for: name, flags: header.flags,
+                                                           field: header.extra.unicodePath)
+            if let unicodePath {
+                try security.chargeNameBytes(UInt64(unicodePath.count))
+                try ArchiveEntrySecurity.checkComponentLimit(unicodePath, limit: limits.maxPathComponents)
+            }
+            try ArchiveEntrySecurity.checkComponentLimit(name, limit: limits.maxPathComponents)
+            let path = try ZipEntryPath(name: name, flags: header.flags, unicodePath: unicodePath,
+                                        host: header.host, attributes: header.attributes)
+            try claim(path.collisionKey, for: path)
+            if path.needsCP437CollisionKey {
+                try security.chargeNameBytes(UInt64(name.count))
+                let alternate = try ZipEntryPath.cp437CollisionKey(for: name)
+                if alternate != path.collisionKey { try claim(alternate, for: path) }
+            }
+            return path
+        }
+
+        private mutating func claim(_ key: [String], for path: ZipEntryPath) throws {
+            guard paths.updateValue(path, forKey: key) == nil else { throw ArchiveOpenError.duplicatePath(path.value) }
+        }
+
+        func rejectFilesUsedAsDirectories() throws {
+            let ordered = try paths.sorted { lhs, rhs in
+                try Task.checkCancellation()
+                return lhs.key.lexicographicallyPrecedes(rhs.key)
+            }
+            for (path, next) in zip(ordered, ordered.dropFirst()) {
+                try Task.checkCancellation()
+                if path.value.kind == .file, next.key.starts(with: path.key) {
+                    throw ArchiveOpenError.duplicatePath(path.value.value)
+                }
+            }
+        }
+
+        mutating func linkLocalMembers() throws {
+            let ordered = try localMembers.sorted { lhs, rhs in
+                try Task.checkCancellation()
+                return lhs.offset < rhs.offset
+            }
+            var earlierMinimumEnd: UInt64 = 0
+            for (index, member) in ordered.enumerated() {
+                try Task.checkCancellation()
+                let nextLocalOffset: UInt64? = index + 1 < ordered.count ? ordered[index + 1].offset : nil
+                guard nextLocalOffset != member.offset else { throw ArchiveOpenError.corruptedArchive }
+                if let id = member.id {
+                    records[id]?.nextLocalOffset = nextLocalOffset
+                    records[id]?.overlapsEarlierMember = member.offset < earlierMinimumEnd
+                }
+                earlierMinimumEnd = max(earlierMinimumEnd, member.minimumEnd)
+            }
+        }
+    }
 
     private struct Location {
         let start: UInt64

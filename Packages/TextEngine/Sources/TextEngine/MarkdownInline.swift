@@ -108,7 +108,7 @@ struct MDInlineParser {
             let id = String(trimmed.dropFirst())
             return fragment(id.removingPercentEncoding ?? id)
         }
-        let compact = String(String.UnicodeScalarView(trimmed.unicodeScalars.filter { $0.value > 0x20 && $0.value != 0x7F }))
+        let compact = MDText.string(trimmed.unicodeScalars.filter { $0.value > 0x20 && $0.value != 0x7F })
         guard let colon = compact.firstIndex(of: ":") else { return nil }
         let scheme = compact[..<colon]
         guard let first = scheme.unicodeScalars.first, CharacterSet.letters.contains(first),
@@ -169,154 +169,195 @@ struct MDInlineParser {
     }
 
     func parse(_ text: String) -> [MDInline] {
-        let s = Array(text.unicodeScalars)
-        let backticks = BacktickIndex(s)
-        var budget = InlineBudget(lookahead: s.count * 4 + 4_096)
+        var scanner = InlineScanner(parser: self, scalars: Array(text.unicodeScalars))
+        guard scanner.scan() else { return [.text(text)] }
+        let result = Self.resolveEmphasis(scanner.pieces[...], budget: &scanner.budget)
+        return scanner.budget.exhausted ? [.text(text)] : Self.inlines(result[...])
+    }
+
+    private struct InlineScanner {
+        let parser: MDInlineParser
+        let s: [Unicode.Scalar]
+        let backticks: BacktickIndex
+        var budget: InlineBudget
         var pieces: [Piece] = []
         var tokensSpent = 0
         var openBrackets: [Int] = []
         var firstActiveLinkOpener = 0
         var buffer = String.UnicodeScalarView()
         var delimiters = 0
-        func append(_ piece: Piece) {
+        var index = 0
+
+        init(parser: MDInlineParser, scalars: [Unicode.Scalar]) {
+            self.parser = parser
+            s = scalars
+            backticks = BacktickIndex(scalars)
+            budget = InlineBudget(lookahead: scalars.count * 4 + 4_096)
+        }
+
+        mutating func scan() -> Bool {
+            while index < s.count {
+                if tokensSpent + budget.constructed >= InlineBudget.maxNodes - 3 {
+                    literal(s.count - index)
+                    break
+                }
+                if budget.exhausted { return false }
+                step(s[index])
+            }
+            flush()
+            return true
+        }
+
+        private mutating func step(_ c: Unicode.Scalar) {
+            switch c {
+            case "\\": backslash()
+            case "`": codeSpan()
+            case "*", "_", "~": delimiterRun(c)
+            case "!" where index + 1 < s.count && s[index + 1] == "[": openBracket(image: true)
+            case "[": openBracket(image: false)
+            case "]": closeBracket()
+            case "<": insertLink(MDInlineParser.autolink(s, at: index))
+            case "&": entity()
+            case "\n": lineBreak()
+            case "h", "H", "w", "W":
+                let before: Unicode.Scalar = index > 0 ? s[index - 1] : " "
+                let boundary = MDInlineParser.isWhitespace(before) || "*_~(".unicodeScalars.contains(before)
+                insertLink(boundary ? MDInlineParser.bareLink(s, at: index) : nil)
+            default: literal()
+            }
+        }
+
+        private mutating func append(_ piece: Piece) {
             pieces.append(piece)
             tokensSpent += 1
         }
-        func flush() {
+
+        private mutating func flush() {
             guard !buffer.isEmpty else { return }
             append(.inline(.text(String(buffer))))
             buffer = String.UnicodeScalarView()
         }
-        var index = 0
-        while index < s.count {
-            if tokensSpent + budget.constructed >= InlineBudget.maxNodes - 3 {
-                buffer.append(contentsOf: s[index...])
-                break
-            }
-            if budget.exhausted { return [.text(text)] }
-            let c = s[index]
-            switch c {
-            case "\\":
-                if index + 1 < s.count, MDText.isASCIIPunctuation(s[index + 1]) {
-                    buffer.append(s[index + 1])
-                    index += 2
-                } else if index + 1 < s.count, s[index + 1] == "\n" {
-                    flush()
-                    append(.inline(.hardBreak))
-                    index += 2
-                    while index < s.count, s[index] == " " { index += 1 }
-                } else {
-                    buffer.append(c)
-                    index += 1
-                }
-            case "`":
-                let run = Self.runLength(s, at: index)
-                if let close = backticks.next(from: index + run, length: run) {
-                    flush()
-                    var content = String(String.UnicodeScalarView(s[(index + run)..<close])).replacingOccurrences(of: "\n", with: " ")
-                    if content.count >= 2, content.first == " ", content.last == " ", content.contains(where: { $0 != " " }) {
-                        content = String(content.dropFirst().dropLast())
-                    }
-                    append(.inline(.code(content)))
-                    index = close + run
-                } else {
-                    buffer.append(contentsOf: s[index..<(index + run)])
-                    index += run
-                }
-            case "*", "_", "~":
-                let run = Self.runLength(s, at: index)
-                let before: Unicode.Scalar = index > 0 ? s[index - 1] : " "
-                let after: Unicode.Scalar = index + run < s.count ? s[index + run] : " "
-                let left = !Self.isWhitespace(after) && (!Self.isPunctuation(after) || Self.isWhitespace(before) || Self.isPunctuation(before))
-                let right = !Self.isWhitespace(before) && (!Self.isPunctuation(before) || Self.isWhitespace(after) || Self.isPunctuation(after))
-                let canOpen = c == "_" ? left && (!right || Self.isPunctuation(before)) : left
-                let canClose = c == "_" ? right && (!left || Self.isPunctuation(after)) : right
-                if run <= 12, delimiters < limits.maxDelimitersPerParagraph, (canOpen || canClose), c != "~" || run <= 2 {
-                    delimiters += run
-                    flush()
-                    append(.delimiter(Delimiter(character: c, count: run, canOpen: canOpen, canClose: canClose)))
-                } else {
-                    buffer.append(contentsOf: s[index..<(index + run)])
-                }
-                index += run
-            case "!" where index + 1 < s.count && s[index + 1] == "[":
-                flush()
-                openBrackets.append(pieces.count)
-                append(.bracket(Bracket(image: true, start: index + 2)))
+
+        private mutating func literal(_ count: Int = 1) {
+            for scalar in s[index..<(index + count)] { buffer.append(scalar) }
+            index += count
+        }
+
+        private mutating func skipSpaces() {
+            while index < s.count, s[index] == " " { index += 1 }
+        }
+
+        private mutating func backslash() {
+            if index + 1 < s.count, MDText.isASCIIPunctuation(s[index + 1]) {
+                buffer.append(s[index + 1])
                 index += 2
-            case "[":
+            } else if index + 1 < s.count, s[index + 1] == "\n" {
                 flush()
-                openBrackets.append(pieces.count)
-                append(.bracket(Bracket(image: false, start: index + 1)))
-                index += 1
-            case "]":
-                guard !openBrackets.isEmpty else {
-                    buffer.append(c)
-                    index += 1
-                    continue
-                }
-                flush()
-                tokensSpent += 1
-                index = closeBracket(
-                    s, at: index, pieces: &pieces, opener: openBrackets.popLast(),
-                    firstActiveLinkOpener: &firstActiveLinkOpener, budget: &budget
-                )
-            case "<":
-                if let (node, end) = Self.autolink(s, at: index) {
-                    flush()
-                    tokensSpent += 1
-                    append(.inline(node, depth: 1))
-                    index = end
-                } else {
-                    buffer.append(c)
-                    index += 1
-                }
-            case "&":
-                if let (decoded, length) = MDText.entity(s, at: index) {
-                    buffer.append(contentsOf: decoded.unicodeScalars)
-                    index += length
-                } else {
-                    buffer.append(c)
-                    index += 1
-                }
-            case "\n":
-                var spaces = 0
-                while let last = buffer.last, last == " " {
-                    buffer.removeLast()
-                    spaces += 1
-                }
-                flush()
-                append(.inline(spaces >= 2 ? .hardBreak : .softBreak))
-                index += 1
-                while index < s.count, s[index] == " " { index += 1 }
-            case "h", "H", "w", "W":
-                let before: Unicode.Scalar = index > 0 ? s[index - 1] : " "
-                if Self.isWhitespace(before) || "*_~(".unicodeScalars.contains(before),
-                   let (node, end) = Self.bareLink(s, at: index) {
-                    flush()
-                    tokensSpent += 1
-                    append(.inline(node, depth: 1))
-                    index = end
-                } else {
-                    buffer.append(c)
-                    index += 1
-                }
-            default:
-                buffer.append(c)
-                index += 1
+                append(.inline(.hardBreak))
+                index += 2
+                skipSpaces()
+            } else {
+                literal()
             }
         }
-        flush()
-        let result = Self.resolveEmphasis(pieces[...], budget: &budget)
-        return budget.exhausted ? [.text(text)] : Self.inlines(result[...])
+
+        private mutating func codeSpan() {
+            let run = MDInlineParser.runLength(s, at: index)
+            guard let close = backticks.next(from: index + run, length: run) else {
+                literal(run)
+                return
+            }
+            flush()
+            var content = MDText.string(s[(index + run)..<close]).replacingOccurrences(of: "\n", with: " ")
+            if content.count >= 2, content.first == " ", content.last == " ", content.contains(where: { $0 != " " }) {
+                content = String(content.dropFirst().dropLast())
+            }
+            append(.inline(.code(content)))
+            index = close + run
+        }
+
+        private mutating func delimiterRun(_ c: Unicode.Scalar) {
+            let run = MDInlineParser.runLength(s, at: index)
+            let (canOpen, canClose) = MDInlineParser.flanking(s, at: index, run: run)
+            guard run <= 12, delimiters < parser.limits.maxDelimitersPerParagraph, canOpen || canClose,
+                  c != "~" || run <= 2 else {
+                literal(run)
+                return
+            }
+            delimiters += run
+            flush()
+            append(.delimiter(Delimiter(character: c, count: run, canOpen: canOpen, canClose: canClose)))
+            index += run
+        }
+
+        private mutating func openBracket(image: Bool) {
+            let width = image ? 2 : 1
+            flush()
+            openBrackets.append(pieces.count)
+            append(.bracket(Bracket(image: image, start: index + width)))
+            index += width
+        }
+
+        private mutating func closeBracket() {
+            guard let opener = openBrackets.popLast() else {
+                literal()
+                return
+            }
+            flush()
+            tokensSpent += 1
+            index = parser.closeBracket(
+                s, at: index, pieces: &pieces, opener: opener,
+                firstActiveLinkOpener: &firstActiveLinkOpener, budget: &budget
+            )
+        }
+
+        private mutating func insertLink(_ link: (MDInline, Int)?) {
+            guard let (node, end) = link else {
+                literal()
+                return
+            }
+            flush()
+            tokensSpent += 1
+            append(.inline(node, depth: 1))
+            index = end
+        }
+
+        private mutating func entity() {
+            guard let (decoded, length) = MDText.entity(s, at: index) else {
+                literal()
+                return
+            }
+            for scalar in decoded.unicodeScalars { buffer.append(scalar) }
+            index += length
+        }
+
+        private mutating func lineBreak() {
+            var spaces = 0
+            while let last = buffer.last, last == " " {
+                buffer.removeLast()
+                spaces += 1
+            }
+            flush()
+            append(.inline(spaces >= 2 ? .hardBreak : .softBreak))
+            index += 1
+            skipSpaces()
+        }
+    }
+
+    private static func flanking(_ s: [Unicode.Scalar], at index: Int, run: Int) -> (canOpen: Bool, canClose: Bool) {
+        let before: Unicode.Scalar = index > 0 ? s[index - 1] : " "
+        let after: Unicode.Scalar = index + run < s.count ? s[index + run] : " "
+        let left = !isWhitespace(after) && (!isPunctuation(after) || isWhitespace(before) || isPunctuation(before))
+        let right = !isWhitespace(before) && (!isPunctuation(before) || isWhitespace(after) || isPunctuation(after))
+        guard s[index] == "_" else { return (left, right) }
+        return (left && (!right || isPunctuation(before)), right && (!left || isPunctuation(after)))
     }
 
     private func closeBracket(
         _ s: [Unicode.Scalar], at index: Int, pieces: inout [Piece],
-        opener: Int?, firstActiveLinkOpener: inout Int, budget: inout InlineBudget
+        opener: Int, firstActiveLinkOpener: inout Int, budget: inout InlineBudget
     ) -> Int {
-        guard let opener,
-              case let .bracket(bracket) = pieces[opener] else {
+        guard case let .bracket(bracket) = pieces[opener] else {
             pieces.append(.inline(.text("]")))
             return index + 1
         }
@@ -332,23 +373,7 @@ struct MDInlineParser {
             destination = (href, title)
             end = after
         } else if !references.isEmpty, index - bracket.start <= 1_000 {
-            let span = max(1, index - bracket.start)
-            if budget.lookahead >= span {
-                budget.lookahead -= span
-                var label = MDText.normalizedLabel(String(String.UnicodeScalarView(s[bracket.start..<index])))
-                if end < s.count, s[end] == "[", budget.lookahead > 0 {
-                    let scanLimit = min(s.count, end + 1 + min(1_000, budget.lookahead))
-                    if let close = s[(end + 1)..<scanLimit].firstIndex(of: "]") {
-                        budget.lookahead -= min(budget.lookahead, max(1, close - end))
-                        let explicit = MDText.normalizedLabel(String(String.UnicodeScalarView(s[(end + 1)..<close])))
-                        if !explicit.isEmpty { label = explicit }
-                        if references[label] != nil { end = close + 1 }
-                    } else {
-                        budget.lookahead -= min(budget.lookahead, max(1, scanLimit - end))
-                    }
-                }
-                if let reference = references[label] { destination = (reference.url, reference.title) }
-            }
+            destination = referenceDestination(s, labelStart: bracket.start, at: index, end: &end, fuel: &budget.lookahead)
         }
         guard let destination else {
             pieces[opener] = .inline(literal)
@@ -367,6 +392,27 @@ struct MDInlineParser {
             firstActiveLinkOpener = index + 1
         }
         return end
+    }
+
+    private func referenceDestination(
+        _ s: [Unicode.Scalar], labelStart: Int, at index: Int, end: inout Int, fuel: inout Int
+    ) -> (href: String, title: String?)? {
+        let span = max(1, index - labelStart)
+        guard fuel >= span else { return nil }
+        fuel -= span
+        var label = MDText.normalizedLabel(MDText.string(s[labelStart..<index]))
+        if end < s.count, s[end] == "[", fuel > 0 {
+            let scanLimit = min(s.count, end + 1 + min(1_000, fuel))
+            if let close = s[(end + 1)..<scanLimit].firstIndex(of: "]") {
+                fuel -= min(fuel, max(1, close - end))
+                let explicit = MDText.normalizedLabel(MDText.string(s[(end + 1)..<close]))
+                if !explicit.isEmpty { label = explicit }
+                if references[label] != nil { end = close + 1 }
+            } else {
+                fuel -= min(fuel, max(1, scanLimit - end))
+            }
+        }
+        return references[label].map { ($0.url, $0.title) }
     }
 
     private static func inlineDestination(_ s: [Unicode.Scalar], from start: Int, fuel: inout Int) -> (String, String?, Int)? {
@@ -430,7 +476,7 @@ struct MDInlineParser {
             end += 1
         }
         guard end < s.count, s[end] == ">", end > index + 1 else { return nil }
-        let content = String(String.UnicodeScalarView(s[(index + 1)..<end]))
+        let content = MDText.string(s[(index + 1)..<end])
         if let colon = content.firstIndex(of: ":"), content.distance(from: content.startIndex, to: colon) >= 2,
            content[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }),
            content.first?.isLetter == true {
@@ -445,7 +491,7 @@ struct MDInlineParser {
     }
 
     private static func bareLink(_ s: [Unicode.Scalar], at index: Int) -> (MDInline, Int)? {
-        let rest = String(String.UnicodeScalarView(s[index..<min(s.count, index + 8)])).lowercased()
+        let rest = MDText.string(s[index..<min(s.count, index + 8)]).lowercased()
         let prefix: String
         if rest.hasPrefix("https://") { prefix = "" } else if rest.hasPrefix("http://") { prefix = "" }
         else if rest.hasPrefix("www.") { prefix = "http://" } else { return nil }
@@ -466,7 +512,7 @@ struct MDInlineParser {
                 break
             }
         }
-        let text = String(String.UnicodeScalarView(s[index..<end]))
+        let text = MDText.string(s[index..<end])
         guard text.count > (prefix.isEmpty ? 8 : 4) else { return nil }
         return (.link(href: prefix + text, title: nil, [.text(text)]), end)
     }

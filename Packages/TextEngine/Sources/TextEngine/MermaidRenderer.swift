@@ -191,7 +191,7 @@ enum MermaidFlowchartParser {
         let start = index
         while index < s.count, isIDCharacter(s[index]) { index += 1 }
         guard index > start else { return nil }
-        let id = String(String.UnicodeScalarView(s[start..<index]))
+        let id = MDText.string(s[start..<index])
         var lines: [String]?
         var shape: MermaidGraph.Shape?
         for candidate in shapes where matches(candidate.open, in: s, at: index) {
@@ -213,7 +213,7 @@ enum MermaidFlowchartParser {
                 if found == nil { position += 1 }
             }
             guard let (end, length) = found,
-                  let parsed = MermaidRenderer.labelLines(String(String.UnicodeScalarView(s[labelStart..<end]))) else { return nil }
+                  let parsed = MermaidRenderer.labelLines(MDText.string(s[labelStart..<end])) else { return nil }
             lines = parsed
             shape = candidate.shape
             index = end + length
@@ -237,7 +237,7 @@ enum MermaidFlowchartParser {
         }
         let start = index
         while index < s.count, isLinkCharacter(s[index]) { index += 1 }
-        let opening = String(String.UnicodeScalarView(s[start..<index]))
+        let opening = MDText.string(s[start..<index])
         guard opening.count >= 2 || opening == "." else { return nil }
         style.dotted = opening.contains(".")
         style.thick = opening.contains("=")
@@ -251,7 +251,7 @@ enum MermaidFlowchartParser {
                 if isLinkCharacter(s[end]), end + 1 < s.count, isLinkCharacter(s[end + 1]) || s[end + 1] == ">" { break }
                 end += 1
             }
-            guard end < s.count, let label = MermaidRenderer.labelLines(String(String.UnicodeScalarView(s[index..<end]))) else {
+            guard end < s.count, let label = MermaidRenderer.labelLines(MDText.string(s[index..<end])) else {
                 return nil
             }
             style.label = label
@@ -267,7 +267,7 @@ enum MermaidFlowchartParser {
         while index < s.count, s[index] == " " { index += 1 }
         if index < s.count, s[index] == "|" {
             guard let close = s[(index + 1)...].firstIndex(of: "|"),
-                  let label = MermaidRenderer.labelLines(String(String.UnicodeScalarView(s[(index + 1)..<close]))) else { return nil }
+                  let label = MermaidRenderer.labelLines(MDText.string(s[(index + 1)..<close])) else { return nil }
             style.label = label
             index = close + 1
         }
@@ -383,6 +383,21 @@ enum MermaidLayout {
     }
 
     static func svg(_ graph: MermaidGraph, index: Int) -> String {
+        let rank = ranks(graph)
+        let horizontal = graph.direction == "LR" || graph.direction == "RL"
+        let (boxes, width, height) = place(graph, layers: orderedLayers(graph, rank: rank), horizontal: horizontal)
+        struct Pair: Hashable { let from: Int, to: Int }
+        let pairs = Set(graph.edges.map { Pair(from: $0.from, to: $0.to) })
+        var svg = MermaidSVG(width: width, height: height, index: index)
+        for edge in graph.edges {
+            let reversed = pairs.contains(Pair(from: edge.to, to: edge.from))
+            drawEdge(edge, graph: graph, boxes: boxes, rank: rank, reversed: reversed, into: &svg)
+        }
+        for (offset, node) in graph.nodes.enumerated() { svg.node(node, box: (boxes[offset].x, boxes[offset].y, boxes[offset].width, boxes[offset].height)) }
+        return svg.finish()
+    }
+
+    private static func ranks(_ graph: MermaidGraph) -> [Int] {
         let count = graph.nodes.count
         var outgoing = Array(repeating: [Int](), count: count)
         for edge in graph.edges where edge.from != edge.to { outgoing[edge.from].append(edge.to) }
@@ -414,6 +429,11 @@ enum MermaidLayout {
         for node in order.reversed() {
             for target in forward[node] { rank[target] = max(rank[target], rank[node] + 1) }
         }
+        return rank
+    }
+
+    private static func orderedLayers(_ graph: MermaidGraph, rank: [Int]) -> [[Int]] {
+        let count = graph.nodes.count
         let rankCount = (rank.max() ?? 0) + 1
         var layers = Array(repeating: [Int](), count: rankCount)
         for node in 0..<count { layers[rank[node]].append(node) }
@@ -439,8 +459,12 @@ enum MermaidLayout {
                 refreshPositions()
             }
         }
+        return layers
+    }
 
-        let horizontal = graph.direction == "LR" || graph.direction == "RL"
+    private static func place(
+        _ graph: MermaidGraph, layers: [[Int]], horizontal: Bool
+    ) -> (boxes: [Box], width: Double, height: Double) {
         var boxes = graph.nodes.map { node -> Box in
             let (width, height) = size(of: node)
             return Box(width: width, height: height)
@@ -483,9 +507,6 @@ enum MermaidLayout {
         } else if graph.direction == "RL" {
             for node in boxes.indices { boxes[node].x = width - boxes[node].x - boxes[node].width }
         }
-
-        struct Pair: Hashable { let from: Int, to: Int }
-        let pairs = Set(graph.edges.map { Pair(from: $0.from, to: $0.to) })
         if horizontal {
             height += 40
             for node in boxes.indices { boxes[node].y += 20 }
@@ -493,34 +514,35 @@ enum MermaidLayout {
             width += 40
             for node in boxes.indices { boxes[node].x += 20 }
         }
-        var svg = MermaidSVG(width: width, height: height, index: index)
-        for edge in graph.edges {
-            let a = boxes[edge.from], b = boxes[edge.to]
-            if edge.from == edge.to {
-                let x = a.x + a.width, y = a.y + a.height / 2
-                svg.path("M\(n(x)),\(n(y - 8)) C\(n(x + 28)),\(n(y - 22)) \(n(x + 28)),\(n(y + 22)) \(n(x)),\(n(y + 8))",
-                         dotted: edge.dotted, thick: edge.thick, arrowStart: false, arrowEnd: edge.arrowEnd)
-                svg.label(edge.label, x: x + 24, y: y)
-                continue
-            }
-            let ca = (a.x + a.width / 2, a.y + a.height / 2), cb = (b.x + b.width / 2, b.y + b.height / 2)
-            let span = abs(rank[edge.to] - rank[edge.from])
-            var bend = pairs.contains(Pair(from: edge.to, to: edge.from)) ? 12.0 : 0
-            if span > 1 { bend += 24 + 18 * Double(span - 2) }
-            let length = max(1, ((cb.0 - ca.0) * (cb.0 - ca.0) + (cb.1 - ca.1) * (cb.1 - ca.1)).squareRoot())
-            let normal = (-(cb.1 - ca.1) / length, (cb.0 - ca.0) / length)
-            let middle = ((ca.0 + cb.0) / 2, (ca.1 + cb.1) / 2)
-            let control = (middle.0 + normal.0 * bend * 2, middle.1 + normal.1 * bend * 2)
-            let start = boundary(of: a, shape: graph.nodes[edge.from].shape, toward: bend == 0 ? cb : control)
-            let end = boundary(of: b, shape: graph.nodes[edge.to].shape, toward: bend == 0 ? ca : control)
-            let d = bend == 0
-                ? "M\(n(start.0)),\(n(start.1)) L\(n(end.0)),\(n(end.1))"
-                : "M\(n(start.0)),\(n(start.1)) Q\(n(control.0)),\(n(control.1)) \(n(end.0)),\(n(end.1))"
-            svg.path(d, dotted: edge.dotted, thick: edge.thick, arrowStart: edge.arrowStart, arrowEnd: edge.arrowEnd)
-            svg.label(edge.label, x: (start.0 + end.0) / 2 + normal.0 * bend, y: (start.1 + end.1) / 2 + normal.1 * bend)
+        return (boxes, width, height)
+    }
+
+    private static func drawEdge(
+        _ edge: MermaidGraph.Edge, graph: MermaidGraph, boxes: [Box], rank: [Int], reversed: Bool, into svg: inout MermaidSVG
+    ) {
+        let a = boxes[edge.from], b = boxes[edge.to]
+        if edge.from == edge.to {
+            let x = a.x + a.width, y = a.y + a.height / 2
+            svg.path("M\(n(x)),\(n(y - 8)) C\(n(x + 28)),\(n(y - 22)) \(n(x + 28)),\(n(y + 22)) \(n(x)),\(n(y + 8))",
+                     dotted: edge.dotted, thick: edge.thick, arrowStart: false, arrowEnd: edge.arrowEnd)
+            svg.label(edge.label, x: x + 24, y: y)
+            return
         }
-        for (offset, node) in graph.nodes.enumerated() { svg.node(node, box: (boxes[offset].x, boxes[offset].y, boxes[offset].width, boxes[offset].height)) }
-        return svg.finish()
+        let ca = (a.x + a.width / 2, a.y + a.height / 2), cb = (b.x + b.width / 2, b.y + b.height / 2)
+        let span = abs(rank[edge.to] - rank[edge.from])
+        var bend = reversed ? 12.0 : 0
+        if span > 1 { bend += 24 + 18 * Double(span - 2) }
+        let length = max(1, ((cb.0 - ca.0) * (cb.0 - ca.0) + (cb.1 - ca.1) * (cb.1 - ca.1)).squareRoot())
+        let normal = (-(cb.1 - ca.1) / length, (cb.0 - ca.0) / length)
+        let middle = ((ca.0 + cb.0) / 2, (ca.1 + cb.1) / 2)
+        let control = (middle.0 + normal.0 * bend * 2, middle.1 + normal.1 * bend * 2)
+        let start = boundary(of: a, shape: graph.nodes[edge.from].shape, toward: bend == 0 ? cb : control)
+        let end = boundary(of: b, shape: graph.nodes[edge.to].shape, toward: bend == 0 ? ca : control)
+        let d = bend == 0
+            ? "M\(n(start.0)),\(n(start.1)) L\(n(end.0)),\(n(end.1))"
+            : "M\(n(start.0)),\(n(start.1)) Q\(n(control.0)),\(n(control.1)) \(n(end.0)),\(n(end.1))"
+        svg.path(d, dotted: edge.dotted, thick: edge.thick, arrowStart: edge.arrowStart, arrowEnd: edge.arrowEnd)
+        svg.label(edge.label, x: (start.0 + end.0) / 2 + normal.0 * bend, y: (start.1 + end.1) / 2 + normal.1 * bend)
     }
 
     private static func boundary(of box: Box, shape: MermaidGraph.Shape, toward target: (Double, Double)) -> (Double, Double) {
@@ -767,95 +789,25 @@ enum MermaidSequenceParser {
 }
 
 enum MermaidSequenceLayout {
+    private static let margin = 20.0
+
     static func svg(_ diagram: MermaidSequence, index: Int) -> String {
         let fontSize = MermaidLayout.fontSize
         let headerWidths = diagram.participants.map { participant in
             max(90, (participant.label.map { MermaidRenderer.textWidth($0, fontSize: fontSize) }.max() ?? 0) + 30)
         }
-        var spacing = (headerWidths.max() ?? 90) + 40
-        for event in diagram.events {
-            if case let .message(from, to, text, _, _, _) = event, from != to {
-                let width = (text.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0) + 36
-                spacing = max(spacing, min(width / Double(abs(to - from)), 420))
-            }
-        }
-        let margin = 20.0
+        let widestHeader = headerWidths.max() ?? 90
+        let spacing = participantSpacing(diagram.events, widestHeader: widestHeader)
         let headerHeight = 22.0 + Double(diagram.participants.map(\.label.count).max() ?? 1) * MermaidLayout.lineHeight
-        let x = diagram.participants.indices.map { margin + (headerWidths.max() ?? 90) / 2 + Double($0) * spacing }
-        let left = margin, right = (x.last ?? margin) + (headerWidths.max() ?? 90) / 2 + margin
-        var y = margin + headerHeight + 20
-        var svg = MermaidSVG(width: 0, height: 0, index: index)
-        var frames: [(start: Double, kind: String, label: String, dividers: [(Double, String)])] = []
-        var number = 0
-        var drawn = ""
-        var extent = right
-        for event in diagram.events {
-            switch event {
-            case let .message(from, to, text, dashed, arrow, cross):
-                number += 1
-                let lines = diagram.autonumber ? ["\(number). " + (text.first ?? "")] + text.dropFirst() : text
-                let textHeight = Double(lines.count) * MermaidLayout.lineHeight
-                if from == to {
-                    let labelWidth = lines.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0
-                    extent = max(extent, x[from] + 10 + max(labelWidth, 40))
-                    svg.text(lines, x: x[from] + 10, y: y + textHeight / 2 - 4, anchor: "start", size: 12)
-                    let top = y + textHeight + 2
-                    svg.path("M\(MermaidLayout.n(x[from])),\(MermaidLayout.n(top)) h36 v22 h-36", dotted: dashed, thick: false,
-                             arrowStart: false, arrowEnd: arrow)
-                    y = top + 36
-                } else {
-                    svg.text(lines, x: (x[from] + x[to]) / 2, y: y + textHeight / 2 - 2, size: 12)
-                    let lineY = y + textHeight + 4
-                    svg.line(x1: x[from], y1: lineY, x2: x[to], y2: lineY, dashed: dashed, arrow: arrow)
-                    if cross {
-                        let cx = x[to] + (x[to] > x[from] ? -6 : 6)
-                        svg.line(x1: cx - 5, y1: lineY - 5, x2: cx + 5, y2: lineY + 5)
-                        svg.line(x1: cx - 5, y1: lineY + 5, x2: cx + 5, y2: lineY - 5)
-                    }
-                    y = lineY + 18
-                }
-            case let .note(first, last, side, text):
-                let textWidth = (text.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0) + 20
-                let height = Double(text.count) * MermaidLayout.lineHeight + 12
-                let noteX: Double, width: Double
-                switch side {
-                case "left": width = textWidth; noteX = max(2, x[first] - 10 - width)
-                case "right": width = textWidth; noteX = x[first] + 10
-                default:
-                    width = max(textWidth, x[last] - x[first] + 40)
-                    noteX = (x[first] + x[last]) / 2 - width / 2
-                }
-                extent = max(extent, noteX + width)
-                svg.rect(x: noteX, y: y, width: width, height: height, fillOpacity: 0.12)
-                svg.text(text, x: noteX + width / 2, y: y + height / 2, size: 12)
-                y += height + 14
-            case let .frameStart(kind, label):
-                frames.append((y, kind, label, []))
-                y += kind.isEmpty ? 10 : 30
-            case let .frameDivider(label):
-                guard !frames.isEmpty else { break }
-                frames[frames.count - 1].dividers.append((y, label))
-                y += 26
-            case .frameEnd:
-                guard let frame = frames.popLast() else { break }
-                let inset = Double(frames.count) * 8
-                let frameLeft = left + inset, frameWidth = right - left - 2 * inset
-                var frameMarkup = MermaidSVG(width: 0, height: 0, index: index)
-                frameMarkup.rect(x: frameLeft, y: frame.start, width: frameWidth, height: y - frame.start, fillOpacity: frame.kind.isEmpty ? 0.05 : 0.02)
-                if !frame.kind.isEmpty {
-                    let tag = frame.kind + (frame.label.isEmpty ? "" : " [\(frame.label)]")
-                    frameMarkup.text([tag], x: frameLeft + 6, y: frame.start + 12, anchor: "start", bold: true, size: 12)
-                }
-                for (dividerY, label) in frame.dividers {
-                    frameMarkup.line(x1: frameLeft, y1: dividerY, x2: frameLeft + frameWidth, y2: dividerY, dashed: true, width: 1)
-                    if !label.isEmpty { frameMarkup.text(["[\(label)]"], x: frameLeft + 6, y: dividerY + 12, anchor: "start", size: 12) }
-                }
-                drawn += frameMarkup.bodyMarkup
-                y += 10
-            }
-        }
-        let bottom = y + 10
-        var frame = MermaidSVG(width: max(right, extent + margin), height: bottom + headerHeight + margin, index: index)
+        let x = diagram.participants.indices.map { margin + widestHeader / 2 + Double($0) * spacing }
+        let right = (x.last ?? margin) + widestHeader / 2 + margin
+        var canvas = Canvas(
+            x: x, left: margin, right: right, index: index, autonumber: diagram.autonumber,
+            y: margin + headerHeight + 20, extent: right
+        )
+        for event in diagram.events { canvas.draw(event) }
+        let bottom = canvas.y + 10
+        var frame = MermaidSVG(width: max(right, canvas.extent + margin), height: bottom + headerHeight + margin, index: index)
         for (offset, participant) in diagram.participants.enumerated() {
             frame.line(x1: x[offset], y1: margin + headerHeight, x2: x[offset], y2: bottom, dashed: true, width: 1)
             let width = headerWidths[offset]
@@ -864,9 +816,135 @@ enum MermaidSequenceLayout {
                 frame.text(participant.label, x: x[offset], y: top + headerHeight / 2)
             }
         }
-        frame.append(drawn)
-        frame.append(svg.bodyMarkup)
+        frame.append(canvas.drawn)
+        frame.append(canvas.svg.bodyMarkup)
         return frame.finish()
+    }
+
+    private static func participantSpacing(_ events: [MermaidSequence.Event], widestHeader: Double) -> Double {
+        var spacing = widestHeader + 40
+        for event in events {
+            if case let .message(from, to, text, _, _, _) = event, from != to {
+                let width = (text.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0) + 36
+                spacing = max(spacing, min(width / Double(abs(to - from)), 420))
+            }
+        }
+        return spacing
+    }
+
+    private struct Frame {
+        let start: Double
+        let kind: String
+        let label: String
+        var dividers: [(Double, String)] = []
+    }
+
+    private struct Canvas {
+        let x: [Double]
+        let left: Double
+        let right: Double
+        let index: Int
+        let autonumber: Bool
+        var y: Double
+        var extent: Double
+        var svg: MermaidSVG
+        var frames: [Frame] = []
+        var number = 0
+        var drawn = ""
+
+        init(x: [Double], left: Double, right: Double, index: Int, autonumber: Bool, y: Double, extent: Double) {
+            self.x = x
+            self.left = left
+            self.right = right
+            self.index = index
+            self.autonumber = autonumber
+            self.y = y
+            self.extent = extent
+            svg = MermaidSVG(width: 0, height: 0, index: index)
+        }
+
+        mutating func draw(_ event: MermaidSequence.Event) {
+            switch event {
+            case let .message(from, to, text, dashed, arrow, cross):
+                number += 1
+                let lines = autonumber ? ["\(number). " + (text.first ?? "")] + text.dropFirst() : text
+                if from == to {
+                    selfMessage(at: from, lines: lines, dashed: dashed, arrow: arrow)
+                } else {
+                    message(from: from, to: to, lines: lines, dashed: dashed, arrow: arrow, cross: cross)
+                }
+            case let .note(first, last, side, text):
+                note(first: first, last: last, side: side, text: text)
+            case let .frameStart(kind, label):
+                frames.append(Frame(start: y, kind: kind, label: label))
+                y += kind.isEmpty ? 10 : 30
+            case let .frameDivider(label):
+                guard !frames.isEmpty else { break }
+                frames[frames.count - 1].dividers.append((y, label))
+                y += 26
+            case .frameEnd:
+                guard let frame = frames.popLast() else { break }
+                close(frame)
+            }
+        }
+
+        private mutating func selfMessage(at participant: Int, lines: [String], dashed: Bool, arrow: Bool) {
+            let textHeight = Double(lines.count) * MermaidLayout.lineHeight
+            let labelWidth = lines.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0
+            extent = max(extent, x[participant] + 10 + max(labelWidth, 40))
+            svg.text(lines, x: x[participant] + 10, y: y + textHeight / 2 - 4, anchor: "start", size: 12)
+            let top = y + textHeight + 2
+            svg.path("M\(MermaidLayout.n(x[participant])),\(MermaidLayout.n(top)) h36 v22 h-36", dotted: dashed, thick: false,
+                     arrowStart: false, arrowEnd: arrow)
+            y = top + 36
+        }
+
+        private mutating func message(from: Int, to: Int, lines: [String], dashed: Bool, arrow: Bool, cross: Bool) {
+            let textHeight = Double(lines.count) * MermaidLayout.lineHeight
+            svg.text(lines, x: (x[from] + x[to]) / 2, y: y + textHeight / 2 - 2, size: 12)
+            let lineY = y + textHeight + 4
+            svg.line(x1: x[from], y1: lineY, x2: x[to], y2: lineY, dashed: dashed, arrow: arrow)
+            if cross {
+                let cx = x[to] + (x[to] > x[from] ? -6 : 6)
+                svg.line(x1: cx - 5, y1: lineY - 5, x2: cx + 5, y2: lineY + 5)
+                svg.line(x1: cx - 5, y1: lineY + 5, x2: cx + 5, y2: lineY - 5)
+            }
+            y = lineY + 18
+        }
+
+        private mutating func note(first: Int, last: Int, side: String, text: [String]) {
+            let textWidth = (text.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0) + 20
+            let height = Double(text.count) * MermaidLayout.lineHeight + 12
+            let noteX: Double, width: Double
+            switch side {
+            case "left": width = textWidth; noteX = max(2, x[first] - 10 - width)
+            case "right": width = textWidth; noteX = x[first] + 10
+            default:
+                width = max(textWidth, x[last] - x[first] + 40)
+                noteX = (x[first] + x[last]) / 2 - width / 2
+            }
+            extent = max(extent, noteX + width)
+            svg.rect(x: noteX, y: y, width: width, height: height, fillOpacity: 0.12)
+            svg.text(text, x: noteX + width / 2, y: y + height / 2, size: 12)
+            y += height + 14
+        }
+
+        private mutating func close(_ frame: Frame) {
+            let inset = Double(frames.count) * 8
+            let frameLeft = left + inset, frameWidth = right - left - 2 * inset
+            var frameMarkup = MermaidSVG(width: 0, height: 0, index: index)
+            frameMarkup.rect(x: frameLeft, y: frame.start, width: frameWidth, height: y - frame.start, fillOpacity: frame.kind.isEmpty ? 0.05 : 0.02)
+            if !frame.kind.isEmpty {
+                let tag = frame.kind + (frame.label.isEmpty ? "" : " [\(frame.label)]")
+                frameMarkup.text([tag], x: frameLeft + 6, y: frame.start + 12, anchor: "start", bold: true, size: 12)
+            }
+            for (dividerY, label) in frame.dividers {
+                frameMarkup.line(x1: frameLeft, y1: dividerY, x2: frameLeft + frameWidth, y2: dividerY, dashed: true, width: 1)
+                if !label.isEmpty { frameMarkup.text(["[\(label)]"], x: frameLeft + 6, y: dividerY + 12, anchor: "start", size: 12) }
+            }
+            drawn += frameMarkup.bodyMarkup
+            y += 10
+        }
     }
 }
 

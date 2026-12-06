@@ -89,11 +89,11 @@ public enum ComicPanelLayout {
         _ rects: [AIRect], direction: ComicPanelReadingDirection, gutterTolerance: Double = Options.standard.gutterTolerance
     ) -> [AIRect] {
         guard rects.count > 1 else { return rects }
-        let rows = groups(rects, tolerance: gutterTolerance, start: \.minY, end: \.maxY)
+        let rows = groups(rects, tolerance: gutterTolerance, axis: .vertical)
         if rows.count > 1 {
             return rows.flatMap { ordered($0, direction: direction, gutterTolerance: gutterTolerance) }
         }
-        var columns = groups(rects, tolerance: gutterTolerance, start: \.minX, end: \.maxX)
+        var columns = groups(rects, tolerance: gutterTolerance, axis: .horizontal)
         if columns.count > 1 {
             if direction == .rightToLeft { columns.reverse() }
             return columns.flatMap { ordered($0, direction: direction, gutterTolerance: gutterTolerance) }
@@ -101,30 +101,39 @@ public enum ComicPanelLayout {
         return banded(rects, direction: direction)
     }
 
-    private static func groups(
-        _ rects: [AIRect], tolerance: Double, start: KeyPath<AIRect, Double>, end: KeyPath<AIRect, Double>
-    ) -> [[AIRect]] {
-        let sorted = rects.sorted {
-            if $0[keyPath: start] != $1[keyPath: start] { return $0[keyPath: start] < $1[keyPath: start] }
-            return $0[keyPath: end] < $1[keyPath: end]
+    private enum Axis {
+        case horizontal, vertical
+
+        func span(of rect: AIRect) -> (start: Double, end: Double) {
+            switch self {
+            case .horizontal: return (rect.minX, rect.maxX)
+            case .vertical: return (rect.minY, rect.maxY)
+            }
+        }
+    }
+
+    private static func groups(_ rects: [AIRect], tolerance: Double, axis: Axis) -> [[AIRect]] {
+        let sorted = rects.map { (span: axis.span(of: $0), rect: $0) }.sorted {
+            if $0.span.start != $1.span.start { return $0.span.start < $1.span.start }
+            return $0.span.end < $1.span.end
         }
         var result: [[AIRect]] = []
         var groupEnd = -Double.infinity
         var groupExtent = Double.infinity
-        for rect in sorted {
-            let extent = rect[keyPath: end] - rect[keyPath: start]
-            let overlap = groupEnd - rect[keyPath: start]
+        for (span, rect) in sorted {
+            let extent = span.end - span.start
+            let overlap = groupEnd - span.start
             if result.isEmpty || overlap > tolerance * min(extent, groupExtent) {
                 if result.isEmpty {
                     result.append([rect])
                 } else {
                     result[result.count - 1].append(rect)
                 }
-                groupEnd = max(groupEnd, rect[keyPath: end])
+                groupEnd = max(groupEnd, span.end)
                 groupExtent = min(groupExtent, extent)
             } else {
                 result.append([rect])
-                groupEnd = rect[keyPath: end]
+                groupEnd = span.end
                 groupExtent = extent
             }
         }
@@ -183,18 +192,14 @@ public enum ComicMaskPanelExtractor {
     public static func boxes(
         mask: [UInt8], width: Int, height: Int, threshold: UInt8 = 128, minimumArea: Double = 0.01
     ) -> [ComicPanelCandidate] {
-        guard width > 0, height > 0, mask.count >= width * height else { return [] }
-        var visited = [Bool](repeating: false, count: width * height)
+        guard width > 0, height > 0 else { return [] }
+        let (count, overflow) = width.multipliedReportingOverflow(by: height)
+        guard !overflow, mask.count >= count else { return [] }
+        var pending = mask.prefix(count).map { $0 >= threshold }
         var stack: [Int] = []
-        func visit(_ index: Int) {
-            if !visited[index], mask[index] >= threshold {
-                visited[index] = true
-                stack.append(index)
-            }
-        }
         var result: [ComicPanelCandidate] = []
-        for start in 0..<(width * height) where !visited[start] && mask[start] >= threshold {
-            visited[start] = true
+        for start in 0..<count where pending[start] {
+            pending[start] = false
             stack.append(start)
             var minX = width, minY = height, maxX = -1, maxY = -1
             var filled = 0
@@ -206,10 +211,10 @@ public enum ComicMaskPanelExtractor {
                 maxX = max(maxX, x)
                 minY = min(minY, y)
                 maxY = max(maxY, y)
-                if x > 0 { visit(index - 1) }
-                if x + 1 < width { visit(index + 1) }
-                if y > 0 { visit(index - width) }
-                if y + 1 < height { visit(index + width) }
+                if x > 0, pending[index - 1] { pending[index - 1] = false; stack.append(index - 1) }
+                if x + 1 < width, pending[index + 1] { pending[index + 1] = false; stack.append(index + 1) }
+                if y > 0, pending[index - width] { pending[index - width] = false; stack.append(index - width) }
+                if y + 1 < height, pending[index + width] { pending[index + width] = false; stack.append(index + width) }
             }
             let boxWidth = maxX - minX + 1
             let boxHeight = maxY - minY + 1

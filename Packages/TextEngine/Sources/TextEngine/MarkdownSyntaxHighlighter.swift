@@ -53,129 +53,126 @@ public enum SyntaxHighlighter {
             html.escaped(String(plain))
             plain = String.UnicodeScalarView()
         }
-        func emit(_ cls: String, _ range: Range<Int>) {
-            flushPlain()
-            html += "<span class=\"tok-\(cls)\">"
-            html.escaped(String(String.UnicodeScalarView(s[range])))
-            html += "</span>"
-        }
-        func starts(_ token: String, at index: Int) -> Bool {
-            var position = index
-            for scalar in token.unicodeScalars {
-                guard position < s.count, s[position] == scalar else { return false }
-                position += 1
+        var index = 0
+        while index < s.count {
+            guard !html.exceeded else { return }
+            guard let token = token(in: s, at: index, language: language) else {
+                plain.append(s[index])
+                index += 1
+                continue
             }
-            return true
+            flushPlain()
+            switch token {
+            case let .span(cls, end, text):
+                html += "<span class=\"tok-\(cls)\">"
+                html.escaped(text ?? MDText.string(s[index..<end]))
+                html += "</span>"
+                index = end
+            case let .word(text, end):
+                html.escaped(text)
+                index = end
+            }
         }
-        func lineEnd(from index: Int) -> Int {
+        flushPlain()
+    }
+
+    private enum Token {
+        case span(String, end: Int, text: String? = nil)
+        case word(String, end: Int)
+    }
+
+    private static func token(in s: [Unicode.Scalar], at index: Int, language: Language) -> Token? {
+        let c = s[index]
+        if let end = commentEnd(s, at: index, language: language) { return .span("com", end: end) }
+        if language.quotes.contains(c) { return quoted(s, at: index, language: language) }
+        if let end = numberEnd(s, at: index) { return .span("num", end: end) }
+        if language.dollarVariables, let end = variableEnd(s, at: index) { return .span("var", end: end) }
+        if language.atAttributes, c == "@", index + 1 < s.count, isIdentifierStart(s[index + 1]) {
+            return .span("attr", end: identifierEnd(s, from: index + 1))
+        }
+        if isIdentifierStart(c), index == 0 || !isIdentifierPart(s[index - 1]) {
+            return identifier(s, at: index, language: language)
+        }
+        return nil
+    }
+
+    private static func starts(_ token: String, in s: [Unicode.Scalar], at index: Int) -> Bool {
+        var position = index
+        for scalar in token.unicodeScalars {
+            guard position < s.count, s[position] == scalar else { return false }
+            position += 1
+        }
+        return true
+    }
+
+    private static func commentEnd(_ s: [Unicode.Scalar], at index: Int, language: Language) -> Int? {
+        if language.lineComments.contains(where: { starts($0, in: s, at: index) }),
+           !language.hashCommentsAtWordStart || index == 0 || isSpace(s[index - 1]) {
             var end = index
             while end < s.count, s[end] != "\n" { end += 1 }
             return end
         }
-        var index = 0
-        while index < s.count {
-            guard !html.exceeded else { return }
-            let c = s[index]
-            if let comment = language.lineComments.first(where: { starts($0, at: index) }),
-               !language.hashCommentsAtWordStart || index == 0 || isSpace(s[index - 1]) {
-                _ = comment
-                let end = lineEnd(from: index)
-                emit("com", index..<end)
-                index = end
-                continue
-            }
-            if let block = language.blockComment, starts(block.open, at: index) {
-                var end = index + block.open.unicodeScalars.count
-                while end < s.count, !starts(block.close, at: end) { end += 1 }
-                end = min(s.count, end + block.close.unicodeScalars.count)
-                emit("com", index..<end)
-                index = end
-                continue
-            }
-            if language.quotes.contains(c) {
-                if language.lifetimes, c == "'", !isCharLiteral(s, at: index) {
-                    let end = identifierEnd(s, from: index + 1)
-                    emit("attr", index..<max(index + 1, end))
-                    index = max(index + 1, end)
-                    continue
-                }
-                let end = stringEnd(s, at: index, language: language)
-                var cls = "str"
-                if language.keyStrings {
-                    var next = end
-                    while next < s.count, isSpace(s[next]), s[next] != "\n" { next += 1 }
-                    if next < s.count, s[next] == ":" { cls = "key" }
-                }
-                emit(cls, index..<end)
-                index = end
-                continue
-            }
-            if isDigit(c) || (c == "." && index + 1 < s.count && isDigit(s[index + 1])),
-               index == 0 || !isIdentifierPart(s[index - 1]) {
-                var end = index + 1
-                while end < s.count {
-                    let next = s[end]
-                    if isIdentifierPart(next) || next == "." {
-                        end += 1
-                    } else if (next == "+" || next == "-"), s[end - 1] == "e" || s[end - 1] == "E", !starts("0x", at: index) {
-                        end += 1
-                    } else {
-                        break
-                    }
-                }
-                emit("num", index..<end)
-                index = end
-                continue
-            }
-            if language.dollarVariables, c == "$", index + 1 < s.count {
-                var end = index + 1
-                if s[end] == "{" {
-                    while end < s.count, s[end] != "}", s[end] != "\n" { end += 1 }
-                    end = min(s.count, end + 1)
-                } else if isIdentifierStart(s[end]) {
-                    end = identifierEnd(s, from: end)
-                } else if isDigit(s[end]) || "@#?!$*-".unicodeScalars.contains(s[end]) {
-                    end += 1
-                }
-                if end > index + 1 {
-                    emit("var", index..<end)
-                    index = end
-                    continue
-                }
-            }
-            if language.atAttributes, c == "@", index + 1 < s.count, isIdentifierStart(s[index + 1]) {
-                let end = identifierEnd(s, from: index + 1)
-                emit("attr", index..<end)
-                index = end
-                continue
-            }
-            if isIdentifierStart(c), index == 0 || !isIdentifierPart(s[index - 1]) {
-                let end = identifierEnd(s, from: index)
-                let word = String(String.UnicodeScalarView(s[index..<end]))
-                let key = language.caseInsensitive ? word.lowercased() : word
-                if language.keywords.contains(key) {
-                    emit("kw", index..<end)
-                } else if language.literals.contains(key) {
-                    emit("lit", index..<end)
-                } else if language.types.contains(key) || (language.capitalizedTypes && c.properties.isUppercase) {
-                    emit("type", index..<end)
-                } else {
-                    var next = end
-                    while next < s.count, s[next] == " " { next += 1 }
-                    if next < s.count, s[next] == "(" {
-                        emit("fn", index..<end)
-                    } else {
-                        flushPlain()
-                        html.escaped(word)
-                    }
-                }
-                index = end
-                continue
-            }
-            plain.append(c)
-            index += 1
+        guard let block = language.blockComment, starts(block.open, in: s, at: index) else { return nil }
+        var end = index + block.open.unicodeScalars.count
+        while end < s.count, !starts(block.close, in: s, at: end) { end += 1 }
+        return min(s.count, end + block.close.unicodeScalars.count)
+    }
+
+    private static func quoted(_ s: [Unicode.Scalar], at index: Int, language: Language) -> Token {
+        if language.lifetimes, s[index] == "'", !isCharLiteral(s, at: index) {
+            return .span("attr", end: max(index + 1, identifierEnd(s, from: index + 1)))
         }
-        flushPlain()
+        let end = stringEnd(s, at: index, language: language)
+        guard language.keyStrings else { return .span("str", end: end) }
+        var next = end
+        while next < s.count, isSpace(s[next]), s[next] != "\n" { next += 1 }
+        return .span(next < s.count && s[next] == ":" ? "key" : "str", end: end)
+    }
+
+    private static func numberEnd(_ s: [Unicode.Scalar], at index: Int) -> Int? {
+        let c = s[index]
+        guard isDigit(c) || (c == "." && index + 1 < s.count && isDigit(s[index + 1])),
+              index == 0 || !isIdentifierPart(s[index - 1]) else { return nil }
+        var end = index + 1
+        while end < s.count {
+            let next = s[end]
+            if isIdentifierPart(next) || next == "." {
+                end += 1
+            } else if (next == "+" || next == "-"), s[end - 1] == "e" || s[end - 1] == "E", !starts("0x", in: s, at: index) {
+                end += 1
+            } else {
+                break
+            }
+        }
+        return end
+    }
+
+    private static func variableEnd(_ s: [Unicode.Scalar], at index: Int) -> Int? {
+        guard s[index] == "$", index + 1 < s.count else { return nil }
+        var end = index + 1
+        if s[end] == "{" {
+            while end < s.count, s[end] != "}", s[end] != "\n" { end += 1 }
+            end = min(s.count, end + 1)
+        } else if isIdentifierStart(s[end]) {
+            end = identifierEnd(s, from: end)
+        } else if isDigit(s[end]) || "@#?!$*-".unicodeScalars.contains(s[end]) {
+            end += 1
+        }
+        return end > index + 1 ? end : nil
+    }
+
+    private static func identifier(_ s: [Unicode.Scalar], at index: Int, language: Language) -> Token {
+        let end = identifierEnd(s, from: index)
+        let word = MDText.string(s[index..<end])
+        let key = language.caseInsensitive ? word.lowercased() : word
+        if language.keywords.contains(key) { return .span("kw", end: end, text: word) }
+        if language.literals.contains(key) { return .span("lit", end: end, text: word) }
+        if language.types.contains(key) || (language.capitalizedTypes && s[index].properties.isUppercase) {
+            return .span("type", end: end, text: word)
+        }
+        var next = end
+        while next < s.count, s[next] == " " { next += 1 }
+        return next < s.count && s[next] == "(" ? .span("fn", end: end, text: word) : .word(word, end: end)
     }
 
     private static func isSpace(_ c: Unicode.Scalar) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
