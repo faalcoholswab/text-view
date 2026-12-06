@@ -5,27 +5,28 @@ import XCTest
 final class ReaderNavigationPropertyTests: XCTestCase {
     func testJumpReturnMatchesBrowsingAndSwapLawsForEveryShortTrace() throws {
         enum Event: CustomStringConvertible {
-            case jump(Int, Int), take(Int), clear
+            case jump(Int, Int), take(Int), turn, clear
             var description: String {
                 switch self {
                 case let .jump(place, time): return "jump(\(place),\(time))"
                 case let .take(place): return "take(\(place))"
+                case .turn: return "turn"
                 case .clear: return "clear"
                 }
             }
         }
         enum Model {
-            case empty, browsing(Int, Int), swapped(Int, Bool)
+            case empty, browsing(Int, Int, Int), swapped(Int, Bool, Int)
             var view: (Int?, ReaderJumpDirection) {
                 switch self {
                 case .empty: return (nil, .back)
-                case let .browsing(place, _): return (place, .back)
-                case let .swapped(place, forward): return (place, forward ? .forward : .back)
+                case let .browsing(place, _, _): return (place, .back)
+                case let .swapped(place, forward, _): return (place, forward ? .forward : .back)
                 }
             }
         }
         let places = [0, 1]
-        let events: [Event] = [.clear] + places.map(Event.take) + places.flatMap { place in
+        let events: [Event] = [.clear, .turn] + places.map(Event.take) + places.flatMap { place in
             [0, 1, 119, 120, 121, 239].map { .jump(place, $0) }
         }
         func check(_ actual: ReaderJumpReturn<Int>, _ model: Model, trace: [Event], depth: Int) throws {
@@ -36,17 +37,29 @@ final class ReaderNavigationPropertyTests: XCTestCase {
                 let path = trace + [event]
                 switch event {
                 case let .jump(place, time):
-                    if case let .browsing(first, previous) = model, (previous..<(previous + 120)).contains(time) {
-                        expected = .browsing(first, time)
+                    if case let .browsing(first, previous, _) = model, (previous..<(previous + 120)).contains(time) {
+                        expected = .browsing(first, time, 0)
                     } else {
-                        expected = .browsing(place, time)
+                        expected = .browsing(place, time, 0)
                     }
                     next.willJump(from: place, at: Double(time))
                 case let .take(place):
                     let (target, direction) = model.view
                     let destination = target == place ? nil : target
                     try requireReaderProperty(next.take(current: place) == destination, "\(path) destination")
-                    expected = destination == nil ? .empty : .swapped(place, direction == .back)
+                    expected = destination == nil ? .empty : .swapped(place, direction == .back, 0)
+                case .turn:
+                    next.didTurnPage()
+                    switch model {
+                    case .empty:
+                        expected = .empty
+                    case let .browsing(first, previous, turns):
+                        expected = turns + 1 >= ReaderJumpReturn<Int>.pageTurnLimit
+                            ? .empty : .browsing(first, previous, turns + 1)
+                    case let .swapped(target, forward, turns):
+                        expected = turns + 1 >= ReaderJumpReturn<Int>.pageTurnLimit
+                            ? .empty : .swapped(target, forward, turns + 1)
+                    }
                 case .clear:
                     next.clear()
                     expected = .empty

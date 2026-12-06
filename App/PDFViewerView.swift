@@ -198,6 +198,10 @@ struct PDFViewerView: View {
                 chrome.noteInteraction()
                 model.scrub(to: page)
             },
+            step: { page in
+                chrome.noteInteraction()
+                model.turnPage(page - model.currentPage)
+            },
             returnFromJump: {
                 chrome.noteInteraction()
                 model.returnFromJump()
@@ -399,7 +403,7 @@ struct PDFViewerView: View {
     private func turnPage(_ step: Int) -> Bool {
         guard canTurnPage(step) else { return false }
         chrome.noteInteraction()
-        model.go(to: model.currentPage + step)
+        model.turnPage(step)
         return true
     }
 
@@ -518,6 +522,7 @@ private struct PDFBottomChrome: View {
     let showsThumbnails: Bool
     let thumbnailsObscured: Bool
     let go: (Int) -> Void
+    let step: (Int) -> Void
     let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
     let thumbnailScrubbingChanged: (Bool) -> Void
@@ -535,7 +540,7 @@ private struct PDFBottomChrome: View {
             }
             PageReaderControls(
                 page: model.currentPage, pageCount: model.pageCount, enabled: model.canNavigate,
-                rightToLeft: false, palette: palette, go: go, scrubbingChanged: scrubbingChanged,
+                rightToLeft: false, palette: palette, go: go, step: step, scrubbingChanged: scrubbingChanged,
                 showsSlider: thumbnailURL == nil
             )
         }

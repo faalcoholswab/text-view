@@ -578,6 +578,10 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
         public enum ImageZoomTrigger: String, Codable, CaseIterable, Sendable { case longPress, tap, off }
+        public enum ImageGalleryExitBehavior: String, Codable, CaseIterable, Sendable {
+            case stayAtOriginal
+            case moveToLastViewed
+        }
         public enum TapZoneLayout: String, Codable, CaseIterable, Sendable {
             case leftRight
             case topBottom
@@ -602,6 +606,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public var readingGuideDimming: ReadingGuideDimming
         public var keepScreenAwake: Bool
         public var imageZoomTrigger: ImageZoomTrigger
+        public var imageGalleryExitBehavior: ImageGalleryExitBehavior
         public var showQuickNavigationButtons: Bool
         // Unused by readers; retained in settings, backups and sync payloads for compatibility.
         public var autoPageTurnInterval: Double {
@@ -622,6 +627,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public init(
             autoHideChrome: Bool = true, showStatusFooter: Bool = true, pageTransition: PageTransition = .instant,
             reverseTapZones: Bool = false, keepScreenAwake: Bool = false, imageZoomTrigger: ImageZoomTrigger = .longPress,
+            imageGalleryExitBehavior: ImageGalleryExitBehavior = .stayAtOriginal,
             showQuickNavigationButtons: Bool = true,
             autoPageTurnInterval: Double = ReaderBehavior.defaultAutoPageTurnInterval,
             speechSkipSymbols: Bool = true,
@@ -649,6 +655,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             self.reverseTapZones = reverseTapZones
             self.keepScreenAwake = keepScreenAwake
             self.imageZoomTrigger = imageZoomTrigger
+            self.imageGalleryExitBehavior = imageGalleryExitBehavior
             self.showQuickNavigationButtons = showQuickNavigationButtons
             self.autoPageTurnInterval = Self.validatedAutoPageTurnInterval(autoPageTurnInterval)
             self.speechSkipSymbols = speechSkipSymbols
@@ -678,6 +685,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             case legacySpeechSkippedCharacters = "speechSkippedCharacters"
             case tapZoneLayout, speechDimScreen, speechPauseOnHeadphoneDisconnect, showFooterProgress
             case pageTransitionRevision, readingGuideEnabled, readingGuideDimming, speechKeepsScreenAwake
+            case imageGalleryExitBehavior
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -689,6 +697,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             try values.encode(reverseTapZones, forKey: .reverseTapZones)
             try values.encode(keepScreenAwake, forKey: .keepScreenAwake)
             try values.encode(imageZoomTrigger, forKey: .imageZoomTrigger)
+            try values.encode(imageGalleryExitBehavior, forKey: .imageGalleryExitBehavior)
             try values.encode(showQuickNavigationButtons, forKey: .showQuickNavigationButtons)
             try values.encode(autoPageTurnInterval, forKey: .autoPageTurnInterval)
             try values.encode(speechSkipSymbols, forKey: .speechSkipSymbols)
@@ -719,6 +728,9 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
                 reverseTapZones: values.lenientBool(forKey: .reverseTapZones) ?? defaults.reverseTapZones,
                 keepScreenAwake: values.lenientBool(forKey: .keepScreenAwake) ?? defaults.keepScreenAwake,
                 imageZoomTrigger: try values.enumValue(forKey: .imageZoomTrigger, default: defaults.imageZoomTrigger),
+                imageGalleryExitBehavior: try values.enumValue(
+                    forKey: .imageGalleryExitBehavior, default: defaults.imageGalleryExitBehavior
+                ),
                 showQuickNavigationButtons: values.lenientBool(forKey: .showQuickNavigationButtons)
                     ?? defaults.showQuickNavigationButtons,
                 autoPageTurnInterval: values.lenientDouble(forKey: .autoPageTurnInterval)

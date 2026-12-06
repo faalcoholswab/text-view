@@ -1492,8 +1492,15 @@ struct EPUBImageZoomSection: View {
                     Text(trigger.koreanName).tag(trigger)
                 }
             }
+            if store.value.reader.imageZoomTrigger != .off {
+                Picker("그림 뷰어 닫을 때", selection: $store.value.reader.imageGalleryExitBehavior) {
+                    ForEach(ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior.allCases, id: \.self) { behavior in
+                        Text(behavior.koreanName).tag(behavior)
+                    }
+                }
+            }
         } footer: {
-            Text("길게 누르기를 고르면 그림을 한 번 눌러도 확대되지 않고 다른 곳을 누를 때처럼 쪽을 넘기거나 메뉴를 열어서, 그림이 많은 책도 넘기다 실수로 확대되지 않아요. 한 번 탭은 그림 가운데를 누르면 확대하고, 끄기는 그림을 확대하지 않아요.")
+            Text("길게 누르기를 고르면 그림을 한 번 눌러도 확대되지 않고 다른 곳을 누를 때처럼 쪽을 넘기거나 메뉴를 열어서, 그림이 많은 책도 넘기다 실수로 확대되지 않아요. 한 번 탭은 그림 가운데를 누르면 확대하고, 끄기는 그림을 확대하지 않아요. 그림 뷰어에서는 책 안의 그림을 좌우로 넘겨 볼 수 있어요.")
         }
     }
 }
@@ -1596,6 +1603,15 @@ extension ViewerSettings.ReaderBehavior.ImageZoomTrigger {
         case .longPress: return String(localized: "길게 누르기")
         case .tap: return String(localized: "한 번 탭")
         case .off: return String(localized: "끄기")
+        }
+    }
+}
+
+extension ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior {
+    var koreanName: String {
+        switch self {
+        case .stayAtOriginal: return String(localized: "처음 누른 위치 유지")
+        case .moveToLastViewed: return String(localized: "마지막으로 본 그림으로 이동")
         }
     }
 }

@@ -59,6 +59,11 @@ enum EPUBBridgeScript {
             var object: [String: Any] = ["query": query, "occurrence": max(occurrence, 0)]
             if let expectedCount { object["expected"] = expectedCount }
             return object
+        case let .image(source, occurrence, dataIndex):
+            var object: [String: Any] = ["occurrence": max(occurrence, 0)]
+            if let source { object["source"] = source }
+            if let dataIndex { object["dataIndex"] = max(dataIndex, 0) }
+            return ["image": object]
         }
     }
 
@@ -219,7 +224,7 @@ enum EPUBBridgeScript {
         if (!event.repeat) { turn(step, true); }
       }, { capture: true });
       const scroller = () => document.scrollingElement || document.documentElement;
-      const isProgressTarget = () => !target.fragment && !target.query && !target.annotation;
+      const isProgressTarget = () => !target.fragment && !target.query && !target.annotation && !target.image;
 
       // A standalone SVG chapter has no head or body; its style element is an SVG one.
       const isSVGRoot = () => !!document.documentElement && document.documentElement.namespaceURI === SVG;
@@ -744,6 +749,7 @@ enum EPUBBridgeScript {
           const next = currentPage + step;
           if (next >= 0 && next < pageCount) {
             acceptManualMove();
+            post({ type: 'pageTurn', token });
             const move = () => {
               // Hit-test the destination before the body is translated for the visual slide.
               showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
@@ -758,6 +764,7 @@ enum EPUBBridgeScript {
           const max = maxScroll();
           if (step > 0 ? distance < max - 0.5 : distance > 0.5) {
             acceptManualMove();
+            post({ type: 'pageTurn', token });
             manualScrolling = true;
             speechInput = inputSerial;
             userUntil = Date.now() + 900;
@@ -1344,6 +1351,34 @@ enum EPUBBridgeScript {
             return;
           }
         }
+        if (target.image) {
+          if (isSVGRoot()) { return; }
+          let element = null;
+          if (target.image.dataIndex != null) {
+            const wantedIndex = Number(target.image.dataIndex) || 0;
+            let dataIndex = 0;
+            for (const node of document.querySelectorAll('img, image')) {
+              const raw = catalogImageSource(node);
+              if (isSupportedDataImage(raw)) {
+                if (dataIndex === wantedIndex) { element = node; break; }
+                dataIndex += 1;
+              }
+            }
+          } else {
+            const wanted = normalizeImageKey(String(target.image.source || ''));
+            const occurrence = Number(target.image.occurrence) || 0;
+            const matches = [];
+            for (const node of document.querySelectorAll('img, image')) {
+              if (normalizeImageKey(catalogImageSource(node)) === wanted) { matches.push(node); }
+            }
+            element = matches[occurrence] || matches[0];
+          }
+          if (element) {
+            if (isPaged() || verticalWriting()) { reveal(firstRect(element), 0); }
+            else { element.scrollIntoView({ block: 'center' }); }
+            return;
+          }
+        }
         if (target.query) {
           if (findText(target.query, target.occurrence || 0, target.expected)) { return; }
           // Never another occurrence: the chapter top, and the app tells the reader.
@@ -1509,31 +1544,100 @@ enum EPUBBridgeScript {
         });
       }
 
+      const SUPPORTED_DATA_IMAGE_TYPES = new Set([
+        'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'
+      ]);
+      const isSupportedDataImage = (raw) => {
+        if (!raw || raw.slice(0, 5).toLowerCase() !== 'data:') { return false; }
+        const comma = raw.indexOf(',');
+        if (comma < 0) { return false; }
+        const mime = raw.slice(5, comma).split(';')[0].trim().toLowerCase();
+        return SUPPORTED_DATA_IMAGE_TYPES.has(mime);
+      };
+      const catalogImageSource = (element) => {
+        if (!element) { return ''; }
+        const name = (element.localName || '').toLowerCase();
+        let raw = '';
+        if (name === 'img') {
+          raw = element.getAttribute('src') || '';
+        } else if (name === 'image') {
+          raw = element.getAttributeNS(XLINK, 'href') || element.getAttribute('href') || '';
+        }
+        raw = raw.trim();
+        if (!raw) { return ''; }
+        if (raw.slice(0, 5).toLowerCase() === 'data:') { return raw; }
+        try { return new URL(raw, document.baseURI).href; } catch (e) { return ''; }
+      };
+      const imageSource = (element) => {
+        if (!element) { return ''; }
+        let source = typeof element.currentSrc === 'string' && element.currentSrc ? element.currentSrc
+          : (typeof element.src === 'string' ? element.src : '');
+        if (!source) {
+          source = catalogImageSource(element);
+        }
+        return source ? String(source) : '';
+      };
+      const normalizeImageKey = (raw) => {
+        if (!raw) { return ''; }
+        if (raw.slice(0, 5).toLowerCase() === 'data:') { return raw; }
+        try {
+          const parsed = new URL(raw, document.baseURI);
+          try { return parsed.origin + decodeURIComponent(parsed.pathname); }
+          catch (e) { return parsed.origin + parsed.pathname; }
+        } catch (e) {
+          return raw;
+        }
+      };
+      const imageOccurrence = (element, catalogSource) => {
+        const key = normalizeImageKey(catalogSource);
+        let count = 0;
+        for (const node of document.querySelectorAll('img, image')) {
+          if (node === element) { return count; }
+          if (normalizeImageKey(catalogImageSource(node)) === key) { count += 1; }
+        }
+        return 0;
+      };
+      const wrappedRasterImage = (svg) => {
+        const images = svg.querySelectorAll('image');
+        if (images.length !== 1) { return null; }
+        if (svg.querySelector('path, circle, ellipse, rect, polygon, polyline, line, text, foreignObject, use')) {
+          return null;
+        }
+        return images[0];
+      };
       // The zoom view for a picture: the whole chapter when it is a standalone SVG, an inline
       // drawing, or an image. Pictures inside links belong to the link. Returns whether it opened.
       const zoomMode = () => (layout.imageZoom === 'tap' || layout.imageZoom === 'off') ? layout.imageZoom : 'longPress';
       function openZoom(origin, longPress) {
         if (!origin || !origin.closest || origin.closest('a')) { return false; }
         if (isSVGRoot()) {
-          post({ type: 'image', token, src: String(document.URL), longPress });
+          const url = String(document.URL);
+          post({ type: 'image', token, src: url, catalogSrc: url, occurrence: 0, longPress });
           return true;
         }
-        const inline = origin.closest('svg');
-        if (inline) {
-          const markup = serializeSVG(inline);
-          if (markup) { post({ type: 'svg', token, markup, longPress }); }
-          return !!markup;
+        let element = origin.closest('img, image');
+        if (!element) {
+          const inline = origin.closest('svg');
+          if (inline) {
+            const wrapped = wrappedRasterImage(inline);
+            if (wrapped) {
+              element = wrapped;
+            } else {
+              const markup = serializeSVG(inline);
+              if (markup) { post({ type: 'svg', token, markup, longPress }); }
+              return !!markup;
+            }
+          }
         }
-        const element = origin.closest('img, image');
         if (!element) { return false; }
-        let source = typeof element.currentSrc === 'string' && element.currentSrc ? element.currentSrc
-          : (typeof element.src === 'string' ? element.src : '');
-        if (!source) {
-          const raw = element.getAttributeNS(XLINK, 'href') || element.getAttribute('href');
-          if (raw) { try { source = new URL(raw, document.baseURI).href; } catch (e) {} }
-        }
+        const catalogSrc = catalogImageSource(element);
+        const source = imageSource(element) || catalogSrc;
         if (!source) { return false; }
-        post({ type: 'image', token, src: String(source), longPress });
+        const matchSrc = catalogSrc || source;
+        post({
+          type: 'image', token, src: source, catalogSrc: matchSrc,
+          occurrence: imageOccurrence(element, matchSrc), longPress
+        });
         return true;
       }
       const isPicture = (origin) => isSVGRoot() || (!!origin && !!origin.closest && !!origin.closest('img, image, svg')

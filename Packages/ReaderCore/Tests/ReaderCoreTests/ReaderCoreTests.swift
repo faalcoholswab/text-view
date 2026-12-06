@@ -466,6 +466,38 @@ final class ReaderCoreTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: tap).reader.imageZoomTrigger, .tap)
     }
 
+    func testImageGalleryExitBehaviorDefaultsRoundTripsAndDecodesLeniently() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(ViewerSettings().reader.imageGalleryExitBehavior, .stayAtOriginal)
+        XCTAssertEqual(
+            ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior.allCases,
+            [.stayAtOriginal, .moveToLastViewed]
+        )
+
+        for behavior in ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior.allCases {
+            let settings = ViewerSettings(reader: .init(imageGalleryExitBehavior: behavior))
+            try assertRoundTrip(settings)
+            let reader = try XCTUnwrap(try jsonObject(settings)["reader"] as? [String: Any])
+            XCTAssertEqual(reader["imageGalleryExitBehavior"] as? String, behavior.rawValue)
+        }
+
+        let legacy = Data(#"{"reader":{"autoHideChrome":false}}"#.utf8)
+        XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: legacy).reader.imageGalleryExitBehavior, .stayAtOriginal)
+
+        for invalid in [#""follow""#, "1", "null", "{}"] {
+            let json = Data(#"{"reader":{"imageGalleryExitBehavior":\#(invalid),"keepScreenAwake":true}}"#.utf8)
+            let reader = try decoder.decode(ViewerSettings.self, from: json).reader
+            XCTAssertEqual(reader.imageGalleryExitBehavior, .stayAtOriginal, invalid)
+            XCTAssertTrue(reader.keepScreenAwake, invalid)
+        }
+
+        let move = Data(#"{"reader":{"imageGalleryExitBehavior":"moveToLastViewed"}}"#.utf8)
+        XCTAssertEqual(
+            try decoder.decode(ViewerSettings.self, from: move).reader.imageGalleryExitBehavior,
+            .moveToLastViewed
+        )
+    }
+
     func testTextSettingsValidateInitialValuesAndAssignments() {
         var text = ViewerSettings.Text(fontSize: .nan, lineHeightMultiple: -1, horizontalMargin: -10)
         XCTAssertEqual(text.fontSize, 18)

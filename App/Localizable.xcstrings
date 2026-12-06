@@ -15728,6 +15728,94 @@
         "ja": {"stringUnit": {"state": "translated", "value": "アプリを完全に閉じてから開くと、最後に読んでいた本をすぐに開きます。シークレット書庫の本や、アプリロックがオンのときは開きません。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "完全关闭应用后再次打开时，会直接打开上次阅读的书。私密书库中的书以及开启 App 锁时不会打开。"}}
       }
+    },
+    "그림 뷰어 닫을 때": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "그림 뷰어 닫을 때"}},
+        "en": {"stringUnit": {"state": "translated", "value": "When Closing Image Viewer"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画像ビューアを閉じるとき"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭图片查看器时"}}
+      }
+    },
+    "처음 누른 위치 유지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "처음 누른 위치 유지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Stay at Original Position"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "元の位置を保つ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "留在原位置"}}
+      }
+    },
+    "마지막으로 본 그림으로 이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막으로 본 그림으로 이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move to Last Viewed Image"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最後に見た画像へ移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移动到最后查看的图片"}}
+      }
+    },
+    "길게 누르기를 고르면 그림을 한 번 눌러도 확대되지 않고 다른 곳을 누를 때처럼 쪽을 넘기거나 메뉴를 열어서, 그림이 많은 책도 넘기다 실수로 확대되지 않아요. 한 번 탭은 그림 가운데를 누르면 확대하고, 끄기는 그림을 확대하지 않아요. 그림 뷰어에서는 책 안의 그림을 좌우로 넘겨 볼 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "길게 누르기를 고르면 그림을 한 번 눌러도 확대되지 않고 다른 곳을 누를 때처럼 쪽을 넘기거나 메뉴를 열어서, 그림이 많은 책도 넘기다 실수로 확대되지 않아요. 한 번 탭은 그림 가운데를 누르면 확대하고, 끄기는 그림을 확대하지 않아요. 그림 뷰어에서는 책 안의 그림을 좌우로 넘겨 볼 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "With Long Press, a single tap on an illustration turns the page or toggles controls as usual, preventing accidental zooms in image-heavy books. Single Tap zooms when tapping the center of an image, and Off disables zooming. In the image viewer, swipe left or right to browse images in the book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "長押しを選ぶと、挿絵を1回タップしても拡大されず通常どおりページ送りやメニュー表示になるため、画像の多い本でも誤操作を防げます。1回タップは画像の中央をタップして拡大し、オフは拡大しません。画像ビューアでは左右にスワイプして本の中の画像を見られます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "选择长按时，单击插图不会放大，而是像点击其他区域一样翻页或切换菜单，避免图片较多的书籍误触放大。单击会在轻点图片中央时放大，关闭则不放大。在图片查看器中，可以左右滑动浏览书中的图片。"}}
+      }
+    },
+    "전체 %lld개 그림 중 %lld번째": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전체 %1$lld개 그림 중 %2$lld번째"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Image %2$lld of %1$lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全%1$lld枚の画像中%2$lld枚目"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共%1$lld张图片中的第%2$lld张"}}
+      }
+    },
+    "이전 그림": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이전 그림"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Previous Image"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前の画像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上一张图片"}}
+      }
+    },
+    "책의 이전 그림으로 이동해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책의 이전 그림으로 이동해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moves to the previous image in the book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本の中の前の画像へ移動します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移动到书中的上一张图片。"}}
+      }
+    },
+    "그림 이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "그림 이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Image Scrubber"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画像を移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "切换图片"}}
+      }
+    },
+    "전체 %lld개 중 %lld번째": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전체 %1$lld개 중 %2$lld번째"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%2$lld of %1$lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全%1$lld件中%2$lld番目"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共%1$lld张中的第%2$lld张"}}
+      }
+    },
+    "다음 그림": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 그림"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Next Image"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次の画像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一张图片"}}
+      }
+    },
+    "책의 다음 그림으로 이동해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책의 다음 그림으로 이동해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moves to the next image in the book."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本の中の次の画像へ移動します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移动到书中的下一张图片。"}}
+      }
     }
   },
   "version": "1.0"

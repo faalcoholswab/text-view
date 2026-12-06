@@ -831,8 +831,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
         return contentOffset.y >= pageLimit - 1
     }
 
-    private func turnPage(_ direction: Int, animated: Bool) -> Bool {
-        guard pendingPosition == nil, pageGeometry != nil, let pager else { return true }
+    private func turnPage(_ direction: Int, animated: Bool) -> TextPageStepResult {
+        guard pendingPosition == nil, pageGeometry != nil, let pager else { return .blocked }
         windowBoundary = nil
         let target: Int
         switch SpreadPaging.turn(
@@ -843,16 +843,16 @@ final class TextViewport: UITextView, UITextViewDelegate {
         case .restartPairing:
             spreadPairing = 0
             target = 0
-        case .adjacentWindow: return false
+        case .adjacentWindow: return .boundary
         case let .followingWindow(from: page), let .precedingWindow(endingAt: page):
             windowBoundary = document?.byteOffset(at: pager.range(page).location)
-            return false
+            return .boundary
         }
         pageIndex = target
         readingCharacter = pager.range(target).location
         showPage(transition: animated ? direction : 0)
         reportPosition(settled: true)
-        return true
+        return .moved
     }
 
     private var readableHeight: CGFloat { max(0, bounds.height - contentInset.top - contentInset.bottom) }
@@ -885,22 +885,22 @@ final class TextViewport: UITextView, UITextViewDelegate {
         return (top, document.nextWindowByteOffset)
     }
 
-    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> Bool {
+    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> TextPageStepResult {
         if paged { return turnPage(direction, animated: animated) }
         guard pendingPosition == nil, !isStepping, !isDragging, !isDecelerating,
-              readableHeight > 0 else { return true }
+              readableHeight > 0 else { return .blocked }
         let start = clampedOffset
-        if direction < 0 ? start <= 1 : start >= endOffset - 1 { return false }
+        if direction < 0 ? start <= 1 : start >= endOffset - 1 { return .boundary }
         let transientCover = !revealingChrome ? 0
             : direction > 0 ? max(0, shownBottomCover - contentInset.bottom) : shownTopCover
         let span = readableHeight - transientCover
-        guard span > 0 else { return true }
+        guard span > 0 else { return .blocked }
         let target = min(max(0, start + CGFloat(direction) * span * 0.92), endOffset)
         reportPosition()
         isStepping = true
         setReadingOffset(target, animated: animated)
         if !animated || abs(clampedOffset - target) < 0.5 { settleScroll() }
-        return true
+        return .moved
     }
 
     private func line(at y: CGFloat) -> (rect: CGRect, glyphs: NSRange)? {

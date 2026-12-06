@@ -791,7 +791,8 @@ struct TextViewerView: View {
         guard model.displayID == displayID, !autoScrollSuspended, let view = viewport.view,
               view.displayID == displayID else { return }
         if let vertical = view as? VerticalTextPageView, vertical.canAutoAdvance,
-           vertical.step(1, animated: pageTurnAnimated, revealingChrome: false) {
+           vertical.step(1, animated: pageTurnAnimated, revealingChrome: false) == .moved {
+            model.notePageTurn()
             _ = startAutoScroll()
         } else if model.canMoveForward {
             if let text = view as? TextViewport, let boundary = text.autoScrollBoundary() {
@@ -799,6 +800,7 @@ struct TextViewerView: View {
                 model.continueScrolling(1, top: boundary.top, end: boundary.end)
             } else if let vertical = view as? VerticalTextPageView {
                 autoScrollCarryFrom = displayID
+                model.notePageTurn()
                 model.next(from: vertical.windowBoundary)
             }
         }
@@ -848,15 +850,22 @@ struct TextViewerView: View {
             }
             if !paged { view.setRetainedChrome(chrome.isVisible) }
             let oldStart = continuingSpeech ? view.visibleSpeechStart() : nil
-            if view.step(step, animated: animated, revealingChrome: revealed) {
+            switch view.step(step, animated: animated, revealingChrome: revealed) {
+            case .moved:
+                model.notePageTurn()
                 if continuingSpeech, let start = view.visibleSpeechStart(), start != oldStart {
                     view.setSpokenBytes(nil)
                     model.restartReadAloud(at: start)
                 }
                 return true
+            case .blocked:
+                return true
+            case .boundary:
+                break
             }
         }
         guard step < 0 ? model.canMoveBack : model.canMoveForward else { return revealed }
+        model.notePageTurn()
         if let view, paged, animated {
             viewport.outgoingPage = view.outgoingPicture(turning: step)
         }

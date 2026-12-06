@@ -16,6 +16,7 @@ struct PDFPageRequest: Equatable {
     let token: Int
     let searchRange: NSRange?
     let showsSearchHighlight: Bool
+    let turnOrigin: Int?
 }
 
 @MainActor
@@ -124,8 +125,13 @@ final class PDFViewerViewModel {
     }
 
     func scrub(to page: Int) {
-        noteJump(to: page, minimumDistance: 1)
+        noteJump(to: page)
         go(to: page)
+    }
+
+    func turnPage(_ step: Int) {
+        guard canNavigate, (0..<pageCount).contains(currentPage + step) else { return }
+        go(to: currentPage + step, turnOrigin: currentPage)
     }
 
     func jump(toPage page: Int) {
@@ -143,12 +149,12 @@ final class PDFViewerViewModel {
         go(to: annotation)
     }
 
-    func go(to page: Int) {
+    func go(to page: Int, turnOrigin: Int? = nil) {
         guard canNavigate else { return }
         autoScroll.stop()
         let clamped = min(max(page, 0), pageCount - 1)
         if clamped != currentPage { currentPage = clamped }
-        request(clamped)
+        request(clamped, turnOrigin: turnOrigin)
     }
 
     func go(to hit: PDFSearchLocation) {
@@ -173,6 +179,9 @@ final class PDFViewerViewModel {
     func didLand(_ request: PDFPageRequest) {
         guard canNavigate, request == pageRequest else { return }
         if currentPage != request.index { currentPage = request.index }
+        if let origin = request.turnOrigin, request.index != origin {
+            jumpReturn.didTurnPage()
+        }
         session.pageDidChange(request.index, pageCount: pageCount)
         guard !displayConfirmed else { return }
         displayConfirmed = true
@@ -182,12 +191,16 @@ final class PDFViewerViewModel {
     func didGiveUp(_ request: PDFPageRequest, showing page: Int?) {
         guard canNavigate, request == pageRequest, let page, (0..<pageCount).contains(page) else { return }
         if page != currentPage { currentPage = page }
+        if let origin = request.turnOrigin, page != origin {
+            jumpReturn.didTurnPage()
+        }
         session.pageDidChange(page, pageCount: pageCount)
     }
 
     func didScroll(to page: Int, after request: PDFPageRequest?) {
         guard canNavigate, request == pageRequest, (0..<pageCount).contains(page), page != currentPage else { return }
         currentPage = page
+        jumpReturn.didTurnPage()
         session.pageDidChange(page, pageCount: pageCount)
     }
 
@@ -263,10 +276,13 @@ final class PDFViewerViewModel {
         }
     }
 
-    private func request(_ page: Int, searchRange: NSRange? = nil, showsSearchHighlight: Bool = true) {
+    private func request(
+        _ page: Int, searchRange: NSRange? = nil, showsSearchHighlight: Bool = true, turnOrigin: Int? = nil
+    ) {
         requestToken += 1
         pageRequest = PDFPageRequest(
-            index: page, token: requestToken, searchRange: searchRange, showsSearchHighlight: showsSearchHighlight
+            index: page, token: requestToken, searchRange: searchRange,
+            showsSearchHighlight: showsSearchHighlight, turnOrigin: turnOrigin
         )
     }
 

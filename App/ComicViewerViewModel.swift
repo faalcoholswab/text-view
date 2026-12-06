@@ -416,6 +416,10 @@ final class ComicViewerViewModel {
         jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
     }
 
+    func notePageTurn() {
+        jumpReturn.didTurnPage()
+    }
+
     func go(to page: Int) {
         guard canNavigate else { return }
         autoScroll.stop()
@@ -682,7 +686,10 @@ final class ComicViewerViewModel {
 
     private func settle(on unit: Int, page requested: Int? = nil) {
         let page = requested ?? (currentUnit == unit ? currentPage : unit)
-        if page != currentPage { show(page) }
+        if page != currentPage {
+            if requested == nil { jumpReturn.didTurnPage() }
+            show(page)
+        }
         let progressPage = plan.finalSpread?.anchorPage == unit ? unit : page
         if let session {
             let preservesCompletion = plan.preservesFinalSpreadCompletion(at: unit, from: session.completedPage)

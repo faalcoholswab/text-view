@@ -182,6 +182,23 @@ private final class EPUBSubresourceCache: @unchecked Sendable {
     }
 }
 
+private final class EPUBImageCatalogCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cached: [EPUBImageEntry]?
+
+    var entries: [EPUBImageEntry]? {
+        lock.withLock { cached }
+    }
+
+    func store(_ entries: [EPUBImageEntry]) {
+        lock.withLock { cached = entries }
+    }
+
+    func clear() {
+        lock.withLock { cached = nil }
+    }
+}
+
 // Per-open hosts isolate book sessions; spine indices distinguish items that share a file.
 final class EPUBContentServer: Sendable {
     static let scheme = "tv-epub"
@@ -204,6 +221,7 @@ final class EPUBContentServer: Sendable {
     )
     private let subresources = EPUBSubresourceCache()
     private let subresourceReads = EPUBByteBudget(capacity: 32 * 1_024 * 1_024)
+    private let imageCatalogCache = EPUBImageCatalogCache()
 
     init(content: EPUBBookContent, chapterPaths: [String], chapterTitles: [String], language: String?) {
         let token = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
@@ -384,6 +402,80 @@ final class EPUBContentServer: Sendable {
         staged.remove(named: parts.encodedPath)
     }
 
+    func imageCatalog() async throws -> [EPUBImageEntry] {
+        if let cached = imageCatalogCache.entries { return cached }
+        let built: [EPUBImageEntry]
+        switch content {
+        case let .epub(package):
+            built = try EPUBImageCatalog.entries(in: package, maxDataURLBytes: EPUBServePolicy.maxDataURLBytes)
+        case let .html(document):
+            let markup = try await document.markup()
+            built = try EPUBImageCatalog.entries(
+                fromHTMLMarkup: Data(markup.utf8), chapterIndex: 0, maxDataURLBytes: EPUBServePolicy.maxDataURLBytes
+            )
+        }
+        imageCatalogCache.store(built)
+        return built
+    }
+
+    func withImageBytes<T>(for entry: EPUBImageEntry, _ body: (EPUBImageBytes) throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        switch entry.kind {
+        case let .resource(path):
+            let source = contentURL(encodedPath: Self.encodedPath(path)).absoluteString
+            return try await withImageBytes(for: source, body)
+        case .svgChapter:
+            guard let source = documentURL(chapter: entry.chapterIndex, mode: .richWithImages, token: 0)?.absoluteString else {
+                throw EPUBServeError.notFound
+            }
+            return try await withImageBytes(for: source, body)
+        case let .dataURL(index, _):
+            let data: Data
+            switch content {
+            case let .epub(package):
+                data = try package.chapterData(at: entry.chapterIndex)
+            case let .html(document):
+                data = Data(try await document.markup().utf8)
+            }
+            guard let source = try EPUBImageCatalog.dataURL(
+                at: index, inMarkup: data, maxDataURLBytes: EPUBServePolicy.maxDataURLBytes
+            ) else {
+                throw EPUBServeError.notFound
+            }
+            return try await withImageBytes(for: source, body)
+        }
+    }
+
+    func scrollTarget(for entry: EPUBImageEntry) -> EPUBScrollTarget? {
+        switch entry.kind {
+        case let .resource(path):
+            return .image(
+                source: contentURL(encodedPath: Self.encodedPath(path)).absoluteString,
+                occurrence: entry.occurrenceInChapter,
+                dataIndex: nil
+            )
+        case let .dataURL(index, _):
+            return .image(source: nil, occurrence: entry.occurrenceInChapter, dataIndex: index)
+        case .svgChapter:
+            return .progress(0)
+        }
+    }
+
+    func imageKind(for source: String) -> EPUBImageEntry.Kind? {
+        if source.prefix(5).lowercased() == "data:" {
+            return .dataURL(index: 0, fingerprint: EPUBImageCatalog.fingerprint(of: source))
+        }
+        guard let url = URL(string: source), let parts = Self.parts(of: url), parts.host == contentHost,
+              case let .epub(package) = content else { return nil }
+        guard let path = try? package.resolve(parts.encodedPath, relativeTo: "") else { return nil }
+        if let chapter = Self.chapterQuery(of: url),
+           Self.chapter(chapter, of: package, isAt: path),
+           Self.chapterType(package.chapters[chapter]) == "image/svg+xml" {
+            return .svgChapter
+        }
+        return .resource(path: path)
+    }
+
     private func contentURL(encodedPath: String) -> URL {
         var components = URLComponents()
         components.scheme = Self.scheme
@@ -408,6 +500,7 @@ final class EPUBContentServer: Sendable {
 
     func purge() {
         staged.removeAll()
+        imageCatalogCache.clear()
         preparedChapters.purge()
         subresources.removeAll()
         if case let .html(document) = content { document.purge() }

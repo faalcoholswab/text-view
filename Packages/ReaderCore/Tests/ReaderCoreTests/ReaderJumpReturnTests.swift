@@ -79,6 +79,89 @@ final class ReaderJumpReturnTests: XCTestCase {
         XCTAssertEqual(jump.take(current: footnote), reading)
         XCTAssertEqual(jump.take(current: reading), footnote)
     }
+
+    func testDisappearsAfterThreePageTurns() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+
+        jump.didTurnPage()
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 10)
+
+        jump.didTurnPage()
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 10)
+
+        jump.didTurnPage()
+        XCTAssertFalse(jump.isAvailable)
+        XCTAssertNil(jump.location)
+        XCTAssertEqual(jump.direction, .back)
+    }
+
+    func testNewJumpAfterClearingAppearsAgain() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.didTurnPage()
+        jump.didTurnPage()
+        jump.didTurnPage()
+        XCTAssertFalse(jump.isAvailable)
+
+        jump.willJump(from: 53, at: 110)
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 53)
+        XCTAssertEqual(jump.direction, .back)
+        XCTAssertEqual(jump.take(current: 80), 53)
+    }
+
+    func testBrowsingJumpResetsPageTurnCount() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.didTurnPage()
+        jump.didTurnPage()
+        XCTAssertTrue(jump.isAvailable)
+
+        jump.willJump(from: 52, at: 120)
+        jump.didTurnPage()
+        jump.didTurnPage()
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 10)
+
+        jump.didTurnPage()
+        XCTAssertFalse(jump.isAvailable)
+    }
+
+    func testTakingReturnResetsPageTurnCount() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.didTurnPage()
+        jump.didTurnPage()
+
+        XCTAssertEqual(jump.take(current: 52), 10)
+        XCTAssertEqual(jump.direction, .forward)
+
+        jump.didTurnPage()
+        jump.didTurnPage()
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 52)
+
+        jump.didTurnPage()
+        XCTAssertFalse(jump.isAvailable)
+    }
+
+    func testPageTurnsWhenEmptyOrNonPositiveDoNothing() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.didTurnPage()
+        XCTAssertFalse(jump.isAvailable)
+
+        jump.willJump(from: 10, at: 100)
+        jump.didTurnPage(0)
+        jump.didTurnPage(-2)
+        XCTAssertTrue(jump.isAvailable)
+        XCTAssertEqual(jump.location, 10)
+
+        jump.didTurnPage(3)
+        XCTAssertFalse(jump.isAvailable)
+    }
 }
 
 final class ReaderLaunchRestoreTests: XCTestCase {

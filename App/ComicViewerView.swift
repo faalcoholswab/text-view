@@ -336,6 +336,7 @@ struct ComicViewerView: View {
             model.clearPanelFocus()
             return false
         }
+        model.notePageTurn()
         go(target)
         return true
     }
@@ -428,7 +429,12 @@ private struct ComicPositionChrome: View {
                         rightToLeft: direction == .rightToLeft, palette: palette,
                         go: { slot in
                             let page = model.anchorPage(forSlot: slot)
-                            model.rememberJump(to: page, minimumScreens: 1)
+                            model.rememberJump(to: page)
+                            go(page)
+                        },
+                        step: { slot in
+                            let page = model.anchorPage(forSlot: slot)
+                            model.notePageTurn()
                             go(page)
                         },
                         scrubbingChanged: scrubbingChanged,
@@ -562,7 +568,10 @@ private struct ComicPager: View {
             },
             lockChanged: { model.setPanLocked($0, page: index) },
             edgeSwipe: { towardLeft in
-                if let target = model.page(towardLeft: towardLeft, direction: direction) { go(target) }
+                if let target = model.page(towardLeft: towardLeft, direction: direction) {
+                    model.notePageTurn()
+                    go(target)
+                }
             },
             toggleChrome: toggleChrome,
             tapped: { location, unzoomed in tapped(location, unzoomed && allowsPageTurn) },

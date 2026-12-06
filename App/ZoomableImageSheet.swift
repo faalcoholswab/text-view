@@ -9,55 +9,51 @@ import WebKit
 @MainActor
 struct ZoomableImageSheet: View {
     let item: EPUBZoomItem
+    let select: @MainActor (Int) -> Void
     let close: @MainActor () -> Void
     @ScaledMetric(relativeTo: .title3) private var scaledCloseButtonSize: CGFloat = 44
+    @State private var showControls = true
+    @State private var scrubbing = false
+    @State private var scrubIndex = 0.0
 
     private var closeButtonSize: CGFloat {
         min(max(scaledCloseButtonSize, ReadingSpacing.minTouchTarget), 60)
     }
 
+    private var topClearance: CGFloat {
+        closeButtonSize + ReadingSpacing.gutter * 2
+    }
+
+    private var currentIsVector: Bool {
+        let phase = item.isGallery ? item.phase(at: item.currentIndex) : item.phase
+        if case .vector = phase { return true }
+        return false
+    }
+
+    private var controlsShown: Bool {
+        showControls || currentIsVector
+    }
+
+    private var shownIndex: Int {
+        guard !item.entries.isEmpty else { return 0 }
+        let raw = scrubbing ? Int(scrubIndex.rounded()) : item.currentIndex
+        return min(max(raw, 0), item.entries.count - 1)
+    }
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             Color.black.ignoresSafeArea()
-            switch item.phase {
-            case .loading:
-                ProgressView("그림을 불러오는 중…")
-                    .tint(.white)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("그림을 불러오는 중이에요")
-            case let .ready(image):
-                ZoomingImageView(image: image)
-                    .ignoresSafeArea()
-            case let .vector(vector):
-                EPUBVectorZoomPanel(vector: vector, topClearance: closeButtonSize + ReadingSpacing.gutter * 2)
-            case let .failed(message):
-                ScrollView {
-                    Text(message)
-                        .font(ReadingTypography.body)
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, ReadingSpacing.gutter)
-                        .padding(.top, closeButtonSize + ReadingSpacing.gutter * 2)
-                        .padding(.bottom, ReadingSpacing.gutter)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("오류: \(message)")
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if item.isGallery {
+                galleryPager
+            } else {
+                ZoomableImagePage(
+                    phase: item.phase,
+                    isCurrent: true,
+                    topClearance: topClearance,
+                    onSingleTap: toggleControls
+                )
             }
-            Button {
-                close()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: closeButtonSize, minHeight: closeButtonSize)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel("그림 닫기")
-            .accessibilityHint("그림 전체 화면을 닫고 책으로 돌아가요.")
-            .padding(ReadingSpacing.gutter)
+            controlsOverlay
         }
         .environment(\.colorScheme, .dark)
         .accessibilityAddTraits(.isModal)
@@ -65,24 +61,202 @@ struct ZoomableImageSheet: View {
             close()
         }
     }
+
+    private var galleryPager: some View {
+        TabView(selection: Binding(
+            get: { item.currentIndex },
+            set: { select($0) }
+        )) {
+            ForEach(item.entries.indices, id: \.self) { index in
+                Group {
+                    if abs(index - item.currentIndex) <= 2 {
+                        ZoomableImagePage(
+                            phase: item.phase(at: index),
+                            isCurrent: index == item.currentIndex,
+                            topClearance: topClearance,
+                            onSingleTap: toggleControls
+                        )
+                    } else {
+                        Color.clear
+                    }
+                }
+                .tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .ignoresSafeArea()
+    }
+
+    private var controlsOverlay: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: ReadingSpacing.compact) {
+                if item.isGallery {
+                    Text(verbatim: "\(shownIndex + 1) / \(item.entries.count)")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, ReadingSpacing.item)
+                        .frame(minHeight: closeButtonSize)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .accessibilityLabel("전체 \(item.entries.count)개 그림 중 \(shownIndex + 1)번째")
+                }
+                Spacer(minLength: 0)
+                Button {
+                    close()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(minWidth: closeButtonSize, minHeight: closeButtonSize)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+                .accessibilityLabel("그림 닫기")
+                .accessibilityHint("그림 전체 화면을 닫고 책으로 돌아가요.")
+            }
+            .padding(ReadingSpacing.gutter)
+            Spacer(minLength: 0)
+            if item.isGallery {
+                bottomBar
+                    .padding(.horizontal, ReadingSpacing.gutter)
+                    .padding(.bottom, ReadingSpacing.gutter)
+            }
+        }
+        .opacity(controlsShown ? 1 : 0)
+        .allowsHitTesting(controlsShown)
+        .animation(.easeInOut(duration: 0.18), value: controlsShown)
+    }
+
+    private var bottomBar: some View {
+        let count = item.entries.count
+        return HStack(spacing: ReadingSpacing.compact) {
+            Button {
+                select(item.currentIndex - 1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+            }
+            .disabled(item.currentIndex <= 0)
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            .accessibilityLabel("이전 그림")
+            .accessibilityHint("책의 이전 그림으로 이동해요.")
+
+            if count > 2 {
+                Slider(
+                    value: Binding(
+                        get: { scrubbing ? scrubIndex : Double(item.currentIndex) },
+                        set: { value in
+                            if scrubbing {
+                                scrubIndex = value
+                            } else {
+                                select(Int(value.rounded()))
+                            }
+                        }
+                    ),
+                    in: 0...Double(count - 1),
+                    step: 1,
+                    onEditingChanged: { editing in
+                        if editing { scrubIndex = Double(item.currentIndex) }
+                        scrubbing = editing
+                        if !editing { select(Int(scrubIndex.rounded())) }
+                    }
+                )
+                .tint(.white)
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .accessibilityLabel("그림 이동")
+                .accessibilityValue("전체 \(count)개 중 \(shownIndex + 1)번째")
+            } else {
+                Spacer(minLength: 0)
+            }
+
+            Button {
+                select(item.currentIndex + 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+            }
+            .disabled(item.currentIndex >= count - 1)
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            .accessibilityLabel("다음 그림")
+            .accessibilityHint("책의 다음 그림으로 이동해요.")
+        }
+        .padding(.horizontal, ReadingSpacing.compact)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private func toggleControls() {
+        showControls.toggle()
+    }
+}
+
+@MainActor
+private struct ZoomableImagePage: View {
+    let phase: EPUBZoomItem.Phase
+    let isCurrent: Bool
+    let topClearance: CGFloat
+    let onSingleTap: @MainActor () -> Void
+
+    var body: some View {
+        switch phase {
+        case .loading:
+            ProgressView("그림을 불러오는 중…")
+                .tint(.white)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onSingleTap)
+                .accessibilityLabel("그림을 불러오는 중이에요")
+        case let .ready(image):
+            ZoomingImageView(image: image, isCurrent: isCurrent, onSingleTap: onSingleTap)
+                .ignoresSafeArea()
+        case let .vector(vector):
+            EPUBVectorZoomPanel(vector: vector, topClearance: topClearance)
+        case let .failed(message):
+            ScrollView {
+                Text(message)
+                    .font(ReadingTypography.body)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, ReadingSpacing.gutter)
+                    .padding(.top, topClearance)
+                    .padding(.bottom, ReadingSpacing.gutter)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("오류: \(message)")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSingleTap)
+        }
+    }
 }
 
 @MainActor
 private struct ZoomingImageView: UIViewRepresentable {
     let image: UIImage
+    let isCurrent: Bool
+    let onSingleTap: @MainActor () -> Void
 
     func makeUIView(context: Context) -> ZoomingImageScrollView {
-        ZoomingImageScrollView(image: image)
+        let view = ZoomingImageScrollView(image: image)
+        view.onSingleTap = onSingleTap
+        return view
     }
 
     func updateUIView(_ view: ZoomingImageScrollView, context: Context) {
+        view.onSingleTap = onSingleTap
         view.display(image)
+        if !isCurrent { view.resetZoomIfNeeded() }
     }
 }
 
 final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private var fittedBounds: CGSize = .zero
+    var onSingleTap: (@MainActor () -> Void)?
 
     init(image: UIImage) {
         super.init(frame: .zero)
@@ -102,6 +276,10 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(singleTapped))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        addGestureRecognizer(singleTap)
         display(image)
     }
 
@@ -117,6 +295,11 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
         contentSize = image.size
         fittedBounds = .zero
         setNeedsLayout()
+    }
+
+    func resetZoomIfNeeded() {
+        guard minimumZoomScale > 0, zoomScale > minimumZoomScale * 1.01 else { return }
+        setZoomScale(minimumZoomScale, animated: false)
     }
 
     override func layoutSubviews() {
@@ -166,6 +349,10 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
         let vertical = max(0, (bounds.height - size.height) / 2)
         let inset = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
         if contentInset != inset { contentInset = inset }
+    }
+
+    @objc private func singleTapped() {
+        onSingleTap?()
     }
 
     @objc private func doubleTapped(_ recognizer: UITapGestureRecognizer) {

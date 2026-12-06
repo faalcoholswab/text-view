@@ -476,6 +476,9 @@ extension EPUBWebView {
                 guard token == loaded?.token, token == model.display?.token,
                       let id = (body["id"] as? String).flatMap(UUID.init(uuidString:)) else { return }
                 onAnnotationTap(id)
+            case "pageTurn":
+                guard token == loaded?.token, token == model.display?.token else { return }
+                model.didTurnPage()
             case "chapterTurn":
                 guard token == loaded?.token, token == model.display?.token,
                       let step = (body["step"] as? NSNumber)?.intValue, step == -1 || step == 1 else { return }
@@ -556,12 +559,17 @@ extension EPUBWebView {
             case "image":
                 guard token == loaded?.token, matchesZoomSetting(body), let source = body["src"] as? String,
                       let webView else { return }
+                let occurrence = (body["occurrence"] as? NSNumber)?.intValue ?? 0
+                let catalogSource = body["catalogSrc"] as? String
                 let scale = webView.traitCollection.displayScale
                 let size = webView.window?.bounds.size ?? webView.bounds.size
                 let longest = max(size.width, size.height) * max(scale, 1) * 2
                 let maxPixelSize = Int(min(max(longest, 512), ComicImageDecoder.maxDecodedSide))
                 confirmLongPress(body)
-                model.showImage(source: source, maxPixelSize: maxPixelSize, scale: max(scale, 1))
+                model.showImage(
+                    source: source, catalogSource: catalogSource, occurrence: occurrence,
+                    maxPixelSize: maxPixelSize, scale: max(scale, 1)
+                )
             default:
                 break
             }

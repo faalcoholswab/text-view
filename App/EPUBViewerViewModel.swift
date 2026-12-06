@@ -18,6 +18,7 @@ enum EPUBScrollTarget: Equatable, Sendable {
     case fragment(String)
     case text(query: String, occurrence: Int, expectedCount: Int?)
     case annotation(start: Int, end: Int, quote: String, context: EPUBQuoteContext?)
+    case image(source: String?, occurrence: Int, dataIndex: Int?)
 }
 
 struct EPUBDisplayRequest: Equatable {
@@ -69,6 +70,19 @@ struct EPUBZoomItem: Identifiable {
 
     let id = UUID()
     var phase: Phase
+    var entries: [EPUBImageEntry] = []
+    var initialIndex = 0
+    var currentIndex = 0
+    var phases: [Int: Phase] = [:]
+
+    var isGallery: Bool { entries.count > 1 }
+    var currentEntry: EPUBImageEntry? {
+        entries.indices.contains(currentIndex) ? entries[currentIndex] : nil
+    }
+
+    func phase(at index: Int) -> Phase {
+        phases[index] ?? .loading
+    }
 }
 
 struct EPUBPageLayoutKey: Equatable, Sendable {
@@ -222,6 +236,9 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var rawMarkdownTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var zoomTask: Task<Void, Never>?
+    @ObservationIgnored private var zoomCatalogTask: Task<Void, Never>?
+    @ObservationIgnored private var zoomPageTasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var zoomDecodeSpec: (maxPixelSize: Int, scale: CGFloat) = (2048, 1)
     @ObservationIgnored private var linkTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchPlan: EPUBPrefetchPlan?
@@ -397,6 +414,11 @@ final class EPUBViewerViewModel {
     private func noteJump() {
         guard canNavigate, displayConfirmed else { return }
         jumpReturn.willJump(from: location, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func didTurnPage() {
+        guard canNavigate else { return }
+        jumpReturn.didTurnPage()
     }
 
     func go(toBookFraction fraction: Double) {
@@ -686,6 +708,7 @@ final class EPUBViewerViewModel {
         guard canNavigate else { return false }
         if chapterStatus == .loading { return true }
         guard let chapter = step < 0 ? previousChapter : nextChapter else { return false }
+        jumpReturn.didTurnPage()
         if speech.isActive, speech.allowsManualPageTurn {
             restartSpeechOnChapter(chapter, progress: step < 0 ? 1 : 0)
         } else {
@@ -1195,48 +1218,165 @@ final class EPUBViewerViewModel {
         return groups
     }
 
-    func showImage(source: String, maxPixelSize: Int, scale: CGFloat) {
+    func showImage(
+        source: String, catalogSource: String? = nil, occurrence: Int = 0, maxPixelSize: Int, scale: CGFloat
+    ) {
         guard canNavigate, let server = book?.server, zoom == nil else { return }
+        let chapter = shownChapter ?? location.chapterIndex
+        let matchSource = catalogSource ?? source
         let item = EPUBZoomItem(phase: .loading)
         zoom = item
+        zoomDecodeSpec = (maxPixelSize, scale)
         let id = item.id
-        let worker = Task.detached(priority: .userInitiated) { () throws -> EPUBZoomOutcome in
-            try await server.withImageBytes(for: source) { bytes in
-                switch bytes {
-                case let .vector(url):
-                    return .vector(url)
-                case let .raster(data):
-                    try Task.checkCancellation()
-                    guard let image = EPUBImageDecoder.downsample(data, maxPixelSize: maxPixelSize, scale: scale) else {
-                        return .undecodable
-                    }
-                    return .image(EPUBDecodedImage(image: image))
-                }
-            }
-        }
+
         zoomTask?.cancel()
         zoomTask = Task {
-            let phase: EPUBZoomItem.Phase
-            do {
-                let outcome = try await withTaskCancellationHandler {
-                    try await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
-                switch outcome {
-                case let .image(decoded): phase = .ready(decoded.image)
-                case let .vector(url): phase = .vector(EPUBVectorImage(url: url, server: server))
-                case .undecodable: phase = .failed(String(localized: "그림을 표시할 수 없어요. 지원하지 않는 형식이거나 그림 파일이 손상되었어요."))
-                }
-            } catch {
-                guard !(error is CancellationError) else { return }
-                phase = .failed(String(localized: "그림을 불러오지 못했어요."))
-            }
+            let phase = await Self.decodeZoomPhase(
+                source: source, server: server, maxPixelSize: maxPixelSize, scale: scale
+            )
             guard !Task.isCancelled, zoom?.id == id else {
                 if case let .vector(vector) = phase { server.releaseVector(vector.url) }
                 return
             }
+            zoomTask = nil
             zoom?.phase = phase
+            if let zoom, zoom.entries.indices.contains(zoom.initialIndex) {
+                self.zoom?.phases[zoom.initialIndex] = phase
+            }
+        }
+
+        zoomCatalogTask?.cancel()
+        zoomCatalogTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try await server.imageCatalog()
+            }
+            let entries: [EPUBImageEntry]
+            do {
+                entries = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, zoom?.id == id, !entries.isEmpty,
+                  let kind = server.imageKind(for: matchSource),
+                  let startIndex = EPUBImageCatalog.initialIndex(
+                      in: entries, chapterIndex: chapter, kind: kind, occurrenceInChapter: occurrence
+                  ) else { return }
+            zoom?.entries = entries
+            zoom?.initialIndex = startIndex
+            zoom?.currentIndex = startIndex
+            if let currentPhase = zoom?.phase {
+                zoom?.phases[startIndex] = currentPhase
+            }
+            loadGalleryWindow(around: startIndex, id: id, server: server)
+        }
+    }
+
+    func selectZoomImage(at index: Int) {
+        guard let zoom, let server = book?.server, zoom.entries.indices.contains(index),
+              zoom.currentIndex != index else { return }
+        self.zoom?.currentIndex = index
+        loadGalleryWindow(around: index, id: zoom.id, server: server)
+    }
+
+    private func loadGalleryWindow(around center: Int, id: UUID, server: EPUBContentServer) {
+        guard let zoom, zoom.id == id, !zoom.entries.isEmpty else { return }
+        let keepLower = max(0, center - 2)
+        let keepUpper = min(zoom.entries.count - 1, center + 2)
+        let keepRange = keepLower...keepUpper
+
+        for (index, task) in zoomPageTasks where !keepRange.contains(index) {
+            task.cancel()
+            zoomPageTasks.removeValue(forKey: index)
+        }
+        for index in Array(zoom.phases.keys) where !keepRange.contains(index) {
+            if case let .vector(vector) = self.zoom?.phases.removeValue(forKey: index) {
+                server.releaseVector(vector.url)
+            }
+        }
+
+        let order = [center, center + 1, center - 1].filter { zoom.entries.indices.contains($0) }
+        for index in order {
+            if let existing = self.zoom?.phases[index] {
+                switch existing {
+                case .ready, .vector, .failed: continue
+                case .loading: break
+                }
+            }
+            if zoomPageTasks[index] != nil { continue }
+            if index == zoom.initialIndex, zoomTask != nil { continue }
+            let entry = zoom.entries[index]
+            self.zoom?.phases[index] = .loading
+            let spec = zoomDecodeSpec
+            zoomPageTasks[index] = Task {
+                let phase = await Self.decodeZoomPhase(
+                    entry: entry, server: server, maxPixelSize: spec.maxPixelSize, scale: spec.scale
+                )
+                guard !Task.isCancelled, self.zoom?.id == id else {
+                    if case let .vector(vector) = phase { server.releaseVector(vector.url) }
+                    return
+                }
+                self.zoomPageTasks.removeValue(forKey: index)
+                self.zoom?.phases[index] = phase
+            }
+        }
+    }
+
+    private static func decodeZoomPhase(
+        source: String, server: EPUBContentServer, maxPixelSize: Int, scale: CGFloat
+    ) async -> EPUBZoomItem.Phase {
+        await decodeZoomOutcome(server: server) {
+            try await server.withImageBytes(for: source) { bytes in
+                try Self.decodeImageBytes(bytes, maxPixelSize: maxPixelSize, scale: scale)
+            }
+        }
+    }
+
+    private static func decodeZoomPhase(
+        entry: EPUBImageEntry, server: EPUBContentServer, maxPixelSize: Int, scale: CGFloat
+    ) async -> EPUBZoomItem.Phase {
+        await decodeZoomOutcome(server: server) {
+            try await server.withImageBytes(for: entry) { bytes in
+                try Self.decodeImageBytes(bytes, maxPixelSize: maxPixelSize, scale: scale)
+            }
+        }
+    }
+
+    private nonisolated static func decodeImageBytes(
+        _ bytes: EPUBImageBytes, maxPixelSize: Int, scale: CGFloat
+    ) throws -> EPUBZoomOutcome {
+        switch bytes {
+        case let .vector(url):
+            return .vector(url)
+        case let .raster(data):
+            try Task.checkCancellation()
+            guard let image = EPUBImageDecoder.downsample(data, maxPixelSize: maxPixelSize, scale: scale) else {
+                return .undecodable
+            }
+            return .image(EPUBDecodedImage(image: image))
+        }
+    }
+
+    private static func decodeZoomOutcome(
+        server: EPUBContentServer, _ load: @escaping @Sendable () async throws -> EPUBZoomOutcome
+    ) async -> EPUBZoomItem.Phase {
+        let worker = Task.detached(priority: .userInitiated, operation: load)
+        do {
+            let outcome = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            switch outcome {
+            case let .image(decoded): return .ready(decoded.image)
+            case let .vector(url): return .vector(EPUBVectorImage(url: url, server: server))
+            case .undecodable: return .failed(String(localized: "그림을 표시할 수 없어요. 지원하지 않는 형식이거나 그림 파일이 손상되었어요."))
+            }
+        } catch {
+            return .failed(String(localized: "그림을 불러오지 못했어요."))
         }
     }
 
@@ -1250,11 +1390,40 @@ final class EPUBViewerViewModel {
         }
     }
 
-    func dismissZoom() {
+    func dismissZoom(
+        exitBehavior: ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior = .stayAtOriginal
+    ) {
+        let destination: (chapterIndex: Int, target: EPUBScrollTarget)?
+        if exitBehavior == .moveToLastViewed, let zoom, zoom.currentIndex != zoom.initialIndex,
+           let entry = zoom.currentEntry, let target = book?.server.scrollTarget(for: entry) {
+            destination = (entry.chapterIndex, target)
+        } else {
+            destination = nil
+        }
+
         zoomTask?.cancel()
         zoomTask = nil
-        if case let .vector(vector) = zoom?.phase { vector.server.releaseVector(vector.url) }
+        zoomCatalogTask?.cancel()
+        zoomCatalogTask = nil
+        for task in zoomPageTasks.values { task.cancel() }
+        zoomPageTasks.removeAll()
+        if let zoom {
+            var released: Set<URL> = []
+            if case let .vector(vector) = zoom.phase, released.insert(vector.url).inserted {
+                vector.server.releaseVector(vector.url)
+            }
+            for phase in zoom.phases.values {
+                if case let .vector(vector) = phase, released.insert(vector.url).inserted {
+                    vector.server.releaseVector(vector.url)
+                }
+            }
+        }
         zoom = nil
+
+        if let destination, canNavigate {
+            noteJump()
+            go(chapter: destination.chapterIndex, target: destination.target)
+        }
     }
 
     func didReceiveMemoryWarning() {

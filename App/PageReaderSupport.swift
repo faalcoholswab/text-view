@@ -306,6 +306,7 @@ struct PageReaderControls: View {
     let rightToLeft: Bool
     let palette: ReaderPalette
     let go: (Int) -> Void
+    var step: ((Int) -> Void)? = nil
     var scrubbingChanged: (Bool) -> Void = { _ in }
     var span: ((Int) -> PageReaderSpan)? = nil
     var showsSlider = true
@@ -441,7 +442,7 @@ struct PageReaderControls: View {
 
     private var previousIconButton: some View {
         Button {
-            go(page - 1)
+            (step ?? go)(page - 1)
         } label: {
             Image(systemName: rightToLeft ? "chevron.forward" : "chevron.backward")
         }
@@ -454,7 +455,7 @@ struct PageReaderControls: View {
 
     private var nextIconButton: some View {
         Button {
-            go(page + 1)
+            (step ?? go)(page + 1)
         } label: {
             Image(systemName: rightToLeft ? "chevron.backward" : "chevron.forward")
         }
@@ -467,7 +468,7 @@ struct PageReaderControls: View {
 
     private var previousTextButton: some View {
         Button {
-            go(page - 1)
+            (step ?? go)(page - 1)
         } label: {
             navigationLabel("이전 쪽")
         }
@@ -477,7 +478,7 @@ struct PageReaderControls: View {
 
     private var nextTextButton: some View {
         Button {
-            go(page + 1)
+            (step ?? go)(page + 1)
         } label: {
             navigationLabel("다음 쪽")
         }

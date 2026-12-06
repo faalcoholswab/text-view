@@ -861,6 +861,10 @@ final class TextViewerViewModel {
         jumpReturn.willJump(from: byteOffset, at: ProcessInfo.processInfo.systemUptime)
     }
 
+    func notePageTurn() {
+        jumpReturn.didTurnPage()
+    }
+
     private func move(to offset: UInt64) {
         guard canNavigate else { return }
         if let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: offset) {
@@ -948,8 +952,10 @@ final class TextViewerViewModel {
             return
         }
         if direction > 0, canMoveForward {
+            notePageTurn()
             request(top > document.firstByteOffset ? .continueForward(top) : .next)
         } else if direction < 0, canMoveBack {
+            notePageTurn()
             request(.continueBackward(end: end, kept: top))
         }
     }

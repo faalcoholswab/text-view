@@ -5,11 +5,17 @@ import SwiftUI
 import TextEngine
 import UIKit
 
+enum TextPageStepResult {
+    case moved
+    case blocked
+    case boundary
+}
+
 @MainActor
 protocol TextReaderPageSurface: UIView {
     var displayID: Int { get }
     var hasTextInteraction: Bool { get }
-    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> Bool
+    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> TextPageStepResult
     func setSpokenBytes(_ bytes: Range<UInt64>?)
     func visibleSpeechStart() -> UInt64?
     func prepareForManualPageTurn(chromeVisible: Bool, chromePinned: Bool)
@@ -574,8 +580,8 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         slideCover = nil
     }
 
-    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> Bool {
-        guard let pager, pendingOpening == nil else { return true }
+    func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> TextPageStepResult {
+        guard let pager, pendingOpening == nil else { return .blocked }
         windowBoundary = nil
         let target: Int
         switch SpreadPaging.turn(
@@ -586,17 +592,17 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         case .restartPairing:
             spreadPairing = 0
             target = 0
-        case .adjacentWindow: return false
+        case .adjacentWindow: return .boundary
         case let .followingWindow(from: page), let .precedingWindow(endingAt: page):
             windowBoundary = document?.byteOffset(at: pager.range(page).location)
-            return false
+            return .boundary
         }
         pageIndex = target
         resetAutoScrollPage()
         readingCharacter = pager.range(target).location
         showPage(transition: animated ? direction : 0)
         reportPosition(userMoved: true)
-        return true
+        return .moved
     }
 
     private var autoScrollPageProgress: CGFloat = 0

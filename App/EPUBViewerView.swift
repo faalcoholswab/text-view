@@ -86,7 +86,13 @@ struct EPUBViewerView: View {
             }
         .overlay {
             if let zoom = model.zoom {
-                ZoomableImageSheet(item: zoom, close: model.dismissZoom)
+                ZoomableImageSheet(
+                    item: zoom,
+                    select: model.selectZoomImage,
+                    close: {
+                        model.dismissZoom(exitBehavior: settings.value.reader.imageGalleryExitBehavior)
+                    }
+                )
                     .transition(.opacity)
                     .onAppear { zoomVisible = true }
                     .onDisappear { zoomVisible = false }

@@ -7,10 +7,12 @@ public enum ReaderJumpDirection: Sendable, Equatable {
 
 public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Sendable {
     public static var browsingInterval: TimeInterval { 120 }
+    public static var pageTurnLimit: Int { 3 }
 
     public private(set) var location: Location?
     public private(set) var direction: ReaderJumpDirection = .back
     private var lastJump: TimeInterval?
+    private var pageTurns = 0
 
     public init() {}
 
@@ -26,6 +28,15 @@ public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Senda
             direction = .back
         }
         lastJump = time
+        pageTurns = 0
+    }
+
+    public mutating func didTurnPage(_ count: Int = 1) {
+        guard location != nil, count > 0 else { return }
+        pageTurns += count
+        if pageTurns >= Self.pageTurnLimit {
+            clear()
+        }
     }
 
     public mutating func take(current: Location) -> Location? {
@@ -37,6 +48,7 @@ public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Senda
         location = current
         direction = direction == .back ? .forward : .back
         lastJump = nil
+        pageTurns = 0
         return target
     }
 
@@ -44,6 +56,7 @@ public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Senda
         location = nil
         direction = .back
         lastJump = nil
+        pageTurns = 0
     }
 }
 
