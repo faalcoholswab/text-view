@@ -219,7 +219,6 @@ extension LibraryView {
                     guard let opened = record.book.lastOpenedAt else { return nil }
                     if opened > time { return opened }
                     let expiration = opened.addingTimeInterval(LibraryOrganizer.recentInterval)
-                    // The shared query includes the cutoff itself.
                     return expiration >= time
                         ? Date(timeIntervalSinceReferenceDate: expiration.timeIntervalSinceReferenceDate.nextUp) : nil
                 }.min()

@@ -1,7 +1,6 @@
 import Foundation
 
-/// An async semaphore whose lane count can change while work waits (thermal or memory changes).
-/// Waiters are served first come, first served.
+// Reducing capacity leaves in-flight work running and preserves FIFO order for waiters.
 public actor AILaneLimiter {
     public private(set) var lanes: Int
     public private(set) var busy = 0
@@ -13,13 +12,11 @@ public actor AILaneLimiter {
 
     public var waiting: Int { waiters.count }
 
-    /// Lanes beyond the new count finish their current work; no new work starts on them.
     public func setLanes(_ count: Int) {
         lanes = max(1, count)
         resumeWaiters()
     }
 
-    /// Returns false, holding no lane, when the waiting task is cancelled.
     public func acquire() async -> Bool {
         guard !Task.isCancelled else { return false }
         if busy < lanes, waiters.isEmpty {
@@ -29,8 +26,7 @@ public actor AILaneLimiter {
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                // Cancellation before this point has already set the flag, and the cancel
-                // handler's hop cannot run until this synchronous step ends.
+                // Earlier cancellation already set the flag; the cancel handler's actor hop runs after this step.
                 if Task.isCancelled {
                     continuation.resume(returning: false)
                 } else {

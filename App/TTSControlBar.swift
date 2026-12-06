@@ -16,9 +16,6 @@ struct TTSControlBar: View {
     @State private var upgrade: ProFeature?
     @State private var showsPremiumGuide = false
 
-    /// Basic read-aloud (play, stop, skip, speed, the language voice) is free; per-book voice,
-    /// pitch and the sleep timer are advanced. Returning to the language voice or turning the
-    /// timer off stays free; pitch uses resolved access, not the open-reader entitlement hold.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
     private var pitchPro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -162,7 +159,6 @@ struct TTSControlBar: View {
 
     private func sleepCountdown(deadline: ContinuousClock.Instant) -> some View {
         let remaining = ContinuousClock().now.duration(to: deadline).components
-        // Only the display schedule uses wall time; the controller's deadline stays monotonic.
         let displayDeadline = Date.now.addingTimeInterval(
             Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
         )
@@ -223,7 +219,6 @@ struct TTSControlBar: View {
                     reader.refreshVoices()
                 }
             } else {
-                // A remembered per-book voice is advanced TTS; the language default voice is basic.
                 voicePicker(reader.remembersBookVoice ? "이 책의 프리미엄 음성" : "언어 기본 프리미엄 음성",
                             selection: reader.remembersBookVoice
                                 ? pro.binding($reader.voiceID, .advancedTTS) { $0 != nil }

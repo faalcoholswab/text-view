@@ -85,7 +85,6 @@ final class URLSessionRemoteTransport: RemoteHTTPTransport {
             var abandonmentID: UUID?
         }
 
-        /// Cancels the transfer immediately when the consumer drops the stream early.
         private final class StreamHandle: Sendable {
             let transfer: Transfer
 
@@ -213,8 +212,7 @@ final class URLSessionRemoteTransport: RemoteHTTPTransport {
             try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 return try await withCheckedThrowingContinuation { continuation in
-                    // withLock takes a @Sendable body, so results are returned instead of captured.
-                    // resume() runs under the lock so it cannot overtake the delegate's suspend().
+                    // Order `resume()` and delegate `suspend()` under the same lock.
                     let (immediateResult, abandonmentToCancel) = state.withLock {
                         state -> (Result<Data?, Error>?, Task<Void, Never>?) in
                         if state.cancelled {
@@ -380,7 +378,6 @@ final class URLSessionRemoteTransport: RemoteHTTPTransport {
                 if !state.readyChunks.isEmpty {
                     if !state.isSuspended {
                         state.isSuspended = true
-                        // Suspend under the lock so a consumer's resume() is always ordered after it.
                         dataTask.suspend()
                     }
                     self.armAbandonmentLocked(&state)
@@ -480,7 +477,6 @@ final class URLSessionRemoteTransport: RemoteHTTPTransport {
             }
         }
 
-        /// Work collected under the lock and performed after releasing it.
         private struct CompletionActions: Sendable {
             var permit: RemoteWorkLimiter.Permit?
             var abandonment: Task<Void, Never>?
@@ -512,7 +508,7 @@ final class URLSessionRemoteTransport: RemoteHTTPTransport {
     }
 }
 
-/// A slot follows the work's lifetime (for HTTP, the body, not just the headers).
+// An HTTP slot stays occupied until the body ends, not just until headers arrive.
 actor RemoteWorkLimiter {
     final class Permit: Sendable {
         private let owner: RemoteWorkLimiter

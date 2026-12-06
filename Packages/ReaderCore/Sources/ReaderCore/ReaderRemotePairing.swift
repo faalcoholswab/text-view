@@ -1,8 +1,5 @@
 import Foundation
 
-/// A 256-bit pairing key. Its description, debug description and mirror never show the bytes,
-/// so it cannot leak through logs, `dump` or string interpolation; only Keychain storage
-/// encodes the long-term secret. `==` compares in constant time.
 public struct ReaderRemotePairingSecret: Equatable, Sendable, Codable,
     CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public static let byteCount = 32
@@ -35,11 +32,8 @@ public struct ReaderRemotePairingSecret: Equatable, Sendable, Codable,
     public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 }
 
-/// One paired device, as either side stores it: the reading device keeps one per remote, a
-/// remote keeps one per reading device (`name` is the other device's name).
 public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringConvertible {
     public static let maxNameLength = 64
-    /// Random bytes behind a pairing or host ID (shown as twice as many hex digits).
     public static let idByteCount = 16
 
     public let version: Int
@@ -79,17 +73,14 @@ public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringCon
 
     var device: ReaderRemotePairedDevice { .init(id: id, name: name, pairedAt: pairedAt) }
 
-    /// The TLS PSK identity of this pairing. The PIN key uses `ReaderRemoteProtocol.pinKeyIdentity`.
     public var pskIdentity: String { Self.pskIdentity(for: id) }
 
     public static func pskIdentity(for id: String) -> String { "textview-rc/pair/\(id)" }
 
-    /// Lowercase hex of `idByteCount` random bytes.
     public static func isValidID(_ id: String) -> Bool {
         id.utf8.count == idByteCount * 2 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    /// A new ID from `randomBytes`, or nil when the random source failed.
     public static func makeID(randomBytes: (Int) -> Data) -> String? {
         let bytes = randomBytes(idByteCount)
         guard bytes.count == idByteCount else { return nil }
@@ -99,8 +90,6 @@ public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringCon
         }.joined()
     }
 
-    /// A peer-supplied device name made safe to show: no control or format characters (escape
-    /// codes, bidi overrides), trimmed, bounded.
     public static func sanitizedName(_ name: String) -> String {
         let visible = String(String.UnicodeScalarView(name.unicodeScalars.filter {
             !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0)
@@ -108,8 +97,6 @@ public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringCon
         return String(visible.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxNameLength))
     }
 
-    /// Compares every byte whatever the first difference, so timing does not reveal how much of
-    /// a secret matched. Different lengths are unequal (lengths are not secret).
     public static func constantTimeEquals(_ lhs: Data, _ rhs: Data) -> Bool {
         guard lhs.count == rhs.count else { return false }
         var difference: UInt8 = 0
@@ -117,7 +104,7 @@ public struct ReaderRemotePairing: Equatable, Sendable, Codable, CustomStringCon
         return difference == 0
     }
 
-    /// The system's secure generator; the app passes `SecRandomCopyBytes` instead.
+    // The system's secure generator; the app passes `SecRandomCopyBytes` instead.
     public static func systemRandomBytes(_ count: Int) -> Data {
         var generator = SystemRandomNumberGenerator()
         return Data((0..<max(0, count)).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
@@ -135,14 +122,12 @@ private struct StoredPairing: Decodable {
     }
 }
 
-/// What the reading device's Settings list shows: never the secret.
 public struct ReaderRemotePairedDevice: Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let pairedAt: Date
 }
 
-/// Sent by the reading device, inside the PIN-keyed TLS channel, when it pairs a new remote.
 public struct ReaderRemotePairingGrant: Equatable, Sendable, Codable, CustomStringConvertible {
     public let hostID: String
     public let pairingID: String
@@ -157,8 +142,6 @@ public struct ReaderRemotePairingGrant: Equatable, Sendable, Codable, CustomStri
     public var description: String { "ReaderRemotePairingGrant(host: \(hostID), pairing: \(pairingID))" }
 }
 
-/// Local output of the channel-bound key agreement. Only the public key and role-specific
-/// confirmation MACs have wire fields.
 public struct ReaderRemotePairingExchange: Sendable {
     public let hostPublicKey: Data
     public let secret: ReaderRemotePairingSecret
@@ -173,14 +156,11 @@ public struct ReaderRemotePairingExchange: Sendable {
     }
 }
 
-/// The reading device's pairings and its stable host ID (advertised in the Bonjour TXT record,
-/// so remotes find their pairing even when the service name changes).
 public struct ReaderRemoteHostPairings: Equatable, Sendable, Codable {
     public static let maxPairings = 16
 
     public let hostID: String
     public private(set) var discardedLegacyPairings = false
-    /// Oldest first.
     public private(set) var pairings: [ReaderRemotePairing]
 
     public init(hostID: String, pairings: [ReaderRemotePairing] = []) {
@@ -189,7 +169,6 @@ public struct ReaderRemoteHostPairings: Equatable, Sendable, Codable {
         self.pairings = Array(pairings.filter { seen.insert($0.id).inserted }.prefix(Self.maxPairings))
     }
 
-    /// A new host with no pairings, or nil when the random source failed.
     public static func make(randomBytes: (Int) -> Data) -> Self? {
         ReaderRemotePairing.makeID(randomBytes: randomBytes).map { Self(hostID: $0) }
     }
@@ -214,14 +193,11 @@ public struct ReaderRemoteHostPairings: Equatable, Sendable, Codable {
 
     public func pairing(id: String) -> ReaderRemotePairing? { pairings.first { $0.id == id } }
 
-    /// Whether `secret` is the key of pairing `id`. IDs are not secret; the key compares in constant time.
     public func verify(id: String, secret: ReaderRemotePairingSecret) -> Bool {
         guard let pairing = pairing(id: id) else { return false }
         return pairing.secret == secret
     }
 
-    /// A new pairing with a fresh ID and 256-bit key; nil when the list is full (the user must
-    /// unpair a device first) or the random source failed.
     public mutating func issue(name: String, at date: Date, randomBytes: (Int) -> Data) -> ReaderRemotePairing? {
         guard pairings.count < Self.maxPairings,
               let id = ReaderRemotePairing.makeID(randomBytes: randomBytes), pairing(id: id) == nil,
@@ -250,7 +226,6 @@ public struct ReaderRemoteHostPairings: Equatable, Sendable, Codable {
     }
 }
 
-/// A remote's pairings, by the host ID of the reading device they belong to.
 public struct ReaderRemoteControllerPairings: Equatable, Sendable, Codable {
     public static let maxPairings = 32
 
@@ -273,8 +248,6 @@ public struct ReaderRemoteControllerPairings: Equatable, Sendable, Codable {
 
     public func pairing(forHost hostID: String) -> ReaderRemotePairing? { byHost[hostID] }
 
-    /// Stores the confirmed local key, replacing an older pairing. At the limit the oldest
-    /// other pairing goes. Nil when the grant is not well formed.
     @discardableResult
     public mutating func accept(
         _ grant: ReaderRemotePairingGrant, secret: ReaderRemotePairingSecret, hostName: String, at date: Date
@@ -290,9 +263,6 @@ public struct ReaderRemoteControllerPairings: Equatable, Sendable, Codable {
         return pairing
     }
 
-    /// The host rejected pairing `pairingID`. It is dropped only while it is still the one stored
-    /// for that host, so a rejection that arrives late cannot delete a newer pairing. Returns
-    /// whether it was dropped.
     @discardableResult
     public mutating func discardRejected(pairingID: String, host hostID: String) -> Bool {
         guard byHost[hostID]?.id == pairingID else { return false }

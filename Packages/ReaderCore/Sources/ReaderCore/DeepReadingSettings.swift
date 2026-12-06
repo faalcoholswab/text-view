@@ -1,8 +1,7 @@
 import Foundation
 
 extension ViewerSettings {
-    /// Speech playback controls. Existing screen, headphone and symbol preferences stay in `reader`
-    /// so their stored JSON keys and existing call sites remain unchanged.
+    // Screen, headphone and symbol speech preferences stay in `reader` to keep their persisted keys.
     public struct Speech: Codable, Sendable, Hashable {
         public static let pitchMultiplierRange: ClosedRange<Double> = 0.5...2.0
         public static let defaultPitchMultiplier = 1.0
@@ -10,7 +9,6 @@ extension ViewerSettings {
         public var pitchMultiplier: Double {
             didSet { pitchMultiplier = Self.validatedPitch(pitchMultiplier) }
         }
-        /// Whether the reader may turn pages manually while speech is active.
         public var allowManualPageTurn: Bool
 
         public init(pitchMultiplier: Double = Speech.defaultPitchMultiplier, allowManualPageTurn: Bool = true) {
@@ -18,7 +16,6 @@ extension ViewerSettings {
             self.allowManualPageTurn = allowManualPageTurn
         }
 
-        // Snapped to 0.1 so repeated ±0.1 steps land exactly on values like 1.0.
         private static func validatedPitch(_ value: Double) -> Double {
             value.isFinite ? (clamped(value, to: pitchMultiplierRange) * 10).rounded() / 10 : defaultPitchMultiplier
         }
@@ -34,7 +31,6 @@ extension ViewerSettings {
         }
     }
 
-    /// Continuous scrolling speed for the reader's on-screen auto-scroll controls.
     public struct AutoScroll: Codable, Sendable, Hashable {
         public static let pointsPerSecondRange: ClosedRange<Double> = 10...200
         public static let defaultPointsPerSecond = 40.0
@@ -60,7 +56,6 @@ extension ViewerSettings {
         }
     }
 
-    /// Rapid serial visual presentation: pace is measured in words, not chunks, per minute.
     public struct RSVP: Codable, Sendable, Hashable {
         public static let wordsPerMinuteRange: ClosedRange<Int> = 100...900
         public static let chunkSizeRange: ClosedRange<Int> = 1...3

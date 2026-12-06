@@ -5,15 +5,10 @@ import Foundation
 import ReaderAIKit
 import Vision
 
-/// Panels found on a comic page, in reading order, normalized to the analysed bitmap with a
-/// top-left origin.
 struct ComicPanelDetection: Equatable, Sendable {
     enum Source: String, Codable, Sendable {
-        /// Vision rectangle detection.
         case rectangles
-        /// The user-imported panel segmentation model.
         case model
-        /// Fewer than two panels anywhere: the page is read whole.
         case none
     }
 
@@ -29,9 +24,6 @@ enum ComicPanelLookup: Equatable, Sendable {
     case rectanglesOnly
 }
 
-/// Finds comic panels: Vision rectangle detection first, and only when it finds fewer than two
-/// panels, the optional user-imported Core ML model, which costs far more. Results are kept in
-/// memory and, for library books, in a small disk cache; secret vault pages stay memory-only.
 actor ComicPanelDetector {
     static let shared = ComicPanelDetector()
 
@@ -49,13 +41,6 @@ actor ComicPanelDetector {
     private var memory: [String: Stored] = [:]
     private var order: [String] = []
 
-    /// - Parameters:
-    ///   - key: Identifies the page bitmap (book, page, decode); hashed before touching disk.
-    ///   - bookID: The library book; nil for streamed comics, which never reach disk.
-    ///   - persistent: False for secret vault books: nothing is written.
-    ///   - modelID: The installed segmentation model, if any. Its results are stored under its ID,
-    ///     so importing or replacing a model never reuses another model's (or no model's) answer.
-    ///   - model: Loads that model; called only when rectangles are not enough.
     func detect(
         in image: CGImage, key: String, bookID: UUID?, direction: ComicPanelReadingDirection, persistent: Bool,
         modelID: UUID?, model: @Sendable () async -> LoadedMLModel?
@@ -64,7 +49,6 @@ actor ComicPanelDetector {
             guard persistent, let bookID, AIPersistenceGuard.allowsDisk(for: bookID) else { return nil }
             return bookID
         }
-        // Vision's answer depends only on the bitmap and stays valid across model changes.
         let rectanglesKey = "rectangles#" + key
         let modelKey = modelID.map { "model#\($0.uuidString)#" + key }
         let rectangles: Stored
@@ -109,7 +93,6 @@ actor ComicPanelDetector {
 
     private static var isCriticallyHot: Bool { ProcessInfo.processInfo.thermalState == .critical }
 
-    /// Memory warning or vault lock: forget every page.
     func removeAll() {
         memory.removeAll()
         order.removeAll()
@@ -121,7 +104,6 @@ actor ComicPanelDetector {
         try AIPersistenceGuard.removeIfPresent(directory)
     }
 
-    /// Books entering the vault: every stored panel result of theirs goes.
     func removeFiles(bookIDs: Set<UUID>) throws {
         removeAll()
         guard let directory = Self.cacheURL() else { throw CocoaError(.fileReadUnknown) }
@@ -154,13 +136,10 @@ actor ComicPanelDetector {
         while order.count > Self.memoryLimit { memory[order.removeFirst()] = nil }
     }
 
-    // MARK: Vision
-
     private static func rectangles(in image: CGImage) -> [ComicPanelCandidate]? {
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 24
         request.minimumConfidence = 0.4
-        // Panels range from thin strips to full-width splashes.
         request.minimumAspectRatio = 0.1
         request.maximumAspectRatio = 1
         request.minimumSize = 0.12
@@ -197,7 +176,6 @@ actor ComicPanelDetector {
         return candidates
     }
 
-    /// Vision's normalized boxes have a bottom-left origin.
     private static func topLeft(_ box: CGRect) -> AIRect {
         AIRect(x: Double(box.minX), y: Double(1 - box.maxY), width: Double(box.width), height: Double(box.height))
     }
@@ -208,7 +186,6 @@ actor ComicPanelDetector {
         let height: Int
     }
 
-    /// Longest mask side analysed; larger model outputs are sampled down.
     private static let maxMaskSide = 512
 
     private static func sampling(width: Int, height: Int) -> (step: Int, width: Int, height: Int) {
@@ -248,7 +225,6 @@ actor ComicPanelDetector {
         return Mask(values: values, width: grid.width, height: grid.height)
     }
 
-    /// A `[…, H, W]` score or class map: the first plane, any value of at least 0.5 is panel.
     private static func mask(from array: MLMultiArray) -> Mask? {
         let shape = array.shape.map(\.intValue)
         let strides = array.strides.map(\.intValue)
@@ -277,8 +253,6 @@ actor ComicPanelDetector {
         return Mask(values: values, width: grid.width, height: grid.height)
     }
 
-    // MARK: Disk cache (library books only)
-
     private static func directory() -> URL? {
         _ = legacyCleanup
         guard let directory = cacheURL() else { return nil }
@@ -291,7 +265,6 @@ actor ComicPanelDetector {
             .appendingPathComponent("ComicPanels", isDirectory: true)
     }
 
-    /// Apply the budget to existing caches even if the first access is a cache hit.
     private static let legacyCleanup: Void = {
         guard let directory = cacheURL(),
               (try? CacheDiskPath.exists(directory, as: .directory)) == true else { return }
@@ -344,7 +317,6 @@ actor ComicPanelDetector {
         return plan.admitsIncoming
     }
 
-    /// Bytes of the panel disk cache.
     nonisolated static func diskUsage() -> Int64 {
         cacheURL().map(OnDemandMLModelStore.directorySize) ?? 0
     }

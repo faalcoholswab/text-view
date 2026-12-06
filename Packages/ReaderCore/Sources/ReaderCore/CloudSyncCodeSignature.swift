@@ -1,24 +1,15 @@
 import Foundation
 
-/// Reads the entitlements a Mach-O executable was signed with, for the iCloud entitlement probe.
-/// Every read is bounded by the running slice, its load-command table, the `LC_CODE_SIGNATURE`
-/// extent and the SuperBlob; any unexpected layout is a failure, never a guess.
-///
-/// Accepted only: a CodeDirectory that is neither ad-hoc nor linker-signed, and a DER
-/// entitlements blob (slot 7); an XML entitlements blob (slot 5), when present, must agree.
+// Parses signed entitlements for the iCloud probe; does not cryptographically verify the executable.
 public enum CloudSyncCodeSignature {
-    /// The entitlements iCloud sync depends on.
     public struct Entitlements: Sendable, Hashable {
         public var applicationIdentifier: String?
         public var iCloudServices: [String]
         public var iCloudContainers: [String]
         public var ubiquityContainers: [String]
         public var apsEnvironment: String?
-        /// `com.apple.developer.team-identifier`.
         public var teamIdentifier: String?
-        /// `get-task-allow`: debuggable (development signing); never set on App Store / TestFlight builds.
         public var getTaskAllow: Bool?
-        /// `beta-reports-active`: set by App Store distribution signing.
         public var betaReportsActive: Bool?
 
         public init(
@@ -45,7 +36,6 @@ public enum CloudSyncCodeSignature {
         public static let getTaskAllowKey = "get-task-allow"
         public static let betaReportsActiveKey = "beta-reports-active"
 
-        /// From a property-list dictionary (XML entitlements or a provisioning profile).
         public init(plist: [String: Any]) {
             self.init(
                 applicationIdentifier: plist[Self.applicationIdentifierKey] as? String,
@@ -101,12 +91,10 @@ public enum CloudSyncCodeSignature {
     static let derEntitlementsMagic: UInt32 = 0xfade_7172
     static let adHocFlag: UInt32 = 0x0000_0002
     static let linkerSignedFlag: UInt32 = 0x0002_0000
-    /// Capability bits (e.g. pointer authentication ABI) are not part of the subtype identity.
+    // Mach-O capability bits (e.g. pointer authentication ABI) do not identify a slice.
     static let subtypeMask: UInt32 = 0x00ff_ffff
 
-    /// - Parameters:
-    ///   - executable: The executable file's contents.
-    ///   - cpuType, cpuSubtype: From the running main image's header, to pick its slice.
+    // Take the CPU type and subtype from the running main image, not the host hardware.
     public static func entitlements(
         executable: Data, cpuType: Int32, cpuSubtype: Int32
     ) -> Result<Entitlements, Failure> {
@@ -213,9 +201,6 @@ public enum CloudSyncCodeSignature {
     }
 }
 
-// MARK: Bounded reads
-
-/// A window of the file; offsets are relative to `range`, and nothing outside it is readable.
 private struct Bytes {
     let data: Data
     let range: Range<Int>
@@ -232,7 +217,7 @@ private struct Bytes {
 
     var count: Int { range.count }
 
-    /// A sub-window; `sub` must lie inside this one (callers check).
+    // Validate the bounds before slicing; this helper clamps rather than rejects.
     func restricted(to sub: Range<Int>) -> Bytes {
         let lower = range.lowerBound + max(0, min(sub.lowerBound, count))
         let upper = range.lowerBound + max(0, min(sub.upperBound, count))
@@ -264,9 +249,6 @@ private struct Bytes {
     }
 }
 
-// MARK: DER entitlements
-
-/// A value in Apple's DER entitlements encoding.
 fileprivate indirect enum DERValue {
     case bool(Bool)
     case integer
@@ -293,8 +275,6 @@ fileprivate indirect enum DERValue {
     }
 }
 
-/// `[APPLICATION 16] { INTEGER version, [CONTEXT 16] { SEQUENCE { UTF8String key, value }* } }`;
-/// values are BOOLEAN, INTEGER, UTF8String, SEQUENCE (array) or `[CONTEXT 16]` (dictionary).
 fileprivate enum DERReader {
     private static let applicationTag: UInt8 = 0x70
     private static let dictionaryTag: UInt8 = 0xb0

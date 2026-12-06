@@ -25,7 +25,6 @@ enum RemoteCredentialStore {
 
     private static let service = "com.local.textview.remote-server"
 
-    // SecItem calls are synchronous; the server store invokes these methods off the main actor.
     static func save(_ credential: RemoteCredential, for id: UUID) throws {
         let query = query(account: id.uuidString)
         let value = try JSONEncoder().encode(Value(username: credential.username, password: credential.password))

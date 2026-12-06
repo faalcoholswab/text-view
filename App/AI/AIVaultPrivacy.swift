@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 import ReaderAIKit
 
-/// Validate app-owned cache paths without accepting symlinks, including dangling ones.
 enum CacheDiskPath {
     enum Kind {
         case directory, regularFile
@@ -16,8 +15,7 @@ enum CacheDiskPath {
         guard url.isFileURL else { throw POSIXError(.EINVAL) }
         let path = url.path
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        // The system may spell the sandbox home with an ancestor alias such as /var.
-        // Only canonicalize that trusted prefix, not the app-owned path below it.
+        // The sandbox home may use /var; canonicalize only that trusted prefix.
         let resolvedHome = home.resolvingSymlinksInPath().path
         let checkedPath: Substring
         var current: String
@@ -68,19 +66,12 @@ enum CacheDiskPath {
         do {
             try FileManager.default.removeItem(at: item)
         } catch let error as NSError where LibraryPaths.isMissing(error) {
-            // Another cleanup already removed the entry.
         }
     }
 }
 
-/// Books whose AI results must not reach disk whatever a caller's (possibly stale) flag says:
-/// books moving into, or moved into, the secret vault this session.
-///
-/// Every AI disk write goes through `write(_:to:book:)`, which checks and writes while holding
-/// the lock `block` takes. Once `block` returns, writes already in flight have finished and no
-/// later one can land, so a purge that follows cannot miss a file.
 enum AIPersistenceGuard {
-    /// An `NSLock` rather than an unfair lock: it is held across a file write.
+    // Use NSLock rather than an unfair lock: vault transitions must drain writes holding it across I/O.
     private final class State: @unchecked Sendable {
         let lock = NSLock()
         var blocked = Set<UUID>()
@@ -94,7 +85,6 @@ enum AIPersistenceGuard {
         return !state.blocked.contains(bookID)
     }
 
-    /// Writes `data` only while the book may use disk; false when blocked or the write failed.
     @discardableResult
     static func write(_ data: Data, to url: URL, book: UUID) -> Bool {
         state.lock.lock()
@@ -123,14 +113,11 @@ enum AIPersistenceGuard {
         state.blocked.subtract(ids)
     }
 
-    /// Cache files of a book share a hashed prefix, so they can be removed together without the
-    /// file names revealing the book.
     static func fileName(_ name: String, book: UUID) -> String {
         prefix(for: book) + "-" + name
     }
 
-    /// Removes the books' prefixed files and every unprefixed file an earlier layout wrote (those
-    /// cannot be attributed to a book). Throws when a file stays behind.
+    // Legacy files without a book prefix cannot be attributed; purge all of them.
     static func removeFiles(in directory: URL, bookIDs: Set<UUID>) throws {
         let prefixes = Set(bookIDs.map { prefix(for: $0) + "-" })
         try removeFiles(in: directory) { name in
@@ -138,12 +125,10 @@ enum AIPersistenceGuard {
         }
     }
 
-    /// The one-time cleanup of files written before cache names carried a book prefix.
     static func removeLegacyFiles(in directory: URL) throws {
         try removeFiles(in: directory, where: isLegacyCacheFile)
     }
 
-    /// Deletes a file; one that is already gone counts as removed.
     static func removeIfPresent(_ url: URL) throws {
         try CacheDiskPath.removeIfPresent(url, as: url.hasDirectoryPath ? .directory : .regularFile)
     }
@@ -172,7 +157,6 @@ enum AIPersistenceGuard {
     }
 }
 
-/// Moving books into the vault could not remove their AI files, so they were not moved.
 struct AIVaultPurgeError: LocalizedError {
     let underlying: Error
 
@@ -181,19 +165,14 @@ struct AIVaultPurgeError: LocalizedError {
     }
 }
 
-/// What the library does with AI data when books move in or out of the secret vault.
 @MainActor
 enum AIVaultTransition {
-    /// Library glossaries taken off disk for a move, restored for books that did not move.
     struct Entry {
         fileprivate let glossaries: [UUID: TranslationGlossary]
         fileprivate let newlyBlocked: Set<UUID>
     }
 
-    /// Before the vault flag is committed: blocks AI writes (waiting out any write in flight),
-    /// then deletes the books' panel, super-resolution, translation and glossary files and their
-    /// library-side memory. Throws `AIVaultPurgeError` when a file stays behind; the move must
-    /// not happen then. Caches already deleted do not need to be restored.
+    // A failed purge must abort the vault commit. Roll back glossaries, not derived caches.
     static func prepareVaultEntry(_ ids: Set<UUID>) async throws -> Entry {
         let newlyBlocked = AIPersistenceGuard.block(ids)
         let entry = Entry(glossaries: BookGlossaryStore.publicGlossaries(bookIDs: newlyBlocked), newlyBlocked: newlyBlocked)
@@ -210,7 +189,6 @@ enum AIVaultTransition {
         return entry
     }
 
-    /// The move did not happen for these books: writes resume and their glossaries come back.
     static func cancelVaultEntry(_ entry: Entry, for ids: Set<UUID>) {
         let toRestore = ids.intersection(entry.newlyBlocked)
         AIPersistenceGuard.unblock(toRestore)
@@ -219,16 +197,13 @@ enum AIVaultTransition {
         }
     }
 
-    /// The books are in the vault (their files went before the commit): memory filled while the
-    /// move ran is dropped. Writes stay blocked until they leave.
     static func didEnterVault(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         await ComicPanelDetector.shared.removeAll()
         ComicSuperResolutionService.shared.clearMemory()
     }
 
-    /// The books left the vault: results made inside it are dropped from memory, never
-    /// written, and library caching starts over.
+    // Drop vault-era results before allowing disk writes again.
     static func didLeaveVault(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         BookTranslationService.clearPrivateSessions(bookIDs: ids)
@@ -239,7 +214,6 @@ enum AIVaultTransition {
         AIPersistenceGuard.unblock(ids)
     }
 
-    /// Invalidate pending private translations before dropping their cached plaintext.
     static func didLockVault() {
         BookTranslationService.useVaultAuthorization(nil)
         BookTranslationService.clearPrivateSessions()
@@ -249,7 +223,6 @@ enum AIVaultTransition {
         Task { await ComicPanelDetector.shared.removeAll() }
     }
 
-    /// Deleted books no longer need AI caches, glossaries, or vault write blocks (best-effort).
     static func didDeleteBooks(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         BookTranslationService.clearPrivateSessions(bookIDs: ids)

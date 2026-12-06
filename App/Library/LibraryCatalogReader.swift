@@ -1,9 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Full-catalog refreshes fetch and sort every row. Running them here, not on `LibraryStoreActor`,
-/// keeps reading-progress saves from queueing behind them. Each read uses a fresh context: models
-/// registered in an older context may not reflect a save made by the writer on iOS 17.
+// On iOS 17, a reused SwiftData context may miss another actor's save.
 actor LibraryCatalogReader {
     private let container: ModelContainer
 

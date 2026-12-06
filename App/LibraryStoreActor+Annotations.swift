@@ -43,7 +43,6 @@ extension LibraryStoreActor {
         let book = try annotationBook(bookID, scope: scope)
         guard let record = book.annotations.first(where: { $0.annotationID == id }),
               var annotation = record.snapshot(bookID: bookID) else { throw AnnotationStoreError.missing }
-        // Edit metadata only: an open editor can outlive a TXT encoding remap.
         annotation.noteText = note
         annotation.kind = note == nil ? .highlight : .note
         annotation.color = color

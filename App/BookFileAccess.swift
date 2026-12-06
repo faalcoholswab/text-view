@@ -21,7 +21,7 @@ enum BookFileAccess {
         case localSearch
     }
 
-    /// Keep this alive until the reader (including its lazy loaders) has finished with the URL.
+    // Lazy readers must retain the lease through their last URL access.
     final class Lease: Sendable {
         let url: URL
         private let scoped: Bool
@@ -36,7 +36,6 @@ enum BookFileAccess {
         }
     }
 
-    /// Local-file operations (recovery, replacement, deletion) must never resolve a linked original.
     static func managedURL(for book: Book) throws -> URL {
         guard book.storageMode == .copied else { throw FileImportError.invalidFile }
         let name = (book.relativePath as NSString).lastPathComponent
@@ -52,8 +51,7 @@ enum BookFileAccess {
         return directory.appendingPathComponent(name)
     }
 
-    /// iOS bookmarks made from document-picker URLs carry their sandbox extension without
-    /// the macOS-only `.withSecurityScope` option.
+    // iOS picker bookmarks carry sandbox access without macOS's `.withSecurityScope`.
     static func bookmark(for url: URL) throws -> Data {
         guard url.isFileURL, !FileImportService.isTemporaryPickerCopy(url), !isManagedLibraryLocation(url) else {
             throw BookFileAccessError.originalUnavailable
@@ -136,14 +134,12 @@ enum BookFileAccess {
             try open(book, bookmarkData: data, policy: policy)
         }
         if let data, let refreshed = access.refreshed {
-            // Compare-and-swap: a successful re-link while opening wins over the stale bookmark.
             try? await store.refreshLinkedBookmark(for: book.id, replacing: data, with: refreshed)
         }
         return access.lease
     }
 
-    /// Do not create a second, linked identity for an app-managed copy. A bookmark can follow
-    /// a renamed file, including a copy later moved into the vault.
+    // A bookmark can follow an app-managed copy into the vault.
     private static func isManagedLibraryLocation(_ url: URL) -> Bool {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         let roots = [try? LibraryPaths.directory(create: false), try? LibraryPaths.secretDirectory(create: false)]

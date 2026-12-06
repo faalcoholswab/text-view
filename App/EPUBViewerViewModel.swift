@@ -13,18 +13,13 @@ struct EPUBTOCRow: Identifiable, Hashable, Sendable {
     let fragment: String?
 }
 
-/// Where a chapter should be scrolled once it is shown.
 enum EPUBScrollTarget: Equatable, Sendable {
     case progress(Double)
     case fragment(String)
-    /// A search hit: the `occurrence`-th match of `query` in the chapter (0-based). `expectedCount`
-    /// is how many matches the search found in the chapter, nil when its results were cut off.
     case text(query: String, occurrence: Int, expectedCount: Int?)
     case annotation(start: Int, end: Int, quote: String, context: EPUBQuoteContext?)
 }
 
-/// A chapter the web view should show. The token makes every request distinct, and the web
-/// view's reports carry it back so answers for a replaced request are dropped.
 struct EPUBDisplayRequest: Equatable {
     let token: Int
     let chapterIndex: Int
@@ -43,27 +38,21 @@ struct EPUBSearchGroup: Identifiable {
     var results: [EPUBSearchResult]
 }
 
-/// An SVG the zoom view's own isolated web view loads through the book's scheme handler.
 struct EPUBVectorImage {
     let url: URL
     let server: EPUBContentServer
 }
 
-/// The shown chapter's page as laid out by the web view; `count` is 0 while the chapter scrolls.
-/// Pages are columns: a two-page spread shows `perScreen` = 2 of them, from `index`.
 struct EPUBPageState: Equatable {
     var index = 0
     var count = 0
     var perScreen = 1
 
-    /// Whether the screen shows page `page`.
     func shows(_ page: Int) -> Bool { page >= index && page < index + max(1, perScreen) }
 
-    /// Whether the screen shows the chapter's last page.
     var showsLastPage: Bool { count > 0 && shows(count - 1) }
 }
 
-/// The shown document's scroll position, read from the web view on demand.
 struct EPUBPositionSample: Sendable {
     let token: Int
     let progress: Double
@@ -82,7 +71,6 @@ struct EPUBZoomItem: Identifiable {
     var phase: Phase
 }
 
-/// Identifies the WebView viewport geometry and styling that chapter page counts were measured under.
 struct EPUBPageLayoutKey: Equatable, Sendable {
     let width: Int
     let height: Int
@@ -92,26 +80,18 @@ struct EPUBPageLayoutKey: Equatable, Sendable {
     let horizontalMargin: Double
     let verticalMargin: Double
     let renderMode: EPUBRenderMode
-    /// The viewer shows two-page spreads (narrower columns), whatever one chapter's content does.
     let spread: Bool
 }
 
-/// What an open needs from the library file, built off the main actor.
 struct EPUBOpenedBook: Sendable {
     let server: EPUBContentServer
-    /// Spine `linear` flags; previous/next chapter skips auxiliary (non-linear) items.
     let linear: [Bool]
     let toc: [EPUBTOCRow]
     let fileSize: UInt64
-    /// Uncompressed byte size of each spine chapter (from ZIP central directory or HTML file size).
     let chapterSizes: [UInt64]
-    /// Prefix sums of `chapterSizes` (`count == chapterSizes.count + 1`).
     let chapterByteOffsets: [UInt64]
     let totalChapterBytes: UInt64
-    /// Ascending chapters the quick-navigation buttons stop at: the linear chapters (every chapter
-    /// when none is linear) and every chapter the table of contents points into.
     let sectionStarts: [Int]
-    /// Chapters the package lays out as fixed pages (`EPUBChapter.isPrePaginated`).
     let prePaginated: Set<Int>
 
     var chapterCount: Int { server.chapterCount }
@@ -150,22 +130,18 @@ struct EPUBOpenedBook: Sendable {
     }
 }
 
-/// Where a quick-navigation button goes: a chapter start, or a saved bookmark.
 struct EPUBQuickJump: Equatable {
     let location: EPUBLocation
     let bookmark: Bookmark?
 }
 
 extension EPUBLocation {
-    /// The inverse of `bookFraction(chapterCount:)`: the chapter a whole-book fraction falls in and
-    /// the progress within it.
     init(bookFraction: Double, chapterCount: Int) {
         guard chapterCount > 0, bookFraction.isFinite else {
             self.init(chapterIndex: 0, chapterProgress: 0)
             return
         }
         var scaled = min(max(bookFraction, 0), 1) * Double(chapterCount)
-        // `k / n * n` can land a hair below `k`; an exact chapter boundary is that chapter's start.
         let boundary = scaled.rounded()
         if abs(scaled - boundary) <= 1e-9 * Double(chapterCount) { scaled = boundary }
         let chapter = min(Int(scaled.rounded(.down)), chapterCount - 1)
@@ -178,7 +154,6 @@ private struct EPUBPrefetchPlan: Equatable {
     let chapters: [Int]
 }
 
-/// Decoded on a background task and only read on the main actor afterwards.
 private struct EPUBDecodedImage: @unchecked Sendable {
     let image: UIImage
 }
@@ -189,8 +164,6 @@ private enum EPUBZoomOutcome: Sendable {
     case undecodable
 }
 
-/// The single state owner of the EPUB/HTML viewer. Chapters are loaded one at a time by the
-/// web view through `EPUBContentServer`; this model decides what is shown and records where.
 @MainActor
 @Observable
 final class EPUBViewerViewModel {
@@ -200,24 +173,20 @@ final class EPUBViewerViewModel {
     private(set) var loadError: String?
     private(set) var display: EPUBDisplayRequest?
     private(set) var chapterStatus: EPUBChapterStatus = .loading
-    /// The reading position as last reported by the web view.
     private(set) var location = EPUBLocation(chapterIndex: 0, chapterProgress: 0)
     private(set) var renderMode: EPUBRenderMode = .richWithImages
-    /// Bumped when caches must be dropped; the web view purges its memory cache in response.
     private(set) var cacheGeneration = 0
     private(set) var searchQuery = ""
     private(set) var searchGroups: [EPUBSearchGroup] = []
     private(set) var isSearching = false
     private(set) var searchMessage: String?
     private(set) var zoom: EPUBZoomItem?
-    /// Simplified text can still be read after rich chapter rendering fails.
     private(set) var textFallbackOffered = false
     private(set) var showsRawMarkdown = false
     private(set) var rawMarkdownSource: String?
     private(set) var isLoadingRawMarkdown = false
     private(set) var rawMarkdownError: String?
     private(set) var page = EPUBPageState()
-    /// A slider seek inside the shown chapter made while it still loads; applied once its script is ready.
     private var pendingSeek: EPUBLocation?
     let speech = TTSReaderController()
     let autoScroll = SmoothAutoScrollController()
@@ -228,21 +197,15 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var rsvpDisplayToken: Int?
     @ObservationIgnored private var speechDisplayWaiter: (Int, AsyncStream<Bool>.Continuation)?
     @ObservationIgnored private var manualMoveWaiter: (Int, AsyncStream<Bool>.Continuation)?
-    /// The newest `moveToken` the script posted for the shown display.
     @ObservationIgnored private var manualMoveToken: Int?
     @ObservationIgnored private var manualMoveAckedToken: Int?
     @ObservationIgnored private var manualMovePositionedToken: Int?
-    /// The chapter auto-scroll finished and carries over from while the next one loads.
     private var autoScrollCarryFrom: Int?
-    /// A retry, then a dwell, on a chapter with nothing (yet) to scroll before moving on.
     private var autoScrollDwell: Task<Void, Never>?
     @ObservationIgnored private var autoScrollDwellInterrupted = false
     @ObservationIgnored private var autoScrollSuspended = false
     private var isPagedMode: Bool { pageLayoutKey?.paged != false }
     var hasAutoScroll: Bool { autoScroll.isActive || autoScrollCarryFrom != nil || autoScrollDwell != nil }
-    /// The bars stay hidden while auto-scroll runs or hands over between chapters; a carry over a
-    /// chapter that is shown or failed without resuming never hides them. They stay visible during
-    /// a short-chapter dwell, when the floating control bar is not shown, so a stop control remains.
     var hidesChromeForAutoScroll: Bool {
         autoScroll.isActive || (autoScrollCarryFrom != nil && chapterStatus == .loading)
     }
@@ -250,10 +213,7 @@ final class EPUBViewerViewModel {
         canNavigate && chapterStatus == .shown && !isPagedMode && autoScroll.isAttached
     }
 
-    /// Installed by the web view: starts reading the shown document's scroll position at once
-    /// (so it still reaches a web view being torn down) and answers within a short bound.
     @ObservationIgnored var positionSampler: (@MainActor () -> Task<EPUBPositionSample?, Never>?)?
-    /// Installed by the web view: turns one page in the shown chapter; false when it cannot yet.
     @ObservationIgnored var pageTurner: (@MainActor (Int) -> Bool)?
     @ObservationIgnored private var finalSample: Task<EPUBPositionSample?, Never>?
     @ObservationIgnored private var outgoingSample: Task<EPUBPositionSample?, Never>?
@@ -264,15 +224,12 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var zoomTask: Task<Void, Never>?
     @ObservationIgnored private var linkTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
-    /// What `prefetchTask` prepares or has prepared; nil once a prefetch is cancelled.
     @ObservationIgnored private var prefetchPlan: EPUBPrefetchPlan?
-    /// Identifies the latest prefetch, so an older one finishing cannot clear its replacement.
     @ObservationIgnored private var prefetchID = 0
     @ObservationIgnored private var navigationStep = 1
     @ObservationIgnored private var requestToken = 0
     @ObservationIgnored private var searchToken = 0
     @ObservationIgnored private var displayConfirmed = false
-    /// The display request whose jump the web view confirmed; positions of any other are not saved.
     @ObservationIgnored private var confirmedToken: Int?
     @ObservationIgnored private var missedNoticeToken: Int?
     @ObservationIgnored private var visibleText = ""
@@ -295,14 +252,9 @@ final class EPUBViewerViewModel {
         return book.server.chapterTitles[chapter]
     }
 
-    /// Position within the shown chapter: the laid-out page when paged (a one-page chapter is at 0),
-    /// otherwise the last reported scroll; a chapter still loading counts from the progress it was
-    /// requested (or a queued slider seek) at. Unpacked, so the last page reads as exactly 1.
     var chapterProgress: Double {
         if let pendingSeek, pendingSeek.chapterIndex == shownChapter { return pendingSeek.chapterProgress }
         if page.count > 0 {
-            // As the app script reports it: a single screen is the chapter's start, otherwise
-            // the last screen is its end.
             if page.count <= page.perScreen { return 0 }
             return page.showsLastPage ? 1 : Double(page.index) / Double(page.count - 1)
         }
@@ -311,8 +263,6 @@ final class EPUBViewerViewModel {
         return 0
     }
 
-    /// Whole-book position for the progress label and the book slider. Computed directly rather
-    /// than through `EPUBLocation`, whose packing (for persistence) stops just short of a chapter's end.
     var bookFraction: Double {
         guard let book, let chapter = shownChapter, book.chapterCount > 0 else { return 0 }
         return min(max((Double(chapter) + chapterProgress) / Double(book.chapterCount), 0), 1)
@@ -321,15 +271,12 @@ final class EPUBViewerViewModel {
     var previousChapter: Int? { adjacentChapter(step: -1) }
     var nextChapter: Int? { adjacentChapter(step: 1) }
 
-    /// The page of the shown chapter a progress lands on, as the app script turns progress into a
-    /// page; nil while the chapter scrolls.
     func expectedPage(forChapterProgress progress: Double) -> Int? {
         guard page.count > 0 else { return nil }
         let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
         return min(Int((clamped * Double(page.count - 1)).rounded()), page.count - 1)
     }
 
-    /// Whole-book page position (`index` and `count` across all chapters) in paged mode; nil while scrolling.
     var bookPage: EPUBPageState? {
         guard let chapter = shownChapter else { return nil }
         if page.count > 0 {
@@ -339,7 +286,6 @@ final class EPUBViewerViewModel {
         return resolveBookPage(chapter: chapter, localPageIndex: nil, chapterProgress: chapterProgress)
     }
 
-    /// Estimates the whole-book page position for any chapter and chapter progress (e.g. while scrubbing).
     func estimatedBookPage(for target: EPUBLocation) -> EPUBPageState? {
         guard page.count > 0 || (pageLayoutKey?.paged == true && !measuredChapterPages.isEmpty) else {
             return nil
@@ -427,8 +373,6 @@ final class EPUBViewerViewModel {
         return EPUBPageState(index: bookPageIndex, count: totalBookPages)
     }
 
-    /// Whether `point` is before (-1), at (0) or after (1) the reading position. In paged mode a point
-    /// on the shown page counts as here; while scrolling, one within `tolerance` of chapter progress.
     private func order(of point: EPUBLocation, tolerance: Double) -> Int {
         guard let chapter = shownChapter else { return 0 }
         if point.chapterIndex != chapter { return point.chapterIndex < chapter ? -1 : 1 }
@@ -439,29 +383,22 @@ final class EPUBViewerViewModel {
         return abs(delta) < tolerance ? 0 : (delta < 0 ? -1 : 1)
     }
 
-    /// Where the reader was before the last jump (contents, search, bookmark, slider, link), for the
-    /// bar's return button.
     private(set) var jumpReturn = ReaderJumpReturn<EPUBLocation>()
 
     var jumpReturnDirection: ReaderJumpDirection? {
         canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
     }
 
-    /// Goes back to where the reader was before the last jump, or forward again after going back.
     func returnFromJump() {
         guard canNavigate, displayConfirmed, let target = jumpReturn.take(current: location) else { return }
         go(to: target)
     }
 
-    /// Keeps the reading place on screen for the return button, before a jump the reader chose.
     private func noteJump() {
         guard canNavigate, displayConfirmed else { return }
         jumpReturn.willJump(from: location, at: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// Moves to a whole-book fraction from the book slider; inside the shown chapter this only
-    /// scrolls (or turns pages) without reloading it. A release on the shown page (or the exact
-    /// scroll position) does nothing; a seek inside a chapter still loading waits for it to show.
     func go(toBookFraction fraction: Double) {
         guard canNavigate, let book else { return }
         let target = EPUBLocation(bookFraction: fraction, chapterCount: book.chapterCount)
@@ -470,31 +407,25 @@ final class EPUBViewerViewModel {
             pendingSeek = target
             return
         }
-        // Packing quantizes progress to millionths, so anything closer is the same position.
         guard order(of: target, tolerance: 1e-6) != 0 || chapterStatus != .shown else { return }
         noteJump()
         go(chapter: target.chapterIndex, target: .progress(target.chapterProgress))
     }
 
-    /// A VoiceOver adjustment of the book slider: one page in paged mode, one screen while scrolling,
-    /// crossing chapter edges as page turns do.
     func adjustPosition(_ step: Int) {
         turnPage(step)
     }
 
-    /// The nearest chapter start or saved bookmark before (`step` < 0) or after the reading position.
     func quickJump(step: Int, bookmarks: [Bookmark]) -> EPUBQuickJump? {
         guard canNavigate, let book, shownChapter != nil else { return nil }
         let direction = step < 0 ? -1 : 1
         var best: EPUBQuickJump?
         func consider(_ candidate: EPUBQuickJump) {
-            // A point a jump just landed on reads slightly off once measured, so scrolling keeps a margin.
             guard order(of: candidate.location, tolerance: 0.001) == direction else { return }
             guard let current = best else { best = candidate; return }
             let closer = direction < 0
                 ? candidate.location.packed > current.location.packed
                 : candidate.location.packed < current.location.packed
-            // At the same place a bookmark wins, so the hint names what the reader saved.
             if closer || (candidate.location.packed == current.location.packed && candidate.bookmark != nil) {
                 best = candidate
             }
@@ -590,8 +521,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    // MARK: Navigation
-
     func prepareRSVP(focus: ReaderNativeKeyFocus) async -> (text: String, offset: Int)? {
         guard canNavigate, chapterStatus == .shown, let book, let chapter = shownChapter,
               let token = display?.token, confirmedToken == token else { return nil }
@@ -616,7 +545,6 @@ final class EPUBViewerViewModel {
         let chapter = rsvpChapter
         let baseOffset = rsvpBaseOffset
         let token = rsvpDisplayToken
-        // Keep the bridge's snapshot alive until the reveal below; the Task's defer clears it.
         rsvpBridge = nil
         rsvpChapter = nil
         rsvpBaseOffset = 0
@@ -656,7 +584,6 @@ final class EPUBViewerViewModel {
         guard nextChapter != nil else { return false }
         autoScroll.setSpeed(pointsPerSecond)
         autoScrollDwell = Task { @MainActor [weak self] in
-            // WebKit may not have updated its content size yet when the chapter reports ready.
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             guard let self, !Task.isCancelled else { return }
             guard shownChapter == chapter, canAutoScroll, !ReaderPowerPolicy.shared.critical else {
@@ -667,7 +594,6 @@ final class EPUBViewerViewModel {
                 autoScrollDwell = nil
                 return
             }
-            // Nothing to scroll (the chapter fits the screen): show it as long as one screen would take.
             let height = Double(pageLayoutKey?.height ?? 0)
             let seconds = (height > 0 ? height : 600) / max(autoScroll.pointsPerSecond, 1)
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
@@ -689,7 +615,6 @@ final class EPUBViewerViewModel {
         autoScrollDwell = nil
     }
 
-    /// A tap or drag while auto-scroll dwells on a chapter that fits the screen ends auto-scroll.
     @discardableResult
     func interruptAutoScrollDwell() -> Bool {
         guard autoScrollDwell != nil else { return false }
@@ -701,7 +626,6 @@ final class EPUBViewerViewModel {
         autoScrollSuspended = suspended
         autoScroll.setSuspended(suspended)
         if suspended {
-            // The dwell starts over once the obstruction is gone.
             if autoScrollDwell != nil {
                 cancelAutoScrollDwell()
                 autoScrollDwellInterrupted = true
@@ -721,9 +645,6 @@ final class EPUBViewerViewModel {
         autoScroll.stop()
     }
 
-    /// Continues auto-scroll carried over from the previous chapter. A suspension, or a chapter
-    /// still loading, keeps the carry for later (unsuspending or the ready report); any other
-    /// reason it cannot continue ends it.
     func resumeAutoScrollAfterChapter(speed: Double) {
         guard let previous = autoScrollCarryFrom, !autoScrollSuspended, chapterStatus != .loading else { return }
         autoScrollCarryFrom = nil
@@ -735,7 +656,6 @@ final class EPUBViewerViewModel {
     private func advanceAutoScroll(from chapter: Int?) {
         guard let chapter, chapter == shownChapter, let next = adjacentChapter(from: chapter, step: 1),
               !autoScrollSuspended else { return }
-        // The main-queue policy observer may not have picked up the transition yet.
         guard ProcessInfo.processInfo.thermalState != .critical else {
             stopAutoScroll()
             return
@@ -750,7 +670,6 @@ final class EPUBViewerViewModel {
         go(chapter: clamped.chapterIndex, target: .progress(clamped.chapterProgress))
     }
 
-    /// A highlight or note chosen from the list, remembered for the return button.
     func jump(to annotation: BookAnnotation) {
         noteJump()
         go(to: annotation)
@@ -762,13 +681,6 @@ final class EPUBViewerViewModel {
         go(chapter: chapter, target: .annotation(start: start, end: end, quote: annotation.selectedText, context: context))
     }
 
-    /// Crossing a chapter edge while turning pages: forward opens the next chapter at its first
-    /// page, backward opens the previous one at its last page.
-    ///
-    /// While a chapter is still loading the turn is taken and dropped: `nextChapter` and
-    /// `previousChapter` count from the chapter being loaded, so a second quick press (or a tap
-    /// before a reopened book shows its saved page) would skip a whole chapter and then save that
-    /// place as the reading position.
     @discardableResult
     func turnChapter(_ step: Int) -> Bool {
         guard canNavigate else { return false }
@@ -782,9 +694,6 @@ final class EPUBViewerViewModel {
         return true
     }
 
-    /// One page (or screen) in `step`'s direction; the web view crosses chapter edges itself.
-    /// Before its script is ready (shown without a bridge report, or failed), the turn moves a whole
-    /// chapter; while the chapter is still loading it does nothing (`turnChapter`).
     @discardableResult
     func turnPage(_ step: Int) -> Bool {
         guard canNavigate else { return false }
@@ -836,11 +745,9 @@ final class EPUBViewerViewModel {
         startingAt chapter: Int, fromViewport: Bool, bridge: EPUBSpeechBridge, book: EPUBOpenedBook,
         awaitMoveOnDisplay moveToken: Int?
     ) -> (forward: TTSReaderController.SegmentProvider, backward: TTSReaderController.SegmentProvider) {
-        // One cursor for both directions: the chapter last handed out and the offset its segment starts at.
         var next: Int? = chapter
         var current: Int?
         var currentStart = 0
-        // After going back over the start of `current`'s own text, forward resumes `current` here.
         var resumeAt: Int?
         var first = true
         var movedToken = moveToken
@@ -885,7 +792,6 @@ final class EPUBViewerViewModel {
         }
         let backward: TTSReaderController.SegmentProvider = { [weak self] in
             guard let self, let index = current else { return nil }
-            // Speech that started below the chapter's top first goes back over the chapter's own earlier text.
             if currentStart > 0 {
                 let cut = currentStart
                 let segment = try await load(index: index, fromViewport: false, progress: 0, from: 0, upTo: cut)
@@ -893,7 +799,6 @@ final class EPUBViewerViewModel {
                 return segment
             }
             guard let previous = adjacentChapter(from: index, step: -1) else { return nil }
-            // Speech lands on the previous chapter's last paragraph, so open it at its end.
             let segment = try await load(index: previous, fromViewport: false, progress: 1)
             resumeAt = nil
             next = index
@@ -927,8 +832,6 @@ final class EPUBViewerViewModel {
         continuation.finish()
     }
 
-    // The waiter is assigned directly (not passed inout across `await`) so finishWaiter sees it while suspended.
-    // Settling waits for the reader's finger to lift, so the bound allows a long, slow drag.
     private func waitForManualMoveSettled(_ token: Int) async -> Bool {
         if manualMoveAckedToken == token && manualMovePositionedToken == token { return true }
         guard !Task.isCancelled, display?.token == token else { return false }
@@ -964,7 +867,6 @@ final class EPUBViewerViewModel {
         go(to: bookmark.epubLocation)
     }
 
-    /// An explicit retry or mode change starts a fresh recovery budget.
     func reloadChapter() {
         guard canNavigate, let display else { return }
         speech.stop()
@@ -978,15 +880,12 @@ final class EPUBViewerViewModel {
         return display.target
     }
 
-    /// Switching between the book's own markup and text only keeps the chapter and position.
     func setRenderMode(_ mode: EPUBRenderMode) {
         guard mode != renderMode else { return }
         renderMode = mode
         reloadChapter()
     }
 
-    /// A link the reader tapped; only links to a chapter of this book move the reader.
-    /// `chapter` is the spine item whose document holds the link; a link to its own file stays in it.
     func followLink(_ url: URL, from chapter: Int?) {
         guard canNavigate, let server = book?.server else { return }
         guard url.scheme?.lowercased() == EPUBContentServer.scheme else {
@@ -1008,10 +907,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    // MARK: Web view reports
-
-    /// The app script posts one move per gesture (`moveToken` increases per document) and keeps it
-    /// open until the gesture settles, so speech restarts once per gesture.
     func didMoveManually(token: Int, moveToken: Int) {
         guard canNavigate, display?.token == token else { return }
         manualMoveToken = moveToken
@@ -1032,8 +927,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// An acknowledgment that arrives after a newer move was posted is for a move the script no
-    /// longer holds open, so it neither counts for the newer one nor clears its waiter.
     func didAcknowledgeManualMove(token: Int, moveToken: Int) {
         guard display?.token == token else {
             finishWaiter(&manualMoveWaiter, token: token, ok: false)
@@ -1046,8 +939,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// The script saw no scrolling (and no finger down) for a moment after the move: speech may
-    /// restart from the viewport now.
     func didSettleManualMove(token: Int, moveToken: Int) {
         guard canNavigate, display?.token == token, moveToken == manualMoveToken else { return }
         manualMovePositionedToken = token
@@ -1056,10 +947,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// A position measured by the web view. `ready` marks the arrival of a request: only after
-    /// that (and for scrolling after it) is the position saved, so a jump that never lands, or a
-    /// scroll reported before it lands, saves nothing. `missed` means a passage was not found.
-    /// While scrolling, the end is a progress near 1; a `paged` chapter's end is `didShowLastPage`.
     func didReport(
         token: Int, progress: Double, text: String, ready: Bool, missed: Bool = false, paged: Bool = false
     ) {
@@ -1088,7 +975,6 @@ final class EPUBViewerViewModel {
            reported.chapterProgress >= ReadingProgress.chapterEndProgress {
             session.didShowEnd()
         }
-        // The script is ready now (the web view marks it before reporting), so the seek moves in place.
         if ready, let seek = pendingSeek {
             pendingSeek = nil
             if seek.chapterIndex == display.chapterIndex {
@@ -1126,14 +1012,11 @@ final class EPUBViewerViewModel {
             index: total == 0 ? 0 : min(max(index, 0), total - 1), count: total, perScreen: max(1, perScreen)
         )
         if page != next { page = next }
-        // On the last screen or the one before it.
         if total > 1, next.index + 2 * next.perScreen >= total, prefetchTask == nil {
             schedulePrefetch()
         }
     }
 
-    /// The settled layout of a paged chapter shows its last page: in the final chapter, the book
-    /// is finished and the next book is offered.
     func didShowLastPage(token: Int) {
         guard canNavigate, chapterStatus == .shown, confirmedToken == token, let book, let display,
               display.token == token, display.chapterIndex == book.chapterCount - 1 else { return }
@@ -1166,8 +1049,7 @@ final class EPUBViewerViewModel {
         processRetries = 0
     }
 
-    /// The web view could not install its content blocking rules, so it does not load the book's
-    /// own markup; text only, which shows no book markup, remains available.
+    // Fail closed on raw book markup; text-only rendering does not expose that markup.
     func contentRulesUnavailable(token: Int) {
         guard canNavigate, display?.token == token else { return }
         finishSpeechDisplay(token, ready: false)
@@ -1178,8 +1060,6 @@ final class EPUBViewerViewModel {
         )
     }
 
-    /// The document finished loading without a bridge report; it is shown, but its position stays
-    /// unconfirmed, and auto-scroll carried over to it cannot resume without that report.
     func didFinishLoading(token: Int) {
         guard canNavigate, display?.token == token, chapterStatus == .loading else { return }
         stopAutoScroll()
@@ -1191,7 +1071,6 @@ final class EPUBViewerViewModel {
         guard canNavigate, display?.token == token else { return }
         finishSpeechDisplay(token, ready: false)
         stopAutoScroll()
-        // Only archive and package errors have a specific explanation; anything else is a plain failure.
         let mapped = error.flatMap { cause -> Error? in
             cause is EPUBError || cause is ArchiveOpenError || cause is ArchiveReadError || cause is FileImportError
                 ? FileImportError.epubError(for: cause) : nil
@@ -1200,8 +1079,6 @@ final class EPUBViewerViewModel {
             (mapped as? FileImportError)?.errorDescription ?? String(localized: "이 장을 표시하지 못했어요. 다시 시도해 주세요.")
         )
     }
-
-    // MARK: Bookmarks and progress
 
     func addBookmark() {
         guard canNavigate, chapterStatus == .shown, let display, location.chapterIndex == display.chapterIndex else { return }
@@ -1212,8 +1089,6 @@ final class EPUBViewerViewModel {
         session.addBookmark(location: location, preview: preview)
     }
 
-    /// Saves what is known now, then samples the document (its last scroll may not have been
-    /// reported yet) and saves again if the position moved.
     func flushProgress() {
         session.flushProgress()
         guard canNavigate, let sampler = positionSampler else { return }
@@ -1232,7 +1107,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// The web view is going away; its last position is read before its document is torn down.
     func webViewWillTearDown(_ sampling: Task<EPUBPositionSample?, Never>?) {
         positionSampler = nil
         pageTurner = nil
@@ -1251,10 +1125,6 @@ final class EPUBViewerViewModel {
         display?.token == confirmedToken ? (positionSampler?() ?? finalSample) : outgoingSample
     }
 
-    // MARK: Search
-
-    /// Searches the whole book off the main actor, a chapter at a time; a new query or closing
-    /// the search sheet cancels the previous run.
     func search(_ query: String) {
         searchTask?.cancel()
         searchToken += 1
@@ -1301,7 +1171,6 @@ final class EPUBViewerViewModel {
     }
 
     func open(_ result: EPUBSearchResult) {
-        // Only the last chapter's results can be cut off by the result limit.
         let truncated = searchGroups.reduce(0) { $0 + $1.results.count } >= EPUBSearchEngine.defaultMaxResults
             && searchGroups.last?.id == result.chapterIndex
         let expected = truncated ? nil : searchGroups.first { $0.id == result.chapterIndex }?.results.count
@@ -1326,9 +1195,6 @@ final class EPUBViewerViewModel {
         return groups
     }
 
-    // MARK: Image zoom
-
-    /// Reads a tapped image from the book and downsamples it for the zoom view.
     func showImage(source: String, maxPixelSize: Int, scale: CGFloat) {
         guard canNavigate, let server = book?.server, zoom == nil else { return }
         let item = EPUBZoomItem(phase: .loading)
@@ -1374,8 +1240,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// An inline `<svg>` the reader tapped, serialized by the app script; shown in the isolated
-    /// zoom web view from a staged copy.
     func showVector(markup: String) {
         guard canNavigate, let server = book?.server, zoom == nil else { return }
         do {
@@ -1393,10 +1257,6 @@ final class EPUBViewerViewModel {
         zoom = nil
     }
 
-    // MARK: Lifecycle
-
-    /// Drops the decoded HTML document, a zoom image still being prepared, and the web view's
-    /// memory cache; the shown chapter stays on screen.
     func didReceiveMemoryWarning() {
         cancelPrefetch()
         book?.server.purge()
@@ -1411,7 +1271,6 @@ final class EPUBViewerViewModel {
         speech.stop()
         leaveRawMarkdown()
         guard active else { return }
-        // Started before anything is torn down; the reserved last write waits for the answer.
         let sampling = afterSavingPosition ? nil : finalPositionSample()
         var finalLocation: Task<EPUBLocation?, Never>?
         if let sampling, let token = confirmedToken {
@@ -1421,8 +1280,6 @@ final class EPUBViewerViewModel {
                 return EPUBLocation(chapterIndex: chapter, chapterProgress: sample.progress)
             }
         }
-        // Reserves the book's last write now, before the reader is dismissed and the library
-        // (or a reopen of this book) waits for pending writes.
         if afterSavingPosition {
             session.close()
         } else {
@@ -1485,12 +1342,10 @@ final class EPUBViewerViewModel {
     }
 
     private func captureOutgoingViewport(_ outgoing: EPUBDisplayRequest) {
-        // An unconfirmed retarget must leave the last confirmed viewport's sample intact.
         guard outgoing.token == confirmedToken, let sampling = positionSampler?() ?? finalSample else { return }
         outgoingSample = sampling
         Task { [weak self] in
             let sample = await sampling.value
-            // A newer confirmed position owns the session, even for a jump in the same chapter.
             guard let self, canNavigate, confirmedToken == outgoing.token, let book else { return }
             guard let sample, sample.token == outgoing.token else { return }
             let position = EPUBLocation(chapterIndex: outgoing.chapterIndex, chapterProgress: sample.progress)
@@ -1499,7 +1354,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// The nearest linear chapter in `step`'s direction; a spine with no linear item at all moves one by one.
     private func adjacentChapter(step: Int) -> Int? {
         guard canNavigate, let current = shownChapter else { return nil }
         return adjacentChapter(from: current, step: step)
@@ -1525,9 +1379,6 @@ final class EPUBViewerViewModel {
         }
     }
 
-    /// Prefetches adjacent chapters in reading-direction order once the active chapter is shown.
-    /// A jump inside the shown chapter keeps a running prefetch of the same chapters: restarting
-    /// it would cancel and redo the decompression already under way.
     private func schedulePrefetch() {
         guard !ReaderPowerPolicy.shared.reduced else { return }
         guard canNavigate, let book, let display else {
@@ -1554,21 +1405,16 @@ final class EPUBViewerViewModel {
         let server = book.server
         prefetchID += 1
         let id = prefetchID
-        // Held directly, never awaited: a waiter would raise it to the waiter's priority. Only the
-        // web view asking for the same chapter raises that chapter's computation, in the cache.
         prefetchTask = Task.detached(priority: .utility) { [weak self] in
             await server.prefetch(chapters: candidates, mode: mode)
             await self?.prefetchDidFinish(id)
         }
     }
 
-    /// A finished prefetch keeps its plan, so the same chapters are not prepared again.
     private func prefetchDidFinish(_ id: Int) {
         if id == prefetchID { prefetchTask = nil }
     }
 
-    /// Stops the running prefetch at its next chapter, or inside its decompression once no one else
-    /// waits for that chapter; its plan is dropped so the next scheduling prepares again.
     private func cancelPrefetch() {
         prefetchTask?.cancel()
         prefetchTask = nil
@@ -1594,7 +1440,6 @@ final class EPUBViewerViewModel {
                 request(restored.chapterIndex, .progress(restored.chapterProgress))
                 isLoading = false
             } catch is CancellationError {
-                // A closed viewer neither shows the book nor an error.
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = await session.openFailureMessage(for: error)
@@ -1616,7 +1461,6 @@ final class EPUBViewerViewModel {
                 let document = HTMLBookDocument(
                     fileURL: file.url, encodingOverride: book.preferredEncodingID.flatMap(TextEncodingKind.init(rawValue:))
                 )
-                // Decoded now so an unreadable file fails at open instead of as an empty chapter.
                 _ = try await document.markup()
                 let server = EPUBContentServer(
                     content: .html(document), chapterPaths: [HTMLBookDocument.documentPath],
@@ -1679,7 +1523,6 @@ final class EPUBViewerViewModel {
             }
         }
         if rows.isEmpty {
-            // No NCX or navigation document: the reading order itself is the table of contents.
             let hasLinear = linear.contains(true)
             rows.reserveCapacity(chapterCount)
             for chapter in package.chapters where !hasLinear || chapter.isLinear {
@@ -1697,11 +1540,7 @@ final class EPUBViewerViewModel {
     }
 }
 
-// MARK: Translation
-
 extension EPUBViewerViewModel {
-    /// Text paragraphs of the shown chapter from about the reading position on, roughly
-    /// `maxCharacters` long, for the translation sheet. Extracted off the main actor.
     func translationParagraphs(maxCharacters: Int) async -> [String] {
         guard canNavigate, let book, let chapter = shownChapter else { return [] }
         let content = book.server.content
@@ -1719,7 +1558,6 @@ extension EPUBViewerViewModel {
         }.value
     }
 
-    /// Paragraphs from the one containing `progress` (share of the chapter's characters) on.
     private nonisolated static func translationSlice(of paragraphs: [String], from progress: Double, maxCharacters: Int) -> [String] {
         let lengths = paragraphs.map(\.count)
         let position = Double(lengths.reduce(0, +)) * min(max(progress.isFinite ? progress : 0, 0), 1)

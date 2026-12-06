@@ -1,8 +1,7 @@
 import Foundation
 
-/// Platform-independent color math behind `ReaderPalette`; colors are `0xRRGGBB`.
+// Colors are sRGB `0xRRGGBB`; higher bits are ignored.
 public enum ReaderPaletteMath {
-    /// The resolved colors of one palette.
     public struct Colors: Sendable, Equatable {
         public let background: UInt32
         public let text: UInt32
@@ -37,13 +36,11 @@ public enum ReaderPaletteMath {
         }
     }
 
-    /// WCAG AA for body-size text.
+    // WCAG AA threshold for normal-sized text.
     public static let minimumTextContrast = 4.5
-    /// Accent the custom palette starts from on light and dark backgrounds (the light and dark presets' accents).
     static let lightAccent: UInt32 = 0x245D71
     static let darkAccent: UInt32 = 0x83C5D6
 
-    /// WCAG 2 relative luminance, 0 (black) ... 1 (white).
     public static func relativeLuminance(_ rgb: UInt32) -> Double {
         func channel(_ shift: UInt32) -> Double {
             let value = Double((rgb >> shift) & 0xFF) / 255
@@ -52,24 +49,20 @@ public enum ReaderPaletteMath {
         return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 
-    /// WCAG 2 contrast ratio, 1 ... 21, symmetric in its arguments.
     public static func contrastRatio(_ first: UInt32, _ second: UInt32) -> Double {
         let a = relativeLuminance(first), b = relativeLuminance(second)
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
-    /// The result for a body-text contrast badge. Compare the unrounded ratio to the AA threshold.
     public struct TextContrast: Codable, Sendable, Hashable {
         public let ratio: Double
         public var meetsAA: Bool { ratio >= ReaderPaletteMath.minimumTextContrast }
     }
 
-    /// Evaluate a text/background pair. For a custom theme, pass its `backgroundRGB` and `textRGB`.
     public static func evaluateTextContrast(background: UInt32, text: UInt32) -> TextContrast {
         TextContrast(ratio: contrastRatio(text, background))
     }
 
-    /// `fraction` 0 gives `from`, 1 gives `to`, per channel in sRGB.
     public static func mix(_ from: UInt32, _ to: UInt32, fraction: Double) -> UInt32 {
         let t = fraction.isFinite ? min(max(fraction, 0), 1) : 0
         var result: UInt32 = 0
@@ -80,19 +73,15 @@ public enum ReaderPaletteMath {
         return result
     }
 
-    /// Uppercase `#RRGGBB`.
     public static func hexString(_ rgb: UInt32) -> String {
         let digits = String(rgb & 0xFFFFFF, radix: 16, uppercase: true)
         return "#" + String(repeating: "0", count: 6 - digits.count) + digits
     }
 
-    /// Selection, search, and read-aloud tint: the accent faded into the background.
     public static func highlight(accent: UInt32, background: UInt32) -> UInt32 {
         mix(background & 0xFFFFFF, accent & 0xFFFFFF, fraction: 0.3)
     }
 
-    /// The most muted mix of `text` toward `background` (up to `fade`) that still reaches `minimum` contrast;
-    /// `text` itself when even that is out of reach.
     static func legibleMutedText(_ text: UInt32, on background: UInt32, fade: Double, minimum: Double) -> UInt32 {
         var fraction = fade
         while fraction > 0 {
@@ -103,24 +92,23 @@ public enum ReaderPaletteMath {
         return text
     }
 
-    /// Derives a complete palette from a background and a text color.
     public static func derive(background rawBackground: UInt32, text rawText: UInt32) -> Colors {
         let background = rawBackground & 0xFFFFFF, text = rawText & 0xFFFFFF
-        let isDark = relativeLuminance(background) < relativeLuminance(text)
-        // Keep the reader's own text as the floor: muted text never needs more contrast than the text itself.
-        let textContrast = contrastRatio(text, background)
-        let target = min(minimumTextContrast, textContrast)
-        let secondary = legibleMutedText(text, on: background, fade: 0.3, minimum: target)
-        let footer = legibleMutedText(text, on: background, fade: 0.45, minimum: target)
+        let backgroundLuminance = relativeLuminance(background)
+        let isDark = backgroundLuminance < relativeLuminance(text)
+        let targetContrast = min(minimumTextContrast, contrastRatio(text, background))
+        let secondary = legibleMutedText(text, on: background, fade: 0.3, minimum: targetContrast)
+        let footer = legibleMutedText(text, on: background, fade: 0.45, minimum: targetContrast)
 
-        var accent = isDark ? darkAccent : lightAccent
+        let baseAccent = isDark ? darkAccent : lightAccent
+        var accent = baseAccent
         var pull = 0.0
-        while contrastRatio(accent, background) < target, pull < 1 {
+        while contrastRatio(accent, background) < targetContrast, pull < 1 {
             pull += 0.1
-            accent = mix(isDark ? darkAccent : lightAccent, text, fraction: pull)
+            accent = mix(baseAccent, text, fraction: pull)
         }
 
-        let nearBlack = relativeLuminance(background) < 0.005
+        let nearBlack = backgroundLuminance < 0.005
         return Colors(
             background: background, text: text, secondary: secondary, accent: accent,
             chromeBackground: mix(background, text, fraction: nearBlack ? 0 : 0.04),

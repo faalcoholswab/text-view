@@ -1,7 +1,5 @@
 import Foundation
 
-/// Session-only accounting on a monotonic clock. An eligible reader can accrue only up
-/// to two minutes after its most recent interaction, even if a checkpoint runs late.
 public struct ReadingIdleTracker: Sendable {
     public struct Interval: Sendable {
         public let seconds: TimeInterval
@@ -128,7 +126,6 @@ public struct ReadingStatsSummary: Sendable, Hashable {
 public struct ReadingStats: Codable, Sendable, Hashable {
     public static let currentVersion: Int = 1
     public static let maxSessionSeconds: Double = 4 * 60 * 60
-    /// Keep the historical cutoff: streaks are recomputed from saved daily totals.
     public static let minimumStreakSeconds: Double = 60
 
     private static let maxLogs = 3_660
@@ -149,14 +146,12 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         var cursor = end
         while remaining > 0, var interval = calendar.dateInterval(of: .day, for: cursor) {
             if cursor == interval.start {
-                // An end exactly at midnight belongs to the previous day for session accounting.
                 guard let previous = calendar.dateInterval(of: .day, for: cursor.addingTimeInterval(-1)) else { break }
                 interval = previous
             }
             let portion = min(remaining, cursor.timeIntervalSince(interval.start))
             guard portion > 0 else { break }
             let day = ReadingDay(date: interval.start, calendar: calendar)
-            // Archived daily balances are no longer available, so they cannot accept more time.
             if let through = archive.through, day <= through { break }
             let index = logIndex(for: day)
             logs[index].seconds = min(DailyReadingLog.maxSeconds, logs[index].seconds + portion)
@@ -186,7 +181,6 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         }
         if let index = logs.firstIndex(where: { $0.finishedBookIDs.contains(bookID) }) {
             guard day < logs[index].day else { return }
-            // Inserting a new oldest log at capacity would immediately compact its date away.
             if logs.count == Self.maxLogs, let first = logs.first, day < first.day,
                logs[index].seconds > 0 || logs[index].finishedBookIDs.count > 1 { return }
             logs[index].finishedBookIDs.removeAll { $0 == bookID }
@@ -200,12 +194,10 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         self = Self()
     }
 
-    /// Removes completions even when they have been compacted into the archive.
     public func excludingFinishedBooks(_ ids: Set<UUID>) -> Self {
         remappingFinishedBooks([:], excluding: ids)
     }
 
-    /// A locked restore supplies only matches to public books; unmatched IDs are then discarded.
     public func remappingFinishedBooks(
         _ idMap: [UUID: UUID], excluding ids: Set<UUID> = [], keepingOnlyMapped: Bool = false
     ) -> Self {
@@ -227,8 +219,6 @@ public struct ReadingStats: Codable, Sendable, Hashable {
 
     func publicProjection(privateSecondsByDay: [String: Double], privateFinishedBookIDs: Set<UUID>) -> Self {
         var result = excludingFinishedBooks(privateFinishedBookIDs)
-        // The archive has no per-day balances or provenance. Its totals and streak cannot be
-        // separated safely, especially after restoring a snapshot made before vault filtering.
         result.archive = Archive()
         for index in result.logs.indices {
             let day = result.logs[index].day.key
@@ -238,12 +228,10 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         return result
     }
 
-    /// Every book with a completion, including compacted ones.
     public var allFinishedBookIDs: Set<UUID> {
         archive.finishedBookIDs.union(logs.lazy.flatMap(\.finishedBookIDs))
     }
 
-    /// Completions only, without reading time or streaks, and without `excluded`.
     func finishesOnly(excluding excluded: Set<UUID>) -> Self {
         var result = self
         result.archive = Archive()
@@ -280,8 +268,6 @@ public struct ReadingStats: Codable, Sendable, Hashable {
         return result
     }
 
-    /// Combines disjoint sources of display time. Compacted histories have no day-level streaks
-    /// to merge; keep the latest known tail and the longest recorded streak.
     func addingDisplayHistory(_ other: Self, calendar: Calendar) -> Self {
         if self == Self() { return other }
         if other == Self() { return self }
@@ -453,7 +439,6 @@ public struct ReadingStats: Codable, Sendable, Hashable {
                 logs.append(log)
             }
         }
-        // Only oversized imports need pruning here; live data is already pruned with its caller's calendar.
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         prune(calendar: calendar)

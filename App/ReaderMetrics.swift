@@ -39,7 +39,6 @@ final class ReaderDailyMetrics: NSObject, MXMetricManagerSubscriber {
 
     private let delivery = OSAllocatedUnfairLock(initialState: [Aggregate]())
 
-    // Inspect the last batch in LLDB without retaining payload metadata or writing to disk.
     var latestDelivery: [Aggregate] { delivery.withLock { $0 } }
 
     private override init() {

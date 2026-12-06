@@ -1,7 +1,6 @@
 import Foundation
 
-/// Bundled mappings keep structural and unassigned-byte behavior independent
-/// of the OS's iconv implementation and its GB18030 standard revision.
+// Bundled tables avoid OS-dependent iconv mappings and GB18030 revisions.
 struct LegacyTextMappings {
     struct Grid {
         let leads: ClosedRange<Int>
@@ -30,8 +29,6 @@ struct LegacyTextMappings {
         return LegacyTextMappings(data: data)
     }()
 
-    /// The little-endian grid values and GB18030 range records, unpacked once: reading `Data`
-    /// byte by byte dominated decoding.
     private let grid: [UInt16]
     private let ranges: [UInt32]
 
@@ -43,7 +40,6 @@ struct LegacyTextMappings {
         }
     }
 
-    /// Only called on structurally valid units. Unassigned positions return nil.
     @inline(__always)
     func scalar<Bytes: RandomAccessCollection>(
         in bytes: Bytes, at index: Int, width: Int, encoding: TextEncodingKind
@@ -84,14 +80,11 @@ struct LegacyTextMappings {
         return value == 0 ? nil : Unicode.Scalar(value)
     }
 
-    /// Decodes CP949 or Big5, whose units are a byte below 0x80 or a lead and trail pair, to the
-    /// same text as `TextBoundaries.legacy` units looked up through `scalar(in:)`.
     func decodePairs(_ source: UnsafeBufferPointer<UInt8>, big5: Bool) -> String {
         let table = big5 ? Self.big5 : Self.korean
         let base = table.offset / 2 - table.leads.lowerBound * table.trails.count - table.trails.lowerBound
         let trailCount = table.trails.count
         return grid.withUnsafeBufferPointer { grid in
-            // A unit decodes to at most three UTF-8 bytes per source byte.
             String(unsafeUninitializedCapacity: source.count * 3) { out in
                 var o = 0
                 var index = 0
@@ -112,7 +105,6 @@ struct LegacyTextMappings {
                             index += 1
                         }
                     }
-                    // Like `Unicode.Scalar(_:)`, a surrogate value is not a scalar.
                     let valid = value != 0 && !(0xD800...0xDFFF).contains(value)
                     o += UTF8Output.write(valid ? value : 0xFFFD, to: out, at: o)
                     index += 1

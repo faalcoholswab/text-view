@@ -109,7 +109,6 @@ enum PrivacyLockKeychain {
 
     static func save(_ record: PrivacyLockRecord) throws {
         let query = Self.query
-        // A single update commits the credential, attempt counter, and enrollment together.
         let changes: [String: Any] = [
             kSecValueData as String: try JSONEncoder().encode(record),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,

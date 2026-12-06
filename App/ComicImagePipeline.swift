@@ -8,20 +8,16 @@ import Observation
 import ReaderCore
 import UIKit
 
-/// What a page is decoded for: the on-screen pixel viewport and how the page is fitted into it.
 struct ComicDecodeTarget: Equatable, Sendable {
     let pixelWidth: Int
     private(set) var pixelHeight: Int
     let fitMode: ComicFitMode
-    /// Vertical reading never shows a page wider than the viewport.
     let limitsWidth: Bool
     let displayScale: CGFloat
     let decodeScale: Double
-    /// Margins are detected while decoding unless this is `.off`.
     let marginMode: ComicMarginCropMode
     let correction: ComicImageCorrectionPreset
 
-    // Fit-width decoding depends on width alone, but layout and AI still use the actual viewport.
     private var bitmapIdentity: Self {
         var identity = self
         if fitMode == .fitWidth { identity.pixelHeight = 0 }
@@ -42,7 +38,6 @@ struct ComicDecodeTarget: Equatable, Sendable {
              marginMode: marginMode, correction: correction)
     }
 
-    /// Longest decoded side for an oriented source size: never upscales, never exceeds the hard caps.
     func maxPixelSize(for image: CGSize) -> Int {
         let width = max(image.width, 1)
         let height = max(image.height, 1)
@@ -50,7 +45,6 @@ struct ComicDecodeTarget: Equatable, Sendable {
         switch fitMode {
         case .fitScreen: scale = min(CGFloat(pixelWidth) / width, CGFloat(pixelHeight) / height)
         case .fitWidth: scale = CGFloat(pixelWidth) / width
-        // Native-size mode still goes through the thumbnail decoder and safety caps.
         case .original: scale = limitsWidth ? CGFloat(pixelWidth) / width : 1
         }
         scale = min(scale, 1)
@@ -64,22 +58,16 @@ struct ComicDecodeTarget: Equatable, Sendable {
     }
 }
 
-/// A decoded, display-ready page. Immutable after creation, so sharing across tasks is safe.
 struct DecodedComicPage: @unchecked Sendable {
     let image: UIImage
-    /// Oriented pixel size of the source image, used for layout independent of the decoded size.
     let pixelSize: CGSize
-    /// The cache cost of the display bitmap and any separately retained original.
     let cost: Int
-    /// Raw blank margins found while decoding, when margin cropping is on.
     var margins: ComicCropInsets? = nil
     var uncorrectedBitmap: CGImage? = nil
     var isCorrectionFallback = false
 
     var panelBitmap: CGImage? { uncorrectedBitmap ?? image.cgImage }
 
-    /// The page trimmed to `insets`. The crop shares the decoded bitmap, so it costs no extra memory;
-    /// `pixelSize` becomes the cropped share of the source size.
     func cropped(to insets: ComicCropInsets) -> DecodedComicPage? {
         guard !insets.isZero, let source = image.cgImage else { return nil }
         let rect = ComicMarginCropMath.rect(for: insets)
@@ -99,9 +87,6 @@ struct DecodedComicPage: @unchecked Sendable {
 }
 
 extension DecodedComicPage {
-    /// The same page drawn from an AI-enhanced bitmap (super-resolution or the sharpen fallback):
-    /// source size and margins carry over, the cost follows the new bitmap. Nil when the bitmap
-    /// would exceed the decoder's per-page cap.
     func enhanced(with bitmap: CGImage) -> DecodedComicPage? {
         guard bitmap.comicBitmapCost <= ComicImageDecoder.maxDecodedBytes else { return nil }
         let original = panelBitmap
@@ -120,7 +105,6 @@ private extension CGImage {
 enum ComicPageImage: Sendable {
     case ready(DecodedComicPage)
     case failed
-    /// A visible remote page could not be read; snapshot invalidation is reported by the reader.
     case remoteUnavailable(String)
 
     var isCorrectionFallback: Bool {
@@ -129,19 +113,10 @@ enum ComicPageImage: Sendable {
     }
 }
 
-/// The app-wide comic cache: one byte ledger for every comic bitmap in memory, in three tiers:
-/// 1. visible pages — bitmaps the viewer displays (`pin`), counted here although the viewer holds
-///    them, and never evicted to make room;
-/// 2. prefetch ring — speculative and recently shown bitmaps, evicted oldest first, except the
-///    ring keys a caller protects (the pages a turn needs next);
-/// 3. crop metadata — detected page margins, tiny, kept across memory warnings.
-/// A page that is both displayed and cached under the same key is counted once.
 @MainActor
 final class ComicPageCache {
-    /// Bitmaps are dropped on memory warnings; everything is cleared whenever a comic viewer closes.
     static let shared = ComicPageCache()
 
-    /// `physicalMemory / 32`, clamped to 32–192 MB.
     static let byteBudget: Int = {
         let megabyte: UInt64 = 1_024 * 1_024
         let share = ProcessInfo.processInfo.physicalMemory / 32
@@ -150,11 +125,8 @@ final class ComicPageCache {
     private static let maxMarginEntries = 4_096
 
     private var bitmaps: [String: DecodedComicPage] = [:]
-    /// Bitmap keys, least recently used first.
     private var recent: [String] = []
-    /// Keys the pipeline is decoding or delivering for the screen; kept until the next call.
     private var visibleKeys: Set<String> = []
-    /// The viewer's displayed bitmaps by key.
     private var pinned: [String: DecodedComicPage] = [:]
     private var margins: [String: ComicCropInsets] = [:]
     private var marginOrder: [String] = []
@@ -169,17 +141,12 @@ final class ComicPageCache {
         return pinned[key]
     }
 
-    /// Marks which keys are on screen; they form the visible tier until the next call.
     func setVisible(_ keys: Set<String>) {
         visibleKeys = keys
     }
 
-    /// Bytes of the displayed bitmaps alone.
     var pinnedCost: Int { pinned.values.reduce(0) { $0 + $1.cost } }
 
-    /// Makes `pages` the displayed tier, evicting cached bitmaps (speculative ones first, then
-    /// those wanted on screen, oldest first) until the ledger fits the budget. Returns false,
-    /// changing nothing, when the displayed bitmaps alone exceed it.
     @discardableResult
     func pin(_ pages: [String: DecodedComicPage]) -> Bool {
         let budget = Self.byteBudget
@@ -197,13 +164,10 @@ final class ComicPageCache {
         return true
     }
 
-    /// Removing a displayed reference cannot grow the ledger or require an eviction.
     func unpin(_ key: String) {
         pinned[key] = nil
     }
 
-    /// Adds a bitmap, evicting the oldest unprotected prefetch-ring entries first. Rejected when
-    /// it cannot fit without evicting a displayed, visible or protected entry; rejecting changes nothing.
     func insert(_ page: DecodedComicPage, for key: String, preserving protectedKeys: Set<String>) {
         let budget = Self.byteBudget
         guard !page.isCorrectionFallback, page.cost <= budget else { return }
@@ -223,12 +187,10 @@ final class ComicPageCache {
         touch(key)
     }
 
-    /// Every bitmap in the ledger, each allocation once.
     private var totalCost: Int {
         pinnedCost + bitmaps.keys.reduce(0) { $0 + cachedOnlyCost($1) }
     }
 
-    /// What evicting `key` would free: nothing when the viewer displays the same bitmap.
     private func cachedOnlyCost(_ key: String) -> Int {
         guard let page = bitmaps[key] else { return 0 }
         return pinned[key]?.image === page.image ? 0 : page.cost
@@ -244,7 +206,6 @@ final class ComicPageCache {
         marginOrder.removeFirst(dropped.count)
     }
 
-    /// Memory warning: the cached bitmaps go; displayed ones stay counted, as does the crop metadata.
     func removeBitmaps() {
         bitmaps.removeAll()
         recent.removeAll()
@@ -269,17 +230,12 @@ final class ComicPageCache {
     }
 }
 
-/// ImageIO decoding that never materializes a full-size bitmap of a giant source.
 enum ComicImageDecoder {
-    /// Cap handed to `readEntry`; a single page bigger than this is shown as a placeholder.
     static let maxEntryBytes: UInt64 = 64 * 1_024 * 1_024
     static let maxDecodedSide: CGFloat = 8_192
-    /// About 48 MB of RGBA per page.
     static let maxDecodedPixels: CGFloat = 12_000_000
-    /// The actual bitmap cap also covers row padding and formats that use more than RGBA8.
     static let maxDecodedBytes = 48 * 1_024 * 1_024
 
-    /// Import probe: decodes a tiny thumbnail to prove the bytes are a readable image.
     static func canDecode(_ data: Data) -> Bool {
         autoreleasepool {
             guard let source = makeSource(data) else { return false }
@@ -287,8 +243,6 @@ enum ComicImageDecoder {
         }
     }
 
-    /// Returns nil when cancelled. Caching is left to the pipeline, which knows whether the result is still wanted.
-    /// `knownMargins` (from the crop metadata tier) skips margin detection.
     static func decodePage(
         _ entry: ArchiveEntry, from reader: any ArchiveReading, target: ComicDecodeTarget, knownMargins: ComicCropInsets?
     ) -> ComicPageImage? {
@@ -331,13 +285,10 @@ enum ComicImageDecoder {
         autoreleasepool {
             guard let source = makeSource(data), let pixelSize = orientedPixelSize(source) else { return nil }
             let maxPixelSize = target.maxPixelSize(for: pixelSize)
-            // Source creation and the metadata read can finish after a jump cancelled this task.
             guard !Task.isCancelled else { return nil }
             var bitmap = thumbnail(source, maxPixelSize: maxPixelSize)
             let initialCost = bitmap?.comicBitmapCost ?? 0
             if initialCost > maxDecodedBytes, !Task.isCancelled {
-                // High-bit-depth sources may use more than four bytes per pixel. Downsample
-                // again with room for padded rows rather than treating a valid page as damaged.
                 bitmap = nil
                 let ratio = (Double(maxDecodedBytes) / Double(initialCost)).squareRoot() * 0.9
                 let smallerSize = max(1, Int(Double(maxPixelSize) * ratio))
@@ -404,7 +355,6 @@ enum ComicImageDecoder {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// Reads the header only; EXIF orientations 5–8 swap the displayed width and height.
     private static func orientedPixelSize(_ source: CGImageSource) -> CGSize? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
@@ -415,9 +365,7 @@ enum ComicImageDecoder {
     }
 }
 
-/// App-wide decode slots. A slot is held from before `readEntry` until ImageIO returns, so a
-/// cancelled decode that is still inside a synchronous decode delays later work instead of
-/// running beside it.
+// Keep the slot until synchronous ImageIO returns, even after cancellation.
 @MainActor
 final class ComicDecodeSlots {
     private var available: Int
@@ -427,7 +375,6 @@ final class ComicDecodeSlots {
         available = count
     }
 
-    /// Returns false, holding no slot, when the waiting task is cancelled.
     func acquire() async -> Bool {
         guard !Task.isCancelled else { return false }
         if available > 0 {
@@ -458,28 +405,18 @@ final class ComicDecodeSlots {
     }
 }
 
-/// Decodes a window of pages with bounded parallelism. Each decode is its own task with a token:
-/// a new window cancels only the decodes it no longer wants and re-orders the rest of its queue,
-/// so a window that changes often (many short vertical pages scrolling by) never keeps cancelling
-/// the visible pages' work. Only a decode still wanted by the current window, with its token
-/// still registered, may add its page to the cache or deliver it.
 @MainActor
 final class ComicImagePipeline {
     static let maxConcurrentDecodes = 2
-    /// Starting a new speculative decode leaves room for the screen. Existing flights may
-    /// become speculative together on a cache hit; keep them until visible work needs capacity.
     private static let maxSpeculativeDecodes = maxConcurrentDecodes - 1
     private static let slots = ComicDecodeSlots(count: maxConcurrentDecodes)
 
-    /// A decode dropped from the window this close to the new focus keeps running for the cache
-    /// instead of being cancelled, so turning back and forth never decodes the same page twice.
     private static let orphanReach = 3
 
     private struct Job: Sendable {
         let index: Int
         let entry: ArchiveEntry
         let key: String
-        /// Crop-metadata tier key, nil while margin cropping is off.
         let marginKey: String?
         let knownMargins: ComicCropInsets?
     }
@@ -493,17 +430,12 @@ final class ComicImagePipeline {
         var key: String { job.key }
     }
 
-    /// Wanted pages not started yet, with the highest priority at the end.
     private var queue: [Job] = []
-    /// Started decodes of the current window by index; a cancelled one is removed at once.
     private var running: [Int: Running] = [:]
-    /// Started decodes no longer in the window, by cache key. Their result only fills the cache,
-    /// and a window that wants the key again adopts the decode instead of starting another one.
     private var orphans: [String: Running] = [:]
     private var visible: Set<Int> = []
     private var focus = 0
     private var prefetchKeys: [String] = []
-    // Do not repeatedly decode a speculative page the byte limit evicted while it was off screen.
     private var finishedPrefetches: Set<Int> = []
     private var cachesResults = true
     private var target: ComicDecodeTarget?
@@ -537,7 +469,7 @@ final class ComicImagePipeline {
         withObservationTracking {
             _ = ReaderPowerPolicy.shared.assessment
         } onChange: { [weak self] in
-            // Observation fires before the write. Read the published policy when back on the actor.
+            // Observation fires before the write, so read the policy on the next actor turn.
             Task { @MainActor [weak self] in
                 guard let self, !isClosed else { return }
                 observePowerPolicy()
@@ -576,7 +508,7 @@ final class ComicImagePipeline {
         ComicPageCache.shared.removeBitmaps()
         cancelOrphans()
         memoryCooldown?.cancel()
-        // UIKit sends warnings, but not a recovery notification. Only retry after a quiet period.
+        // UIKit has no memory-recovery notification; use a quiet period after warnings.
         memoryCooldown = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             guard let self, !Task.isCancelled else { return }
@@ -604,8 +536,6 @@ final class ComicImagePipeline {
         deinit { removeAll() }
     }
 
-    /// Focus first, then actual visible pages, then two neighbours ahead and one behind.
-    /// Direction is in document order (larger indices are forward, including in RTL).
     static func window(focus: Int, visible: Set<Int>, count: Int, forward: Bool, prefetch: Bool) -> [Int] {
         var order = [focus]
         order += visible.filter { $0 != focus }.sorted {
@@ -621,14 +551,10 @@ final class ComicImagePipeline {
         return order
     }
 
-    /// The bitmap key of page `index` decoded for `target`; the viewer pins displayed pages by it.
     static func cacheKey(prefix: String, index: Int, target: ComicDecodeTarget) -> String {
         "\(prefix)#\(index)#\(target.cacheKey)"
     }
 
-    /// The key an enhanced replacement of that bitmap is pinned under. Enhanced bitmaps are
-    /// display-only: they are never added to the prefetch ring, so turning back decodes the
-    /// original and enhances it again from the enhancement caches.
     static func enhancedCacheKey(prefix: String, index: Int, target: ComicDecodeTarget) -> String {
         cacheKey(prefix: prefix, index: index, target: target) + "#enhanced"
     }
@@ -655,7 +581,6 @@ final class ComicImagePipeline {
         let speculative = window.filter { !visible.contains($0) }
         let keys = speculative.map { key(for: $0) }
         if keys.first != prefetchKeys.first, let nearest = speculative.first {
-            // A page previously refused at a lower priority can now displace other entries.
             finishedPrefetches.remove(nearest)
         }
         prefetchKeys = keys
@@ -663,7 +588,6 @@ final class ComicImagePipeline {
         let focus = window.first ?? 0
         self.focus = focus
         let keepsOrphans = cachesResults && allowsPrefetch
-        // Orphans are speculative work: every window revalidates them, and a wanted one is adopted below.
         for (key, orphan) in orphans where !wanted.contains(orphan.index)
             && (!keepsOrphans || abs(orphan.index - focus) > Self.orphanReach) {
             orphan.task.cancel()
@@ -703,7 +627,6 @@ final class ComicImagePipeline {
         pump()
     }
 
-    /// Cancels every queued and running decode; results that still finish are dropped.
     private func cancel() {
         queue = []
         prefetchKeys.removeAll()
@@ -718,7 +641,6 @@ final class ComicImagePipeline {
         orphans = [:]
     }
 
-    /// No later result is delivered or cached, even from decodes that finish after this.
     func close() {
         isClosed = true
         resourceNotifications.removeAll()
@@ -745,8 +667,6 @@ final class ComicImagePipeline {
             let onScreen = visible.contains(job.index)
             let freeSlots = Self.maxConcurrentDecodes - running.count - orphans.count
             if freeSlots <= 0 {
-                // The queue only contains jobs that missed in-memory lookup and have no flight
-                // to join. A cache hit cannot evict a flight that a reversal could adopt.
                 let center = self.focus
                 guard let victim = ComicDecodePreemption.victim(
                     visibleDecodeQueued: onScreen, freeSlots: freeSlots,
@@ -768,12 +688,11 @@ final class ComicImagePipeline {
                 continue
             }
             let speculative = running.keys.filter { !visible.contains($0) }.count + orphans.count
-            // Leave capacity for visible pages instead of filling both slots speculatively.
             if !onScreen, speculative >= Self.maxSpeculativeDecodes { break }
             queue.removeLast()
             nextToken += 1
             let token = nextToken
-            // Registered before the task can run: both happen on the main actor.
+            // Main-actor isolation registers this flight before the task can finish.
             running[job.index] = Running(token: token, job: job, task: Task { @MainActor [weak self] in
                 let image = await Self.decode(job, reader: reader, target: target, slots: slots, isRemote: isRemote)
                 self?.finish(job, token: token, image: image)
@@ -788,8 +707,6 @@ final class ComicImagePipeline {
         return nil
     }
 
-    /// Runs off the main actor. The slot is held from before `readEntry` until ImageIO returns,
-    /// so a cancelled decode still inside ImageIO delays later work instead of running beside it.
     private nonisolated static func decode(
         _ job: Job, reader: any ArchiveReading, target: ComicDecodeTarget, slots: ComicDecodeSlots, isRemote: Bool
     ) async -> ComicPageImage? {
@@ -814,8 +731,6 @@ final class ComicImagePipeline {
                 if case let .ready(page) = image {
                     if let marginKey = job.marginKey, let margins = page.margins { cache.setMargins(margins, for: marginKey) }
                     if cachesResults {
-                        // Displayed images are already held by the viewer. Even a late visible
-                        // decode must not evict the ahead page that a turn will need.
                         let protected = Set(prefetchKeys.prefix { $0 != job.key })
                         cache.insert(page, for: job.key, preserving: protected)
                     }
@@ -830,7 +745,6 @@ final class ComicImagePipeline {
                 if cachesResults { cache.insert(page, for: job.key, preserving: Set(prefetchKeys)) }
             }
         } else {
-            // A cancelled, replaced or closed decode is no longer registered under its token.
             return
         }
         pump()

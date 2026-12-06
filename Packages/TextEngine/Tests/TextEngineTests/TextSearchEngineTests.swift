@@ -78,7 +78,6 @@ final class TextSearchEngineTests: XCTestCase {
     }
 
     func testCP949OffsetsWithMultibytePrefixAndChunkSplit() async throws {
-        // A똠 한글
         let bytes: [UInt8] = [0x41, 0x8C, 0x63, 0x20, 0xC7, 0xD1, 0xB1, 0xDB]
         try await withFixture(Data(bytes)) { url in
             let result = try await TextSearchEngine.search(fileURL: url, query: "한글", chunkSize: 6)
@@ -94,6 +93,8 @@ final class TextSearchEngineTests: XCTestCase {
         var bytes = Data([0xEF, 0xBB, 0xBF])
         bytes.append(contentsOf: "😀\n한 Needle한".utf8)
         try await withFixture(bytes) { url in
+            let emoji = try await TextSearchEngine.search(fileURL: url, query: "😀", chunkSize: 2)
+            XCTAssertEqual(emoji.matches.map(\.byteOffset), [3])
             let result = try await TextSearchEngine.search(fileURL: url, query: "needle한", chunkSize: 7)
             XCTAssertEqual(result.matches.map(\.byteOffset), [12])
             XCTAssertEqual(result.matches.map(\.lineNumber), [2])
@@ -187,9 +188,7 @@ final class TextSearchEngineTests: XCTestCase {
             do {
                 _ = try await task.value
                 XCTFail("Expected CancellationError")
-            } catch is CancellationError {
-                // Expected.
-            }
+            } catch is CancellationError {}
         }
     }
 
@@ -202,9 +201,7 @@ final class TextSearchEngineTests: XCTestCase {
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
                 XCTFail("Expected CancellationError after scanning the first chunk")
-            } catch is CancellationError {
-                // Expected after the scan callback, without a scheduling race.
-            } catch {
+            } catch is CancellationError {} catch {
                 await loader.close()
                 throw error
             }
@@ -243,14 +240,11 @@ final class TextSearchEngineTests: XCTestCase {
             do {
                 _ = try await TextSearchEngine.search(fileURL: url, query: "word")
                 XCTFail("Expected TextLoadingError")
-            } catch TextLoadingError.fileUnavailable {
-                // Expected.
-            }
+            } catch TextLoadingError.fileUnavailable {}
         }
     }
 
     func testCorruptedUTF8AndCP949SequencesSearchSafelyAcrossChunkSizes() async throws {
-        // Corrupted UTF-8: invalid bytes, truncated multi-byte, overlong, and surrogate bytes around valid matches.
         var utf8Bytes: [UInt8] = [0xFF, 0xFE, 0xC0, 0xAF]
         let firstOffset = UInt64(utf8Bytes.count)
         utf8Bytes += Array("한글".utf8)
@@ -302,12 +296,10 @@ final class TextSearchEngineTests: XCTestCase {
             let cjkMatch = try await search(nfcText, query: "一漢字鿿", chunkSize: chunkSize)
             XCTAssertEqual(cjkMatch.matches.map(\.byteOffset), [UInt64("가각힣 ".utf8.count)], "CJK chunkSize \(chunkSize)")
 
-            // LV syllable + trailing Jamo ("가\u{11A8}") must match "각" and not "가".
             let lvPlusT = try await search(nfcText, query: "각", chunkSize: chunkSize)
             let secondGakOffset = UInt64("가각힣 一漢字鿿 한글\u{0301} 漢\u{0301} ".utf8.count)
             XCTAssertEqual(lvPlusT.matches.map(\.byteOffset), [3, secondGakOffset], "LV+T chunkSize \(chunkSize)")
 
-            // Combining marks after Hangul or CJK must remain attached to the unit.
             let combinedHangul = try await search(nfcText, query: "한글\u{0301}", chunkSize: chunkSize)
             XCTAssertEqual(combinedHangul.matches.count, 1, "Combined Hangul chunkSize \(chunkSize)")
             let combinedCJK = try await search(nfcText, query: "漢\u{0301}", chunkSize: chunkSize)
@@ -316,7 +308,6 @@ final class TextSearchEngineTests: XCTestCase {
             XCTAssertEqual(plainCJK.matches.map(\.byteOffset), [UInt64("가각힣 一".utf8.count)], "Plain CJK chunkSize \(chunkSize)")
         }
 
-        // NFC query against fully NFD Hangul + CJK text.
         let nfdText = "서문 " + "가각힣 一漢字鿿 한글".decomposedStringWithCanonicalMapping
         for chunkSize in [1, 4, 16] {
             let result = try await search(nfdText, query: "가각힣 一漢字鿿 한글", chunkSize: chunkSize)

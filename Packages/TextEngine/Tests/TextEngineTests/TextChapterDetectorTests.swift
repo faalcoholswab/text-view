@@ -220,7 +220,6 @@ final class TextChapterDetectorTests: XCTestCase {
             fileURL: url, encodingOverride: .utf8, rules: rules, regexBudget: .milliseconds(20)
         )
         XCTAssertEqual(result.slowRules, ["re:^(a+)+$"])
-        // Its match before the drop stays; after it only the other rules and the built-in ones apply.
         XCTAssertEqual(result.chapters.map(\.title), ["aaa", "ACT One", "ACT Two", "Chapter 3"])
     }
 
@@ -236,8 +235,6 @@ final class TextChapterDetectorTests: XCTestCase {
     }
 
     func testScanBudgetGrowsWithTheLinesARuleIsTriedOn() async throws {
-        // A long hard-wrapped novel: the fixed part of the budget alone is far too small for this
-        // many lines, but an ordinary rule stays within its per-line allowance to the very end.
         let lines = (1...30_000).map { $0.isMultiple(of: 10_000) ? "\($0 / 10_000). 장 제목" : "평범한 본문 줄 \($0)" }
         let url = try waveFile(Array(lines.joined(separator: "\n").utf8))
         defer { try? FileManager.default.removeItem(at: url) }
@@ -272,8 +269,6 @@ final class TextChapterDetectorTests: XCTestCase {
         do {
             _ = try await task.value
             XCTFail("Expected cancellation")
-        } catch is CancellationError {
-            // Expected.
-        }
+        } catch is CancellationError {}
     }
 }

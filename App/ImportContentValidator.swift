@@ -46,7 +46,6 @@ extension FileImportError {
     }
 }
 
-/// Content checks for a staged copy; runs synchronously on the caller's background task.
 enum ImportContentValidator {
     struct VerifiedContent: Sendable {
         let file: URL
@@ -77,7 +76,6 @@ enum ImportContentValidator {
         }
     }
 
-    /// Caller owns coordination and, for externally picked URLs, the security scope.
     static func verifyReadable(
         _ input: URL, format: BookFormat, expectedDigest: Data? = nil, changed: FileImportError,
         extractCover: Bool = true
@@ -98,10 +96,6 @@ enum ImportContentValidator {
         return VerifiedContent(file: input, identity: before, digest: digest, coverJPEG: cover)
     }
 
-    /// For a text format derived from type metadata rather than the file name: the first chunk (64 KiB),
-    /// decoded with the reader's own encoding detection and decoder, must read as text. Binary data
-    /// decodes into replacement characters and control characters; real text has almost none (tab,
-    /// line feed, carriage return and form feed are ordinary text and not counted).
     static func validateInferredText(_ file: URL) async throws {
         let notText = FileImportError.failed(stage: .validate, detail: ImportFailureDetail(
             "파일 형식 정보는 텍스트 문서라고 되어 있지만 내용을 텍스트로 읽을 수 없어요. 텍스트 문서가 맞다면 파일 앱에서 이름 끝에 .txt를 붙인 뒤 다시 가져와 주세요."
@@ -130,11 +124,9 @@ enum ImportContentValidator {
             default: break
             }
         }
-        // More than 2% replacement or control characters: not text in any encoding the reader knows.
         guard scalars > 0, suspicious * 50 <= scalars else { throw notText }
     }
 
-    /// Returns an already validated EPUB package so the caller can extract its cover without reopening the ZIP.
     private static func validate(_ file: URL, format: BookFormat) throws -> EPUBPackage? {
         switch format {
         case .comicArchive: try validateComic(file)
@@ -147,7 +139,6 @@ enum ImportContentValidator {
             guard let size = try LibraryPaths.regularSize(file) else { throw FileImportError.invalidFile }
             guard size <= MarkdownDocumentLimits.maxBytes else { throw FileImportError.markdownTooLarge }
         case .fb2, .docx, .mobi:
-            // The whole conversion runs once, so DRM, damage or an exceeded limit rejects the import.
             try autoreleasepool {
                 do { try ConvertedBookEPUBWriter.validate(ConvertedBookStore.convertPackaged(file, format: format)) }
                 catch { throw FileImportError.convertedBookError(for: error, format: format) }
@@ -160,13 +151,10 @@ enum ImportContentValidator {
     private static func validateEPUB(_ file: URL) throws -> EPUBPackage {
         do {
             let package = try EPUBParser.open(fileURL: file)
-            // Read even non-linear spine items; a bad stream or CRC in any chapter rejects the import.
             for chapter in package.chapters {
                 try Task.checkCancellation()
                 try autoreleasepool { _ = try package.chapterData(at: chapter.index) }
             }
-            // Exactly the files the viewer would serve, under the viewer's caps; a file it never
-            // serves (such as a BMP or a non-spine document) cannot make a valid book unreadable.
             var checkedPaths = Set(package.chapters.map(\.path))
             let cap = EPUBServePolicy.resourceCap(package.limits)
             for item in package.manifest {
@@ -176,7 +164,6 @@ enum ImportContentValidator {
                 do {
                     try autoreleasepool { _ = try package.resource(atPath: item.path, maxBytes: cap) }
                 } catch EPUBError.resourceNotFound, EPUBError.unsafeResourcePath {
-                    // A stale manifest entry or an intentionally unserved path (e.g. an obfuscated font) is not corruption.
                     continue
                 }
             }
@@ -208,8 +195,6 @@ enum ImportContentValidator {
         #endif
         let archive = try ComicArchive(fileURL: file, allowsDiskCache: false)
         var decoded = false
-        // Display order is natural filename order; validation must follow archive order
-        // so a solid codec can advance without restarting for out-of-order names.
         let pageIDs = Set(archive.pages.map(\.id))
         for entry in try archive.reader.listEntries() where pageIDs.contains(entry.id) {
             try Task.checkCancellation()
@@ -233,7 +218,6 @@ enum ImportContentValidator {
     private static func validatePDF(_ file: URL) throws {
         try autoreleasepool {
             guard let document = PDFDocument(url: file) else { throw FileImportError.damagedPDF }
-            // PDFKit already tried the empty password; a locked document needs a real one.
             if document.isLocked { throw FileImportError.passwordProtectedPDF }
             guard document.pageCount > 0 else { throw FileImportError.emptyPDF }
         }
@@ -286,7 +270,6 @@ enum RecoveryContentCheck {
             guard try FileIdentity(of: input) == before else { throw conflict }
             return before
         }
-        // No journal is needed: until atomic replacement, the original is still recoverable.
         let content = try ImportContentValidator.verifyStaged(
             staged, format: book.format, expectedDigest: expectedDigest, changed: conflict
         )
@@ -296,7 +279,6 @@ enum RecoveryContentCheck {
     }
 }
 
-/// An opened comic archive with its naturally ordered image pages; entries are read on demand.
 struct ComicArchive: Sendable {
     let reader: any ArchiveReading
     let pages: [ArchiveEntry]

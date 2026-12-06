@@ -18,7 +18,6 @@ extension View {
 final class ReaderNativeKeyFocus {
     weak var surface: UIView?
 
-    // The embedded viewer and SwiftUI paths have mutually exclusive ownership of a key press.
     var ownsKeys: Bool { surface?.readerFirstResponder != nil }
 }
 
@@ -27,7 +26,6 @@ struct ReaderNativePageKeys {
     let enabled: () -> Bool
     let canTurn: (Int) -> Bool
     let turn: (Int) -> Bool
-    /// Right-to-left reading (vertical CJK text, RTL comics): ← turns forward and → turns back.
     var rightToLeft: () -> Bool = { false }
     private let focusOwner = FocusOwner()
 
@@ -114,8 +112,6 @@ private struct ReaderKeyCommands: ViewModifier {
                 keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .pageUp, .pageDown, .space],
                 phases: .down
             ) { press in
-                // Only the reading surface handles these. Focus in controls, sheets, or an
-                // embedded view's own text input should keep its normal keyboard behavior.
                 guard enabled, readerFocused, scenePhase == .active, let step = step(for: press) else {
                     return .ignored
                 }

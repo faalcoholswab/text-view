@@ -1,16 +1,9 @@
 import Foundation
 
-/// Searches extracted page text while preserving the UTF-16 offsets PDFKit needs.
-///
-/// Uses the **PDF normalization profile**: the same canonical case folding as
-/// ``TextSearchEngine`` (including Hangul NFC/NFD equivalence), plus fullwidth/
-/// halfwidth equivalence and diacritic-insensitive matching. TXT search retains
-/// differences in width and diacritics.
+// PDFKit needs UTF-16 coordinates in the original page text, not the folded text.
 public struct PDFSearchMatcher: Sendable {
     public struct Result: Sendable, Equatable {
-        /// Nonoverlapping, in source order. Normalization units are never split.
         public let ranges: [NSRange]
-        /// True only if another match was found after filling the requested limit.
         public let isTruncated: Bool
     }
 
@@ -22,7 +15,6 @@ public struct PDFSearchMatcher: Sendable {
         pattern = try FoldedPattern(folded: folded)
     }
 
-    /// A zero limit checks whether there is a match without returning any ranges.
     public func matches(in page: String, maxResults: Int = TextSearchEngine.defaultMaxResults) throws -> Result {
         try Task.checkCancellation()
         guard pattern.count > 0 else { return Result(ranges: [], isTruncated: false) }
@@ -88,8 +80,7 @@ private enum PDFNormalizationProfile {
     }
 
     static func foldWidth(of scalar: Unicode.Scalar) -> Unicode.Scalar {
-        // Unicode wide/narrow mappings are one scalar to one scalar. Folding before
-        // finding boundaries lets halfwidth voiced kana form a unit with their mark.
+        // Fold width before finding boundaries so halfwidth kana and their voice marks stay together.
         guard scalar.value == 0x3000 || (0xFF00...0xFFEF).contains(scalar.value) else { return scalar }
         return String(scalar).folding(options: .widthInsensitive, locale: textSearchLocale)
             .unicodeScalars.first ?? scalar

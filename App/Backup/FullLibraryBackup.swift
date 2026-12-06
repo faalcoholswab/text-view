@@ -18,7 +18,6 @@ struct BackupProgress: Sendable {
 
 typealias BackupProgressHandler = @Sendable (BackupProgress) -> Void
 
-/// Coalesces rapid byte-level worker updates into bounded MainActor hops (~20 Hz max).
 final class BackupProgressCoalescer: Sendable {
     private struct State: Sendable {
         var latest: BackupProgress?
@@ -94,12 +93,10 @@ enum FullBackupError: LocalizedError {
     }
 }
 
-/// An operation owns the directory until the archive is saved, committed, or dismissed.
 final class BackupWorkspace: Sendable {
     let directory: URL
     private let registeredRestore: String?
 
-    /// Restore folders owned by a live workspace in this process; startup and inventory cleanup skip them.
     private static let activeRestores = OSAllocatedUnfairLock(initialState: Set<String>())
 
     static func isActiveRestore(_ directory: URL) -> Bool {
@@ -222,7 +219,6 @@ enum FullLibraryBackup {
         guard UInt64(plan.sources.count) < maxEntries, plan.estimatedBytes <= maxPayloadBytes else {
             throw FullBackupError.tooLarge
         }
-        // Peak use is the whole archive plus one book's temporary copy (availableBytes keeps a reserve).
         let workspace = try BackupWorkspace()
         let largestSource = plan.sources.map(\.book.fileSizeBytes).max() ?? 0
         let (peakBytes, overflow) = plan.estimatedBytes.addingReportingOverflow(largestSource)
@@ -244,7 +240,6 @@ enum FullLibraryBackup {
                     let bookSize = source.book.fileSizeBytes
                     let material = try await ImportContentValidator.offWriter {
                         try materialize(source, to: copy) { written in
-                            // Reserve the final 10% of each book for streaming it into the ZIP.
                             let scaled = min(written, bookSize) * 9 / 10
                             progress(BackupProgress(completed: base + scaled, total: total))
                         }
@@ -256,8 +251,6 @@ enum FullLibraryBackup {
                     snapshot.books[index].archiveFilePath = path
                     snapshot.books[index].contentSHA256 = material.sha256
                 } catch let error as BookFileAccessError {
-                    // The writer has not been called yet. Keep metadata for matching other devices,
-                    // and record the gap so the archive is never published as a complete backup.
                     let reason: LibraryBackupSnapshot.MissingBookFile.Reason
                     if case .originalChanged = error { reason = .changed } else { reason = .unavailable }
                     missing.append(.init(bookID: source.book.id, reason: reason))
@@ -273,7 +266,6 @@ enum FullLibraryBackup {
             return FinalizedArchive(workspace: workspace, skipped: missing.count)
         } catch {
             await writer.cancel()
-            // The ZIP writer reports a full disk as a plain POSIX error.
             if BackupStorageBudget.isOutOfSpace(error as NSError) { throw FileImportError.insufficientStorage }
             throw error
         }
@@ -352,7 +344,6 @@ enum FullLibraryBackup {
         let capacityStep: UInt64 = 64 << 20
         var hasher = SHA256()
         var written: UInt64 = 0
-        // `budget` was measured when `measuredAt` bytes were already on disk.
         var measuredAt: UInt64 = 0
         var lastProgress: UInt64 = 0
         var nextCapacityCheck = capacityStep
@@ -482,7 +473,6 @@ enum FullLibraryBackup {
                 }
                 guard let book = pending.removeValue(forKey: member.path), member.size == book.fileSizeBytes,
                       let digest = digestBytes(book.contentSHA256) else { throw FullBackupError.invalidArchive }
-                // Locked members still participate in archive validation, but are never staged.
                 if book.isSecretVault, authorization == nil {
                     try zip.skip()
                     continue
@@ -514,9 +504,7 @@ enum FullLibraryBackup {
         }
     }
 
-    /// The digest of a local library file's current bytes, valid only while its identity (and, for a
-    /// linked original, the row's bookmark) is unchanged. `lease` keeps a linked original's security
-    /// scope open so the writer can recheck its identity at commit.
+    // Hold security scope so the writer can recheck a linked original's identity at commit.
     struct LocalFileCheck: Sendable {
         let identity: FileIdentity
         let digest: Data
@@ -526,10 +514,6 @@ enum FullLibraryBackup {
         var hexDigest: String { TextSHA256.hex(Array(digest)) }
     }
 
-    /// Hashes the local files a restore may match (`LibraryStoreActor.restoreContentCheckSources`)
-    /// off the writer: a recorded digest can be stale (a replaced copy, an edited original). Files
-    /// that are unreadable, not downloaded or changing are left out; their books get no positions
-    /// and are never reused for an archived file.
     static func verifyLocalCopies(
         _ sources: [FullBackupPlan.Source], authorization: VaultAuthorization? = nil
     ) async throws -> [UUID: LocalFileCheck] {
@@ -543,7 +527,6 @@ enum FullLibraryBackup {
                     guard let authorization else { continue }
                     try authorization.check()
                 }
-                // Never download a whole evicted library to verify it.
                 guard let lease = try? BookFileAccess.open(book, bookmarkData: source.bookmarkData, allowDownload: false).lease
                 else { continue }
                 let hashed: (FileIdentity, Data)? = try? CoordinatedFileRead.read(lease.url) { url, _ -> (FileIdentity, Data)? in

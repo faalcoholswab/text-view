@@ -7,7 +7,6 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-/// Reader for EPUB books and single HTML documents, one chapter at a time.
 @MainActor
 struct EPUBViewerView: View {
     let library: LibrarySession
@@ -39,8 +38,6 @@ struct EPUBViewerView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Reading is never gated; only starting smooth auto-scroll, RSVP or translation is Pro.
-    /// Translation is a new action and always follows the resolved entitlement.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
@@ -79,10 +76,8 @@ struct EPUBViewerView: View {
             .onChange(of: needsChrome) { _, needed in
                 if needed { chrome.show() }
             }
-            // Observed in a child, so a page turn does not re-evaluate this whole body.
             .background {
                 EPUBPageTurnObserver(model: model) { old, new in
-                    // A spoken page turn should not dismiss the playback controls.
                     if old.count == new.count, old.index != new.index, !chromeBlocked, !model.speech.isActive,
                        settings.value.reader.autoHideChrome, scenePhase == .active {
                         chrome.hide()
@@ -185,7 +180,6 @@ struct EPUBViewerView: View {
         }
     }
 
-    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
     private var commandHandler: ReaderCommandHandler {
         ReaderCommandHandler(
             turn: { step in
@@ -260,12 +254,10 @@ struct EPUBViewerView: View {
         return false
     }
 
-    /// Errors and raw Markdown keep the bars up, so closing, retrying and toggling stay within reach.
     private var needsChrome: Bool {
         model.loadError != nil || chapterFailed || model.showsRawMarkdown
     }
 
-    /// Something presented over the page: it stops reading time and keeps the bars.
     private var presentationActive: Bool {
         chrome.isMoreMenuPresented || hasOtherPresentation
     }
@@ -294,7 +286,6 @@ struct EPUBViewerView: View {
         dismiss()
     }
 
-    /// Transient chrome doesn't resize the page. The persistent speech bar reserves its measured height.
     private func readerSurface(_ palette: ReaderPalette) -> some View {
         GeometryReader { proxy in
             let safe = proxy.safeAreaInsets
@@ -305,8 +296,6 @@ struct EPUBViewerView: View {
             let topInset = max(safe.top, 20)
             let bottomInset = model.speech.isActive ? safe.bottom + speechBarHeight : max(safe.bottom, footer)
             let screen = CGSize(width: proxy.size.width, height: proxy.size.height + safe.top + safe.bottom)
-            // The web view's frame in the surface's coordinate space, the rect WebKit's own tap
-            // classification sees as its viewport.
             let viewport = CGRect(
                 x: 0, y: topInset, width: screen.width,
                 height: max(0, screen.height - topInset - bottomInset)
@@ -342,8 +331,6 @@ struct EPUBViewerView: View {
         }
     }
 
-    /// The strips above and below the page belong to the app, not the book; with the bars hidden a
-    /// tap there acts as the selected tap layout says for the nearest spot of the page.
     private func edgeStrips(top: CGFloat, bottom: CGFloat, viewport: CGRect, safeTop: CGFloat) -> some View {
         VStack(spacing: 0) {
             edgeStrip(viewport: viewport, safeTop: safeTop).frame(height: top)
@@ -362,12 +349,6 @@ struct EPUBViewerView: View {
             .accessibilityHidden(true)
     }
 
-    /// Native taps outside the book's own page (the edge strips and the reading guide's grip), in
-    /// `ReaderSurfaceCoordinateSpace`. They are classified against `viewport`, the web view's frame,
-    /// with points outside it clamped onto its edge, exactly as `zoneAt` in `EPUBWebView` classifies
-    /// WebKit's taps, so one screen point always does one thing. One exception: with the bars hidden,
-    /// the middle third of the status-bar area always shows them, an escape a book cannot cover with
-    /// its own links or fixed-layout content under the top-bottom and all-next layouts.
     private func handleSurfaceTap(_ point: CGPoint, viewport: CGRect, safeTop: CGFloat) {
         guard pageKeysEnabled, model.loadError == nil else { return }
         if model.interruptAutoScrollDwell() {
@@ -732,7 +713,6 @@ struct EPUBViewerView: View {
                         .frame(minHeight: ReadingSpacing.minTouchTarget)
                         .accessibilityHint("이 장을 다시 불러와요.")
                     if model.textFallbackOffered {
-                        // The setting change reloads the same chapter as text only.
                         Button {
                             settings.value.epubRenderMode = .textOnly
                         } label: {
@@ -757,9 +737,6 @@ struct EPUBViewerView: View {
 
 }
 
-/// One slider row and one summary line, as in the page viewers; the jump buttons beside the
-/// slider are optional. The dragged position lives here, so scrubbing redraws only this bar,
-/// and the reader moves once, on release.
 @MainActor
 private struct EPUBReaderProgressControls: View {
     let model: EPUBViewerViewModel
@@ -801,8 +778,6 @@ private struct EPUBReaderProgressControls: View {
         return book.sectionStarts.count > 1 || !bookmarks.isEmpty
     }
 
-    /// What the summary line and the slider's spoken value say: the shown position, or while
-    /// scrubbing the position the slider points at.
     private struct PositionDescription {
         let title: String
         let metrics: String
@@ -844,8 +819,6 @@ private struct EPUBReaderProgressControls: View {
         )
     }
 
-    /// The whole book, chapter progress included. The move happens on release, so a long book does
-    /// not load every chapter passed on the way; inside the shown chapter it only turns pages.
     private func bookSlider(_ position: PositionDescription) -> some View {
         Slider(
             value: Binding(
@@ -871,7 +844,6 @@ private struct EPUBReaderProgressControls: View {
         .accessibilityLabel("읽는 위치")
         .accessibilityValue(Text(verbatim: position.spoken))
         .accessibilityHint(paged ? "위아래로 쓸어 한 쪽씩 이동해요." : "위아래로 쓸어 한 화면씩 이동해요.")
-        // Small default steps can round back to the shown page and be dropped; turn whole pages instead.
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: model.adjustPosition(1)
@@ -882,7 +854,6 @@ private struct EPUBReaderProgressControls: View {
         }
     }
 
-    /// The slider speaks the same position, so VoiceOver skips this line.
     private func positionSummary(_ position: PositionDescription, palette: ReaderPalette) -> some View {
         let large = dynamicTypeSize.isAccessibilitySize
         let layout = large
@@ -908,7 +879,6 @@ private struct EPUBReaderProgressControls: View {
         .accessibilityHidden(true)
     }
 
-    /// Jumps to the nearest chapter start or saved bookmark before or after the reading position.
     private func quickJumpButton(step: Int, palette: ReaderPalette) -> some View {
         let jump = model.quickJump(step: step, bookmarks: bookmarks)
         return Button {
@@ -936,7 +906,6 @@ private struct EPUBReaderProgressControls: View {
     }
 }
 
-/// The footer reads the position itself, so a page turn redraws only this line rather than the whole reader.
 @MainActor
 private struct EPUBReaderStatusFooter: View {
     let model: EPUBViewerViewModel
@@ -957,7 +926,6 @@ private struct EPUBReaderStatusFooter: View {
     }
 }
 
-/// Reports page changes of the shown chapter; only this empty view depends on the page.
 @MainActor
 private struct EPUBPageTurnObserver: View {
     let model: EPUBViewerViewModel
@@ -971,7 +939,6 @@ private struct EPUBPageTurnObserver: View {
     }
 }
 
-/// Table of contents rows (navigation document, NCX, or reading order), indented by depth.
 @MainActor
 private struct EPUBContentsList: View {
     let rows: [EPUBTOCRow]
@@ -1040,7 +1007,6 @@ private struct EPUBSpeechBarHeightKey: PreferenceKey {
     }
 }
 
-/// In-book search: results grouped by chapter, newest query only; closing the sheet stops a running search.
 @MainActor
 private struct EPUBSearchPanel: View {
     let model: EPUBViewerViewModel
@@ -1114,7 +1080,6 @@ private struct EPUBSearchPanel: View {
     }
 }
 
-/// Selectable monospaced source view for Markdown books.
 @MainActor
 private struct RawMarkdownSourceView: View {
     let text: String?

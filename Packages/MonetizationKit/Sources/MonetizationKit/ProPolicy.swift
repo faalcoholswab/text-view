@@ -1,6 +1,5 @@
 import Foundation
 
-/// The outcome of a gate: either the action may proceed or it needs a Pro feature first.
 public enum GateDecision: Sendable, Hashable {
     case allowed
     case requiresPro(ProFeature)
@@ -13,15 +12,12 @@ public enum GateDecision: Sendable, Hashable {
     }
 }
 
-/// How the app learned about a file it is importing, so only brand-new books are gated.
 public enum ImportIntent: Sendable, Hashable {
-    /// A file that becomes a new library book.
     case newBook
-    /// The file matched a book already in the library (same content), which is reused.
+    // The importer matches duplicates by content, not file name.
     case duplicateOfExistingBook
-    /// Replacing the missing file of an existing book, or relinking its original.
     case replacingExistingBook
-    /// Restoring a book from a backup or replaying an interrupted import journal.
+    // Import-journal replay is recovery too, not a new import.
     case restoringExistingBook
 }
 
@@ -29,11 +25,9 @@ public enum OrganizationItemKind: String, CaseIterable, Sendable, Hashable, Coda
     case folder, collection, tag
 }
 
-/// The remote server families the plan prices differently (app kinds map onto these).
 public enum RemoteServerCategory: String, CaseIterable, Sendable, Hashable, Codable {
     case webDAV, opds, smb, komga, kavita, cloudDrive
 
-    /// The free plan's one server may be WebDAV or OPDS.
     public var isFreeKind: Bool {
         switch self {
         case .webDAV, .opds: return true
@@ -42,15 +36,13 @@ public enum RemoteServerCategory: String, CaseIterable, Sendable, Hashable, Coda
     }
 }
 
-/// Pure Free / Pro decisions. `isPro` comes from `ProAccessState.allows(_:)` / `isProActive`.
 public enum ProPolicy {
     public static let freeImportExtensions: Set<String> = ["txt", "text", "smi", "epub", "pdf", "html", "htm", "xhtml", "cbz", "zip"]
     public static let proImportExtensions: Set<String> = [
         "cbr", "rar", "cb7", "7z", "md", "markdown", "mobi", "azw3", "azw", "prc", "pdb", "fb2", "docx",
     ]
 
-    /// The tier a file extension imports under; nil for an extension neither list knows (the
-    /// importer rejects those on its own).
+    // The importer, not the paywall, rejects unsupported extensions.
     public static func tier(forImportExtension name: String) -> ProTier? {
         let ext = normalized(name)
         if freeImportExtensions.contains(ext) { return .free }
@@ -58,14 +50,11 @@ public enum ProPolicy {
         return nil
     }
 
-    /// Whether an import may proceed. Only a new book in a Pro-only format is gated; a duplicate,
-    /// a replacement, a relink or a restore of an existing book always proceeds.
     public static func importDecision(extension name: String, intent: ImportIntent, isPro: Bool) -> GateDecision {
         guard intent == .newBook, !isPro, tier(forImportExtension: name) == .pro else { return .allowed }
         return .requiresPro(.extendedFormats)
     }
 
-    /// Creating one more folder, collection or tag when `existingCount` already exist.
     public static func creationDecision(
         _ kind: OrganizationItemKind, existingCount: Int, isPro: Bool, allowance: FreeAllowance = .standard
     ) -> GateDecision {
@@ -81,8 +70,6 @@ public enum ProPolicy {
         }
     }
 
-    /// Adding a new server of `category` next to `existing` ones. Existing servers are never
-    /// affected: they stay browsable whatever their kind or number.
     public static func addServerDecision(
         _ category: RemoteServerCategory, existing: [RemoteServerCategory], isPro: Bool,
         allowance: FreeAllowance = .standard
@@ -94,15 +81,12 @@ public enum ProPolicy {
         return .allowed
     }
 
-    /// Whether the "add server" entry point is open at all (some free kind still fits).
     public static func canBeginAddingServer(
         existing: [RemoteServerCategory], isPro: Bool, allowance: FreeAllowance = .standard
     ) -> GateDecision {
         addServerDecision(.webDAV, existing: existing, isPro: isPro, allowance: allowance)
     }
 
-    /// Editing an existing server never changes how many there are: keeping its kind or switching
-    /// to a free kind is always allowed; switching to a Pro-only kind needs Pro.
     public static func editServerDecision(
         from current: RemoteServerCategory, to proposed: RemoteServerCategory, isPro: Bool
     ) -> GateDecision {
@@ -110,8 +94,6 @@ public enum ProPolicy {
         return .requiresPro(.unlimitedRemoteServers)
     }
 
-    /// Changing a setting: turning a Pro option off (or keeping a value) is always allowed;
-    /// switching it to a Pro value needs `feature`.
     public static func settingDecision(
         _ feature: ProFeature, enablesProValue: Bool, isPro: Bool
     ) -> GateDecision {

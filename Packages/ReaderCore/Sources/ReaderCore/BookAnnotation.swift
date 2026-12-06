@@ -6,12 +6,10 @@ public enum HighlightColor: String, Codable, CaseIterable, Sendable, Hashable, I
     public var id: String { rawValue }
 }
 
-/// Evidence for reattaching a quote when EPUB text extraction changes.
 public struct EPUBQuoteContext: Codable, Sendable, Hashable {
-    /// Zero-based ordinal among exact quote matches, including overlapping matches.
+    // Zero-based ordinal among exact matches, including overlaps.
     public let occurrence: Int
     public let occurrenceCount: Int
-    /// Identifies the chapter text extraction in which the ordinal was measured.
     public let fingerprint: String
     public let prefix: String
     public let suffix: String
@@ -30,13 +28,12 @@ public struct EPUBQuoteContext: Codable, Sendable, Hashable {
     }
 }
 
-/// Reattachment evidence stored in a PDF annotation's tagged snippet.
 public struct PDFQuoteAnchor: Codable, Sendable {
     private let occurrence: Int
     private let prefix: String
     private let suffix: String
     private let pageDigest: String
-    /// Earlier tagged snippets did not record uniqueness and only safely use the digest path.
+    // Legacy tagged snippets lack the uniqueness evidence needed after a text change.
     private let contextIsUnique: Bool?
 
     public init?(quote: String, range: NSRange, pageText: String, pageDigest: String) {
@@ -61,7 +58,6 @@ public struct PDFQuoteAnchor: Codable, Sendable {
             let candidates = Self.matches(of: quote, in: text)
             return candidates.indices.contains(occurrence) ? candidates[occurrence] : nil
         }
-        // The only remaining match may be a different copy of an originally ambiguous passage.
         guard contextIsUnique == true else { return nil }
         let contextual = Self.contextMatches(Self.matches(of: quote, in: text), in: text, prefix: prefix, suffix: suffix)
         return contextual.count == 1 ? contextual.first : nil
@@ -99,13 +95,11 @@ public struct PDFQuoteAnchor: Codable, Sendable {
     }
 }
 
-/// Where an annotation sits in its book; the case follows the book's format.
 public enum AnnotationAnchor: Codable, Sendable, Hashable {
-    /// Byte range `start..<end` of a plain-text file.
     case textByteRange(start: UInt64, end: UInt64)
-    /// UTF-16 offsets `startOffset..<endOffset` in the text of an EPUB spine item or HTML document.
+    // UTF-16 offsets in one EPUB spine item or HTML document; end is exclusive.
     case epubChapter(chapterIndex: Int, startOffset: Int, endOffset: Int, context: EPUBQuoteContext? = nil)
-    /// A 0-based PDF page and the selected text, which locates the selection again on that page.
+    // PDF page indices are zero-based.
     case pdfPage(pageIndex: Int, snippet: String)
 
     private enum Kind: String, Codable { case text, epub, pdf }
@@ -158,7 +152,6 @@ public enum AnnotationAnchor: Codable, Sendable, Hashable {
     }
 }
 
-/// A highlight or note on a passage of a book.
 public struct BookAnnotation: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable, Hashable { case highlight, note }
 
@@ -172,7 +165,6 @@ public struct BookAnnotation: Codable, Sendable, Hashable, Identifiable {
     public let createdAt: Date
     public var updatedAt: Date
 
-    /// `updatedAt` defaults to `createdAt`.
     public init(
         id: UUID = UUID(), bookID: UUID, kind: Kind, anchor: AnnotationAnchor, selectedText: String,
         noteText: String? = nil, color: HighlightColor = .yellow, createdAt: Date = Date(), updatedAt: Date? = nil

@@ -98,7 +98,6 @@ final class RemoteDownloadTests: XCTestCase {
     func testResumeIsBoundToTheEffectiveURLAndExactRange() async throws {
         let full = MockHTTPTransport.Reply.status(200, headers: ["content-length": "\(payload.count)", "etag": "\"v1\""],
                                                   body: payload)
-        // The first body arrived from /books/v1/a.txt; the resumed request lands on /books/v2/a.txt.
         do {
             let (server, item, target) = try setUpDownload()
             let replies: [MockHTTPTransport.Reply] = [
@@ -117,7 +116,6 @@ final class RemoteDownloadTests: XCTestCase {
             XCTAssertEqual(requests.map { $0[header: "range"] }, [nil, nil, "bytes=8-", "bytes=8-", nil],
                            "A 206 from another resource restarts from zero")
         }
-        // Content-Range ending before the last byte, or a 206 without an ETag, restarts too.
         for bad in [rest(from: 8, range: "bytes 8-15/20"), rest(from: 8, etag: nil)] {
             let (server, item, target) = try setUpDownload()
             let transport = MockHTTPTransport(replies: [firstHalf(), bad, full])
@@ -125,7 +123,6 @@ final class RemoteDownloadTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: target), payload)
             XCTAssertNil(transport.requests[2][header: "range"])
         }
-        // A 206 body shorter than its range is an interruption; longer is invalid.
         do {
             let (server, item, target) = try setUpDownload()
             let short = MockHTTPTransport.Reply.status(206, headers: ["content-range": "bytes 8-19/20", "etag": "\"v1\""],

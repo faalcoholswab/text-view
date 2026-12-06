@@ -20,7 +20,6 @@ struct TextViewApp: App {
     init() {
         AppGroupContainer.prepareSnapshot()
         _ = ReaderDailyMetrics.shared
-        // Start observing thermal and power changes before any reader or decode queue reads the policy.
         _ = ReaderPowerPolicy.shared
         #if canImport(libarchive)
         ArchiveCodecRegistry.shared.register(LibArchiveCodecProvider())
@@ -41,7 +40,6 @@ struct TextViewApp: App {
                     }
                     library.attachPersistence(settings: settings, readingStats: readingStats)
                     await library.openIfNeeded()
-                    // The probe runs first; CloudKit is never touched without the iCloud entitlement.
                     cloudSync.attach(library: library, settings: settings, readingStats: readingStats, incoming: incoming)
                 }
             }
@@ -50,9 +48,6 @@ struct TextViewApp: App {
             .environment(proAccess)
             .readerRemoteHosting(privacyLock: privacyLock, proAccess: proAccess)
             .appAppearance()
-            // Outside the privacy lock: the probe and the Transaction.updates listener start at launch
-            // even while the library is locked. Nothing is presented from here; purchase notices
-            // wait for the lock to open.
             .task {
                 proAccess.attach(privacyLock: privacyLock)
                 proAccess.start()
@@ -61,9 +56,7 @@ struct TextViewApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 proAccess.refresh()
             }
-            // Here, not on RootTabView: the privacy lock keeps that view unmounted until the first
-            // unlock, and SwiftUI drops a URL that arrives while no onOpenURL handler is mounted.
-            // The file is staged synchronously, before the delivered URL can disappear.
+            // SwiftUI drops URLs without a mounted handler; the root tab mounts only after unlock.
             .onOpenURL { incoming.receive($0) }
             .librarySpotlight(library: library, privacyLock: privacyLock)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in

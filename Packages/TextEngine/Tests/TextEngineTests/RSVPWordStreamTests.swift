@@ -11,8 +11,6 @@ final class RSVPWordStreamTests: XCTestCase {
         XCTAssertTrue(RSVPWordStream(text: " \t\n\u{3000}", wordsPerMinute: 300).tokens.isEmpty)
     }
 
-    /// A superseded scan (the chunk size changed again) stops at its next checkpoint instead of
-    /// tokenizing the rest of a long chapter; an uncancelled one yields the same tokens.
     func testCancelledTokenizationStopsEarly() async throws {
         let text = String(repeating: "다음 문장입니다. ", count: 20_000)
         let plain = RSVPWordStream(text: text, wordsPerMinute: 300, wordsPerChunk: 2)
@@ -39,8 +37,6 @@ final class RSVPWordStreamTests: XCTestCase {
         XCTAssertEqual(counter.calls, 1, "the scan stops at its first checkpoint")
     }
 
-    /// A scan cancelled while it is inside one long stretch (a run of whitespace, or one word
-    /// with no break) stops there, a bounded number of characters later, not at its end.
     func testCancellationStopsAScanInsideALongWordOrWhitespaceRun() {
         struct Stop: Error {}
         for text in [String(repeating: " ", count: 200_000) + "끝", String(repeating: "가", count: 200_000)] {
@@ -48,13 +44,11 @@ final class RSVPWordStreamTests: XCTestCase {
             XCTAssertThrowsError(
                 try RSVPWordStream(text: text, wordsPerMinute: 300, checkpointCharacters: 1000) {
                     calls += 1
-                    // Cancelled once the scan is under way: the start checkpoint passes.
                     if calls > 1 { throw Stop() }
                 }
             ) { XCTAssertTrue($0 is Stop) }
             XCTAssertEqual(calls, 2, "the scan stops at the first character checkpoint")
         }
-        // Checkpoints inside a word do not change the tokens.
         let word = String(repeating: "가", count: 10_000)
         XCTAssertEqual(
             try RSVPWordStream(text: word + " 나", wordsPerMinute: 300, checkpointCharacters: 7) {}.tokens,
@@ -116,8 +110,8 @@ final class RSVPWordStreamTests: XCTestCase {
     func testSeekUsesUTF16AndDistinguishesWhitespaceWithinAndBetweenChunks() {
         let stream = RSVPWordStream(text: "😀  alpha \t beta", wordsPerMinute: 300, wordsPerChunk: 2)
         XCTAssertEqual(stream.tokens.map(\.sourceRange), [0..<9, 12..<16])
-        XCTAssertEqual(stream.tokenIndex(containingUTF16Offset: 1), 0) // Low surrogate.
-        XCTAssertEqual(stream.tokenIndex(containingUTF16Offset: 2), 0) // Internal whitespace.
+        XCTAssertEqual(stream.tokenIndex(containingUTF16Offset: 1), 0)
+        XCTAssertEqual(stream.tokenIndex(containingUTF16Offset: 2), 0)
         XCTAssertNil(stream.tokenIndex(containingUTF16Offset: 9))
         XCTAssertEqual(stream.tokenIndex(containingUTF16Offset: 12), 1)
         XCTAssertNil(stream.tokenIndex(containingUTF16Offset: 16))

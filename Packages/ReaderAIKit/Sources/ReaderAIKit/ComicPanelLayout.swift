@@ -1,13 +1,10 @@
 import Foundation
 
-/// Panel reading order: manga reads right to left, western comics left to right. Vertical
-/// (webtoon) reading orders panels like left to right.
 public enum ComicPanelReadingDirection: String, Codable, Sendable, CaseIterable {
     case leftToRight, rightToLeft
 }
 
-/// A detected panel before cleanup: a normalized, top-left-origin rectangle and the detector's
-/// confidence (0…1).
+// Detectors supply top-left normalized bounds and confidence on a 0…1 scale.
 public struct ComicPanelCandidate: Hashable, Sendable {
     public var rect: AIRect
     public var confidence: Double
@@ -18,20 +15,13 @@ public struct ComicPanelCandidate: Hashable, Sendable {
     }
 }
 
-/// Turns raw detections into the panels of a page in reading order.
 public enum ComicPanelLayout {
     public struct Options: Equatable, Sendable {
-        /// Two detections overlapping at least this much (intersection over union) are one panel.
         public var duplicateIoU: Double
-        /// A detection this much inside another one is a nested duplicate (a caption box, an
-        /// inner frame line) and is dropped.
         public var containment: Double
-        /// Smaller detections (share of the page) are noise.
         public var minimumArea: Double
-        /// A detection covering this much of the page is the page border, not a panel.
         public var pageFrameArea: Double
-        /// Neighbouring panels whose overlap across a gutter is below this share of the smaller
-        /// one's extent still read as separate rows (or columns); skewed scans overlap slightly.
+        // Skewed scans can overlap across gutters even when the printed panels are separate.
         public var gutterTolerance: Double
 
         public init(
@@ -48,15 +38,12 @@ public enum ComicPanelLayout {
         public static let standard = Options()
     }
 
-    /// Cleaned-up panels in reading order.
     public static func panels(
         from candidates: [ComicPanelCandidate], direction: ComicPanelReadingDirection, options: Options = .standard
     ) -> [AIRect] {
         ordered(deduplicated(candidates, options: options), direction: direction, gutterTolerance: options.gutterTolerance)
     }
 
-    /// Clamps detections to the page and drops noise, the page border, grouping frames and
-    /// duplicates. The result is in no particular order.
     public static func deduplicated(_ candidates: [ComicPanelCandidate], options: Options = .standard) -> [AIRect] {
         var cleaned: [ComicPanelCandidate] = candidates.compactMap { candidate in
             guard let rect = candidate.rect.clampedToUnit(), rect.area >= options.minimumArea else { return nil }
@@ -67,19 +54,8 @@ public enum ComicPanelLayout {
             let inner = cleaned.filter { $0.rect.area < options.pageFrameArea }
             if !inner.isEmpty { cleaned = inner }
         }
-        // A frame around several panels (a tier, or the drawn page border inside the margins) is
-        // a grouping when the detections inside it fill at least half of it.
-        cleaned = cleaned.filter { container in
-            let children = cleaned.filter { child in
-                child.rect != container.rect && child.rect.area < container.rect.area
-                    && child.rect.containmentRatio(in: container.rect) >= options.containment
-            }
-            guard children.count >= 2 else { return true }
-            let filled = children.reduce(0) { $0 + $1.rect.intersectionArea(container.rect) }
-            return filled < container.rect.area * 0.5
-        }
-        // Larger first, so a nested box (a caption) never suppresses the panel around it.
-        let ranked = cleaned.sorted {
+        let panels = cleaned.filter { !isGroupingFrame($0.rect, among: cleaned, containment: options.containment) }
+        let ranked = panels.sorted {
             if $0.rect.area != $1.rect.area { return $0.rect.area > $1.rect.area }
             if $0.confidence != $1.confidence { return $0.confidence > $1.confidence }
             if $0.rect.minY != $1.rect.minY { return $0.rect.minY < $1.rect.minY }
@@ -98,10 +74,17 @@ public enum ComicPanelLayout {
         return kept
     }
 
-    /// Reading order by recursive gutter cuts: rows top to bottom first, then columns in the
-    /// reading direction inside each row, and so on. A tall panel beside a stack of smaller ones
-    /// therefore reads before or after the whole stack, as on the printed page. Panels that no
-    /// gutter separates fall back to row banding.
+    private static func isGroupingFrame(
+        _ frame: AIRect, among candidates: [ComicPanelCandidate], containment: Double
+    ) -> Bool {
+        let children = candidates.filter {
+            $0.rect != frame && $0.rect.area < frame.area && $0.rect.containmentRatio(in: frame) >= containment
+        }
+        guard children.count >= 2 else { return false }
+        let coveredArea = children.reduce(0) { $0 + $1.rect.intersectionArea(frame) }
+        return coveredArea >= frame.area * 0.5
+    }
+
     public static func ordered(
         _ rects: [AIRect], direction: ComicPanelReadingDirection, gutterTolerance: Double = Options.standard.gutterTolerance
     ) -> [AIRect] {
@@ -118,8 +101,6 @@ public enum ComicPanelLayout {
         return banded(rects, direction: direction)
     }
 
-    /// Splits `rects` where the extents along one axis leave a gutter, in ascending order. A rect
-    /// overlapping the group so far by less than `tolerance` of the smaller extent starts a new group.
     private static func groups(
         _ rects: [AIRect], tolerance: Double, start: KeyPath<AIRect, Double>, end: KeyPath<AIRect, Double>
     ) -> [[AIRect]] {
@@ -150,12 +131,13 @@ public enum ComicPanelLayout {
         return result
     }
 
-    /// Fallback for panels no gutter separates: a panel overlapping the row's first panel by at
-    /// least half of the smaller height joins that row; each row reads in the reading direction.
     private static func banded(_ rects: [AIRect], direction: ComicPanelReadingDirection) -> [AIRect] {
+        func precedesHorizontally(_ first: AIRect, _ second: AIRect) -> Bool {
+            direction == .rightToLeft ? first.midX > second.midX : first.midX < second.midX
+        }
         let sorted = rects.sorted {
             if $0.minY != $1.minY { return $0.minY < $1.minY }
-            return direction == .rightToLeft ? $0.midX > $1.midX : $0.midX < $1.midX
+            return precedesHorizontally($0, $1)
         }
         var rows: [[AIRect]] = []
         for rect in sorted {
@@ -170,20 +152,17 @@ public enum ComicPanelLayout {
         }
         return rows.flatMap { row in
             row.sorted {
-                if $0.midX != $1.midX { return direction == .rightToLeft ? $0.midX > $1.midX : $0.midX < $1.midX }
+                if $0.midX != $1.midX { return precedesHorizontally($0, $1) }
                 return $0.minY < $1.minY
             }
         }
     }
 }
 
-/// Stepping through a page's panels with page turns at either end.
 public enum ComicPanelStep: Equatable, Sendable {
     case panel(Int)
-    /// No panel left in that direction: turn the page.
     case leavePage(forward: Bool)
 
-    /// The next step from `current` (nil: the whole page is shown) through `count` panels.
     public static func step(from current: Int?, count: Int, forward: Bool) -> ComicPanelStep {
         guard count > 0 else { return .leavePage(forward: forward) }
         guard let current, (0..<count).contains(current) else {
@@ -193,18 +172,14 @@ public enum ComicPanelStep: Equatable, Sendable {
         return (0..<count).contains(next) ? .panel(next) : .leavePage(forward: forward)
     }
 
-    /// The panel a page opens on after a turn: the first going forward, the last going back.
     public static func entryPanel(count: Int, forward: Bool) -> Int? {
         guard count > 0 else { return nil }
         return forward ? 0 : count - 1
     }
 }
 
-/// Bounding boxes of the foreground regions in a segmentation mask, for panel models that
-/// output a per-pixel mask instead of boxes.
 public enum ComicMaskPanelExtractor {
-    /// `mask` is row-major, top row first; pixels at or above `threshold` are panel. Regions are
-    /// 4-connected; boxes are normalized to the mask and those smaller than `minimumArea` dropped.
+    // Model mask bytes are row-major, top row first; diagonally touching pixels are separate.
     public static func boxes(
         mask: [UInt8], width: Int, height: Int, threshold: UInt8 = 128, minimumArea: Double = 0.01
     ) -> [ComicPanelCandidate] {
@@ -243,8 +218,8 @@ public enum ComicMaskPanelExtractor {
                 width: Double(boxWidth) / Double(width), height: Double(boxHeight) / Double(height)
             )
             guard rect.area >= minimumArea else { continue }
-            // How solid the region is stands in for confidence: a filled panel scores 1.
-            result.append(ComicPanelCandidate(rect: rect, confidence: Double(filled) / Double(boxWidth * boxHeight)))
+            let fillRatio = Double(filled) / Double(boxWidth * boxHeight)
+            result.append(ComicPanelCandidate(rect: rect, confidence: fillRatio))
         }
         return result
     }

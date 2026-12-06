@@ -16,8 +16,6 @@ final class MarkdownRendererTests: XCTestCase {
         try render(source).chapters.map(\.body).joined()
     }
 
-    // MARK: Blocks
-
     func testHeadingsSplitChaptersAndFormTheTOC() throws {
         let document = try render("""
         # Guide
@@ -124,8 +122,6 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(html.contains("<pre class=\"tv-code\"><code>indented &amp; code</code></pre>"), html)
     }
 
-    // MARK: Inlines
-
     func testEmphasisStrongStrikeCodeAndBreaks() throws {
         let html = try body("**bold** *it* _under_ ***both*** ~~gone~~ `a < b` snake_case_word  \nnext\\\nlast")
         XCTAssertEqual(html, "<p><strong>bold</strong> <em>it</em> <em>under</em> <em><strong>both</strong></em> <del>gone</del> "
@@ -149,8 +145,6 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(html.contains("<a href=\"http://www.example.org\">www.example.org</a> and"), html)
         XCTAssertTrue(html.contains("<a href=\"mailto:me@example.com\">me@example.com</a>"), html)
     }
-
-    // MARK: Safety
 
     func testRawHTMLAndScriptsAreShownAsText() throws {
         let html = try body("""
@@ -197,6 +191,36 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertFalse(try body(emphasis).isEmpty)
     }
 
+    func testQuotesPastTheNestingLimitStayLiteralText() throws {
+        var limits = MarkdownLimits.standard
+        limits.maxNesting = 1
+        let html = try MarkdownRenderer.render("> > deep", limits: limits) { "\($0)" }.chapters.map(\.body).joined()
+        try assertWellFormed(html)
+        XCTAssertEqual(html.components(separatedBy: "<blockquote>").count - 1, 1, html)
+        XCTAssertTrue(html.contains("&gt; deep"), html)
+    }
+
+    func testCodeAboveTheHighlightLimitIsEscapedWithoutTokens() throws {
+        var limits = MarkdownLimits.standard
+        limits.maxHighlightedBytes = 8
+        let html = try MarkdownRenderer.render("```swift\nlet value = \"<x>\"\n```", limits: limits) { "\($0)" }
+            .chapters.map(\.body).joined()
+        XCTAssertTrue(html.contains("<code class=\"language-swift\">let value = &quot;&lt;x&gt;&quot;</code>"), html)
+        XCTAssertFalse(html.contains("tok-"), html)
+    }
+
+    func testEmphasisDelimitersPastTheParagraphLimitStayLiteral() throws {
+        var limits = MarkdownLimits.standard
+        limits.maxDelimitersPerParagraph = 2
+        let html = try MarkdownRenderer.render("*a* *b*", limits: limits) { "\($0)" }.chapters.map(\.body).joined()
+        XCTAssertTrue(html.contains("<em>a</em> *b*"), html)
+    }
+
+    func testCharactersForbiddenInXMLAreDropped() throws {
+        let html = try body("a\u{1}b\u{FFFE}c\u{FFFF}d")
+        XCTAssertTrue(html.contains("abcd"), html)
+    }
+
     func testDeepInlineImagesAndEmphasisFallBackToLiteralSource() throws {
         let images = String(repeating: "![", count: 10_000) + "center" + String(repeating: "](x)", count: 10_000)
         let markup = try body(images)
@@ -225,8 +249,6 @@ final class MarkdownRendererTests: XCTestCase {
         }
         XCTAssertLessThan(start.duration(to: clock.now), .seconds(12))
     }
-
-    // MARK: Code highlighting
 
     func testSyntaxHighlightingPerLanguage() throws {
         let swift = try body("```swift\nlet name = \"Text\" // greet\nfunc go() -> Int { return 42 }\n@MainActor\n```")
@@ -271,8 +293,6 @@ final class MarkdownRendererTests: XCTestCase {
         let unknown = try body("```brainfuck\n+[<>]\n```")
         XCTAssertTrue(unknown.contains("<code class=\"language-brainfuck\">+[&lt;&gt;]</code>"), unknown)
     }
-
-    // MARK: Mermaid
 
     func testMermaidFlowchartRendersOfflineSVG() throws {
         let html = try body("""
@@ -436,8 +456,6 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(nestedDoc.chapters[0].body.contains("<ul>\n<li><ul>\n<li><p>a</p>\n</li>"))
         XCTAssertLessThan(elapsed, .seconds(5), "blank-line list continuation took \(elapsed)")
     }
-
-    // MARK: Helpers
 
     private func assertWellFormed(_ body: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let document = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>\(body)</body></html>"

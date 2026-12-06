@@ -5,7 +5,6 @@ import Observation
 import ReaderCore
 import UIKit
 
-/// A book file in iCloud Drive, as listed in settings.
 struct CloudBookAssetRow: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
@@ -16,8 +15,6 @@ struct CloudBookAssetRow: Identifiable, Hashable, Sendable {
     let isImportRequested: Bool
 }
 
-/// One sync session: a started service bound to one verified account, and what it learned.
-/// Replaced as a whole when sync is switched off or the account changes.
 @MainActor
 private final class CloudSyncSession {
     let generation: UInt64
@@ -27,18 +24,14 @@ private final class CloudSyncSession {
     let visibility: CloudSyncVisibility
     let drive: ICloudDriveAssetService?
     var needsFullCapture = true
-    /// iCloud Drive upload candidates still to look at (session start, new books, Drive enabled).
     var uploadsPending = true
     var knownUploads = Set<String>()
     var requestedImports = Set<String>()
-    /// Keys hidden at the last capture; one leaving the vault is offered to iCloud Drive again.
     var hiddenKeys = Set<String>()
-    /// Consecutive Drive upload passes that left something for later.
     var uploadRetryAttempts = 0
     var cycleTask: Task<Void, Never>?
     var driveTask: Task<Void, Never>?
     var driveRetryTask: Task<Void, Never>?
-    /// Standalone iCloud Drive work (download requests, evictions); drained when the session retires.
     var auxiliaryTasks: [UUID: Task<Void, Never>] = [:]
 
     init(
@@ -54,14 +47,6 @@ private final class CloudSyncSession {
     }
 }
 
-/// Owns iCloud sync for the app: runs the entitlement probe, starts a session (CloudKit and
-/// iCloud Drive services bound to the verified account) only when it passes, and runs sync
-/// cycles — capture local changes, apply fetched records compare-and-set, send.
-///
-/// Every session has a generation. Switching sync off or an account change invalidates the
-/// session synchronously; its cycle is cancelled and drained and its engine shut down before a
-/// new session can start, and every result arriving after an `await` is checked against the
-/// current generation, so nothing from an old session or account is written afterwards.
 @MainActor
 @Observable
 final class CloudSyncCoordinator {
@@ -76,12 +61,9 @@ final class CloudSyncCoordinator {
     private(set) var driveSyncEnabled = CloudSyncPreferences.driveEnabled
     private(set) var wifiOnlyDownloads = CloudSyncPreferences.wifiOnlyDownloads
     private(set) var cloudBooks: [CloudBookAssetRow] = []
-    /// A satisfied path over Wi-Fi is known; unknown counts as not on Wi-Fi.
     private(set) var isOnWiFi = false
-    /// The sync state file exists but cannot be read; sync stays paused until the user starts over.
     private(set) var isStateUnreadable = false
 
-    /// Timestamp for the first upload of records that keep no modification time of their own.
     private static let baseline = Date(timeIntervalSinceReferenceDate: 0)
     private static let settingsKey = "default"
 
@@ -107,8 +89,6 @@ final class CloudSyncCoordinator {
     @ObservationIgnored private var periodicTask: Task<Void, Never>?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    /// Staging copies created before this are an earlier process's leftovers (e.g. an import queue
-    /// that ended with the process before reporting back).
     @ObservationIgnored private let processStart = Date()
 
     private func startPathMonitor() {
@@ -120,11 +100,9 @@ final class CloudSyncCoordinator {
             }
         }
         pathMonitor = monitor
-        // Install the handler before starting: the monitor delivers the initial path as well as changes.
         monitor.start(queue: DispatchQueue(label: "com.local.textview.cloud-sync.path", qos: .utility))
     }
 
-    /// Connects the local stores once and runs the probe. Nothing touches CloudKit before it passes.
     func attach(
         library: LibrarySession, settings: ViewerSettingsStore, readingStats: ReadingStatsStore,
         incoming: IncomingDocuments
@@ -158,8 +136,6 @@ final class CloudSyncCoordinator {
         })
         refreshAvailability()
     }
-
-    // MARK: Settings actions
 
     func refreshAvailability() {
         probeTask?.cancel()
@@ -204,7 +180,6 @@ final class CloudSyncCoordinator {
         CloudSyncPreferences.wifiOnlyDownloads = enabled
     }
 
-    /// "지금 동기화": runs a full cycle (fetch, apply, send) and returns once it finished.
     func syncNow() async {
         guard session != nil else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -213,7 +188,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Moves an unreadable sync state file aside and starts sync over from this device's data.
     func discardUnreadableState() {
         Task {
             do {
@@ -227,13 +201,11 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// The iCloud Drive book list is on screen; it is kept current only then (or while importing).
     func setCloudBooksVisible(_ visible: Bool) {
         isShowingCloudBooks = visible
         if visible { triggerDrive() }
     }
 
-    /// Downloads a book file from iCloud Drive and imports it into the library once it arrives.
     func download(_ row: CloudBookAssetRow) {
         guard let session, let drive = session.drive else { return }
         if wifiOnlyDownloads && !isOnWiFi {
@@ -252,7 +224,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Frees the downloaded iCloud copy of a book that is not in the library; it stays in iCloud.
     func evict(_ row: CloudBookAssetRow) {
         guard let session, let drive = session.drive else { return }
         session.requestedImports.remove(row.id)
@@ -265,7 +236,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Runs standalone Drive work as part of `session`, so retiring the session waits for it.
     private func track(_ session: CloudSyncSession, _ work: @escaping @MainActor () async -> Void) {
         let id = UUID()
         session.auxiliaryTasks[id] = Task {
@@ -273,8 +243,6 @@ final class CloudSyncCoordinator {
             session.auxiliaryTasks[id] = nil
         }
     }
-
-    // MARK: Triggers
 
     func noteLocalChange(statistics: Bool = false) {
         guard session != nil else { return }
@@ -310,13 +278,11 @@ final class CloudSyncCoordinator {
             if session != nil {
                 scheduleCycle(fetch: true, delay: .seconds(1))
             } else if metaSyncEnabled, availability.isAvailable {
-                // The library may not have been writable when the session was first wanted.
                 reconcile()
             }
         }
     }
 
-    /// The iCloud identity may be another account now: stop at once, then verify again.
     private func accountMayHaveChanged() {
         reconcile(retiring: invalidateSession())
         refreshAvailability()
@@ -327,8 +293,6 @@ final class CloudSyncCoordinator {
         Task { await service.flush() }
     }
 
-    // MARK: Session lifecycle
-
     private func isCurrent(_ session: CloudSyncSession) -> Bool {
         self.session === session && session.generation == generation
     }
@@ -337,8 +301,6 @@ final class CloudSyncCoordinator {
         guard isCurrent(session) else { throw CancellationError() }
     }
 
-    /// Ends the current session synchronously: from here on none of its work is published. The
-    /// returned session still has to be retired (drained and shut down).
     private func invalidateSession() -> CloudSyncSession? {
         generation &+= 1
         debounceTask?.cancel()
@@ -368,8 +330,6 @@ final class CloudSyncCoordinator {
         return old
     }
 
-    /// Lifecycle changes run one after another, so a new session never starts before the old
-    /// one is fully stopped.
     private func reconcile(retiring retired: CloudSyncSession? = nil) {
         let previous = transition
         transition = Task { [weak self] in
@@ -379,9 +339,7 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Stops the session's committers first — the automatic engine (delegate disarmed, operations
-    /// cancelled), iCloud Drive and library tracking — so nothing the old session still has in
-    /// flight can commit, then drains its cycle and every Drive task.
+    // Disarm committers before draining; cancellation alone cannot stop in-flight writes.
     private static func retire(_ retired: CloudSyncSession) async {
         await retired.service.shutdown()
         await retired.drive?.invalidate()
@@ -389,7 +347,6 @@ final class CloudSyncCoordinator {
         await retired.cycleTask?.value
         await retired.driveTask?.value
         await retired.driveRetryTask?.value
-        // Tasks only start while the session is current, so this set no longer grows.
         for task in Array(retired.auxiliaryTasks.values) { await task.value }
     }
 
@@ -449,7 +406,6 @@ final class CloudSyncCoordinator {
         })
         guard isCurrent(session) else { return }
         if !registeredForPush {
-            // CloudKit change pushes wake the sync engine; safe now that `aps-environment` is verified.
             registeredForPush = true
             UIApplication.shared.registerForRemoteNotifications()
         }
@@ -464,7 +420,6 @@ final class CloudSyncCoordinator {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15 * 60)) } catch { return }
                 guard let self, self.generation == generation else { return }
-                // A backstop for missed pushes, only while the app is in use.
                 if !ReaderPowerPolicy.current.reduced, UIApplication.shared.applicationState == .active {
                     self.scheduleCycle(fetch: true, delay: .zero)
                 }
@@ -479,9 +434,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    // MARK: Cycle
-
-    /// Coalesces triggers; an earlier deadline already scheduled is kept.
     private func scheduleCycle(fetch: Bool, delay: Duration, manual: Bool = false) {
         guard session != nil else { return }
         pendingFetch = pendingFetch || fetch
@@ -528,7 +480,6 @@ final class CloudSyncCoordinator {
         guard isCurrent(session) else { return }
         isSyncing = true
         do {
-            // A device's first sync learns the cloud state before offering its own as edits.
             if fetch, !(await session.service.hasEngineState) {
                 try await session.service.fetch()
                 try ensureCurrent(session)
@@ -551,15 +502,12 @@ final class CloudSyncCoordinator {
         if isCurrent(session) { pendingUploadCount = count }
     }
 
-    /// Captures local changes, then applies what the journal resolved. A record that changed
-    /// locally in between comes back stale and is resolved again against a fresh snapshot.
     private func captureAndApply(_ session: CloudSyncSession) async throws {
         let token = session.generation
         let export = session.needsFullCapture
             ? try await session.store.cloudSyncFullExport(token: token) : try await session.store.cloudSyncChanges(token: token)
         try ensureCurrent(session)
         session.needsFullCapture = false
-        // A book leaving the vault is published to iCloud Drive again.
         let revealed = !session.hiddenKeys.subtracting(export.hiddenBookKeys).isEmpty
         session.hiddenKeys = export.hiddenBookKeys
         if export.hasNewBooks || revealed { session.uploadsPending = true }
@@ -593,11 +541,9 @@ final class CloudSyncCoordinator {
         await resolveFinishedBooks(session, deviceID: deviceID)
     }
 
-    /// Returns the records that turned out stale.
     private func apply(
         _ requests: [CloudSyncApplyRequest], session: CloudSyncSession, deviceID: String
     ) async throws -> [CloudSyncEnvelope] {
-        // Statistics and settings below commit on this actor right after this check.
         try ensureCurrent(session)
         var outcomes: [CloudSyncApplyOutcome] = []
         var stale: [CloudSyncEnvelope] = []
@@ -605,7 +551,6 @@ final class CloudSyncCoordinator {
         let libraryRequests = requests.filter { CloudLibraryExport.kinds.contains($0.envelope.recordKind) }
         let token = session.generation
         if !libraryRequests.isEmpty, let library {
-            // The store rejects the write itself once this session's tracking stopped.
             let results = try await library.write(refresh: .both) { try await $0.applyCloudRecords(libraryRequests, token: token) }
             try ensureCurrent(session)
             for result in results {
@@ -628,9 +573,6 @@ final class CloudSyncCoordinator {
         return stale
     }
 
-    // MARK: Statistics and settings
-
-    /// This device's own contribution; vault reading and vault books' finishes are never in it.
     private func ownStatsRecord(_ session: CloudSyncSession, deviceID: String) async -> CloudSyncLocalRecord? {
         guard let readingStats, let document = readingStats.cloudDocument() else { return nil }
         let finished = document.localFinishedBookIDs
@@ -644,14 +586,11 @@ final class CloudSyncCoordinator {
         }.value
     }
 
-    /// Remembers the cloud total for reset, including any deletion that invalidates the old total.
     private func noteOwnStats(_ session: CloudSyncSession, deviceID: String) async {
         guard let own = await session.service.statsContribution(of: deviceID), isCurrent(session) else { return }
         readingStats?.mergeCloud([own], localDeviceID: deviceID)
     }
 
-    /// Other devices' contributions are stored whole and merged idempotently; nothing local is
-    /// overwritten. Nothing is acknowledged while the statistics are not loaded.
     private func applyStats(_ requests: [CloudSyncApplyRequest], deviceID: String) -> [CloudSyncApplyOutcome] {
         guard !requests.isEmpty, let readingStats else { return [] }
         let contributions = requests.compactMap { CloudReadingStatsContribution(envelope: $0.envelope) }
@@ -673,7 +612,6 @@ final class CloudSyncCoordinator {
         )
     }
 
-    /// Compare-and-set like library records: a setting changed since capture is resolved again.
     private func applySettings(_ request: CloudSyncApplyRequest) -> CloudSyncApplyResult? {
         guard let settings else { return nil }
         let envelope = request.envelope
@@ -684,10 +622,6 @@ final class CloudSyncCoordinator {
         return .applied(CloudSyncApplyOutcome(appliedEnvelope: envelope, localDigest: localSettingsRecord()?.digest))
     }
 
-    // MARK: iCloud Drive
-
-    /// Book files run in their own task, apart from metadata cycles; pending downloads are
-    /// polled here without running a metadata cycle.
     private func triggerDrive() {
         guard let session, session.drive != nil else { return }
         guard session.driveTask == nil else {
@@ -732,8 +666,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Books withdrawn into the secret vault lose their iCloud Drive file, unless a public copy
-    /// of the same content is in this library; the Drive actor checks that and deletes in one step.
     private func removeWithdrawnAssets(_ session: CloudSyncSession, drive: ICloudDriveAssetService) async throws {
         for name in await session.service.pendingAssetRemovals.sorted() {
             try ensureCurrent(session)
@@ -766,7 +698,6 @@ final class CloudSyncCoordinator {
             let key = CloudSyncBookKey.make(contentSHA256: digest, bookID: id)
             let result: CloudDriveUploadResult
             do {
-                // Checked again right before publishing: a book moved into the vault meanwhile stays private.
                 result = try await drive.upload(book) {
                     guard !visibility.isHidden(key) else { return false }
                     return (try? await store.isCloudPublishable(id, contentSHA256: digest)) ?? false
@@ -788,7 +719,6 @@ final class CloudSyncCoordinator {
             case .alreadyPresent:
                 session.knownUploads.insert(name)
             case .unavailable:
-                // Possibly transient (folder not ready, book changing); tried again later.
                 failed = true
             }
         }
@@ -801,8 +731,6 @@ final class CloudSyncCoordinator {
         }
     }
 
-    /// Candidates left for later are looked at again: after the per-pass budget ran out in 30 s;
-    /// after failures with backoff (30 s doubling, 15 min cap).
     private func scheduleUploadRetry(_ session: CloudSyncSession, failed: Bool) {
         session.uploadsPending = true
         session.uploadRetryAttempts = failed ? session.uploadRetryAttempts + 1 : 0
@@ -819,7 +747,6 @@ final class CloudSyncCoordinator {
 
     private func refreshCloudBooks(_ session: CloudSyncSession, drive: ICloudDriveAssetService) async throws {
         guard isShowingCloudBooks || !session.requestedImports.isEmpty else { return }
-        // A book only in this device's secret vault is never listed.
         let metas = await session.service.cloudBooks.filter { !session.visibility.isHidden($0.bookKey) }
         let statuses = try await drive.statuses(of: metas.compactMap(\.assetFileName))
         try ensureCurrent(session)
@@ -830,7 +757,6 @@ final class CloudSyncCoordinator {
             let inLibrary = session.visibility.hasPublicCopy(meta.bookKey)
             if inLibrary {
                 session.requestedImports.remove(name)
-                // The library holds its own copy; the iCloud copy on this device would be a duplicate.
                 if status.state == .downloaded { try? await drive.evict(name) }
             } else if session.requestedImports.contains(name) {
                 try await finishImport(meta, name: name, status: status, session: session, drive: drive)
@@ -842,7 +768,6 @@ final class CloudSyncCoordinator {
             )))
         }
         try ensureCurrent(session)
-        // Visibility is read again here, after every await above, in the same turn as publishing.
         cloudBooks = rows.filter { !session.visibility.isHidden($0.key) }.map { $0.row }
             .sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
@@ -864,8 +789,6 @@ final class CloudSyncCoordinator {
                 return
             }
             session.requestedImports.remove(name)
-            // The import queue owns the copy until it reports the outcome, which may come long after
-            // `receive` (e.g. when the importer could not secure the file at once).
             let staging = copy.staging
             incoming.receive(copy.file, opensAfterImport: false) { _ in
                 Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) }

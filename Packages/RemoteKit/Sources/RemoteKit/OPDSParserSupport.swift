@@ -64,8 +64,7 @@ extension OPDSParser {
               let probe = expandTemplate(template, escapedQuery: "opds"), probe.substituted,
               resolvedURL(probe.href, baseURL: baseURL) != nil
         else { return nil }
-        // Give Foundation a literal anchor so it resolves the prefix but never encodes the braces.
-        // An RFC 6570 query expansion with no path must resolve against the current document.
+        // A literal anchor keeps Foundation from escaping RFC 6570 braces and preserves the path for query-only templates.
         let marker = "opds-template-anchor"
         let prefix = String(decoding: template.utf8[..<open], as: UTF8.self)
         let suffix = String(decoding: template.utf8[open...], as: UTF8.self)
@@ -99,9 +98,9 @@ extension OPDSParser {
             if byte == 0x7D { return nil }
             if byte != 0x7B {
                 switch byte {
-                case 0x23: inFragment = true; querySeparator = nil    // #
-                case 0x3F where !inFragment && querySeparator == nil, // ?
-                     0x26 where querySeparator != nil:                // &
+                case 0x23: inFragment = true; querySeparator = nil
+                case 0x3F where !inFragment && querySeparator == nil,
+                     0x26 where querySeparator != nil:
                     querySeparator = output.count
                     valueStart = nil
                 case 0x3D where querySeparator != nil && valueStart == nil: valueStart = output.count + 1
@@ -125,7 +124,6 @@ extension OPDSParser {
                 output.append(contentsOf: escapedQuery.utf8)
                 substituted = true
             } else if !isOpenSearch {
-                // Undefined RFC 6570 variables expand to nothing, not to OpenSearch defaults.
                 guard let op = expression.utf8.first, op == 0x3F || op == 0x26,
                       expression.dropFirst().split(separator: ",").contains("query") else { continue }
                 guard escapedQuery.utf8.count <= maxFeedBytes - output.count - 7 else { return nil }
@@ -134,7 +132,6 @@ extension OPDSParser {
                 output.append(contentsOf: escapedQuery.utf8)
                 substituted = true
             } else if expression.hasSuffix("?") {
-                // Omit unsupported OpenSearch parameters when the placeholder is their entire value.
                 guard let separator = querySeparator, valueStart == output.count,
                       index == source.endIndex || source[index] == 0x26 || source[index] == 0x23 else { continue }
                 if output[separator] == 0x3F, index < source.endIndex, source[index] == 0x26 {
@@ -197,7 +194,6 @@ extension OPDSParser {
         return summary.isEmpty ? nil : summary
     }
 
-    /// Discard HTML markup from a text construct without rendering it or resolving resources.
     private static func skipHTMLTag(_ string: String, from index: inout String.Index) -> String? {
         if string[index...].hasPrefix("!--") {
             index = string.range(of: "-->", range: index..<string.endIndex)?.upperBound ?? string.endIndex

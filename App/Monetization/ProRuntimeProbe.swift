@@ -5,23 +5,11 @@ import MonetizationKit
 import ReaderCore
 import StoreKit
 
-/// Decides whether StoreKit governs Pro access in this process (`RuntimeModeResolver` holds the
-/// contract). It reads the same evidence as `CloudSyncEntitlementProbe`: the running main image
-/// against the bundle executable (hosted containers such as LiveContainer), the executable's code
-/// signature via `CloudSyncCodeSignature` (unsigned, ad-hoc or linker-signed), its application and
-/// team identifiers and `get-task-allow`, and whether `embedded.mobileprovision` exists
-/// (development, Ad-Hoc, Enterprise and free-account installs carry one; App Store and TestFlight
-/// builds never do). Only then does a verified `AppTransaction` decide.
 enum ProRuntimeProbe {
     #if DEBUG
-    /// Xcode StoreKit testing (`Configuration/TextView.storekit`) runs development-signed or in the
-    /// simulator, which is sideload by contract; this launch argument opts a Debug build into
-    /// enforcement. Release builds (every CI and distributed IPA) do not contain it.
     static let storeKitTestingArgument = "-TextViewStoreKitTesting"
     #endif
 
-    /// File I/O runs off the main thread. The app transaction is read only when the signature
-    /// already looks like an App Store / TestFlight build.
     static func detect() async -> RuntimeMode {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains(storeKitTestingArgument) { return .enforced }
@@ -29,7 +17,7 @@ enum ProRuntimeProbe {
         return await resolveInstall { await sharedAppTransaction() }
     }
 
-    /// Only call from a user action: refreshing can prompt for App Store authentication.
+    // Only call from a user action: refreshing can prompt for App Store authentication.
     static func verifyStoreInstall() async throws -> RuntimeMode {
         try await resolveInstall { evidence(try await AppTransaction.refresh()) }
     }
@@ -44,10 +32,6 @@ enum ProRuntimeProbe {
         return RuntimeModeResolver.resolve(observed)
     }
 
-    /// `AppTransaction.shared`, the App Store's signed record that this install came from the App
-    /// Store or TestFlight. Nothing is remembered: when it cannot be read (offline, App Store
-    /// unreachable) the answer is `.unavailable`, and `ProAccessStore` probes again on the next
-    /// foreground or launch.
     private static func sharedAppTransaction() async -> AppTransactionEvidence {
         do {
             return evidence(try await AppTransaction.shared)
@@ -98,8 +82,6 @@ enum ProRuntimeProbe {
         }
         switch CloudSyncCodeSignature.entitlements(executable: data, cpuType: running.cpuType, cpuSubtype: running.cpuSubtype) {
         case let .success(entitlements):
-            // Parsing succeeded only proves a non-ad-hoc signature; the resolver also requires
-            // no get-task-allow and an exact <TeamID>.<bundle ID>, then a verified app transaction.
             return make(hosted: false, .distribution(RuntimeSignatureFacts.DistributionEntitlements(
                 applicationIdentifier: entitlements.applicationIdentifier, teamIdentifier: entitlements.teamIdentifier,
                 getTaskAllow: entitlements.getTaskAllow ?? false
@@ -122,7 +104,6 @@ enum ProRuntimeProbe {
     }
 }
 
-/// The process's main image as dyld loaded it (image 0): its path and the running CPU slice.
 private struct MainImage {
     let path: String
     let cpuType: Int32

@@ -1,10 +1,8 @@
 import Foundation
 
-/// How hard a knock on the back of the device has to be to count as a tap.
 public enum BackTapSensitivity: String, Codable, CaseIterable, Sendable {
     case low, medium, high
 
-    /// The high-passed Z acceleration, in g, a knock must reach.
     public var threshold: Double {
         switch self {
         case .low: return 0.6
@@ -22,23 +20,14 @@ public enum BackTapSensitivity: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Finds a double tap on the back of the device in Z-axis accelerometer samples: two short
-/// spikes of the high-passed signal within `maximumGap`, then a cooldown. Slow tilting and
-/// gravity never reach the threshold because the high-pass filter removes them.
 public struct BackTapDetector: Sendable {
     public struct Configuration: Sendable, Equatable {
-        /// High-passed acceleration, in g, that starts a spike.
         public var threshold: Double
-        /// Shorter gaps between two spikes are the rebound of one knock.
         public var minimumGap: TimeInterval
         public var maximumGap: TimeInterval
-        /// The signal must stay under the threshold this long before a new spike can start.
         public var quietTime: TimeInterval
-        /// No tap is reported for this long after one was.
         public var cooldown: TimeInterval
-        /// Time constant of the first-order high-pass filter.
         public var filterTimeConstant: TimeInterval
-        /// A longer pause between samples (the sensor was stopped) restarts the filter.
         public var resetGap: TimeInterval
 
         public init(
@@ -72,7 +61,7 @@ public struct BackTapDetector: Sendable {
         self.init(configuration: Configuration(sensitivity: sensitivity))
     }
 
-    /// Feeds one sample (`timestamp` in seconds, `z` in g); true when it completes a double tap.
+    // Feed timestamps in seconds and device Z acceleration in g.
     public mutating func process(timestamp: TimeInterval, z: Double) -> Bool {
         guard timestamp.isFinite, z.isFinite else { return false }
         guard let last = lastTimestamp else {
@@ -89,8 +78,7 @@ public struct BackTapDetector: Sendable {
         filtered = alpha * (filtered + z - lastRaw)
         lastRaw = z
         lastTimestamp = timestamp
-        // Z points out of the screen: a knock on the back pushes the device toward the reader
-        // (positive), a tap on the screen pushes it away (negative) and must not count.
+        // Device Z points out of the screen, so a back knock produces a positive spike.
         guard timestamp >= cooldownEnd, filtered >= configuration.threshold else { return false }
         defer { lastAboveThreshold = timestamp }
         if let previous = lastAboveThreshold, timestamp - previous < configuration.quietTime { return false }
@@ -109,7 +97,6 @@ public struct BackTapDetector: Sendable {
         return true
     }
 
-    /// Forgets the signal history, e.g. after the sensor was paused.
     public mutating func reset() {
         lastTimestamp = nil
         filtered = 0

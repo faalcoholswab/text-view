@@ -5,26 +5,19 @@ import Darwin
 import Glibc
 #endif
 
-/// The typesetting values a page cutter consumes, exactly as it consumes them: the resolved font
-/// and point size, paragraph values in points and the page's text area to the bit.
+// Use cutter inputs after Dynamic Type and font resolution, not saved reader settings.
 public struct TextPageTypesettingKey: Sendable, Hashable, Codable {
-    /// Which cutter measures pages, such as TextKit lines or Core Text vertical columns.
     public var cutter: String
     public var pageWidth: Double
     public var pageHeight: Double
-    /// The resolved font's PostScript name and point size (after Dynamic Type scaling).
     public var fontName: String
     public var fontSize: Double
     public var lineHeightMultiple: Double
-    /// Kerning in points; 0 leaves the font's own kerning.
     public var kern: Double
     public var paragraphSpacing: Double
-    /// The first-line head indent in points.
     public var firstLineIndent: Double
-    /// The text alignment as applied (a platform raw value).
     public var alignment: Int
     public var hyphenationFactor: Double
-    /// Extra points after each word-separating space, on top of `kern`; 0 adds none.
     public var wordSpacing: Double
 
     public init(
@@ -47,22 +40,18 @@ public struct TextPageTypesettingKey: Sendable, Hashable, Codable {
     }
 }
 
-/// Everything a page cut depends on. Its `cacheKey` is a SHA-256 of a canonical description, so it
-/// is stable across launches and processes (unlike `Hasher`, which is seeded per process).
+// Swift's `Hasher` is seeded per process, so persisted keys use SHA-256.
 public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
-    /// Bump when the paginator's cutting rules change, so older indexes stop matching.
+    // Bump when cutting rules change so older indexes stop matching.
     public static let formatVersion = 3
 
-    /// The library book the file belongs to, so a book's indexes can be dropped together.
     public var documentID: String
     public var fileSize: UInt64
-    /// A hash of the exact bytes that were cut.
     public var contentIdentity: String
     public var encodingID: String
-    /// The reflow plan applied to the display text.
     public var lineBreakMode: String
     public var typesetting: TextPageTypesettingKey
-    /// The OS build: a text-system update may typeset the same text differently.
+    // A text-system update can typeset identical input differently.
     public var osVersionSalt: String
 
     public init(
@@ -78,7 +67,6 @@ public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
         self.osVersionSalt = osVersionSalt
     }
 
-    /// Length-prefixed fields and exact double bit patterns: no locale, no ambiguity between fields.
     public var canonicalDescription: String {
         var out = "v=\(Self.formatVersion);"
         func add(_ name: String, _ value: String) { out += "\(name)=\(value.utf8.count):\(value);" }
@@ -99,7 +87,7 @@ public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
         add("indent", typesetting.firstLineIndent)
         add("align", String(typesetting.alignment))
         add("hyph", typesetting.hyphenationFactor)
-        // Only when set, so indexes cut without word spacing keep their keys.
+        // Omitting zero word spacing keeps keys from before the field existed.
         if typesetting.wordSpacing != 0 { add("ws", typesetting.wordSpacing) }
         add("os", osVersionSalt)
         return out
@@ -108,7 +96,6 @@ public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
     public var cacheKey: String { TextSHA256.hexDigest(of: canonicalDescription.utf8) }
 }
 
-/// One page of the whole file: source bytes `startByteOffset..<endByteOffset`.
 public struct TextPageCheckpoint: Sendable, Hashable, Codable {
     public let pageIndex: Int
     public let startByteOffset: UInt64
@@ -121,8 +108,6 @@ public struct TextPageCheckpoint: Sendable, Hashable, Codable {
     }
 }
 
-/// The exact page cut of a whole file for one fingerprint. Pages are contiguous: each ends where
-/// the next starts, the first starts at the content start and a complete index ends at the file size.
 public struct TextPaginationIndex: Sendable, Equatable {
     public let fingerprint: TextPaginationFingerprint
     public let fileSize: UInt64
@@ -131,7 +116,6 @@ public struct TextPaginationIndex: Sendable, Equatable {
     public private(set) var isComplete: Bool
     var resumeUnits: Int?
 
-    /// An omitted content start lets the first page begin at zero or after a possible BOM.
     public init(
         fingerprint: TextPaginationFingerprint, fileSize: UInt64, pages: [TextPageCheckpoint] = [],
         isComplete: Bool = false, contentStartByteOffset: UInt64? = nil
@@ -154,7 +138,6 @@ public struct TextPaginationIndex: Sendable, Equatable {
         offset == 0 || (2...4).contains(offset)
     }
 
-    /// Appends the page after the last one, ignoring a page that would break contiguity.
     public mutating func append(startByteOffset: UInt64, endByteOffset: UInt64) {
         let expectedStart = pages.last?.endByteOffset ?? resolvedContentStart
         guard !isComplete, startByteOffset < endByteOffset, endByteOffset <= fileSize,
@@ -176,8 +159,6 @@ public struct TextPaginationIndex: Sendable, Equatable {
         resumeUnits = nil
     }
 
-    /// The page holding `offset`: the last page starting at or before it. Offsets before the first
-    /// page (a BOM) are on the first page and offsets at or past the end on the last. Nil when empty.
     public func pageIndex(forByteOffset offset: UInt64) -> Int? {
         guard !pages.isEmpty else { return nil }
         var low = 0
@@ -193,13 +174,10 @@ public struct TextPaginationIndex: Sendable, Equatable {
         pageIndex(forByteOffset: offset).map { pages[$0] }
     }
 
-    // MARK: Encoding
-
     private static let magic: [UInt8] = Array("TPX2".utf8)
     private static let legacyMagic: [UInt8] = Array("TPX1".utf8)
     private static let digestLength = 32
 
-    /// A compact binary form ending in a SHA-256 of everything before it.
     public func encoded() -> Data {
         var bytes = resolvedContentStart == nil ? Self.legacyMagic : Self.magic
         func put32(_ value: UInt32) { for shift in stride(from: 24, through: 0, by: -8) { bytes.append(UInt8(truncatingIfNeeded: value >> UInt32(shift))) } }
@@ -224,7 +202,6 @@ public struct TextPaginationIndex: Sendable, Equatable {
         return Data(bytes)
     }
 
-    /// Decodes a snapshot or the last committed checkpoint for this fingerprint.
     public init?(decoding data: Data, expecting fingerprint: TextPaginationFingerprint) {
         self.init(decoding: data, expecting: fingerprint, onCheckpointRecovery: nil)
     }
@@ -271,7 +248,7 @@ public struct TextPaginationIndex: Sendable, Equatable {
             if let expectedStart = pages.last?.endByteOffset ?? declaredStart {
                 guard start == expectedStart else { return nil }
             } else {
-                // TPX1 can only infer the first byte from a possible BOM length.
+                // TPX1 did not store the content start; infer it only from a possible BOM.
                 guard Self.canInferContentStart(start) else { return nil }
             }
             pages.append(TextPageCheckpoint(pageIndex: index, startByteOffset: start, endByteOffset: end))
@@ -347,7 +324,7 @@ private struct TextPaginationCheckpointFile {
         let contentStart = Self.read64(prefix, at: Self.headerSize - 8)
         var latest: Progress?
         var earlier: Progress?
-        // Each commit replaces the older slot. A torn update leaves the previous slot readable.
+        // Alternate slots so a torn write leaves the previous checkpoint readable.
         for slot in 0..<2 {
             let start = Self.headerSize + slot * Self.progressSize
             let bodyEnd = start + Self.progressSize - 32
@@ -383,7 +360,6 @@ private struct TextPaginationCheckpointFile {
         var pages: [UInt8] = []
         pages.reserveCapacity((index.pageCount - progress.pageCount) * 8)
         var end = progress.end
-        // Continue the digest chain without rereading the saved page records.
         var checksum = progress.digest
         for page in index.pages[progress.pageCount...] {
             guard page.startByteOffset == end, page.endByteOffset > end, page.endByteOffset < index.fileSize else { return nil }
@@ -441,8 +417,6 @@ private struct TextPaginationCheckpointFile {
     }
 }
 
-/// Derived TXT data on disk, evicted least recently used first once the directory exceeds
-/// `sizeLimit` bytes. Damaged or mismatched files read as a miss and are removed.
 public final class TextPaginationCache: @unchecked Sendable {
     public static let defaultSizeLimit = 16 * 1024 * 1024
     private static let fileExtension = "tpx"
@@ -457,12 +431,13 @@ public final class TextPaginationCache: @unchecked Sendable {
         #endif
     }
 
-    /// Every instance for a directory shares its publication state and disk serialization.
+    // Separate instances for one directory must share token and disk serialization.
     private final class State: @unchecked Sendable {
         let scope = UUID()
         let disk = NSRecursiveLock()
         let tokens = NSLock()
-        var staging: [String: String] = [:] // Staging name to document ID; guarded by disk.
+        // Guarded by `disk`.
+        var staging: [String: String] = [:]
         var epochs: [String: UInt64] = [:]
         var globalEpoch: UInt64 = 0
         var liveTokens: Set<UUID> = []
@@ -494,7 +469,7 @@ public final class TextPaginationCache: @unchecked Sendable {
     private let state: State
 
     public init(directory: URL, sizeLimit: Int = TextPaginationCache.defaultSizeLimit, now: @escaping @Sendable () -> Date = { Date() }) {
-        // Resolve the trusted parent (e.g. the system's /var alias), never the cache leaf.
+        // Resolve parent aliases such as /var, but never follow a symlinked cache leaf.
         let directory = directory.standardizedFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(directory.lastPathComponent, isDirectory: false)
         self.directory = directory
@@ -519,7 +494,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         loadForPagination(fingerprint, token: token, accepting: \.isComplete)
     }
 
-    /// Returns a complete index, or the resumable prefix of an unfinished one.
     public func loadForPagination(_ fingerprint: TextPaginationFingerprint, token: PublicationToken) -> TextPaginationIndex? {
         loadForPagination(fingerprint, token: token) { $0.isComplete || $0.resumeUnits != nil }
     }
@@ -554,7 +528,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_dev == original.st_dev, info.st_ino == original.st_ino,
               info.st_size == original.st_size, let end = off_t(exactly: length), end < info.st_size else { return }
-        // Keep the rejected commit outside the file so the next append uses the recovered prefix.
         _ = ftruncate(fd, end)
     }
 
@@ -589,8 +562,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         return value
     }
 
-    /// Taken before computing derived data. A purge or revocation prevents publication; an
-    /// operation can store checkpoints until its token is consumed by a final result.
     public struct PublicationToken: Sendable, Equatable {
         fileprivate let documentID: String
         fileprivate let epoch: UInt64
@@ -598,7 +569,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         fileprivate let serial: UUID
     }
 
-    /// A public reader takes this before opening its snapshot, not for each pagination job.
     public struct ReaderLease: Sendable {
         fileprivate let documentID: String
         fileprivate let epoch: UInt64
@@ -628,7 +598,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         }
     }
 
-    /// Keep only committed IDs fenced; readers predating the attempt never regain their lease.
     public func endVaultTransition(_ transition: VaultTransition, movedDocumentIDs: Set<String>) {
         state.tokens.withLock {
             guard let reserved = state.transitions.removeValue(forKey: transition.id) else { return }
@@ -652,7 +621,7 @@ public final class TextPaginationCache: @unchecked Sendable {
         state.tokens.withLock { makeToken(documentID: documentID) }
     }
 
-    /// Call with the token lock held.
+    // Call with `state.tokens` held.
     private func makeToken(documentID: String) -> PublicationToken {
         let serial = UUID()
         if !isFenced(documentID) { state.liveTokens.insert(serial) }
@@ -661,20 +630,14 @@ public final class TextPaginationCache: @unchecked Sendable {
         )
     }
 
-    /// Ends `token`: a store with it afterwards publishes nothing. A cancelled job's index
-    /// is either already published or never is. Revoking twice is harmless.
     public func revoke(_ token: PublicationToken) {
         state.tokens.withLock { _ = state.liveTokens.remove(token.serial) }
     }
 
-    /// Written to a temporary file and renamed over the old one, so a reader never sees half a file.
     public func store(_ index: TextPaginationIndex) throws {
         try store(index, token: publicationToken(documentID: index.fingerprint.documentID))
     }
 
-    /// `store(_:)` unless the index's document was purged after `token` was taken or the token was
-    /// revoked. Revalidates at the atomic rename so revoking during encoding or writing wins.
-    /// Returns whether the index was stored.
     @discardableResult
     public func store(_ index: TextPaginationIndex, token: PublicationToken) throws -> Bool {
         try store(index, token: token, writeStaging: Self.writeStaging)
@@ -690,7 +653,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         )
     }
 
-    /// Persists each advancing, resumable prefix by writing only newly added pages.
     @discardableResult
     public func storeCheckpoint(_ index: TextPaginationIndex, token: PublicationToken) throws -> Bool {
         guard !index.isComplete, index.resumeUnits != nil, index.pageCount > 0, index.fileSize == index.fingerprint.fileSize,
@@ -796,7 +758,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         guard try directoryExists() else { throw POSIXError(.ENOENT) }
         let published = try state.tokens.withLock {
             guard isLive(token) else { return false }
-            // The destination is in the same directory, so rename atomically replaces it.
             try staged.withUnsafeFileSystemRepresentation { source in
                 try url.withUnsafeFileSystemRepresentation { destination in
                     guard let source, let destination else { throw POSIXError(.EINVAL) }
@@ -814,7 +775,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         return true
     }
 
-    /// These checks run under the short token lock, which never covers staging or enumeration.
     private func isLive(_ token: PublicationToken) -> Bool {
         state.liveTokens.contains(token.serial) && token.globalEpoch == state.globalEpoch
             && token.epoch == state.epochs[token.documentID, default: 0] && !isFenced(token.documentID)
@@ -832,8 +792,6 @@ public final class TextPaginationCache: @unchecked Sendable {
         try? purge(documentID: nil, strict: false)
     }
 
-    /// Revokes outstanding tokens and deletes every matching index and orphaned staging file.
-    /// An inaccessible or unsafe location is a failure, not an empty cache.
     public func purge(documentID: String) throws {
         try purge(documentID: documentID, strict: true)
     }
@@ -848,14 +806,11 @@ public final class TextPaginationCache: @unchecked Sendable {
                 if let documentID { state.epochs[documentID, default: 0] &+= 1 }
                 else { state.globalEpoch &+= 1 }
             }
-            // Other threads have finished staging by the time we take the disk lock.
-            // A reentrant strict purge must fail rather than leave live staging behind.
             if strict, state.staging.values.contains(where: { documentID == nil || $0 == documentID }) {
                 throw POSIXError(.EBUSY)
             }
             guard try directoryExists() else { return }
-            // Enumerate and unlink against the same directory descriptor. A cache path
-            // replaced by a symlink must not redirect either operation.
+            // Use a pinned directory so a path swap cannot redirect enumeration or deletion.
             let fd = try directory.withUnsafeFileSystemRepresentation { path in
                 guard let path else { throw POSIXError(.EINVAL) }
                 let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
@@ -958,7 +913,7 @@ public final class TextPaginationCache: @unchecked Sendable {
     }
 
     private func unlinkIfPresent(_ url: URL) throws {
-        // Unlink the name itself; never follow a leaf symlink or recursively remove a directory.
+        // Unlink the name; never follow a leaf symlink or recursively remove a directory.
         try url.withUnsafeFileSystemRepresentation { path in
             guard let path else { throw POSIXError(.EINVAL) }
             if unlink(path) != 0 {

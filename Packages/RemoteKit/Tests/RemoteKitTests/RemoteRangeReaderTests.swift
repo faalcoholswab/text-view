@@ -10,10 +10,10 @@ final class RemoteRangeReaderTests: XCTestCase {
         XCTAssertEqual(reader.byteCount, 786_449)
         let across = try await reader.read(at: 262_143, count: 3)
         XCTAssertEqual(across, Data([0, 1, 1]))
-        _ = try await reader.read(at: 19, count: 1) // Block 0 becomes most recently used.
+        _ = try await reader.read(at: 19, count: 1)
         _ = try await reader.read(at: 524_288, count: 1)
         _ = try await reader.read(at: 36, count: 1)
-        _ = try await reader.read(at: 262_145, count: 1) // Block 1 has been evicted.
+        _ = try await reader.read(at: 262_145, count: 1)
         let eof = try await reader.read(at: 786_448, count: 1)
         XCTAssertEqual(eof, Data([3]))
         let log = await transport.requests

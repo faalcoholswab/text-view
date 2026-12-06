@@ -2,7 +2,6 @@ import DesignSystem
 import ReaderCore
 import SwiftUI
 
-/// Turns this device into a remote for another device running Text View.
 @MainActor
 struct ReaderRemoteControllerView: View {
     @State private var client = ReaderRemoteClient()

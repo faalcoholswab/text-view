@@ -2,9 +2,6 @@ import Darwin
 import Foundation
 import libarchive
 
-/// The package reader validates the central directory and manifest. The app's existing
-/// native ZIP codec can also read a member to EOF in chunks (including its CRC check)
-/// without allocating a Data value the size of the book.
 final class StreamingBackupZIP {
     private let fd: Int32
     private let reader: OpaquePointer
@@ -78,7 +75,6 @@ final class StreamingBackupZIP {
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         var chunk = Data(count: Self.chunkSize)
         var written: UInt64 = 0
-        // `budget` was measured when `measuredAt` bytes were already on disk.
         var measuredAt: UInt64 = 0
         var lastUpdate: UInt64 = 0
         var nextCapacityCheck = Self.capacityCheckInterval

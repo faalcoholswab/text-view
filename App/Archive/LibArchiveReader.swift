@@ -42,7 +42,6 @@ final class LibArchiveReader: ArchiveReading, @unchecked Sendable {
     private let ordinals: [ArchiveEntry.ID: Int]
     private let cacheLease: ArchiveEntryDiskCache.Lease?
     private let lock = NSLock()
-    // The native decoder and entry ordinal advance together under the lock.
     private var cursor: NativeReader?
     private var nextOrdinal = 0
 
@@ -99,7 +98,6 @@ final class LibArchiveReader: ArchiveReading, @unchecked Sendable {
                 if let cacheLease { ArchiveEntryDiskCache.shared.store(data, lease: cacheLease, id: id) }
                 return data
             } catch {
-                // Never reuse a decoder after a partial or cancelled read.
                 cursor = nil
                 nextOrdinal = 0
                 throw error
@@ -161,20 +159,17 @@ final class LibArchiveReader: ArchiveReading, @unchecked Sendable {
         source: FileSource, format: ArchiveFormat, limits: ArchiveOpenLimits,
         validatedHeader: SevenZipHeaderPreflight.Capture?, visit: (NativeReader, Metadata) throws -> Void
     ) throws {
-        // archive_read_open_fd borrows the FileHandle's descriptor.
         defer { withExtendedLifetime(source.file) {} }
         let reader = try NativeReader(source: source, format: format, validatedHeader: validatedHeader)
         var security = ArchiveEntrySecurity(limits: limits)
         while let header = try reader.next() {
             try security.register(path: header.path, kind: header.kind, uncompressedBytes: header.size)
-            // ZIP has stricter per-entry ratio checks in its authoritative Swift index.
             if format != .zip { try security.checkArchiveRatio(compressedBytes: source.byteCount) }
             try visit(reader, header)
         }
         try reader.finish()
     }
 
-    /// Reads the same open inode that the native decoder will use, without moving its cursor.
     fileprivate struct FileSource: SevenZipFileOpening {
         let file: FileHandle
         let byteCount: UInt64

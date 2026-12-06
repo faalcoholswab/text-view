@@ -127,7 +127,6 @@ public struct EcosystemReadingActivity: Equatable, Sendable {
         self.streakDays = max(0, streakDays)
     }
 
-    /// Unclassified legacy/backup counters are marked private by CloudReadingStatsState.
     public init(publicTimeIn document: CloudReadingStatsState, now: Date, calendar: Calendar) {
         var seconds: [String: Double] = [:]
         for log in document.local.logs {

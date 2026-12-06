@@ -28,7 +28,6 @@ private final class PairingPINDraws: @unchecked Sendable {
     }
 }
 
-// Fixed outputs stand in for the app's CryptoKit adapter in the Foundation-only package.
 enum PairingV2Fixture {
     static let clientKey = Data(repeating: 11, count: 32)
     static let exchange = ReaderRemotePairingExchange(

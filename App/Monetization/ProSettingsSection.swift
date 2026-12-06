@@ -2,7 +2,6 @@ import DesignSystem
 import MonetizationKit
 import SwiftUI
 
-/// One Settings row for membership status and the full paywall.
 @MainActor
 struct ProSettingsSection: View {
     @Environment(ProAccessStore.self) private var injected: ProAccessStore?
@@ -38,7 +37,6 @@ struct ProSettingsSection: View {
             }
             .alert(
                 Text(verbatim: "Text View Pro"),
-                // A purchase or restore can finish after the app lock closed; its notice waits.
                 isPresented: Binding(
                     get: { store.presentableNotice != nil && !showsPaywall },
                     set: { if !$0 { store.notice = nil } }

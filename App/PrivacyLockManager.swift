@@ -59,7 +59,6 @@ final class PrivacyLockManager {
                 self.storageUnavailable = false
                 self.isLocked = stored != nil
             } else if retry {
-                // Protected data can become available while an earlier read is still failing.
                 self.retryStorage()
                 return
             }

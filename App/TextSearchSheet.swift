@@ -59,7 +59,6 @@ final class ReaderSearchController<Location: Sendable> {
     }
 
     private func startPendingSearch() {
-        // Cancellation may not interrupt synchronous PDFKit extraction; retain the task until it exits.
         guard task == nil, let request = pending else { return }
         pending = nil
         task = Task { [weak self] in

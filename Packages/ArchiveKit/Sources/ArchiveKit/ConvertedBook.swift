@@ -1,6 +1,5 @@
 import Foundation
 
-/// Chapter order shared with conversion; text search loads one rendered body at a time.
 public struct ConvertedChapterSource {
     private let load: () async throws -> ConvertedBook.Chapter?
 
@@ -23,14 +22,9 @@ public struct ConvertedChapterSource {
     }
 }
 
-/// A document converted from another format (FB2, DOCX, MOBI, Markdown) into the parts of an
-/// EPUB 3 package. `ConvertedBookEPUBWriter` stores it as an ordinary EPUB, so the reader opens
-/// it exactly like an EPUB. Chapter bodies are well-formed XHTML fragments; resources are
-/// referenced from them as `ConvertedBook.resourceHref(path)`.
 public struct ConvertedBook: Sendable {
     public struct Chapter: Sendable, Hashable {
         public var title: String
-        /// Well-formed XHTML placed inside `<body>`.
         public var body: String
 
         public init(title: String, body: String) {
@@ -41,10 +35,8 @@ public struct ConvertedBook: Sendable {
 
     public struct TOCEntry: Sendable, Hashable {
         public var title: String
-        /// 0 = top level.
         public var depth: Int
         public var chapterIndex: Int
-        /// Element id inside the chapter, without `#`.
         public var fragment: String?
 
         public init(title: String, depth: Int, chapterIndex: Int, fragment: String? = nil) {
@@ -56,7 +48,7 @@ public struct ConvertedBook: Sendable {
     }
 
     public struct Resource: Sendable, Hashable {
-        /// Package-relative path such as `images/img0001.jpg`: ASCII letters, digits, `.`, `-`, `_`, `/`.
+        // Resource paths are package-relative and limited to ASCII letters, digits, `.`, `-`, `_`, `/`.
         public var path: String
         public var mediaType: String
         public var data: Data
@@ -74,9 +66,7 @@ public struct ConvertedBook: Sendable {
     public var chapters: [Chapter]
     public var toc: [TOCEntry]
     public var resources: [Resource]
-    /// Path of the cover image among `resources`.
     public var coverPath: String?
-    /// Appended to `ConvertedBook.baseStylesheet`.
     public var stylesheet: String
 
     public init(
@@ -93,21 +83,16 @@ public struct ConvertedBook: Sendable {
         self.stylesheet = stylesheet
     }
 
-    /// File name of chapter `index`; chapters share one folder, so a link between chapters is
-    /// just this name (plus `#fragment`).
     public static func chapterFileName(_ index: Int) -> String {
         "ch" + String(format: "%04d", index + 1) + ".xhtml"
     }
 
-    /// How a chapter document refers to a resource at package-relative `path`.
     public static func resourceHref(_ path: String) -> String { "../" + path }
 
-    /// Href of a chapter (and optional fragment) from another chapter document.
     public static func chapterHref(_ index: Int, fragment: String? = nil) -> String {
         chapterFileName(index) + (fragment.map { "#" + encodeFragment($0) } ?? "")
     }
 
-    /// Percent-encodes the characters an href fragment cannot hold literally.
     public static func encodeFragment(_ fragment: String) -> String {
         var result = ""
         for scalar in fragment.unicodeScalars {
@@ -121,8 +106,6 @@ public struct ConvertedBook: Sendable {
         return result
     }
 
-    /// Layout rules shared by every converted format; the reader's own theme CSS still decides
-    /// colours, fonts and spacing (and overrides colours on every element).
     public static let baseStylesheet = """
     table { border-collapse: collapse; margin: 1em 0; }
     body table th, body table td { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); \
@@ -148,36 +131,24 @@ public struct ConvertedBook: Sendable {
 }
 
 public enum ConvertedBookError: Error, Equatable, Sendable {
-    /// The bytes are not this format at all.
     case notRecognized
-    /// The file is this format but its structure cannot be read.
     case damaged(String)
-    /// DRM-encrypted: never decrypted (App Store policy).
     case drmProtected
-    /// A valid file using a feature this reader does not implement (named in the payload).
     case unsupported(String)
-    /// A size, count or depth bound was exceeded (named in the payload).
     case limitExceeded(String)
-    /// Nothing readable: no text, no images.
     case empty
 }
 
-/// Bounds for every converter, in the spirit of `EPUBLimits`.
 public struct ConvertedBookLimits: Sendable, Hashable {
-    /// Bytes of the source file the converter reads.
     public var maxInputBytes: UInt64
-    /// Decompressed / decoded text bytes (MOBI text records, XML documents).
     public var maxTextBytes: Int
     public var maxChapters: Int
     public var maxResources: Int
-    /// One image.
     public var maxResourceBytes: Int
     public var maxTotalResourceBytes: Int
     public var maxTOCEntries: Int
     public var maxTOCDepth: Int
-    /// Element nesting followed while converting a document tree.
     public var maxDepth: Int
-    /// Elements plus text nodes of one parsed XML/HTML document.
     public var maxNodes: Int
 
     public init(
@@ -223,7 +194,6 @@ public struct ConvertedBookLimits: Sendable, Hashable {
         return tree
     }
 
-    /// Reads at most `maxInputBytes` of `url`; a larger file is refused before reading.
     func readInput(_ url: URL) throws -> Data {
         let size: UInt64
         do {
@@ -266,7 +236,6 @@ public struct ConvertedBookLimits: Sendable, Hashable {
     }
 }
 
-/// Collects images for a converted book within `ConvertedBookLimits`.
 struct ConvertedResourceSet {
     let limits: ConvertedBookLimits
     private(set) var resources: [ConvertedBook.Resource] = []
@@ -277,7 +246,7 @@ struct ConvertedResourceSet {
 
     init(limits: ConvertedBookLimits) { self.limits = limits }
 
-    /// The input budget is spent even if a read, inflate, decode or sniff fails.
+    // Failed attempts still spend the input budget.
     mutating func image(
         key: String, inputBytes: Int, maxInputPerImage: Int? = nil, load: () -> Data?
     ) -> String? {
@@ -300,7 +269,6 @@ struct ConvertedResourceSet {
     func hasAttempted(_ key: String) -> Bool { attempted.contains(key) }
 }
 
-/// Raster formats the EPUB viewer serves (`EPUBServePolicy.rasterImageTypes`), sniffed from bytes.
 enum ConvertedImageType: Sendable {
     case png, jpeg, gif, webp
 
@@ -332,10 +300,8 @@ enum ConvertedImageType: Sendable {
     }
 }
 
-/// XML-safe text for generated XHTML.
 public enum XHTMLText {
-    /// Escapes `& < > " '` and drops characters XML 1.0 forbids (C0 controls other than tab,
-    /// LF and CR, and U+FFFE / U+FFFF). Per scalar, so a combining mark after `<` cannot hide it.
+    // A combining mark can hide `<` from Character-based escaping.
     public static func escape(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
@@ -360,12 +326,10 @@ public enum XHTMLText {
         }
     }
 
-    /// Whitespace runs collapsed and trimmed, for titles.
     static func collapsed(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    /// A title of at most `limit` characters.
     static func shortTitle(_ text: String, limit: Int = 80) -> String {
         let collapsed = collapsed(text)
         guard collapsed.count > limit else { return collapsed }
@@ -373,10 +337,8 @@ public enum XHTMLText {
     }
 }
 
-/// Single-byte legacy charsets that FB2 and MOBI books declare, decoded without Foundation's
-/// platform-dependent encoding tables.
+// Foundation's legacy single-byte encoding tables differ by platform.
 enum ConvertedTextDecoding {
-    /// Decodes `bytes` declared as `charset` (an IANA name); nil for an unsupported charset.
     static func decode(_ bytes: [UInt8], charset: String) -> String? {
         switch normalizedName(charset) {
         case "utf8", "": return String(decoding: bytes, as: UTF8.self)
@@ -402,7 +364,6 @@ enum ConvertedTextDecoding {
         return String(scalars)
     }
 
-    /// 0x80–0xFF of windows-1251; 0x98 is unassigned.
     private static let cp1251: [UInt16] = [
         0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
         0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0xFFFD, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
@@ -410,13 +371,11 @@ enum ConvertedTextDecoding {
         0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
     ] + (0x0410...0x044F).map { UInt16($0) }
 
-    /// 0x80–0xFF of windows-1252; 0x81, 0x8D, 0x8F, 0x90 and 0x9D are unassigned.
     private static let cp1252: [UInt16] = [
         0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
         0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
     ] + (0xA0...0xFF).map { UInt16($0) }
 
-    /// The `encoding` of an XML declaration at the start of `bytes`, if any.
     static func xmlDeclaredEncoding(_ bytes: [UInt8]) -> String? {
         let head = bytes.prefix(512)
         guard head.starts(with: Array("<?xml".utf8)), let end = head.firstIndex(of: UInt8(ascii: ">")) else { return nil }
@@ -429,7 +388,6 @@ enum ConvertedTextDecoding {
         return String(rest[..<close])
     }
 
-    /// UTF-8 XML bytes for a document in any charset above (BOM / UTF-16 handled by `MarkupDecoding`).
     static func xmlUTF8(_ data: Data) throws -> Data {
         let bytes = [UInt8](data.prefix(4))
         if bytes.starts(with: [0xEF, 0xBB, 0xBF]) || bytes.starts(with: [0xFE, 0xFF]) || bytes.starts(with: [0xFF, 0xFE])
@@ -445,10 +403,7 @@ enum ConvertedTextDecoding {
     }
 }
 
-/// Writes a `ConvertedBook` as an EPUB 3 file (`mimetype`, container, OPF, navigation document,
-/// stylesheet, chapters and images) that `EPUBParser` opens like any other book.
 public enum ConvertedBookEPUBWriter {
-    /// Rejects a conversion that the EPUB pipeline could not read back.
     public static func validate(_ book: ConvertedBook) throws {
         let limits = EPUBLimits.standard
         guard !book.chapters.isEmpty else { throw ConvertedBookError.empty }
@@ -460,7 +415,7 @@ public enum ConvertedBookEPUBWriter {
         }
     }
 
-    /// Vault books use the same EPUB parser without ever making a temporary plaintext package.
+    // Vault conversion must not write a plaintext package to disk.
     public static func openInMemory(_ book: ConvertedBook) throws -> EPUBPackage {
         var entries: [InMemoryArchive.Record] = []
         try visitEntries(book) { path, data in
@@ -483,7 +438,6 @@ public enum ConvertedBookEPUBWriter {
             }
             for resource in book.resources {
                 try Task.checkCancellation()
-                // Images are already compressed.
                 try await writer.addData(resource.data, path: "OEBPS/" + resource.path, compression: .stored)
             }
             try await writer.finalize()
@@ -583,7 +537,6 @@ public enum ConvertedBookEPUBWriter {
         <head><meta charset="utf-8"/><title>목차</title></head>
         <body><nav epub:type="toc" id="toc"><h1>목차</h1>
         """
-        // Depths are clamped so each entry is at most one level below the previous one.
         var open = 0
         var first = true
         for entry in entries {
@@ -623,21 +576,16 @@ public enum ConvertedBookEPUBWriter {
     }
 }
 
-/// Splits a flat list of top-level blocks into chapters at the shallowest heading level that
-/// occurs more than once (a single document title does not split), bounded by `maxChapters`.
 struct ConvertedChapterSplitter {
-    /// Heading level (1–6) of each block, nil for other blocks.
     static func splitPoints(levels: [Int?], maxChapters: Int) -> [Int] {
         let maxChapters = max(1, maxChapters)
         var counts: [Int: Int] = [:]
         for case let level? in levels { counts[level, default: 0] += 1 }
         guard let splitLevel = counts.keys.sorted().first(where: { counts[$0, default: 0] > 1 }) else { return [0] }
-        // Content before the first split heading (a title, a preface) stays a chapter of its own.
         var points = [0]
         for (index, level) in levels.enumerated() where index > 0 {
             if let level, level <= splitLevel { points.append(index) }
         }
-        // Merge evenly when there are more headings than the chapter budget allows.
         if points.count > maxChapters {
             let stride = (points.count + maxChapters - 1) / maxChapters
             points = points.enumerated().filter { $0.offset % stride == 0 }.map(\.element)

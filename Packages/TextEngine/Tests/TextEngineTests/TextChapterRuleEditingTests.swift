@@ -100,7 +100,6 @@ final class TextChapterRuleEditingTests: XCTestCase {
         let found = try await titles(lines, rules: rule)
         XCTAssertEqual(found, ["Chapter 1 Arrival"])
 
-        // No rule fits a spelled-out number, so the answer must not promise it is always found.
         let spelledOut = try await titles(["Chapter One Arrival", "everyone walked to the harbor."], rules: "")
         XCTAssertEqual(spelledOut, [])
         XCTAssertEqual(TextChapterRules.suggestion(forHeading: "Chapter One Arrival"), .builtInWhenSetApart)
@@ -123,7 +122,6 @@ final class TextChapterRuleEditingTests: XCTestCase {
         history.record(replacing: "c", with: "d")
         XCTAssertEqual(history.entries, ["c", "b", "a"])
 
-        // Undoing to "b" takes it off the list and keeps the rules it replaced.
         history.record(replacing: "d", with: "b")
         XCTAssertEqual(history.entries, ["d", "c", "a"])
 

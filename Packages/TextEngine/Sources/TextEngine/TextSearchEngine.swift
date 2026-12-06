@@ -1,17 +1,13 @@
 import Foundation
 
 public struct TextSearchMatch: Sendable, Hashable {
-    /// Absolute file offset of the first scalar, excluding any initial BOM.
     public let byteOffset: UInt64
-    /// One-based; CRLF counts as one line break.
     public let lineNumber: Int
-    /// Short, single-line context around the match.
     public let snippet: String
 }
 
 public struct TextSearchResult: Sendable, Hashable {
     public let matches: [TextSearchMatch]
-    /// True if the result limit was reached before the last byte of content.
     public let isTruncated: Bool
 }
 
@@ -19,12 +15,7 @@ public enum TextSearchEngine {
     public static let defaultMaxResults: Int = 500
     public static let defaultChunkSize: Int = FileTextChunkLoader.defaultChunkSize
 
-    /// Streams a file using an independent loader. Use the viewer's current encoding
-    /// override to keep offsets consistent with the displayed text.
-    /// Empty or whitespace-only queries return an empty result. `maxResults` is
-    /// clamped to at least one. Throws `CancellationError` on cancellation and
-    /// `TextLoadingError` on file or decoder failure.
-    /// `beforeChunk` can suspend or stop the scan before each chunk is loaded.
+    // Pass the viewer's encoding so byte offsets match its open document.
     public static func search(
         fileURL: URL, query: String, encodingOverride: TextEncodingKind? = nil,
         maxResults: Int = defaultMaxResults, chunkSize: Int = defaultChunkSize,
@@ -60,7 +51,7 @@ public enum TextSearchEngine {
             var byte = chunk.byteRange.lowerBound
             let end = chunk.byteRange.upperBound
             let encoding = chunk.encoding
-            // Legacy variable-width encodings and some replacements require the source bytes.
+            // Re-encoding cannot recover source widths for lossy or ambiguous legacy units.
             var text = chunk.text
             let isUTF8 = encoding == .utf8
             let candidateWidths = (encoding.hasLegacyMultibyteUnits && encoding != .cp949)
@@ -68,26 +59,12 @@ public enum TextSearchEngine {
                 ? try await loader.sourceScalarWidths(in: chunk) : nil
             let rawWidths = candidateWidths.flatMap { $0.count == text.unicodeScalars.count ? $0 : nil }
             if candidateWidths != nil, rawWidths == nil { throw TextLoadingError.readFailed }
-            // Decode the scalars straight from the text's (valid) UTF-8 storage.
             try text.withUTF8 { utf8 in
                 var cursor = 0
                 var index = 0
                 while cursor < utf8.count {
                     if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-                    let lead = utf8[cursor]
-                    let length: Int
-                    let value: UInt32
-                    if lead < 0x80 {
-                        (length, value) = (1, UInt32(lead))
-                    } else if lead < 0xE0 {
-                        (length, value) = (2, UInt32(lead & 0x1F) << 6 | UInt32(utf8[cursor + 1] & 0x3F))
-                    } else if lead < 0xF0 {
-                        (length, value) = (3, UInt32(lead & 0x0F) << 12 | UInt32(utf8[cursor + 1] & 0x3F) << 6
-                            | UInt32(utf8[cursor + 2] & 0x3F))
-                    } else {
-                        (length, value) = (4, UInt32(lead & 0x07) << 18 | UInt32(utf8[cursor + 1] & 0x3F) << 12
-                            | UInt32(utf8[cursor + 2] & 0x3F) << 6 | UInt32(utf8[cursor + 3] & 0x3F))
-                    }
+                    let (length, value) = UTF8Input.scalar(in: utf8, at: cursor)
                     let scalar = Unicode.Scalar(value).unsafelyUnwrapped
                     let width = rawWidths.map { Int($0[index]) }
                         ?? (isUTF8 ? length : encodedWidth(of: scalar, as: encoding))
@@ -107,7 +84,6 @@ public enum TextSearchEngine {
         return try scan.finish()
     }
 
-    /// Whether UTF-8 text holds U+FFFD (EF BF BD).
     private static func containsReplacement(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
         var index = 0
         while index + 2 < utf8.count {
@@ -142,7 +118,6 @@ func canonicalFold(_ text: String) -> String {
 struct FoldedPattern: Sendable {
     private let pattern: [UInt32]
     private let fallback: [Int]
-    /// The source start of each of the last `count` values, or -1 for none.
     private var starts: [Int]
     private var slot = 0
     private var length = 0
@@ -172,12 +147,11 @@ struct FoldedPattern: Sendable {
         starts[slot] = sourceStart ?? -1
         slot += 1
         if slot == count { slot = 0 }
-        // KMP follows prefix links instead of rebuilding a candidate at every offset.
         while length > 0 && value != pattern[length] { length = fallback[length - 1] }
         if value == pattern[length] { length += 1 }
         guard length == count else { return nil }
         if canEndMatch, starts[slot] >= 0 {
-            length = 0  // Accepted matches cannot overlap.
+            length = 0
             return starts[slot]
         }
         length = fallback[length - 1]
@@ -186,10 +160,6 @@ struct FoldedPattern: Sendable {
 
     mutating func skip() { length = 0 }
 
-    /// Appends the first `n` (1 to 3) values when no partial match is open and none of them can
-    /// begin one: then only the ring position moves, and the skipped start slots are never read
-    /// (a match is read back at its first value, which equals `pattern[0]`). False, changing
-    /// nothing, otherwise.
     @inline(__always)
     mutating func appendIdle(_ a: UInt32, _ b: UInt32, _ c: UInt32, count n: Int) -> Bool {
         guard length == 0 else { return false }
@@ -202,9 +172,6 @@ struct FoldedPattern: Sendable {
 }
 
 struct NormalizationBoundary {
-    /// Per-scalar canonical decompositions, each part with whether it is a starter, and
-    /// compositions of a starter with a following starter (nil when none): pure functions of
-    /// their inputs that otherwise go through Foundation for every scalar.
     private struct Part {
         let scalar: Unicode.Scalar
         let isStarter: Bool
@@ -217,18 +184,15 @@ struct NormalizationBoundary {
     private var markCount = 0
 
     mutating func startsUnit(_ scalar: Unicode.Scalar) -> Bool {
-        // ASCII never combines backward in NFC.
         if scalar.isASCII {
             reset(to: scalar)
             return true
         }
         let value = scalar.value
-        // Precomposed Hangul syllables never combine backward; LV syllables can combine forward with trailing Jamo.
         if (0xAC00...0xD7A3).contains(value) {
             reset(to: (value - 0xAC00).isMultiple(of: 28) ? scalar : nil)
             return true
         }
-        // CJK Unified Ideographs neither decompose nor compose in NFC.
         if (0x4E00...0x9FFF).contains(value) {
             reset(to: nil)
             return true
@@ -252,9 +216,7 @@ struct NormalizationBoundary {
                 if index == 0 { startsUnit = composite == nil }
                 reset(to: composite ?? part)
             } else if starter != nil {
-                // A scalar decomposes to at most four NFD scalars. With four
-                // marks after a starter, at least one must remain uncomposed
-                // and block backward composition of the next class-zero scalar.
+                // A scalar decomposes to at most four NFD scalars, so four marks leave one blocking composition.
                 if markCount == 3 {
                     reset(to: nil)
                 } else {
@@ -278,8 +240,7 @@ struct NormalizationBoundary {
     }
 
     private func composeUncached(_ starter: Unicode.Scalar, with next: Unicode.Scalar) -> Unicode.Scalar? {
-        // Apply the Unicode Hangul rules directly: corelibs Foundation can leave
-        // an already-composed LV followed by a trailing Jamo uncombined.
+        // corelibs Foundation can leave composed LV plus trailing Jamo uncombined.
         if markCount == 0 {
             let left = Int(starter.value)
             let right = Int(next.value)
@@ -294,7 +255,6 @@ struct NormalizationBoundary {
                 return Unicode.Scalar(left + t)
             }
         }
-        // A single NFC scalar means no mark remains to block composition.
         var suffix = String(starter) + marks
         suffix.unicodeScalars.append(next)
         let normalized = suffix.precomposedStringWithCanonicalMapping.unicodeScalars
@@ -303,7 +263,6 @@ struct NormalizationBoundary {
 
     private mutating func reset(to scalar: Unicode.Scalar?) {
         starter = scalar
-        // Marks are only ever appended along with `markCount`.
         if markCount > 0 {
             marks.removeAll(keepingCapacity: true)
             markCount = 0
@@ -327,7 +286,6 @@ private struct Scan {
     private let limit: Int
     private let capacity: Int
     private var history: [SourceScalar] = []
-    /// `end % capacity`, and the scalar at `end - 1`: the ones every scalar uses.
     private var writeSlot = 0
     private var lastScalar: Unicode.Scalar = "\0"
     private var end = 0
@@ -342,8 +300,7 @@ private struct Scan {
         let pattern = try FoldedPattern(query)
         self.pattern = pattern
         self.limit = limit
-        // Folding plus canonical decomposition never deletes a scalar. Retain
-        // enough source scalars for any match, both sides of context, and a peek.
+        // Folding and decomposition never delete scalars, so the folded query bounds a match.
         capacity = pattern.count + 2 * Self.context + 1
     }
 
@@ -351,8 +308,6 @@ private struct Scan {
     var isFinished: Bool { atLimit && pending.isEmpty }
 
     mutating func append(_ scalar: Unicode.Scalar, at byte: UInt64) throws {
-        // Wait for the next source scalar (or EOF) before committing the unit.
-        // The unfinished unit and KMP prefix therefore survive chunk boundaries.
         if !atLimit && boundary.startsUnit(scalar) {
             try closeUnit(endsBeforeEOF: true)
         }
@@ -379,8 +334,7 @@ private struct Scan {
         let unit = unitStart..<end
         unitStart = end
         guard !unit.isEmpty else { return }
-        // An overlong unit cannot be part of any match. Do not materialize it,
-        // even if an adversarial file runs combining marks across many chunks.
+        // Reject before fetching history: a combining run can outgrow the ring.
         guard unit.count <= pattern.count else {
             pattern.skip()
             return
@@ -426,7 +380,6 @@ private struct Scan {
     private mutating func feedGeneralUnit(_ unit: Range<Int>) throws -> Int? {
         let folded: [UInt32]
         if unit.count == 1 {
-            // Folding one scalar depends on nothing else; cache it.
             let value = item(at: unit.lowerBound).value.value
             if let cached = singleFolds[value] {
                 folded = cached

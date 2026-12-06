@@ -1,7 +1,7 @@
 import Foundation
 
 public struct ArchiveEntry: Codable, Sendable, Hashable, Identifiable {
-    /// Stable within an open archive; callers must not interpret the value as a path.
+    // IDs are reader-scoped and opaque, not paths.
     public struct ID: Codable, Sendable, Hashable {
         private let value: UUID
 
@@ -35,16 +35,10 @@ public struct ArchiveOpenLimits: Sendable, Hashable {
     public let maxEntryCount: UInt64
     public let maxTotalUncompressedBytes: UInt64
     public let maxEntryBytes: UInt64
-    /// Maximum uncompressed bytes per compressed byte. `.max` disables the check.
     public let maxCompressionRatio: UInt64
-    /// Ratio checks apply only above this uncompressed byte count.
     public let compressionRatioFloorBytes: UInt64
-    /// ZIP: Maximum encoded byte length of each filename or Unicode path override.
     public let maxPathBytes: UInt64
-    /// ZIP: Maximum number of slash-separated components per path.
     public let maxPathComponents: UInt64
-    /// ZIP: Total encoded filename bytes, including ignored entries and CRC-matched override candidates.
-    /// An ambiguous filename is charged twice to budget for both collision keys.
     public let maxIndexNameBytes: UInt64
 
     public init(
@@ -92,28 +86,20 @@ public struct ZipArchiveFile: ArchiveOpening {
 }
 
 public protocol ArchiveOpening: Sendable {
-    /// Reject over-limit archives, links, and unsafe paths before exposing entries.
-    /// Paths must be nonempty and relative, with no dot components, backslashes,
-    /// NULs, or colon (including drive-qualified paths). Count all entries and
-    /// their cumulative uncompressed sizes without integer overflow.
+    /// Implementations must reject unsafe paths and links and budget all entries, including hidden ones.
     func open(limits: ArchiveOpenLimits) throws -> any ArchiveReading
 }
 
 public protocol ArchiveReading: Sendable {
     func listEntries() throws -> [ArchiveEntry]
-    /// Read a regular file by ID without extracting to disk. Enforce the caller's
-    /// cap and the archive-wide size limit against actual uncompressed sizes
-    /// during decoding; do not trust header sizes alone or return partial output.
+    /// Enforce limits on decoded bytes and never return partial output.
     func readEntry(id: ArchiveEntry.ID, maxOutputBytes: UInt64) throws -> Data
-    /// The uncompressed size a regular file declares, or nil when unknown. A planning hint only:
-    /// `readEntry` still enforces the actual size.
     func declaredSize(id: ArchiveEntry.ID) -> UInt64?
 }
 
 extension ArchiveReading {
     public func declaredSize(id: ArchiveEntry.ID) -> UInt64? { nil }
 
-    /// Selects image entries and sorts their full paths numerically, ignoring case.
     public func imagePages() throws -> [ArchiveEntry] {
         try listEntries()
             .filter(\.isImagePage)
@@ -129,7 +115,7 @@ extension ArchiveReading {
 public enum StreamingComicValidation: Equatable, Sendable {
     case noPages, unreadablePages, readable, pageTooLarge
 
-    /// Both callbacks consume and validate the current member to EOF; only `probe` retains its bytes.
+    // Both callbacks must validate to EOF; only `probe` retains bytes.
     public mutating func consume(
         _ entry: ArchiveEntry, size: UInt64, maxPageBytes: UInt64,
         probe: () throws -> Bool, drain: () throws -> Void
@@ -180,7 +166,6 @@ public enum ArchiveOpenError: Error, Equatable, Sendable {
     case compressionRatioExceeded(limit: UInt64)
 }
 
-/// An archive backed by already-materialized records, useful as a test double.
 public struct InMemoryArchive: ArchiveReading {
     public struct Record: Sendable {
         public let entry: ArchiveEntry
@@ -229,8 +214,6 @@ public struct InMemoryArchive: ArchiveReading {
     public func readEntry(id: ArchiveEntry.ID, maxOutputBytes: UInt64) throws -> Data {
         guard let record = records[id] else { throw ArchiveReadError.entryNotFound(id) }
         guard record.entry.kind == .file else { throw ArchiveReadError.entryIsNotFile(id) }
-        // Unlike a compressed entry, these bytes are already materialized; their
-        // true length can be checked before returning any output.
         guard UInt64(record.bytes.count) <= maxOutputBytes else {
             throw ArchiveReadError.outputLimitExceeded(limit: maxOutputBytes)
         }

@@ -2,7 +2,6 @@ import Foundation
 import MonetizationKit
 import SwiftUI
 
-/// What the contextual upgrade sheet draws for a feature.
 enum ProFeaturePreview {
     case marginCrop
     case typography
@@ -138,7 +137,6 @@ extension ProFeature {
     }
 }
 
-/// The highlights the paywall lists, in the plan's order.
 enum ProFeatureGroup: CaseIterable, Identifiable {
     case formats, viewer, tools, library, remote, ecosystem
 
@@ -176,7 +174,7 @@ extension FreeCapability {
         case .basicThemes: return String(localized: "기본 테마 4종")
         case .systemFonts: return String(localized: "시스템 글꼴")
         case .tocSearchBookmarks: return String(localized: "목차·검색·책갈피")
-        case .basicAutoPageTurn: return nil // Retired; kept in the shared capability catalog.
+        case .basicAutoPageTurn: return nil
         case .singlePageAndWebtoon: return String(localized: "한 쪽·웹툰 보기")
         case .basicTTS: return String(localized: "기본 읽어 주기")
         case .systemDictionary: return String(localized: "시스템 사전")
@@ -191,7 +189,6 @@ extension FreeCapability {
     }
 }
 
-/// One line describing the current entitlement, shared by Settings and the paywall.
 enum ProStatusText {
     static func title(_ status: EntitlementStatus) -> String {
         switch status {

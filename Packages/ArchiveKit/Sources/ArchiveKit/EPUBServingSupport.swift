@@ -1,12 +1,5 @@
 import Foundation
 
-/// A memory-budgeted LRU cache that runs at most one computation per key and shares it with every
-/// concurrent caller. Values are evicted least recently used first, by count and by total cost.
-///
-/// A computation runs detached at the priority of the caller that started it; a higher-priority
-/// caller that joins it raises it by awaiting it. It is cancelled once every caller waiting for it
-/// was cancelled. `purge` empties the cache without failing callers still waiting: what they get
-/// is not stored.
 public final class EPUBCoalescingCache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendable {
     private struct Entry {
         let key: Key
@@ -85,7 +78,6 @@ public final class EPUBCoalescingCache<Key: Hashable & Sendable, Value: Sendable
         }
     }
 
-    /// Drops every cached value. Computations already running finish for their callers.
     public func purge() {
         lock.withLock {
             generation += 1
@@ -94,7 +86,6 @@ public final class EPUBCoalescingCache<Key: Hashable & Sendable, Value: Sendable
         }
     }
 
-    /// The first caller back from a computation ends it, storing its value unless a purge came between.
     private func land(flight id: Int, key: Key, value: Value?) {
         lock.withLock {
             guard let flight = flights[key], flight.id == id else { return }
@@ -130,9 +121,6 @@ public final class EPUBCoalescingCache<Key: Hashable & Sendable, Value: Sendable
     }
 }
 
-/// Bounds the bytes held by concurrent reads: each read reserves its expected size before it
-/// starts and returns it when it ends. A reservation larger than the whole budget is reduced to
-/// it, so an oversized read runs alone. Waiting reads are served first come, first served.
 public final class EPUBByteBudget: @unchecked Sendable {
     private struct Waiter {
         let id: Int
@@ -151,18 +139,14 @@ public final class EPUBByteBudget: @unchecked Sendable {
         available = self.capacity
     }
 
-    /// Waits (cancellably) until `bytes` fit, then runs `body` holding them.
     public func withReservation<T>(of bytes: UInt64, _ body: () throws -> T) async throws -> T {
         let amount = min(bytes, capacity)
         try await acquire(amount)
         defer { release(amount) }
-        // Cancelled after the grant but before resuming: give the bytes back without reading.
         try Task.checkCancellation()
         return try body()
     }
 
-    /// Waits (cancellably) until `bytes` fit and holds them until the reservation is released,
-    /// for bytes that outlive the read that produced them.
     public func reserve(_ bytes: UInt64) async throws -> EPUBByteReservation {
         let amount = min(bytes, capacity)
         try await acquire(amount)
@@ -204,7 +188,6 @@ public final class EPUBByteBudget: @unchecked Sendable {
                 return waiters.remove(at: index)
             }
             removed?.continuation.resume(throwing: CancellationError())
-            // A cancelled head of the queue may have held back smaller reads behind it.
             if removed != nil { release(0) }
         }
     }
@@ -223,7 +206,6 @@ public final class EPUBByteBudget: @unchecked Sendable {
     }
 }
 
-/// Bytes held in an `EPUBByteBudget` until `release` (only the first call counts) or deinit.
 public final class EPUBByteReservation: @unchecked Sendable {
     private let lock = NSLock()
     private var budget: EPUBByteBudget?

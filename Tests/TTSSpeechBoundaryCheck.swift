@@ -1,12 +1,8 @@
 import Foundation
 
-// From the repository root:
-// docker run --rm -v "$PWD:/repo" -w /repo swift:6.0-bookworm bash -ec \
-//   'swiftc -swift-version 6 App/TTSSpeechBoundary.swift Tests/TTSSpeechBoundaryCheck.swift -o /tmp/tts-boundary && /tmp/tts-boundary'
 @main
 enum TTSSpeechBoundaryCheck {
     static func main() {
-        // Each expected prefix includes the character at which the utterance should end.
         let cases = [
             ("short lowercase wrap", "We walked\nalong the river.\nThen we stopped.", "We walked\nalong the river."),
             ("short uppercase wrap", "We visited\nNew York last year.", "We visited\nNew York last year."),

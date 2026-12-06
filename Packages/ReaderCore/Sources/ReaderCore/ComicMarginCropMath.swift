@@ -1,6 +1,6 @@
 import Foundation
 
-/// Blank page margins as fractions of the page's width (`left`, `right`) and height (`top`, `bottom`).
+// Insets are fractions of the corresponding page dimension.
 public struct ComicCropInsets: Equatable, Hashable, Sendable {
     public var top: Double
     public var left: Double
@@ -16,14 +16,12 @@ public struct ComicCropInsets: Equatable, Hashable, Sendable {
         self.right = right
     }
 
-    /// Fraction of the width left after cropping.
     public var remainingWidth: Double { 1 - left - right }
-    /// Fraction of the height left after cropping.
     public var remainingHeight: Double { 1 - top - bottom }
     public var isZero: Bool { self == .zero }
 }
 
-/// A rectangle in normalized page coordinates (0...1, origin at the top left).
+// Normalized page coordinates, with a top-left origin.
 public struct ComicCropRect: Equatable, Sendable {
     public var x: Double
     public var y: Double
@@ -38,13 +36,10 @@ public struct ComicCropRect: Equatable, Sendable {
     }
 }
 
-/// Margin detection on a small grayscale copy of a page and the crop derived from it.
 public enum ComicMarginCropMath {
-    /// No side loses more than this fraction, so at least half of each dimension remains.
     public static let maxInsetPerSide = 0.25
     public static let minRemainingFraction = 0.5
 
-    /// Each side within 0...25% (non-finite values become 0) and at least 50% remaining per axis.
     public static func clamped(_ insets: ComicCropInsets) -> ComicCropInsets {
         func side(_ value: Double) -> Double {
             guard value.isFinite else { return 0 }
@@ -62,17 +57,11 @@ public enum ComicMarginCropMath {
         return ComicCropInsets(top: top, left: left, bottom: bottom, right: right)
     }
 
-    /// The area kept by (clamped) insets.
     public static func rect(for insets: ComicCropInsets) -> ComicCropRect {
         let insets = clamped(insets)
         return ComicCropRect(x: insets.left, y: insets.top, width: insets.remainingWidth, height: insets.remainingHeight)
     }
 
-    /// Unifies the crop scale of neighbouring pages so pages do not change size while turning.
-    ///
-    /// Each axis keeps the largest remaining fraction among the page and its known neighbours
-    /// (the least aggressive crop, so no page loses content), and the current page's crop grows
-    /// evenly around its own content to that size, shifting toward the side with margin to spare.
     public static func harmonizedCrop(
         current: ComicCropInsets, previous: ComicCropInsets?, next: ComicCropInsets?
     ) -> ComicCropInsets {
@@ -86,10 +75,6 @@ public enum ComicMarginCropMath {
         return ComicCropInsets(top: top, left: left, bottom: bottom, right: right)
     }
 
-    /// One crop scale for pages shown together (a two-page spread). Each axis takes the largest
-    /// remaining fraction among the (clamped) `crops`, and every page's crop grows evenly around its
-    /// own content to it, so facing pages are drawn at one scale. Insets only shrink, so no page
-    /// is cropped beyond its own crop. Returns the crops in the given order.
     public static func unifiedCrops(_ crops: [ComicCropInsets]) -> [ComicCropInsets] {
         let own = crops.map(clamped)
         guard own.count > 1 else { return own }
@@ -102,7 +87,6 @@ public enum ComicMarginCropMath {
         }
     }
 
-    /// Vertical (webtoon) scrolling: only left and right margins are trimmed, so strips stay joined.
     public static func horizontalOnly(_ insets: ComicCropInsets) -> ComicCropInsets {
         let insets = clamped(insets)
         return ComicCropInsets(top: 0, left: insets.left, bottom: 0, right: insets.right)
@@ -124,11 +108,7 @@ public enum ComicMarginCropMath {
         return (max(lead, 0), max(trail, 0))
     }
 
-    /// Finds blank margins in an 8-bit grayscale image (row-major, top row first), typically a
-    /// ≤256 px copy of the page. The background is the border's median tone, so white and black
-    /// margins both work. A page whose border is mostly not background (full bleed) or that is
-    /// entirely blank gets no crop. `aggressive` accepts more tone variation and a few stray dots
-    /// per line (scanner dust, page numbers' noise). The result is raw; `clamped` limits it.
+    // Supply a top-down, row-major 8-bit grayscale proxy.
     public static func detectInsets(gray: [UInt8], width: Int, height: Int, aggressive: Bool) -> ComicCropInsets? {
         guard width >= 8, height >= 8, gray.count >= width * height else { return nil }
         var border: [UInt8] = []
@@ -167,7 +147,7 @@ public enum ComicMarginCropMath {
               let lastRow = (0..<height).reversed().first(where: rowHasContent),
               let firstColumn = (0..<width).first(where: columnHasContent),
               let lastColumn = (0..<width).reversed().first(where: columnHasContent) else { return .zero }
-        // Keep one analysis pixel of margin so a softened edge of the artwork is not cut.
+        // Leave room for artwork edges softened by downsampling.
         let top = max(firstRow - 1, 0)
         let bottom = max(height - 1 - lastRow - 1, 0)
         let left = max(firstColumn - 1, 0)
@@ -178,19 +158,11 @@ public enum ComicMarginCropMath {
         )
     }
 
-    /// Blank margins of a page too tall for one small copy (a webtoon strip), analysed as
-    /// horizontal bands taken top to bottom at one common scale. Each band's background comes from
-    /// its own left and right edges. A side keeps only what every band leaves blank, so no band
-    /// loses content; blank bands (gaps between panels) do not limit it, and a full-bleed band
-    /// removes the crop. Top and bottom are the blank rows before the first and after the last
-    /// band content, over the whole height (vertical reading drops them with `horizontalOnly`).
-    /// nil when a band cannot be analysed.
     public static func detectBandedInsets(bands: [ComicGrayBand], aggressive: Bool) -> ComicCropInsets? {
         detectBandedInsets(bandCount: bands.count, aggressive: aggressive) { bands[$0] }
     }
 
-    /// Requests bands in order, only as they're needed. The caller need not keep each rasterized
-    /// band alive while producing the next, and a full-bleed band ends analysis immediately.
+    // Supply bands at one scale, top to bottom; rasterize one at a time.
     public static func detectBandedInsets(
         bandCount: Int, aggressive: Bool, bandAt: (Int) -> ComicGrayBand?
     ) -> ComicCropInsets? {
@@ -235,19 +207,13 @@ public enum ComicMarginCropMath {
                 if count > 0 { hasDifferentPixel = true }
                 return false
             }
-            // Rows and columns are separate evidence: a thin rule passes the column test's noise
-            // allowance but not the row test's (and a thin vertical line the reverse). Content
-            // found by either counts; only a band with neither is blank.
             let rows = (0..<height).first(where: rowHasContent).flatMap { first in
                 (0..<height).reversed().first(where: rowHasContent).map { first...$0 }
             }
-            // If the row search saw only background, a column pass would scan the whole band again.
             guard rows != nil || hasDifferentPixel else { continue }
             let columns = (0..<width).first(where: columnHasContent).flatMap { first in
                 (0..<width).reversed().first(where: columnHasContent).map { first...$0 }
             }
-            // Where one test found nothing, the extent of the differing pixels inside the other's
-            // range stands in for it.
             let horizontal: ClosedRange<Int>
             let vertical: ClosedRange<Int>
             switch (columns, rows) {
@@ -263,7 +229,6 @@ public enum ComicMarginCropMath {
             case (nil, nil):
                 continue
             }
-            // One analysis pixel of margin stays, as in `detectInsets`.
             left = min(left, Double(max(horizontal.lowerBound - 1, 0)) / Double(width))
             right = min(right, Double(max(width - 2 - horizontal.upperBound, 0)) / Double(width))
             if firstRow == nil { firstRow = rowOffset + vertical.lowerBound }
@@ -277,8 +242,6 @@ public enum ComicMarginCropMath {
         )
     }
 
-    /// The span of positions `0..<count` holding any differing pixel along the lines `lines`
-    /// (`differs(line, position)`); the whole span when none does.
     private static func extent(
         of lines: ClosedRange<Int>, across count: Int, differs: (Int, Int) -> Bool
     ) -> ClosedRange<Int> {
@@ -289,8 +252,6 @@ public enum ComicMarginCropMath {
         return first...last
     }
 
-    /// The test for "not background" from the median border tone, or nil when the border is
-    /// mostly not one tone (artwork reaches the edge).
     private static func backgroundTest(border: [UInt8], aggressive: Bool) -> ((UInt8) -> Bool)? {
         guard !border.isEmpty else { return nil }
         let sorted = border.sorted()
@@ -305,7 +266,6 @@ public enum ComicMarginCropMath {
     private static func noiseFraction(aggressive: Bool) -> Double { aggressive ? 0.03 : 0.005 }
 }
 
-/// One horizontal band of a grayscale page copy (8-bit, row-major, top row first).
 public struct ComicGrayBand: Sendable {
     public var gray: [UInt8]
     public var width: Int

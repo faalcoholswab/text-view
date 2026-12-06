@@ -3,12 +3,8 @@ import MonetizationKit
 import StoreKit
 import SwiftUI
 
-/// The full upgrade screen: lifetime first (recommended, early bird), then the annual pass with
-/// its free trial, Family Sharing, restore and subscription management. Push it inside a
-/// `NavigationStack`; it only ever appears after the user asks for it.
 @MainActor
 struct ProPaywallView: View {
-    /// The feature that led here, highlighted in the list.
     var highlight: ProFeature?
 
     @Environment(ProAccessStore.self) private var injected: ProAccessStore?
@@ -74,7 +70,6 @@ struct ProPaywallView: View {
         .manageSubscriptionsSheet(isPresented: $showsManageSubscriptions)
         .alert(
             Text(verbatim: "Text View Pro"),
-            // A purchase or restore can finish after the app lock closed; its notice waits.
             isPresented: Binding(get: { store.presentableNotice != nil }, set: { if !$0 { store.notice = nil } }),
             presenting: store.presentableNotice
         ) { _ in
@@ -85,7 +80,7 @@ struct ProPaywallView: View {
         .task { store.refresh() }
     }
 
-    /// The auto-renewal terms App Review requires next to a subscription's purchase button.
+    // App Review requires auto-renewal terms next to a subscription's purchase button.
     private func renewalDisclosure(_ annual: PlanCard) -> some View {
         let price = PlanCardView.text(annual.price)
         return Group {
@@ -100,7 +95,6 @@ struct ProPaywallView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Terms of Use (Apple's standard EULA) and the in-app privacy policy.
     private var legalLinks: some View {
         HStack(spacing: ReadingSpacing.gutter) {
             Link(destination: Self.termsOfUse) {
@@ -228,7 +222,6 @@ struct ProVerifyStoreInstallButton: View {
     }
 }
 
-/// The current entitlement, shown above the plans when it says something useful.
 private struct ProStatusBanner: View {
     let store: ProAccessStore
 
@@ -267,7 +260,6 @@ private struct PlanCardView: View {
         return nil
     }
 
-    /// Already covered: a lifetime grant covers everything; an annual grant covers the annual card.
     private var isOwned: Bool {
         guard let grant else { return false }
         return grant.product == .lifetime || card.id == .annual

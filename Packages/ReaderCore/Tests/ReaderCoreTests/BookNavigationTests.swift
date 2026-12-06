@@ -10,7 +10,8 @@ final class BookNavigationTests: XCTestCase {
         let last = book("Alpha", format: .comicArchive, series: "Ａ Saga", index: 10)
         let unnumbered = book("A", series: "A Saga")
         let unrelated = book("Middle 2", folder: folder)
-        let books = [last, current, unrelated, unnumbered, first]
+        let vault = book("Vault volume", series: "A Saga", index: 3, isSecretVault: true)
+        let books = [last, current, unrelated, unnumbered, first, vault]
 
         let neighbors = BookNeighbors.around(current.id, in: books)
         XCTAssertEqual(neighbors.previous?.id, first.id)

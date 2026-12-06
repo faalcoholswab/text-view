@@ -60,7 +60,6 @@ final class RemoteProgressMappingTests: XCTestCase {
 
     func testPushNeverMovesAnotherClientsPositionBackwards() throws {
         let book = book(.comicArchive)
-        // Another client read to page 15 earlier; this device missed the pull and turned one page later.
         let ahead = remote(page: 15, date: past, version: "other-client")
         let behind = ReadingProgress(bookID: book.id, pageIndex: 6, pageCount: 20, updatedAt: observed)
         XCTAssertNil(RemoteProgressMapping.push(behind, book: book, against: ahead))
@@ -73,7 +72,6 @@ final class RemoteProgressMappingTests: XCTestCase {
     func testWriteIsDroppedWhenTheServerMovedSinceTheDecisionRead() throws {
         let decided = remote(page: 4, date: past, version: "v1")
         XCTAssertTrue(RemoteProgressMapping.isUnchanged(since: decided, now: remote(page: 4, date: past, version: "v1")))
-        // Another client wrote between the decision read and the write.
         XCTAssertFalse(RemoteProgressMapping.isUnchanged(since: decided, now: remote(page: 9, date: observed, version: "v2")))
         XCTAssertFalse(RemoteProgressMapping.isUnchanged(since: decided, now: remote(page: 4, date: past, version: "v2")))
         XCTAssertFalse(RemoteProgressMapping.isUnchanged(since: decided, now: remote(page: 4, count: 30, date: past, version: "v1")))
@@ -91,7 +89,6 @@ final class RemoteProgressMappingTests: XCTestCase {
         let book = book(.comicArchive)
         let sent = RemoteProgressState.Position(pageIndex: 5, completed: false, updatedAt: past)
         let before = remote(page: 4, date: past, version: "before-write")
-        // The server stamped our page-5 write after the page turn saved during the round-trip.
         let echoed = remote(page: 5, date: observed.addingTimeInterval(30), version: "acknowledged")
         let pushed = try XCTUnwrap(RemoteProgressEcho.acknowledge(sent, before: before, after: echoed))
         let turned = ReadingProgress(bookID: book.id, pageIndex: 6, pageCount: 20, updatedAt: observed)
@@ -101,7 +98,6 @@ final class RemoteProgressMappingTests: XCTestCase {
 
         let unchanged = ReadingProgress(bookID: book.id, pageIndex: 5, pageCount: 20, updatedAt: observed)
         XCTAssertNil(RemoteProgressMapping.push(unchanged, book: book, against: echoed, lastPushed: pushed))
-        // Another device moved on: the remote no longer matches our echo and stays protected.
         XCTAssertNil(RemoteProgressMapping.push(turned, book: book, against: remote(page: 9, date: observed.addingTimeInterval(30)),
                                                 lastPushed: pushed))
         let samePageEdit = remote(page: 5, date: observed.addingTimeInterval(31), version: "other-device")
@@ -161,7 +157,6 @@ final class RemoteProgressMappingTests: XCTestCase {
     }
 
     func testServerDateRejectsControlBytesIncludingPairedCRLF() {
-        // 19 bytes, but only 18 Swift Characters; unchecked indexing used to trap.
         XCTAssertNil(RemoteProgressDate.parse("2024-03-05T10:20:\r\n"))
         XCTAssertNil(RemoteProgressDate.parse("2024-03-05T10:20:30Z\u{7F}"))
         XCTAssertNil(RemoteProgressDate.parse("2024-03-05T10:20:30Ztrailing"))

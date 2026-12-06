@@ -50,7 +50,6 @@ final class EcosystemSnapshotPublisher {
         withObservationTracking {
             _ = library.catalogVersion
         } onChange: { [weak self, weak library, weak stats] in
-            // The main-actor catalog updates its vault exclusion before notifying this version.
             MainActor.assumeIsolated {
                 guard let library, let id = AppGroupContainer.snapshot()?.currentBook?.id else { return }
                 if !library.catalog.contains(where: { $0.id == id && !$0.book.isSecretVault }) {

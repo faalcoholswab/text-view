@@ -4,8 +4,6 @@ import Darwin
 import Dispatch
 import Foundation
 
-/// One budget across open books. Only verified data is cached and member names
-/// never participate in filesystem paths. A cache failure must not block reading.
 final class ArchiveEntryDiskCache: @unchecked Sendable {
     static let shared = ArchiveEntryDiskCache()
 
@@ -29,13 +27,12 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
     private let files = FileManager.default
     private let byteLimit = 128 * 1_024 * 1_024
     private var root: URL?
-    private var items: [Item] = [] // Oldest first; also bounded by count.
+    private var items: [Item] = []
     private var bytes = 0
     private var epoch = UUID()
     private var vaultTransitions: Set<UUID> = []
     private init() {}
 
-    /// Capture before opening the source descriptor, not after indexing it.
     func readerLease() -> Lease? {
         disk.sync {
             guard vaultTransitions.isEmpty else { return nil }
@@ -43,7 +40,7 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
         }
     }
 
-    /// Hold across the synchronous purge and the vault transaction; stale leases stay invalid.
+    // Hold across the synchronous purge and the vault transaction; stale leases stay invalid.
     func beginVaultTransition() -> VaultTransition {
         disk.sync {
             let transition = VaultTransition(id: UUID())
@@ -57,7 +54,6 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
         disk.sync { _ = vaultTransitions.remove(transition.id) }
     }
 
-    /// Called only on the disk queue, before even checking the cache location.
     private func isLive(_ lease: Lease) -> Bool {
         vaultTransitions.isEmpty && lease.epoch == epoch
     }
@@ -107,7 +103,6 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
         schedulePurge(owner: lease.owner, lease: lease)
     }
 
-    // Also used by the app to drop all entries under memory pressure.
     func schedulePurge(owner: UUID?, lease: Lease? = nil) {
         disk.async { [self] in
             guard vaultTransitions.isEmpty, lease.map(isLive) ?? true,
@@ -118,7 +113,6 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
         }
     }
 
-    /// Also clears leftovers from a previous process, even before the first cache write.
     func purgeAll() throws {
         try disk.sync {
             epoch = UUID()
@@ -131,7 +125,6 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
     private func prepareDirectory() throws -> URL {
         if let root, try directoryExists(root) { return root }
         let directory = try cacheDirectory()
-        // The cache is disposable; any files from a previous process are unusable.
         try removeDirectory(directory)
         resetIndex()
         try files.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -158,7 +151,6 @@ final class ArchiveEntryDiskCache: @unchecked Sendable {
                 if code == ENOENT { return false }
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
-            // Reject a symlink (even a dangling one) or any other non-directory.
             guard info.st_mode & mode_t(Darwin.S_IFMT) == mode_t(Darwin.S_IFDIR) else {
                 throw CocoaError(.fileWriteNoPermission)
             }

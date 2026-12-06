@@ -1,7 +1,6 @@
 import Foundation
 
-/// SHA-256 (FIPS 180-4) in plain Swift, for stable cache keys on every platform (CryptoKit is
-/// not available on Linux).
+// FIPS 180-4 SHA-256 keeps cache keys stable where Apple CryptoKit is unavailable.
 public enum AIHash {
     public static func sha256(_ bytes: [UInt8]) -> [UInt8] {
         var state: [UInt32] = [
@@ -54,7 +53,6 @@ public enum AIHash {
         return state.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> UInt32(24 - $0 * 8)) } }
     }
 
-    /// Lowercase hex SHA-256 of the UTF-8 bytes of `text`.
     public static func sha256Hex(_ text: String) -> String {
         hex(sha256(Array(text.utf8)))
     }
@@ -63,7 +61,6 @@ public enum AIHash {
         hex(sha256([UInt8](data)))
     }
 
-    /// A hash of several fields that cannot collide by moving text between fields.
     public static func key(_ fields: [String]) -> String {
         var bytes: [UInt8] = []
         for field in fields {

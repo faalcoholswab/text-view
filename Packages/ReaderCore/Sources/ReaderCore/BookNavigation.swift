@@ -14,8 +14,8 @@ public struct BookNeighbors: Equatable, Sendable {
             scope.includes($0) && LibraryOrganizer.normalizedSeriesTitle($0.seriesTitle ?? "") == seriesKey
         }
         let ordered: [Book]
-        if case let .series(_, _, volumes)? = LibraryOrganizer.groupSeries(series, scope: scope).first {
-            ordered = volumes
+        if series.count > 1 {
+            ordered = series.sorted(by: LibraryOrganizer.volumePrecedes)
         } else {
             ordered = books.filter { scope.includes($0) && $0.folderID == current.folderID }
                 .sorted(by: LibraryOrganizer.naturalTitlePrecedes)

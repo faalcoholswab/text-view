@@ -37,7 +37,6 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testUTF32ChunkAlignmentAndLossyEOFTail() async throws {
-        // UTF-32BE BOM, A, U+1F600, two truncated bytes.
         let url = try temporaryFile([0, 0, 0xFE, 0xFF, 0, 0, 0, 0x41, 0, 1, 0xF6, 0, 0, 0])
         let loader = try FileTextChunkLoader(fileURL: url, chunkSize: 5)
         let first = try await loader.chunk(at: 0)
@@ -82,7 +81,7 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testCP949TreatsASCIILetterTrailsAsPartOfTheirScalar() async throws {
-        let url = try temporaryFile([0x41, 0x8C, 0x63, 0xC1, 0x64, 0x5A]) // A똠햏Z
+        let url = try temporaryFile([0x41, 0x8C, 0x63, 0xC1, 0x64, 0x5A])
         let loader = try FileTextChunkLoader(fileURL: url, chunkSize: 2)
         let first = try await loader.chunk(at: 0)
         XCTAssertEqual(first.text, "A")
@@ -96,8 +95,7 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testCP949SeekFindsBoundaryInRunWithoutASCIIAnchors() async throws {
-        // Both bytes of "한" can also be potential leads, so the phase is
-        // impossible to infer from a small window without a known boundary.
+        // Both bytes of "한" can lead, so a small window cannot infer the phase.
         let pair: [UInt8] = [0xC7, 0xD1]
         let bytes: [UInt8] = Array(repeating: pair, count: 10_000).flatMap { $0 }
         let loader = try FileTextChunkLoader(fileURL: temporaryFile(bytes), chunkSize: 7)
@@ -165,8 +163,7 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testProvenSequentialCheckpointWinsOverCachedColdCP949Guess() async throws {
-        // C7 D1 ("한") is structurally valid in both phases, and no byte is
-        // below 0x41. The first cold seek has no way to resolve the tie.
+        // C7 D1 ("한") is valid in both phases, with no byte below 0x41 to anchor a cold seek.
         let pair: [UInt8] = [0xC7, 0xD1]
         let bytes: [UInt8] = Array(repeating: pair, count: 70_000).flatMap { $0 }
         let loader = try FileTextChunkLoader(fileURL: temporaryFile(bytes), chunkSize: 4096, cache: TextChunkCache())
@@ -185,7 +182,6 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testCP949ProbeUsesNearbyProvenCheckpointWithoutReadingFullWindow() async throws {
-        // Both phases look valid without the sequential checkpoint.
         let pair: [UInt8] = [0xC7, 0xD1]
         let bytes = Array(repeating: pair, count: 110_000).flatMap { $0 }
         let loader = try FileTextChunkLoader(fileURL: temporaryFile(bytes), encodingOverride: .cp949, chunkSize: 65_536)
@@ -254,7 +250,6 @@ final class TextChunkLoaderTests: XCTestCase {
     }
 
     func testChunkStartingAtKeepsPhaseOfLongCP949RunWithoutLineBreaks() async throws {
-        // Every byte can lead or trail a pair, so a cold seek can only guess the pairing phase.
         let bytes = [UInt8](repeating: 0xB0, count: 300_000)
         let url = try temporaryFile(bytes)
         let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: .cp949, chunkSize: 32 * 1024)
@@ -360,9 +355,7 @@ final class TextChunkLoaderTests: XCTestCase {
         do {
             _ = try await task.value
             XCTFail("A cancelled task must not return a chunk")
-        } catch is CancellationError {
-            // Expected, even on a cache hit.
-        }
+        } catch is CancellationError {}
     }
 
     private func temporaryFile(_ bytes: [UInt8]) throws -> URL {

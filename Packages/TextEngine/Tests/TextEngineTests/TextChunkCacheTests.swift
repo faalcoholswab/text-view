@@ -65,7 +65,6 @@ final class TextChunkCacheTests: XCTestCase {
         let key = TextChunkCache.Key(
             snapshotID: UUID(), url: url.standardizedFileURL, encoding: .utf8, span: .exact(range)
         )
-        // No line index here, so these LRU tests count text bytes only.
         return (key, TextChunk(byteRange: range, text: text, encoding: .utf8, lineStarts: []))
     }
 }

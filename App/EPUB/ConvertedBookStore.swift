@@ -4,7 +4,6 @@ import ReaderCore
 import TextEngine
 
 extension BookFormat {
-    /// Formats converted to an EPUB package (`ConvertedBookStore`) and read in the EPUB viewer.
     var convertsToEPUB: Bool {
         switch self {
         case .markdown, .fb2, .docx, .mobi: return true
@@ -14,12 +13,9 @@ extension BookFormat {
 }
 
 enum MarkdownDocumentLimits {
-    /// The renderer's own bound; larger Markdown files are refused at import.
     static let maxBytes = UInt64(MarkdownLimits.standard.maxSourceBytes)
 }
 
-/// The library reserves the affected IDs before eviction and keeps them reserved through
-/// commit or rollback. Each cache drains earlier publications on its own lock or actor.
 enum PublicBookCacheFence {
     struct Reservation {
         fileprivate let id: UUID
@@ -51,20 +47,14 @@ enum PublicBookCacheFence {
     }
 }
 
-/// Converts Markdown, FB2, DOCX and MOBI books into EPUB packages and keeps them in
-/// `Caches/ConvertedBooks`, named by the source's SHA-256, so a book is converted once and every
-/// later open (and cover) reads the cached EPUB. The cache is disposable: the system may purge it,
-/// and the oldest packages are dropped beyond `maxCacheBytes` / `maxCachedBooks`.
 enum ConvertedBookStore {
-    /// Bump when converter output changes so packages from an older converter are rebuilt.
+    // Bump when any ArchiveKit or TextEngine converter output changes so cached packages are rebuilt.
     static let converterVersion = 3
     static let directoryName = "ConvertedBooks"
     private static let maxCacheBytes: UInt64 = 1_024 * 1_024 * 1_024
     private static let maxCachedBooks = 64
-    // Validation, publication, and eviction are ordered against each other.
     private static let diskLock = NSLock()
 
-    /// Vault sources stay in memory; only public sources can publish a reader-validated ZIP.
     static func open(for file: URL, size: UInt64, book: Book) async throws -> EPUBPackage {
         let format = book.format
         do {
@@ -88,8 +78,6 @@ enum ConvertedBookStore {
             let url = cacheURL(directory: directory, bookID: book.id, digest: digest, format: format, encodingOverride: encoding)
             if let cached = try cachedPackage(at: url, bookID: book.id) { return cached }
             let converted = try await convert(file, size: size, format: format, title: book.title, encodingOverride: encoding)
-            // The ZIP writer makes its own temporary file. Give both files one book-owned
-            // directory so eviction can unlink them even while the writer is suspended.
             let staging = directory.appendingPathComponent(".\(book.id.uuidString)-\(UUID().uuidString).staging", isDirectory: true)
             try diskLock.withLock {
                 try checkPublication(bookID: book.id, source: file, identity: before)
@@ -107,8 +95,6 @@ enum ConvertedBookStore {
             return try diskLock.withLock {
                 try checkPublication(bookID: book.id, source: file, identity: before)
                 guard try CacheDiskPath.exists(staged, as: .regularFile) else { throw PageReaderError.fileUnavailable }
-                // Same-volume atomic publication. The package retains the validated open file
-                // descriptor and survives even if pruning or eviction unlinks that pathname.
                 try CacheDiskPath.removeIfPresent(url, as: .regularFile)
                 try FileManager.default.moveItem(at: staged, to: url)
                 prune(keeping: url, in: directory)
@@ -137,7 +123,6 @@ enum ConvertedBookStore {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // A corrupt artifact is discarded once; the caller takes the ordinary cache-miss path.
                 ImportJournal.removeRegularFile(url)
                 return nil
             }
@@ -157,7 +142,6 @@ enum ConvertedBookStore {
         return package
     }
 
-    /// The converted book, without caching.
     static func convert(
         _ file: URL, size: UInt64, format: BookFormat, title: String, encodingOverride: TextEncodingKind?
     ) async throws -> ConvertedBook {
@@ -174,7 +158,6 @@ enum ConvertedBookStore {
         return try convertPackaged(file, format: format)
     }
 
-    /// FB2, DOCX and MOBI, synchronously (also the import check).
     static func convertPackaged(_ file: URL, format: BookFormat) throws -> ConvertedBook {
         do {
             switch format {
@@ -202,8 +185,6 @@ enum ConvertedBookStore {
         )
     }
 
-    /// Cover bytes for the library row: the cached package's cover when the book was opened before,
-    /// otherwise the cover the conversion finds (FB2 `<coverpage>`, MOBI EXTH 201). Synchronous.
     static func coverImageData(for file: URL, size: UInt64, format: BookFormat, maxBytes: UInt64) -> Data? {
         guard format == .fb2 || format == .mobi, !Task.isCancelled else { return nil }
         if let digest = try? FileDigest.sha256(at: file, byteCount: size), let directory = try? cacheDirectory(create: false) {
@@ -243,7 +224,6 @@ enum ConvertedBookStore {
                     guard prefixes.contains(owner) || hashes.contains(digest) || hashes.contains(String(name.prefix(64)))
                     else { continue }
                     kind = .regularFile
-                // The former layout's ZIP writer temporaries did not identify the book.
                 case "tmp" where name.hasPrefix(".archivekit-"):
                     kind = .regularFile
                 default:
@@ -256,7 +236,6 @@ enum ConvertedBookStore {
         }
     }
 
-    /// Discard published copies; staged conversions and already-open packages stay usable.
     static func clearCache() throws {
         try diskLock.withLock {
             let manager = FileManager.default
@@ -324,7 +303,6 @@ enum ConvertedBookStore {
         return directory
     }
 
-    /// Drops the least recently used packages beyond the cache bounds; `keeping` always stays.
     private static func prune(keeping kept: URL, in directory: URL) {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
@@ -346,7 +324,6 @@ enum ConvertedBookStore {
 }
 
 extension FileImportError {
-    /// User-facing error for a failed conversion (or for reopening its cached package).
     static func convertedBookError(for error: Error, format: BookFormat) -> Error {
         switch error {
         case is CancellationError, is FileImportError, is PageReaderError:

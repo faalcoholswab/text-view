@@ -7,7 +7,6 @@ import ReaderCore
 import TextEngine
 
 private let viewerChunkSize = 32 * 1024
-/// Source bytes per exact window: as many whole indexed pages as fit.
 private let exactWindowBytes: UInt64 = 64 * 1024
 
 private final class TextReaderSnapshot: Sendable {
@@ -19,9 +18,6 @@ private final class TextReaderSnapshot: Sendable {
     private let fileName: String
     private let digest: OSAllocatedUnfairLock<(size: UInt64, sha256: String)?>
 
-    /// The size and SHA-256 of exactly the bytes this reader shows, computed once. It identifies
-    /// the revision for page indexes and for a UTF-8 conversion. `pace` runs after every hashed
-    /// block with the block count, to throttle or cancel (it throws for cancellation).
     func contentDigest(
         pace: (Int) async throws -> Void = { _ in try Task.checkCancellation() }
     ) async throws -> (size: UInt64, sha256: String) {
@@ -69,10 +65,8 @@ private final class TextReaderSnapshot: Sendable {
         Self.activeLock.withLock { _ = Self.activeNames.insert(name) }
         let copiedDigest: (size: UInt64, sha256: String)?
         do {
-            // Vault material is never cloned: a clone starts with the source's protection class
-            // and is only reclassified afterwards. Its copy is created with complete protection.
+            // Vault copies need complete protection from creation; APFS clones inherit the source class.
             if !isSecretVault, try Self.clone(from: source, to: copy) {
-                // Nothing was read; the digest is computed when an index or a conversion needs it.
                 copiedDigest = nil
             } else {
                 let protection: Data.WritingOptions = isSecretVault
@@ -89,22 +83,15 @@ private final class TextReaderSnapshot: Sendable {
         digest = OSAllocatedUnfairLock(initialState: copiedDigest)
     }
 
-    /// An APFS clone of a public (not vault) `source`: no bytes are read or written, and the clone
-    /// keeps the content the source had when it was made, whatever happens to the source later.
-    /// Used only when the clone carries exactly the protection class a copy would get and the
-    /// source did not change while it was made; otherwise the clone is removed and false
-    /// returned, for a copy.
     private static func clone(from source: URL, to copy: URL) throws -> Bool {
         try Task.checkCancellation()
         guard let identity = try FileIdentity(of: source) else { throw TextLoadingError.fileUnavailable }
-        // Another volume, a file system without clones or an unreadable source: copy instead.
         guard Darwin.clonefile(source.path, copy.path, UInt32(CLONE_NOFOLLOW)) == 0 else { return false }
         let wanted = FileProtectionType.completeUntilFirstUserAuthentication
         func protection() -> FileProtectionType? {
             (try? FileManager.default.attributesOfItem(atPath: copy.path))?[.protectionKey] as? FileProtectionType
         }
         if protection() != wanted {
-            // Public snapshots must remain readable for background speech after the device locks.
             try? FileManager.default.setAttributes([.protectionKey: wanted], ofItemAtPath: copy.path)
         }
         guard protection() == wanted, (try? FileIdentity(of: copy))?.size == identity.size,
@@ -115,8 +102,6 @@ private final class TextReaderSnapshot: Sendable {
         return true
     }
 
-    /// Copies `source` block by block and returns the size and SHA-256 of exactly the bytes
-    /// written, so the snapshot never needs another pass to identify its revision.
     private static func copyProtected(
         from source: URL, to copy: URL, protection: Data.WritingOptions
     ) throws -> (size: UInt64, sha256: String) {
@@ -124,7 +109,6 @@ private final class TextReaderSnapshot: Sendable {
         guard let identity = try FileIdentity(of: source) else { throw TextLoadingError.fileUnavailable }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        // Public snapshots must remain readable for background speech after the device locks.
         try Data().write(to: copy, options: protection.union(.withoutOverwriting))
         let output = try FileHandle(forWritingTo: copy)
         defer { try? output.close() }
@@ -166,8 +150,6 @@ private final class TextReaderSnapshot: Sendable {
     }
 }
 
-/// Lightweight per-chunk UTF-16-to-byte offset and paragraph-boundary cache to eliminate
-/// redundant disk re-reads when chunks are served from `TextChunkCache`.
 final class TextChunkOffsetCache: @unchecked Sendable {
     enum PrecedingBoundary: Sendable {
         case lineBreak
@@ -301,73 +283,47 @@ final class TextChunkOffsetCache: @unchecked Sendable {
     }
 }
 
-/// Where a newly shown window opens: its first line, its last page or line, or a source byte in it.
 enum TextOpening: Equatable, Sendable {
     case start, end, offset(UInt64)
 }
 
-/// The page within the whole book and the book's total page count, reported by paged reading.
-/// Exact once the book's page index for the current layout drives the shown pages; until then an
-/// estimate, shown as such.
 struct TextPagePosition: Equatable, Sendable {
     let index: Int
     let count: Int
     var isExact = false
 }
 
-/// One window's shown page and the typesetting its pages were cut with.
 struct TextWindowPagination: Equatable, Sendable {
     let layout: TextPageTypesetting
     let byteRange: Range<UInt64>
     let pageIndex: Int
-    /// Pages cut so far in the window; final when `isComplete`.
     let pageCount: Int
-    /// The source byte of the shown page's first character.
     let pageStartByte: UInt64?
     let isComplete: Bool
-    /// The window shows the book index's pages.
     let isExact: Bool
-    /// The source byte of the view's reading anchor on the shown page: the place only explicit
-    /// navigation and following the speech move, which a relayout, a direction switch or an
-    /// indexed window replacing a provisional one reopens at. Nil means the page start.
     var anchorByte: UInt64? = nil
-    /// Pages on screen at once: 2 while a spread shows.
     var pagesPerScreen = 1
 }
 
-/// The book index's pages a window shows, for the typesetting they were cut with.
 struct TextExactPages: Sendable {
     let typesetting: TextPageTypesettingKey
-    /// The book page number of `ranges[0]`.
     let firstPageIndex: Int
     let bookPageCount: Int
-    /// Source bytes of each page, contiguous.
     let ranges: [Range<UInt64>]
 
     var lastPageIndex: Int { firstPageIndex + ranges.count - 1 }
 }
 
-/// One loaded window of the file, cut to whole lines where its neighbors continue it.
 struct TextViewerDocument: Sendable {
     let text: String
     let leadingContinuation: NSRange?
     let encoding: TextEncodingKind
-    /// The first source byte shown; the previous window ends right before it.
     let firstByteOffset: UInt64
-    /// Where the following window starts: the start of the line after the last whole line, or the
-    /// loaded end when no line break was near it. Equals the file size for the final window.
-    /// For an exact window, the end of its last page (its text continues a little past it, so
-    /// the last page lays out exactly as it was measured).
     let nextWindowByteOffset: UInt64
-    /// The UTF-16 units of `text` in `firstByteOffset..<nextWindowByteOffset`. Units after them
-    /// (only in an exact window) are the last page's layout context: never a page, a reading
-    /// position, a spoken word's home or fast-reading text.
     let navigableLength: Int
     private let byteOffsets: [UInt64]
-    /// Set for a window opened at a page of the book's index.
     private(set) var exactPages: TextExactPages?
 
-    /// Display units and source bytes as `TextDisplayStream` has them (the text the index cut).
     fileprivate init(window: TextDisplayWindow, encoding: TextEncodingKind, exactPages: TextExactPages? = nil) {
         let text = String(decoding: window.units, as: UTF16.self)
         self.text = text
@@ -382,15 +338,6 @@ struct TextViewerDocument: Sendable {
             : nil
     }
 
-    /// The source bytes and raw (not reflowed) units of a provisional window, cut to whole lines
-    /// where its neighbors continue it.
-    ///
-    /// - Parameters:
-    ///   - start: Drops anything decoded before this byte, so a window continues another exactly.
-    ///   - alignsStart: Starts after the window's first line break unless a line starts there.
-    ///   - limit: With `alignsStart`, the window still starts strictly before this byte; a line
-    ///     break that would start it there or later is not used, and the partial line stays.
-    ///   - alignsEnd: Ends after the last line break near the end unless the file ends there.
     fileprivate static func provisionalWindow(
         chunks: [TextChunk], snapshot: TextReaderSnapshot, contentStart: UInt64, fileSize: UInt64,
         startingAt start: UInt64?, alignsStart: Bool, startingBefore limit: UInt64?, alignsEnd: Bool,
@@ -413,7 +360,6 @@ struct TextViewerDocument: Sendable {
             try Self.sourceOffsets(for: chunk, in: snapshot, cache: offsetCache, openSource: openSource)
                 .append(base: chunk.byteRange.lowerBound, to: &offsets)
         }
-        // Keep real line breaks; a chunk boundary in the middle of a paragraph isn't a new paragraph.
         var units: [UInt16] = []
         units.reserveCapacity(offsets.count)
         for chunk in chunks { units.append(contentsOf: chunk.text.utf16) }
@@ -447,11 +393,8 @@ struct TextViewerDocument: Sendable {
                 }
                 beginsParagraph = boundary.beginsParagraph(firstUnit: units[lower])
             }
-            // A window that ends where the next one starts may begin at its first line break anywhere;
-            // the break in the final unit is left out so the window never becomes empty.
             var startLimit = upper - 1
             if let limit {
-                // A line start right at `limit` would leave a window that replaces the one there in place.
                 startLimit = min(startLimit, (offsets.firstIndex { $0 >= limit } ?? upper) - 1)
             }
             if alignsStart, !beginsParagraph, lower < startLimit,
@@ -459,8 +402,6 @@ struct TextViewerDocument: Sendable {
                 lower = line
                 beginsParagraph = true
             }
-            // Look for an ending line break only in the final quarter, so a window of one long line
-            // keeps its size and simply continues mid-line.
             let reach = (upper - lower) / 4
             if alignsEnd, windowEnd < fileSize, units[upper - 1] != 0x0A,
                let line = Self.lineStart(in: units, breaksIn: max(lower, upper - 1 - reach)..<(upper - 1), last: true) {
@@ -474,20 +415,15 @@ struct TextViewerDocument: Sendable {
         )
     }
 
-    /// Whether `offset` is this window's to show and follow, rather than a neighbor's. An exact
-    /// window's layout context is not: a spoken word there needs the following window.
     func navigates(_ offset: UInt64) -> Bool {
         offset >= firstByteOffset && offset < nextWindowByteOffset
     }
 
-    /// The navigable text (`navigableLength` units), for fast reading.
     var navigableText: String {
         navigableLength == byteOffsets.count
             ? text : (text as NSString).substring(with: NSRange(location: 0, length: navigableLength))
     }
 
-    /// The source byte of a UTF-16 cursor into `navigableText`: its unit's byte, or the window's
-    /// exclusive end for a cursor at the end (where the following window starts).
     func sourceByte(atCursor cursor: Int) -> UInt64 {
         TextDisplayWindow.sourceByte(
             atCursor: cursor, offsets: byteOffsets, navigableCount: navigableLength, endByte: nextWindowByteOffset
@@ -504,23 +440,18 @@ struct TextViewerDocument: Sendable {
             return nil
         }
         let start = byteOffsets[characters.location]
-        // Both surrogate units can carry the same offset; keep the whole source scalar.
         let end = byteOffsets[NSMaxRange(characters)...].first(where: { $0 > start }) ?? nextWindowByteOffset
         return end > start ? start..<end : nil
     }
 
-    /// The UTF-16 index of the first character at or after `offset`, clamped to the shown text.
     func character(atOrAfter offset: UInt64) -> Int {
         min(firstUnit(atOrAfter: offset), max(byteOffsets.count - 1, 0))
     }
 
-    /// The UTF-16 index of the first character at or after `offset`, or the text length.
     func characterIndex(atOrAfter offset: UInt64) -> Int {
         firstUnit(atOrAfter: offset)
     }
 
-    /// The part of a source range present after reflow. Removed units and ranges outside this
-    /// window contribute nothing; two UTF-16 units with the same source byte are kept together.
     func characterRange(for sourceBytes: Range<UInt64>) -> NSRange? {
         let start = firstUnit(atOrAfter: sourceBytes.lowerBound)
         let end = firstUnit(atOrAfter: sourceBytes.upperBound)
@@ -542,8 +473,6 @@ struct TextViewerDocument: Sendable {
         return offset >= first && offset <= last
     }
 
-    /// The index right after the first or last line break in `range`. A CR directly followed by LF
-    /// ends its line after the LF; a CR in the final unit is not used, since an LF may follow it.
     private static func lineStart(in units: [UInt16], breaksIn range: Range<Int>, last: Bool) -> Int? {
         guard !range.isEmpty else { return nil }
         func isBreak(_ index: Int) -> Bool {
@@ -575,8 +504,6 @@ struct TextViewerDocument: Sendable {
         return computed
     }
 
-    /// Derives exact UTF-16-to-byte offsets in memory when the decoded chunk contains no replacement
-    /// scalars and its encoded widths sum to `chunk.byteRange.count`.
     private static func deriveOffsetsInMemory(for chunk: TextChunk) -> TextChunkOffsetCache.StoredOffsets? {
         guard !chunk.text.unicodeScalars.contains("\u{FFFD}") else { return nil }
         let byteCount = chunk.byteRange.count
@@ -668,16 +595,13 @@ final class TextViewerViewModel {
     private(set) var chunks: [TextChunk] = []
     private(set) var anchors: [SourceTextAnchor] = []
     private(set) var document: TextViewerDocument?
-    /// The source byte at the top of the shown text or page; nil until the new window is laid out.
     private(set) var visibleOffset: UInt64?
     private(set) var opening: TextOpening = .start
-    /// The turn direction that loaded the shown window, so it arrives with that turn's transition.
     private(set) var arrivalDirection = 0
     private(set) var fileSize: UInt64 = 0
     private(set) var contentStart: UInt64 = 0
     private(set) var byteOffset: UInt64 = 0
     private(set) var displayID = 0
-    /// Set by paged reading for the shown window; nil while scrolling.
     private(set) var pagePosition: TextPagePosition?
     private(set) var isLoading = true
     private(set) var loadError: String?
@@ -688,9 +612,7 @@ final class TextViewerViewModel {
         case loading, ready([TextChapter]), failed, disabled
     }
     private(set) var contents: Contents = .loading
-    /// `re:` rules the last finished scan dropped for being too slow, as entered.
     private(set) var slowChapterRules: [String] = []
-    /// A rescan after a rule edit is running while `contents` still shows the previous result.
     private(set) var isRefreshingContents = false
     var notice: String?
     let speech = TTSReaderController()
@@ -698,7 +620,6 @@ final class TextViewerViewModel {
     private(set) var spokenBytes: Range<UInt64>?
     @ObservationIgnored private var speechChunkMap: SpeechChunkMap?
     @ObservationIgnored private var speechTurnWaiter: (id: UUID, previousDisplay: Int, continuation: AsyncStream<UInt64>.Continuation)?
-    /// Which reported byte becomes the saved position: a published window's only once it lands.
     @ObservationIgnored private var positionTracker = TextReadingPositionTracker()
     let search = ReaderSearchController<UInt64>()
 
@@ -720,59 +641,37 @@ final class TextViewerViewModel {
     @ObservationIgnored private var detectsChapters = true
     @ObservationIgnored private var chapterKeywords = ""
     @ObservationIgnored private var automaticReflowPlan: TextReflow.Plan?
-    /// The typesetting the shown pages were cut with, as the page view reported it.
     @ObservationIgnored private var pageLayout: TextPageTypesetting?
-    /// How a window shown now is laid out; a loaded window is typeset for it off the main thread
-    /// before it is shown.
     @ObservationIgnored private var windowLayout: TextWindowLayout?
-    /// Windows show in vertical writing, cut by the vertical cutter.
     @ObservationIgnored private var verticalWriting = false
-    /// That typesetting of the shown window, for the view of its display.
     @ObservationIgnored private var shownPreparation: (displayID: Int, window: TextPreparedWindow)?
-    /// Pages the reader shows at once (2 in a spread); indexed windows then hold whole spreads.
     @ObservationIgnored private var pagesPerScreen = 1
     @ObservationIgnored private var measuredWindowPages: [(range: Range<UInt64>, count: Int)] = []
-    /// The shown page view's reading anchor (`TextWindowPagination.anchorByte`); nil until the
-    /// current window's view reports.
     @ObservationIgnored private var readingAnchor: UInt64?
-    /// Bumped whenever anything the page cut depends on changes (layout, encoding, reflow, file):
-    /// a debounce, worker or index of another generation is dropped, even for an A→B→A change.
+    // A generation rejects stale pagination work even if settings cycle A → B → A.
     @ObservationIgnored private var paginationGeneration = 0
     @ObservationIgnored private var scheduledGeneration: Int?
-    /// Whole-file pages for `paginationGeneration`; once set, every paged window opens at its pages.
     @ObservationIgnored private var exactIndex: TextPaginationIndex?
     @ObservationIgnored private let backgroundPaginator = TextBackgroundPaginator()
     @ObservationIgnored private var paginationDebounce: Task<Void, Never>?
-    /// The reflow of the shown window, which the background index must use too.
     @ObservationIgnored private var windowReflow: TextReflow.Plan?
-    /// A UTF-8 conversion or restore of the file.
     enum FileReplacement: Equatable {
         case idle, replacing
-        /// The file was replaced but the record update was not saved: nothing is read or written
-        /// from the old text until the store replays the update.
+        // Replaced bytes can reach disk before their record; offsets stay invalid until replay.
         case recoveryPending
     }
     private(set) var fileReplacement: FileReplacement = .idle
     private(set) var conversionState: LibraryStoreActor.TextConversionState = .none
     var isReplacingFile: Bool { fileReplacement == .replacing }
-    /// The original of a committed UTF-8 conversion is kept and can be restored.
     var hasOriginalBackup: Bool { conversionState == .committed }
 
     private enum Movement: Sendable {
         case initial, seek(UInt64), next, previous
-        /// A turn forward into a window starting at this byte (a spread the shown window cannot fill).
         case nextFrom(UInt64)
-        /// A turn back into a window ending at this byte (a spread that starts before the shown window).
         case previousTo(UInt64)
         case followSpeech(UInt64)
-        /// Scrolling past the window's bottom: a window starting exactly at the given shown byte.
         case continueForward(UInt64)
-        /// Scrolling past the window's top: a window ending exactly at `end` that starts before the
-        /// shown window and opens on `kept`.
         case continueBackward(end: UInt64, kept: UInt64)
-        /// A window of the exact index's pages from `start`, opening on page `open`. `anchor` is
-        /// the reader's place on that page (a spoken word, a jump target, the place kept across a
-        /// layout change); the new page view keeps it as its reading anchor. Nil means the page start.
         case exact(start: Int, open: Int, direction: Int, followsSpeech: Bool, anchor: UInt64? = nil)
 
         var followsSpeech: Bool {
@@ -804,7 +703,6 @@ final class TextViewerViewModel {
     var canNavigate: Bool {
         active && !isLoading && fileReplacement == .idle && loadError == nil && !chunks.isEmpty
     }
-    /// UTF-8 files have nothing to convert; a kept original must be restored before converting again.
     var canConvertToUTF8: Bool {
         selection.book.storageMode == .copied && !selection.book.isSecretVault &&
             canNavigate && conversionState == .none && detectedEncoding.map { $0 != .utf8 } == true
@@ -813,10 +711,9 @@ final class TextViewerViewModel {
         selection.book.storageMode == .copied && !selection.book.isSecretVault &&
             hasOriginalBackup && fileReplacement == .idle && active
     }
-    /// A replacement whose record update is still to be replayed (here or from an earlier launch).
     var needsFileRecovery: Bool { fileReplacement == .recoveryPending || conversionState == .unresolved }
     var searchFileURL: URL? { loader?.fileURL }
-    // A cancelled read can finish after vault lock. Never let it repopulate a shared cache.
+    // A late read must not repopulate the shared cache after vault lock.
     private var offsetCacheForSelection: TextChunkOffsetCache? {
         selection.book.isSecretVault ? nil : Self.offsetCache
     }
@@ -826,7 +723,6 @@ final class TextViewerViewModel {
         if let exact = exactPages(of: document) { return exact.firstPageIndex > 0 }
         return document.firstByteOffset > contentStart
     }
-    /// The book continues before the shown window.
     var hasPrecedingSection: Bool {
         guard let document else { return false }
         if let exact = exactPages(of: document) { return exact.firstPageIndex > 0 }
@@ -839,7 +735,6 @@ final class TextViewerViewModel {
     }
     var canMoveForward: Bool { canNavigate && hasFollowingSection }
 
-    /// The shown window's indexed pages, when they belong to the current index.
     private func exactPages(of document: TextViewerDocument) -> TextExactPages? {
         guard mode == .paged, let exactIndex, let exact = document.exactPages,
               exact.typesetting == exactIndex.fingerprint.typesetting, exact.bookPageCount == exactIndex.pageCount else {
@@ -868,7 +763,6 @@ final class TextViewerViewModel {
         guard detectsChapters != enabled else { return }
         detectsChapters = enabled
         resetContents()
-        // While a load is running it starts the scan itself once the encoding is known.
         if enabled, let snapshot = readerSnapshot, let encoding = detectedEncoding {
             scanContents(snapshot: snapshot, encoding: encoding)
         }
@@ -878,7 +772,6 @@ final class TextViewerViewModel {
         guard keywords != chapterKeywords else { return }
         chapterKeywords = keywords
         guard active, detectsChapters else { return }
-        // The last good contents stay listed while the edited rules are scanned.
         if case .ready = contents {
             contentsTask?.cancel()
             contentsTask = nil
@@ -899,8 +792,6 @@ final class TextViewerViewModel {
         request(chunks.isEmpty ? .initial : .seek(byteOffset))
     }
 
-    /// Horizontal and vertical pages are cut differently (and vertical is always paged); reopen the
-    /// window where the reader is.
     func changeWritingDirection(mode: ViewerSettings.ReadingMode, vertical: Bool) {
         self.mode = mode
         verticalWriting = vertical
@@ -939,36 +830,27 @@ final class TextViewerViewModel {
     func seek(to fraction: Double) {
         guard canNavigate, fraction.isFinite else { return }
         let ratio = min(max(fraction, 0), 1)
-        // The page number changes only when the destination page reports itself on screen
-        // (`didPaginate`), never while the old page is still shown.
         if let index = exactNavigationIndex {
-            // Exact pages: the slider lands on a page start.
             let target = min(max(Int((ratio * Double(index.pageCount - 1)).rounded()), 0), index.pageCount - 1)
             if index.pageIndex(forByteOffset: byteOffset) != target { noteJump() }
             request(.exact(start: target, open: target, direction: 0, followsSpeech: false))
             return
         }
-        // A slider released where it started moves nothing, so it leaves no place to return to.
         if ratio != self.fraction { noteJump() }
         request(.seek(ratio == 1 ? fileSize : UInt64(ratio * Double(fileSize))))
     }
 
-    /// Where the reader was before the last jump (contents, search, bookmark, slider), for the
-    /// bar's return button.
     private(set) var jumpReturn = ReaderJumpReturn<UInt64>()
 
     var jumpReturnDirection: ReaderJumpDirection? {
         canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
     }
 
-    /// Goes back to where the reader was before the last jump, or forward again after going back.
     func returnFromJump() {
         guard canNavigate, let target = jumpReturn.take(current: byteOffset) else { return }
         move(to: target)
     }
 
-    /// `remembersOrigin` keeps the current reading place for the return button; arrivals the
-    /// reader did not choose here (a library search opening the book, fast reading's exit) pass false.
     func jump(to offset: UInt64, remembersOrigin: Bool = true) {
         guard canNavigate else { return }
         if remembersOrigin { noteJump() }
@@ -988,7 +870,6 @@ final class TextViewerViewModel {
         }
     }
 
-    /// The shown window's own text (never an exact window's layout context) from the reading place.
     func rsvpSession(from viewportOffset: UInt64?) -> (text: String, offset: Int, document: TextViewerDocument)? {
         guard canNavigate, let document, document.navigableLength > 0 else { return nil }
         let anchor = readingPlace(shownStart: viewportOffset)
@@ -997,9 +878,6 @@ final class TextViewerViewModel {
         return (document.navigableText, offset, document)
     }
 
-    /// Where fast reading resumes on the shown window: the saved cursor while the landed page
-    /// still holds it (so reopening fast reading does not repeat the page before it), else
-    /// the shown text's start (`shownStart`, the viewport's own report when known).
     private func readingPlace(shownStart: UInt64?) -> UInt64 {
         let start = shownStart ?? visibleOffset
         if let document,
@@ -1011,9 +889,6 @@ final class TextViewerViewModel {
         return start ?? byteOffset
     }
 
-    /// Saves where fast reading stopped (the window's end when it read to the end; the book's end
-    /// when that is the final window) as the reading position, apart from the start of the page
-    /// that shows it, and opens that page. The save is queued at once, ahead of any later move.
     func commitRSVPExit(utf16Offset: Int, in document: TextViewerDocument) {
         guard active, fileReplacement == .idle, document.firstByteOffset < document.nextWindowByteOffset else { return }
         let readsToEnd = utf16Offset >= document.navigableLength && self.document?.firstByteOffset == document.firstByteOffset
@@ -1021,19 +896,14 @@ final class TextViewerViewModel {
         let target = readsToEnd ? fileSize : min(document.sourceByte(atCursor: utf16Offset), fileSize)
         positionTracker.pin(target)
         setPosition(target, immediately: true)
-        // Still on the shown page: nothing to open, and its reports keep the cursor saved.
         if let visibleOffset, self.document?.navigates(target) == true, visibleOffset == target { return }
         jump(to: target, remembersOrigin: false)
     }
 
-    /// The window before this one, opening on its last page. `boundary` (a page start in the
-    /// shown window) ends it there instead of at this window's start: the spread before begins
-    /// in the window before.
     func previous(preservingSpeech: Bool = false, endingAt boundary: UInt64? = nil) {
         guard canMoveBack else { return }
         if let index = exactNavigationIndex, let document, let exact = exactPages(of: document) {
             let end = boundary ?? exact.ranges[0].lowerBound
-            // The window before ends right where this one (or the boundary page) starts.
             let open = (boundary.flatMap { index.pageIndex(forByteOffset: $0) } ?? exact.firstPageIndex) - 1
             guard open >= 0 else { return }
             let floor = end > exactWindowBytes ? end - exactWindowBytes : 0
@@ -1046,8 +916,6 @@ final class TextViewerViewModel {
         }
     }
 
-    /// The window after this one, opening on its first page. `boundary` (a page start in the
-    /// shown window) starts it there instead: the shown window ends inside the coming spread.
     func next(preservingSpeech: Bool = false, from boundary: UInt64? = nil) {
         guard canMoveForward else { return }
         if let index = exactNavigationIndex, let document, let exact = exactPages(of: document) {
@@ -1060,7 +928,6 @@ final class TextViewerViewModel {
         }
     }
 
-    /// The index paged navigation uses, once it is ready for the current layout.
     private var exactNavigationIndex: TextPaginationIndex? {
         guard mode == .paged, let exactIndex, exactIndex.pageCount > 0 else { return nil }
         return exactIndex
@@ -1076,14 +943,11 @@ final class TextViewerViewModel {
         speech.stop()
     }
 
-    /// Continues scrolling into the adjacent window while keeping the shown text where it is:
-    /// `top` is the first shown byte, `end` the byte right after the last shown line.
     func continueScrolling(_ direction: Int, top: UInt64, end: UInt64) {
         guard let document, top >= document.firstByteOffset, end <= document.nextWindowByteOffset, top < end else {
             return
         }
         if direction > 0, canMoveForward {
-            // A window that fits on screen whole simply continues with the following one.
             request(top > document.firstByteOffset ? .continueForward(top) : .next)
         } else if direction < 0, canMoveBack {
             request(.continueBackward(end: end, kept: top))
@@ -1091,8 +955,6 @@ final class TextViewerViewModel {
     }
     func retry() { request(chunks.isEmpty ? .initial : .seek(byteOffset)) }
 
-    /// `atEnd` means the final line of the window is on screen; in the file's final window that
-    /// finishes the book.
     func didScroll(to offset: UInt64, userMoved: Bool, atEnd: Bool, displayID: Int) {
         guard self.displayID == displayID, canNavigate, let document, document.contains(offset) else { return }
         if visibleOffset != offset { visibleOffset = offset }
@@ -1101,9 +963,6 @@ final class TextViewerViewModel {
             waiter.continuation.yield(offset)
             waiter.continuation.finish()
         }
-        // The first report of a published window confirms where it landed; until then the last
-        // confirmed position stays saved. Initial positioning at EOF is not a turn; a real scroll
-        // or turn supersedes the marker.
         let showsEnd = atEnd && !hasFollowingSection
         if let position = positionTracker.position(
             reportedAt: offset, displayID: displayID, userMoved: userMoved,
@@ -1114,7 +973,6 @@ final class TextViewerViewModel {
         if showsEnd { library.readerDidShowEnd(for: selection.id) }
     }
 
-    /// The layout a window shown now gets (`TextLayoutProbe`), reported also before the first window.
     func didLayout(_ layout: TextWindowLayout) {
         windowLayout = layout
     }
@@ -1133,7 +991,6 @@ final class TextViewerViewModel {
         }
         schedulePagination()
         pagesPerScreen = pagination.pagesPerScreen
-        // Spreads began over an indexed window that splits one: reopen it holding whole spreads.
         if pagesPerScreen > 1, let document, let exact = exactPages(of: document), let anchor = readingAnchor,
            !SpreadPaging.isAligned(
                firstPage: exact.firstPageIndex, lastPage: exact.lastPageIndex, bookPageCount: exact.bookPageCount
@@ -1227,7 +1084,6 @@ final class TextViewerViewModel {
         return resolved
     }
 
-    /// Pre-decodes the adjacent 64KB window into `TextChunkCache` when nearing either window boundary.
     private func prefetchAdjacentWindowIfNeeded(localIndex: Int, localCount: Int) {
         guard !ReaderPowerPolicy.shared.reduced, active, !selection.book.isSecretVault,
               let loader, let document else { return }
@@ -1261,11 +1117,6 @@ final class TextViewerViewModel {
         prefetchedBoundary = nil
     }
 
-    // MARK: Exact pagination
-
-    /// Starts indexing the whole file for the reported layout once it has been stable for a
-    /// moment, so the first page paints first and a resize or a settings drag does not start a
-    /// run per step.
     private func schedulePagination() {
         let generation = paginationGeneration
         guard active, mode == .paged, pageLayout != nil, exactIndex == nil, scheduledGeneration != generation,
@@ -1294,8 +1145,6 @@ final class TextViewerViewModel {
         }
     }
 
-    /// From now on paged windows open at indexed pages: the current position is resolved to its
-    /// page once, and that page's window replaces the provisional one.
     private func didFinishPagination(_ index: TextPaginationIndex, generation: Int) {
         guard active, mode == .paged, generation == paginationGeneration, index.pageCount > 0,
               index.fingerprint.typesetting == pageLayout?.key else { return }
@@ -1303,15 +1152,11 @@ final class TextViewerViewModel {
         openExactWindow(at: readingAnchor ?? visibleOffset ?? byteOffset)
     }
 
-    /// Replaces a provisional window with the indexed page holding `offset`. A load in progress
-    /// opens a provisional window first; its first report comes back here.
     private func openExactWindow(at offset: UInt64) {
         guard canNavigate, let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: offset) else { return }
         request(.exact(start: page, open: page, direction: 0, followsSpeech: speech.isActive, anchor: offset))
     }
 
-    /// Something the page cut depends on changed: any index, scheduled run or worker result for
-    /// the old inputs is dropped, and pages are provisional until a new index is ready.
     private func invalidatePagination() {
         paginationGeneration += 1
         paginationDebounce?.cancel()
@@ -1328,7 +1173,6 @@ final class TextViewerViewModel {
     func startReadAloud(from viewportOffset: UInt64?) {
         if speech.isActive { speech.toggle(); return }
         guard canNavigate else { return }
-        // Following the speech moves the saved position, also backward over a cursor.
         positionTracker.pin(nil)
         let start = viewportOffset ?? visibleOffset ?? (byteOffset < fileSize ? byteOffset : contentStart)
         guard let providers = speechProviders(from: { start }) else { return }
@@ -1377,10 +1221,8 @@ final class TextViewerViewModel {
     ) -> (forward: TTSReaderController.SegmentProvider, backward: TTSReaderController.SegmentProvider)? {
         guard let loader, let snapshot = readerSnapshot else { return nil }
         let offsetCache = offsetCacheForSelection
-        // One cursor for both directions: the chunk last handed out and the UTF-16 unit its segment starts at.
         var current: TextChunk?
         var currentStart = 0
-        // After going back over the start of `current`'s own text, forward resumes `current` here.
         var resumeAt: Int?
 
         @MainActor func prepare(
@@ -1426,7 +1268,6 @@ final class TextViewerViewModel {
         }
         let backward: TTSReaderController.SegmentProvider = { [weak self] in
             guard let self, let chunk = current else { return nil }
-            // Speech that started partway into the chunk first goes back over the chunk's own earlier text.
             if currentStart > 0 {
                 let cut = currentStart
                 let segment = try await prepare(chunk, firstUnit: 0, endUnit: cut, owner: self)
@@ -1451,7 +1292,6 @@ final class TextViewerViewModel {
                   offsets.indices.contains(word.location) else { return nil }
             let end = min(NSMaxRange(word), offsets.count)
             let lastByte = offsets[end - 1]
-            // A synth range ending between halves of a surrogate pair still covers that scalar.
             let endByte = offsets[end...].first { $0 > lastByte } ?? bytes.upperBound
             return offsets[word.location]..<endByte
         }
@@ -1473,8 +1313,6 @@ final class TextViewerViewModel {
         return offsets
     }
 
-    /// Read-aloud reached a spread the shown window ends inside: the window from that spread's
-    /// first page (`boundary`), as a turn there loads it (`next(from:)`), keeps following speech.
     func followSpeech(intoSpreadFrom boundary: UInt64, displayID: Int) {
         guard speech.isActive, canNavigate, !isSpeechWindowLoading, self.displayID == displayID,
               let document, boundary > document.firstByteOffset else { return }
@@ -1486,15 +1324,12 @@ final class TextViewerViewModel {
     }
 
     private func followSpokenWordIfNeeded() {
-        // A word in an exact window's layout context (past its last page) is the next window's.
         guard speech.isActive, canNavigate, let word = spokenBytes, let document,
               !document.navigates(word.lowerBound), word.lowerBound < fileSize else { return }
         if let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: word.lowerBound) {
             request(.exact(start: page, open: page, direction: 0, followsSpeech: true, anchor: word.lowerBound))
             return
         }
-        // Continue at the old boundary if it was trimmed inside a decoded chunk. A skipped
-        // segment may be much farther ahead; in that case start at the word's known scalar boundary.
         let decodedEnd = chunks.last?.byteRange.upperBound ?? document.nextWindowByteOffset
         let start = (document.nextWindowByteOffset..<max(document.nextWindowByteOffset, decodedEnd)).contains(word.lowerBound)
             ? document.nextWindowByteOffset : word.lowerBound
@@ -1521,10 +1356,6 @@ final class TextViewerViewModel {
         }
     }
 
-    // MARK: UTF-8 conversion
-
-    /// Rewrites the file as UTF-8 exactly as the reader shows it (the revision of its snapshot),
-    /// keeping the original as `Backups/<id>.bak`.
     func convertToUTF8() {
         guard canConvertToUTF8, let encoding = detectedEncoding, let snapshot = readerSnapshot else { return }
         let book = selection.book
@@ -1548,15 +1379,12 @@ final class TextViewerViewModel {
             } catch LibraryStoreError.textRecoveryPending {
                 throw LibraryStoreError.textRecoveryPending
             } catch {
-                // Not replaced. Once a journal exists the store owns the attempt's files.
-                // A failed removal keeps the preparation marker, so launch drops the rest.
                 if !store.hasJournal(bookID: book.id.uuidString) { try? TextUTF8Converter.discard(prepared, store: store) }
                 throw error
             }
         }
     }
 
-    /// Puts the backed-up original back and moves positions back into its byte offsets.
     func restoreOriginalEncoding() {
         guard canRestoreOriginal else { return }
         let book = selection.book
@@ -1574,7 +1402,6 @@ final class TextViewerViewModel {
             } catch LibraryStoreError.textRecoveryPending {
                 throw LibraryStoreError.textRecoveryPending
             } catch {
-                // The backup stays; only the copy made for this attempt goes.
                 if !store.hasJournal(bookID: book.id.uuidString) {
                     try? FileManager.default.removeItem(at: prepared.restoredFileURL)
                 }
@@ -1591,13 +1418,11 @@ final class TextViewerViewModel {
         let bookID = selection.id
         Task {
             do {
-                // Queued position writes land first; the remap then moves the newest position.
                 _ = try await library.readerSelection(bookID)
                 try await work(library)
                 fileReplacement = .idle
                 reloadAfterFileReplacement()
             } catch LibraryStoreError.textRecoveryPending {
-                // The file was replaced but its record was not updated (or not cleaned up).
                 enterRecoveryPending()
                 notice = String(localized: "파일은 바꿨지만 읽던 위치를 옮기지 못했어요. 다시 시도해 주세요.")
             } catch {
@@ -1608,7 +1433,6 @@ final class TextViewerViewModel {
         }
     }
 
-    /// Asks the store to replay an interrupted replacement, then reopens the new file.
     func retryFileRecovery() {
         guard active, needsFileRecovery, fileReplacement != .replacing else { return }
         let bookID = selection.id
@@ -1630,8 +1454,6 @@ final class TextViewerViewModel {
         conversionState = await store.textConversionState(for: id)
     }
 
-    /// A file replacement is journaled but not recorded: nothing from the old snapshot stays open,
-    /// is shown or is saved, and no window is requested until `retryFileRecovery` replays it.
     private func enterRecoveryPending() {
         speech.stop()
         fileReplacement = .recoveryPending
@@ -1642,15 +1464,12 @@ final class TextViewerViewModel {
         closeDocument(purgeDiskIndex: true)
     }
 
-    /// The library file changed under the open snapshot: drop every cache made from the old bytes
-    /// and reopen at the remapped saved position.
     private func reloadAfterFileReplacement() {
         guard active else { return }
         closeDocument(purgeDiskIndex: true)
         request(.initial)
     }
 
-    /// Closes the open snapshot, its loader and every cache and window made from it.
     private func closeDocument(purgeDiskIndex: Bool = false) {
         jumpReturn.clear()
         loadTask?.cancel()
@@ -1731,11 +1550,8 @@ final class TextViewerViewModel {
     }
 
     private func request(_ movement: Movement, preservingSpeech: Bool = false) {
-        // Until an interrupted replacement is replayed nothing is read; `retryFileRecovery` reopens.
         guard active, fileReplacement != .recoveryPending else { return }
         if !movement.followsSpeech && !preservingSpeech { speech.stop() }
-        // A saved cursor survives only a window that reopens on it (a relayout, the indexed page
-        // replacing a provisional one); any other destination is saved once it lands.
         switch movement {
         case let .seek(target): positionTracker.request(opensAt: target)
         case let .exact(_, _, _, _, anchor): positionTracker.request(opensAt: anchor)
@@ -1749,7 +1565,6 @@ final class TextViewerViewModel {
         let targetMode = mode
         let targetVertical = verticalWriting
         let targetLineBreakMode = lineBreakMode
-        // An exact window is cut from this index; a newer generation drops the result.
         let exactRequest: (index: TextPaginationIndex, generation: Int, wholeSpreads: Bool)? = {
             guard case .exact = movement, let index = exactNavigationIndex else { return nil }
             return (index, paginationGeneration, pagesPerScreen > 1)
@@ -1820,8 +1635,6 @@ final class TextViewerViewModel {
                     )
                     try Task.checkCancellation()
                     guard exactRequest.generation == paginationGeneration else {
-                        // A layout, encoding or reflow change while it loaded: open provisionally at
-                        // the reader's place on that page, not just the page start.
                         request(.seek(exactAnchor ?? opening), preservingSpeech: preservingSpeech)
                         return
                     }
@@ -1856,21 +1669,16 @@ final class TextViewerViewModel {
                 let windowOpening: TextOpening
                 switch movement {
                 case .exact:
-                    // The view opens on the page holding the anchor and keeps it; the reading
-                    // position saved is the page start.
                     windowOpening = .offset(exactAnchor ?? exactOpening ?? document.firstByteOffset)
                 case .previous, .previousTo:
                     windowOpening = .end
                 case let .continueBackward(_, kept):
                     windowOpening = .offset(kept)
                 case .seek where offset < size && document.contains(offset):
-                    // A seek (a direction switch keeping the reading anchor, the slider) opens on the
-                    // page holding its byte, which the view keeps as its anchor.
                     windowOpening = .offset(offset)
                 default:
                     windowOpening = offset == size ? .end : .start
                 }
-                // The shown window stays on screen, still responsive, while the new one is typeset.
                 var preparedWindow: TextPreparedWindow?
                 if !movement.followsSpeech || speech.isActive, let layout = windowLayout {
                     let scrolling = targetMode == .scroll
@@ -1908,22 +1716,14 @@ final class TextViewerViewModel {
                 isLoading = false
                 scanContents(snapshot: snapshot, encoding: detection.encoding)
                 if case .initial = movement {
-                    // Saved progress at the end stays as it was saved. The reopened byte stays
-                    // saved while its page is shown, even once an indexed page starting before it
-                    // replaces the provisional one.
                     byteOffset = offset == size ? size : (document.byteOffset(at: 0) ?? first.byteRange.lowerBound)
                     positionTracker.pin(byteOffset)
                     positionTracker.publish(displayID: displayID, awaitsLanding: false)
                 } else {
-                    // Nothing is saved before the view reports where this window landed (the page
-                    // start it shows): closing in between keeps the last confirmed position. A seek
-                    // to the end only opens there; the report of the whole final line on screen is
-                    // what records the end of the book.
                     positionTracker.publish(displayID: displayID, awaitsLanding: true)
                 }
                 if movement.followsSpeech { followSpokenWordIfNeeded() }
             } catch is CancellationError {
-                // Superseded requests cannot update the page or present an error.
             } catch LibraryStoreError.textRecoveryPending {
                 guard !Task.isCancelled else { return }
                 enterRecoveryPending()
@@ -2000,8 +1800,6 @@ final class TextViewerViewModel {
             fileURL: snapshot.url, encodingOverride: encoding, rules: TextChapterRules(parsing: keywords)
         )
         try Task.checkCancellation()
-        // A rule dropped for time depends on how busy the device was during this scan, so that
-        // result is not kept: the next open scans again instead of keeping the cut-short contents.
         if let key, let token, detection.slowRules.isEmpty {
             _ = try? cache.storeChapters(detection, for: key, token: token)
         }
@@ -2074,7 +1872,6 @@ final class TextViewerViewModel {
         return (loader, snapshot)
     }
 
-    /// Loaded chunks and how `TextViewerDocument` cuts them to whole lines.
     private struct LoadedWindow: Sendable {
         var chunks: [TextChunk] = []
         var fileSize: UInt64 = 0
@@ -2084,8 +1881,6 @@ final class TextViewerViewModel {
         var alignsEnd = true
     }
 
-    /// A following window starts exactly at the current `nextWindowByteOffset`; a previous one ends
-    /// exactly at the current `firstByteOffset` and starts on a line. Nothing is skipped or repeated.
     private nonisolated static func loadWindow(
         from loader: FileTextChunkLoader, moving: Movement, current: TextViewerDocument?,
         offset: UInt64, blocks: Int, encoding: TextEncodingKind
@@ -2105,7 +1900,6 @@ final class TextViewerViewModel {
         case .next:
             guard let current else { return LoadedWindow(fileSize: size) }
             guard current.encoding == encoding else { throw TextLoadingError.readFailed }
-            // Continue from the exact known boundary; a re-seek could realign it in another phase.
             guard let first = try await loader.chunk(startingAt: current.nextWindowByteOffset) else {
                 return LoadedWindow(fileSize: size)
             }
@@ -2122,7 +1916,6 @@ final class TextViewerViewModel {
             guard current.encoding == encoding else { throw TextLoadingError.readFailed }
             guard let last = try await loader.chunk(endingAt: end) else { return LoadedWindow(fileSize: size) }
             let chunks = try await backward(from: last, loader: loader, blocks: blocks)
-            // Without anything before the shown window, the plain previous window still moves back.
             guard let first = chunks.first, first.byteRange.lowerBound < current.firstByteOffset else {
                 return try await loadWindow(
                     from: loader, moving: .previous, current: current, offset: offset, blocks: blocks,
@@ -2135,7 +1928,6 @@ final class TextViewerViewModel {
             )
         case .initial, .seek:
             if offset == size {
-                // Asking at EOF yields at most the final scalar. Walk backward for a readable window.
                 let last = try await loader.chunk(at: offset)
                 let chunks = try await backward(from: last, loader: loader, blocks: blocks)
                 return LoadedWindow(chunks: chunks, fileSize: size, alignsStart: true)
@@ -2143,18 +1935,11 @@ final class TextViewerViewModel {
             let first = try await loader.chunk(at: offset)
             return LoadedWindow(chunks: try await forward(from: first, loader: loader, blocks: blocks), fileSize: size)
         case .exact:
-            // Indexed windows load through `loadExactWindow`, never here.
             assertionFailure("An indexed window request reached the provisional window loader.")
             throw TextLoadingError.readFailed
         }
     }
 
-    /// A window of whole indexed pages from page `start` through at least page `open`, as many as
-    /// fit in `exactWindowBytes`. Its text comes from `TextDisplayStream`, the stream the index was
-    /// cut from, and continues past the last page through that page's paragraph so the last page
-    /// lays out exactly as it was measured.
-    /// With `wholeSpreads` the window starts on an even page and ends on an odd one (or the book's
-    /// last), so no two-page spread is split between windows.
     private nonisolated static func loadExactWindow(
         from loader: FileTextChunkLoader, index: TextPaginationIndex, start requestedStart: Int, open: Int,
         reflow: TextReflow.Plan, encoding: TextEncodingKind, wholeSpreads: Bool
@@ -2179,7 +1964,6 @@ final class TextViewerViewModel {
             guard let next = try await loader.chunk(after: tail) else { break }
             chunks.append(next)
         }
-        // The last page's layout runs through its paragraph end (`TextWindowPager.layoutRange`).
         let window = try await TextDisplayWindow.read(
             loader: loader, reflow: reflow, from: first, to: end, layoutPageStart: pages[last].startByteOffset
         )
@@ -2222,9 +2006,6 @@ final class TextViewerViewModel {
         return chunks.reversed()
     }
 
-    /// Cuts the loaded chunks to the window's source bytes, then shows those bytes as the display
-    /// stream (and so the index and every exact window) has them: reflow is never decided at this
-    /// window's own edges.
     private nonisolated static func readDisplay(
         _ window: LoadedWindow, from loader: FileTextChunkLoader, snapshot: TextReaderSnapshot, contentStart: UInt64,
         reflow: TextReflow.Plan, encoding: TextEncodingKind, offsetCache: TextChunkOffsetCache?
@@ -2234,7 +2015,6 @@ final class TextViewerViewModel {
             startingAt: window.start, alignsStart: window.alignsStart, startingBefore: window.startsBefore,
             alignsEnd: window.alignsEnd, offsetCache: offsetCache
         )
-        // Without reflow the decoded units are the stream's units.
         if reflow != .preserve, display.firstByte < display.endByte {
             display = try await TextDisplayWindow.read(
                 loader: loader, reflow: reflow, from: display.firstByte, to: display.endByte
@@ -2247,8 +2027,6 @@ final class TextViewerViewModel {
         return (anchors, document)
     }
 
-    /// Saves `offset` as the reading position, debounced; `immediately` queues the write at once
-    /// (also a still pending one for the same offset), ordered before any later move's write.
     private func setPosition(_ offset: UInt64, immediately: Bool = false) {
         guard fileSize > 0, fileReplacement != .recoveryPending else { return }
         let next = min(offset, fileSize)
@@ -2281,11 +2059,7 @@ final class TextViewerViewModel {
     }
 }
 
-// MARK: Translation
-
 extension TextViewerViewModel {
-    /// Paragraphs of the shown window from the one at the reading position on, about
-    /// `maxCharacters` long in total, for the translation sheet.
     func translationParagraphs(maxCharacters: Int) -> [String] {
         guard canNavigate, let document, !document.text.isEmpty else { return [] }
         let anchor = visibleOffset ?? byteOffset

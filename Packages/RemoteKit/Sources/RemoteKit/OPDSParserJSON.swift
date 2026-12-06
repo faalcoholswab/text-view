@@ -82,7 +82,6 @@ extension OPDSParser {
         if properties.contains(.encrypted) { return true }
         if let amount = properties.object(.price)?.value(Decimal.self, .value), amount != 0 { return true }
 
-        // Indirect types can disqualify the link, but never make the outer format importable.
         var levels: [UnkeyedDecodingContainer] = []
         if let object = properties.object(.indirectAcquisition) {
             if isDRMType(object.string(.type)) { return true }

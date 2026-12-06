@@ -3,8 +3,6 @@ import Observation
 import os
 import ReaderCore
 
-/// App-wide thermal and Low Power Mode state. Views read `reduced`/`critical` (observed); decode
-/// queues and other actors read the lock-protected `current` snapshot without hopping to the main actor.
 @Observable
 @MainActor
 final class ReaderPowerPolicy {

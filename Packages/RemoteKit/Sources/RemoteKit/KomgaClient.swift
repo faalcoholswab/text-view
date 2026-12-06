@@ -1,10 +1,8 @@
 import Foundation
 import ReaderCore
 
-/// Komga REST v1. Directory IDs identify libraries or series, and file IDs identify books.
 public struct KomgaClient: RemoteHTTPDownloadLibrary {
     public struct ReadProgress: Codable, Sendable, Hashable {
-        /// Komga page numbers are one-based; omit the page when marking a book completed.
         public var page: Int?
         public var completed: Bool?
 
@@ -70,7 +68,6 @@ public struct KomgaClient: RemoteHTTPDownloadLibrary {
         }
     }
 
-    /// Pulls the current user's progress from the book DTO; nil means no progress was recorded.
     public func readProgress(for item: RemoteItem.ID, on server: RemoteServer) async throws -> ReadProgress? {
         try await fetchBook(item, on: server).readProgress?.payload
     }
@@ -83,8 +80,7 @@ public struct KomgaClient: RemoteHTTPDownloadLibrary {
                                                 completed: progress.completed == true, updatedAt: date,
                                                 serverVersion: date == nil ? nil : progress.lastModified)
         }
-        // BookLifecycle.kt separates page updates (DiViNa-compatible EPUB only) from
-        // markReadProgressCompleted, which accepts any EPUB.
+        // Komga's BookLifecycle.kt allows marking any EPUB read, but only DiViNa EPUBs accept page updates.
         let isEPUB = book.media?.mediaType?.lowercased() == "application/epub+zip" || book.fileExtension == "epub"
         return .init(pageCount: book.media?.pagesCount, position: position,
                      supportsPageUpdates: !isEPUB || book.media?.epubDivinaCompatible == true)

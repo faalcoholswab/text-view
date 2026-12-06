@@ -20,7 +20,6 @@ final class RemoteRangeInvalidationTests: XCTestCase {
             _ = try await prefetch.value
             XCTFail("A cancelled prefetch returned bytes")
         } catch is CancellationError {
-            // Its only waiter is gone before the server answers.
         }
         await transport.releaseChangedResponse()
 

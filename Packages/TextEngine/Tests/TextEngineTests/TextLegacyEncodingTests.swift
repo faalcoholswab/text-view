@@ -93,8 +93,7 @@ final class TextLegacyEncodingTests: XCTestCase {
     }
 
     func testShiftJISASCIIOverlappingTrailAndCheckpointSeek() async throws {
-        // 83 5C is ソ, not a lead followed by a backslash. 8A BF is 漢 and
-        // its two high bytes also exercise a long run with ambiguous phase.
+        // 83 5C is ソ, not a lead plus backslash; 8A BF (漢) makes an ambiguous-phase run.
         var bytes: [UInt8] = [0x83, 0x5C, 0x5C, 0x0A]
         bytes += Array(repeating: [UInt8(0x8A), 0xBF], count: 150_000).flatMap { $0 }
         let url = try waveFile(bytes)

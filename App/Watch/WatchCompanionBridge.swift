@@ -19,7 +19,6 @@ private final class WatchReply: @unchecked Sendable {
 }
 
 extension TTSReaderController {
-    // Preparation is already a play request even though the synthesizer has not begun speaking.
     var ecosystemPlaybackRequested: Bool { isActive && !isPaused }
 }
 
@@ -76,7 +75,6 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             try session.updateApplicationContext(dictionary)
             lastSent = snapshot
         } catch {
-            // Activation and pairing can change between the capability check and this call.
         }
     }
 

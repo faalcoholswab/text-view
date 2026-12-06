@@ -3,23 +3,18 @@ import Foundation
 import ReaderCore
 import TextEngine
 
-/// The document behind an opened chapter-based book.
 enum EPUBBookContent: Sendable {
     case epub(EPUBPackage)
     case html(HTMLBookDocument)
 }
 
-/// A single HTML library file. It is decoded on first use and kept only until the viewer
-/// closes or memory runs low; it is the whole book, so it is never larger than the HTML limit.
 final class HTMLBookDocument: @unchecked Sendable {
-    /// The one path the web view may load for an HTML book; relative resources are never served.
     static let documentPath = "document.html"
 
     let fileURL: URL
     private let encodingOverride: TextEncodingKind?
     private let lock = NSLock()
     private var cached: String?
-    /// Bumped by `purge`; a decode that started before the purge does not refill the cache.
     private var generation = 0
 
     init(fileURL: URL, encodingOverride: TextEncodingKind?) {
@@ -44,8 +39,6 @@ final class HTMLBookDocument: @unchecked Sendable {
         }
     }
 
-    /// TextEngine detects the encoding exactly as for plain text; the result is served as UTF-8.
-    /// Also decodes Markdown sources (`ConvertedBookStore`, the raw source view).
     static func decode(
         _ url: URL, encodingOverride: TextEncodingKind?, beforeChunk: (@Sendable () async throws -> Void)? = nil
     ) async throws -> String {
@@ -77,13 +70,10 @@ struct EPUBLinkTarget: Sendable, Equatable {
     let fragment: String?
 }
 
-/// Bytes answered to one scheme request.
 struct EPUBServedResource: Sendable {
     let data: Data
     let mimeType: String
-    /// Generated or transcoded text is always UTF-8; book files keep their own declaration.
     let charset: String?
-    /// Read-budget bytes `data` holds until WebKit has it; the scheme handler releases them.
     var reservation: EPUBByteReservation? = nil
 
     var contentType: String { charset.map { "\(mimeType); charset=\($0)" } ?? mimeType }
@@ -91,7 +81,6 @@ struct EPUBServedResource: Sendable {
 
 enum EPUBImageBytes: Sendable {
     case raster(Data)
-    /// An SVG document the zoom view loads through the book's scheme handler.
     case vector(URL)
 }
 
@@ -99,28 +88,18 @@ enum EPUBServeError: Error {
     case notFound, unsupportedType, tooLarge
 }
 
-/// What the viewer hands to WebKit, shared with the import check so a book is rejected only for
-/// files the viewer would actually serve. Spine documents are capped by `EPUBLimits.maxChapterBytes`,
-/// everything else by `resourceCap`.
 enum EPUBServePolicy {
-    /// Spine documents loaded as a page.
     static let chapterTypes: Set<String> = ["application/xhtml+xml", "text/html", "image/svg+xml"]
-    /// Bitmaps the web view shows and the zoom view decodes.
     static let rasterImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
-    /// An SVG drawing the reader tapped (an inline `<svg>` or a `data:` image), held for the zoom view.
     static let maxStagedVectorBytes = 8 * 1_024 * 1_024
-    /// Upper bound for decoded raster `data:` URLs tapped for the zoom view.
     static let maxDataURLBytes = 16 * 1_024 * 1_024
 
-    /// Lowercased type without parameters, aliases (such as `image/jpg`) resolved.
     static func baseType(_ mimeType: String) -> String {
         let base = String(mimeType.split(separator: ";", maxSplits: 1).first ?? "")
             .trimmingCharacters(in: .whitespaces).lowercased()
         return base.isEmpty ? base : EPUBMediaType.mimeType(forPath: "", declared: base)
     }
 
-    /// Non-spine files served on request: stylesheets, PNG/JPEG/GIF/WebP and SVG images, fonts.
-    /// Scripts, media, other documents, and any other type are never served.
     static func servesResource(_ mimeType: String) -> Bool {
         let type = baseType(mimeType)
         return type == "text/css" || type == "image/svg+xml" || rasterImageTypes.contains(type) || EPUBMediaType.isFont(type)
@@ -129,7 +108,6 @@ enum EPUBServePolicy {
     static func resourceCap(_ limits: EPUBLimits) -> UInt64 { limits.maxResourceBytes }
 }
 
-/// SVG drawings staged for the zoom view, by random name; dropped on dismissal or purge.
 private final class EPUBStagedVectors: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
@@ -145,14 +123,11 @@ private final class EPUBStagedVectors: @unchecked Sendable {
     func removeAll() { lock.withLock { items.removeAll() } }
 }
 
-/// A prepared chapter document in `EPUBContentServer`'s chapter cache.
 private struct EPUBPreparedChapterKey: Hashable, Sendable {
     let chapter: Int
     let mode: EPUBRenderMode
 }
 
-/// Memory-budgeted LRU cache for shared book subresources (stylesheets, fonts, and small recurring images)
-/// so turning chapters across a 1,000+ chapter book does not repeatedly inflate the same assets from the ZIP.
 private final class EPUBSubresourceCache: @unchecked Sendable {
     private struct Entry {
         let path: String
@@ -162,8 +137,6 @@ private final class EPUBSubresourceCache: @unchecked Sendable {
 
     static let maxBytes = 20 * 1_024 * 1_024
     static let maxSingleEntryBytes = 1 * 1_024 * 1_024
-    /// Embedded fonts (CJK faces are often several megabytes) and stylesheets are requested again by
-    /// every chapter document; above the image limit they would be inflated from the ZIP each time.
     static let maxSharedAssetBytes = 8 * 1_024 * 1_024
     static let maxEntries = 32
 
@@ -209,17 +182,11 @@ private final class EPUBSubresourceCache: @unchecked Sendable {
     }
 }
 
-/// Answers the requests of one opened book's web view. Book content is served from
-/// `tv-epub://<content host>/<archive path>` (a spine document only with `?c=<chapter index>`,
-/// which binds it to that spine item even when several share one file), text-only chapters from
-/// `tv-epub://<text host>/<chapter index>`, and drawings staged for the zoom view from
-/// `tv-epub://<vector host>/<name>.svg`. The hosts are random per opened book, so a page can
-/// never address another book or another session. Call `serve` off the main actor.
+// Per-open hosts isolate book sessions; spine indices distinguish items that share a file.
 final class EPUBContentServer: Sendable {
     static let scheme = "tv-epub"
     static let contentSecurityPolicy =
         "default-src 'none'; img-src tv-epub: data:; style-src 'unsafe-inline' tv-epub:; font-src tv-epub: data:; script-src 'none'; form-action 'none'; base-uri 'none';"
-    /// Placed first in every served document's head: the policy above and a phone-width layout.
     static let headMarkup =
         "<meta http-equiv=\"Content-Security-Policy\" content=\"\(contentSecurityPolicy)\"/>"
         + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>"
@@ -232,14 +199,10 @@ final class EPUBContentServer: Sendable {
     let chapterTitles: [String]
     let language: String?
     private let staged = EPUBStagedVectors()
-    /// The current chapter and its prefetched neighbours, ready to serve, so crossing a chapter
-    /// boundary skips ZIP decompression, the XML conformance scan and head injection.
     private let preparedChapters = EPUBCoalescingCache<EPUBPreparedChapterKey, EPUBServedResource>(
         maxCost: 12 * 1_024 * 1_024, maxEntries: 6, cost: { $0.data.count }
     )
     private let subresources = EPUBSubresourceCache()
-    /// WebKit asks for a chapter's images all at once; reads wait their turn so the decompressed
-    /// bytes held at once stay within this budget (or one oversized file).
     private let subresourceReads = EPUBByteBudget(capacity: 32 * 1_024 * 1_024)
 
     init(content: EPUBBookContent, chapterPaths: [String], chapterTitles: [String], language: String?) {
@@ -255,7 +218,6 @@ final class EPUBContentServer: Sendable {
 
     var chapterCount: Int { chapterTitles.count }
 
-    /// The document URL for one chapter; `token` makes every load of a chapter distinct.
     func documentURL(chapter: Int, mode: EPUBRenderMode, token: Int) -> URL? {
         guard chapterPaths.indices.contains(chapter) else { return nil }
         var components = URLComponents()
@@ -297,7 +259,6 @@ final class EPUBContentServer: Sendable {
                 return try await preparedChapter(chapter, mode: .richWithImages)
             }
             if let cached = subresources.resource(forPath: path) { return cached }
-            // The type is known from the path and manifest, so refused files are never decompressed.
             guard let declaredType = package.mimeType(atPath: path),
                   EPUBServePolicy.servesResource(declaredType) else { throw EPUBServeError.unsupportedType }
             let cap = EPUBServePolicy.resourceCap(package.limits)
@@ -323,7 +284,6 @@ final class EPUBContentServer: Sendable {
         }
     }
 
-    /// Pre-loads and prepares the given chapters into the memory-budgeted LRU cache off the main actor.
     func prefetch(chapters: [Int], mode: EPUBRenderMode) async {
         for chapter in chapters where chapterPaths.indices.contains(chapter) {
             if Task.isCancelled || ReaderPowerPolicy.current.reduced { return }
@@ -357,8 +317,6 @@ final class EPUBContentServer: Sendable {
         }
     }
 
-    /// Where an in-book link leads, or nil when it leaves the book or names no chapter. A link to
-    /// the file of `currentChapter` stays in that chapter, even when other spine items share the file.
     func linkTarget(for url: URL, currentChapter: Int?) -> EPUBLinkTarget? {
         guard let parts = Self.parts(of: url), parts.host == contentHost else { return nil }
         let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment.flatMap { $0.isEmpty ? nil : $0 }
@@ -376,9 +334,6 @@ final class EPUBContentServer: Sendable {
         }
     }
 
-    /// Runs `body` with the bytes of an image a reader tapped: a book image, an SVG chapter, or an
-    /// inline `data:` image. A book image is read within the subresource budget and holds its
-    /// share until `body` returns.
     func withImageBytes<T>(for source: String, _ body: (EPUBImageBytes) throws -> T) async throws -> T {
         try Task.checkCancellation()
         if source.prefix(5).lowercased() == "data:" {
@@ -398,7 +353,6 @@ final class EPUBContentServer: Sendable {
               case let .epub(package) = content else { throw EPUBServeError.notFound }
         let path = try package.resolve(parts.encodedPath, relativeTo: "")
         if let chapter = Self.chapterQuery(of: url) {
-            // A tapped SVG chapter: the zoom view loads the same spine item.
             guard Self.chapter(chapter, of: package, isAt: path),
                   Self.chapterType(package.chapters[chapter]) == "image/svg+xml",
                   let documentURL = documentURL(chapter: chapter, mode: .richWithImages, token: 0) else {
@@ -406,7 +360,6 @@ final class EPUBContentServer: Sendable {
             }
             return try body(.vector(documentURL))
         }
-        // The zoom view loads an SVG file itself; anything else but a bitmap is never read.
         let mime = EPUBServePolicy.baseType(package.mimeType(atPath: path) ?? "")
         if mime == "image/svg+xml" { return try body(.vector(contentURL(encodedPath: Self.encodedPath(path)))) }
         guard EPUBServePolicy.rasterImageTypes.contains(mime) else { throw EPUBServeError.unsupportedType }
@@ -416,7 +369,6 @@ final class EPUBContentServer: Sendable {
         }
     }
 
-    /// Holds an SVG drawing for the zoom view and returns the address it is served from.
     func stageVector(_ data: Data) throws -> URL {
         guard !data.isEmpty, data.count <= EPUBServePolicy.maxStagedVectorBytes else { throw EPUBServeError.tooLarge }
         var components = URLComponents()
@@ -427,7 +379,6 @@ final class EPUBContentServer: Sendable {
         return url
     }
 
-    /// Drops a staged drawing; book addresses are left alone.
     func releaseVector(_ url: URL) {
         guard let parts = Self.parts(of: url), parts.host == vectorHost else { return }
         staged.remove(named: parts.encodedPath)
@@ -438,7 +389,6 @@ final class EPUBContentServer: Sendable {
         components.scheme = Self.scheme
         components.host = contentHost
         components.percentEncodedPath = encodedPath.hasPrefix("/") ? encodedPath : "/" + encodedPath
-        // Scheme and host are fixed ASCII and the path is percent-encoded, so this always forms.
         return components.url ?? URL(fileURLWithPath: "/")
     }
 
@@ -456,15 +406,12 @@ final class EPUBContentServer: Sendable {
         }
     }
 
-    /// Drops cached chapters, subresources, staged vectors, and the decoded HTML document.
     func purge() {
         staged.removeAll()
         preparedChapters.purge()
         subresources.removeAll()
         if case let .html(document) = content { document.purge() }
     }
-
-    // MARK: Serving
 
     private static let pathComponentAllowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;?#"))
 
@@ -473,20 +420,17 @@ final class EPUBContentServer: Sendable {
             .map { $0.addingPercentEncoding(withAllowedCharacters: pathComponentAllowed) ?? "" }
             .joined(separator: "/")
     }
-    /// Lowercased host and the percent-encoded path without its leading slash.
     private static func parts(of url: URL) -> (host: String, encodedPath: String)? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == scheme, let host = components.host?.lowercased() else { return nil }
         return (host, String(components.percentEncodedPath.drop { $0 == "/" }))
     }
 
-    /// The spine index an app-generated document address carries; book references never have one.
     private static func chapterQuery(of url: URL) -> Int? {
         URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
             .first { $0.name == "c" }?.value.flatMap { Int($0) }
     }
 
-    /// Whether spine item `index` is the file at the resolved archive `path`.
     private static func chapter(_ index: Int, of package: EPUBPackage, isAt path: String) -> Bool {
         guard package.chapters.indices.contains(index) else { return false }
         let chapterPath = package.chapters[index].path
@@ -498,8 +442,7 @@ final class EPUBContentServer: Sendable {
         EPUBServePolicy.baseType(EPUBMediaType.mimeType(forPath: chapter.path, declared: chapter.mediaType))
     }
 
-    /// The bytes and type of the spine item itself. XHTML that is not well-formed XML would stop
-    /// at the first error in WebKit's XML parser, so it is served as HTML instead (same policy).
+    // WebKit's XML parser stops at the first error; serve malformed XHTML as HTML.
     private static func chapterDocument(_ index: Int, from package: EPUBPackage) throws -> EPUBServedResource {
         var mime = chapterType(package.chapters[index])
         guard EPUBServePolicy.chapterTypes.contains(mime) else { throw EPUBServeError.unsupportedType }
@@ -507,14 +450,12 @@ final class EPUBContentServer: Sendable {
         var charset: String?
         if mime == "application/xhtml+xml", try !EPUBMarkupCheck.isWellFormedXML(data) {
             mime = "text/html"
-            // The HTML parser would not default to XML's UTF-8.
             charset = xmlCharset(of: data)
         }
         let served = mime == "image/svg+xml" ? data : injectingHead(into: data, allowsPrepend: mime == "text/html")
         return EPUBServedResource(data: served, mimeType: mime, charset: charset)
     }
 
-    /// The XML declaration's encoding, or UTF-8 (XML's default); nil when a byte order mark decides.
     private static func xmlCharset(of data: Data) -> String? {
         let head = [UInt8](data.prefix(256))
         if head.starts(with: [0xFE, 0xFF]) || head.starts(with: [0xFF, 0xFE]) || head.prefix(4).contains(0) { return nil }
@@ -529,7 +470,6 @@ final class EPUBContentServer: Sendable {
         guard let start = declaration.indices.first(where: { index in
             index > 0 && isSpace(declaration[index - 1]) && declaration[index...].starts(with: key)
         }) else { return "utf-8" }
-        // EncodingDecl ::= S 'encoding' Eq ('"' EncName '"' | "'" EncName "'"), Eq ::= S? '=' S?
         var index = start + key.count
         while index < declaration.count, isSpace(declaration[index]) { index += 1 }
         guard index < declaration.count, declaration[index] == 0x3D else { return "utf-8" }
@@ -540,7 +480,6 @@ final class EPUBContentServer: Sendable {
         index += 1
         guard let close = declaration[index...].firstIndex(of: quote) else { return "utf-8" }
         let name = declaration[index..<close]
-        // EncName ::= [A-Za-z] ([A-Za-z0-9._] | '-')*
         let isLetter = { (byte: UInt8) in (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) }
         guard let first = name.first, isLetter(first), name.count <= 40,
               name.allSatisfy({ isLetter($0) || (0x30...0x39).contains($0) || $0 == 0x2E || $0 == 0x5F || $0 == 0x2D })
@@ -561,8 +500,6 @@ final class EPUBContentServer: Sendable {
         }
         try Task.checkCancellation()
         let paragraphs = extraction.paragraphs
-        // Empty spans carry the source ids, so fragment links and TOC entries land on their
-        // paragraph; they add no text, so search positions are unchanged.
         let spans = { (paragraph: Int) -> String in
             (extraction.anchors[paragraph] ?? []).map { "<span id=\"\(Self.escaped($0))\"></span>" }.joined()
         }
@@ -583,8 +520,6 @@ final class EPUBContentServer: Sendable {
         return EPUBServedResource(data: Data(html.utf8), mimeType: "text/html", charset: "utf-8")
     }
 
-    /// Escapes per Unicode scalar: a delimiter followed by a combining mark forms one `Character`
-    /// that compares unequal to the bare delimiter, so a `Character` switch would let it through.
     static func escaped(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
@@ -600,11 +535,6 @@ final class EPUBContentServer: Sendable {
         return String(result)
     }
 
-    // MARK: Head injection
-
-    /// Inserts `headMarkup` right after the document's `<head>` start tag (or a new head after
-    /// `<html>`), keeping XHTML well formed. Documents in a non-ASCII-compatible encoding are left
-    /// alone; the response header carries the same policy.
     static func injectingHead(into data: Data, allowsPrepend: Bool) -> Data {
         let meta = Array(headMarkup.utf8)
         enum Insertion {
@@ -642,8 +572,6 @@ final class EPUBContentServer: Sendable {
         return result
     }
 
-    /// Index of the `>` closing the first `<name …>` start tag, honoring quoted attribute values
-    /// and skipping HTML/XML comments, processing instructions, and CDATA sections.
     private static func startTagEnd(_ name: String, in bytes: UnsafeBufferPointer<UInt8>) -> Int? {
         let pattern = Array(("<" + name).utf8)
         let commentOpen = Array("<!--".utf8)
@@ -730,8 +658,6 @@ final class EPUBContentServer: Sendable {
         }
         return true
     }
-
-    // MARK: data: URLs
 
     private enum DataImage {
         case raster(Data)

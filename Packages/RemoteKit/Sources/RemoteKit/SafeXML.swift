@@ -3,18 +3,11 @@ import Foundation
 import FoundationXML
 #endif
 
-/// A small namespace-aware element tree for untrusted server XML (WebDAV multistatus, OPDS Atom,
-/// OpenSearch). Documents with a DTD or entity declarations are rejected before parsing, so external
-/// entities and entity expansion bombs never reach the XML parser.
 struct SafeXMLElement: Sendable, Hashable {
-    /// Namespace URI, or nil when the element is in no namespace.
     let namespace: String?
-    /// Local name without any prefix.
     let name: String
-    /// Attributes keyed by their name as written (`href`, `xml:lang`).
     let attributes: [String: String]
     let children: [SafeXMLElement]
-    /// Character data directly inside this element, including CDATA, untrimmed.
     let text: String
 
     func children(_ name: String, namespace: String?) -> [SafeXMLElement] {
@@ -37,7 +30,6 @@ enum SafeXML {
         static let standard = Limits(maxBytes: 8 * 1024 * 1024, maxElements: 200_000, maxDepth: 64)
     }
 
-    /// Throws `RemoteLibraryError.invalidResponse` for malformed, oversized, or DTD-bearing documents.
     static func parse(_ data: Data, limits: Limits = .standard) throws -> SafeXMLElement {
         guard data.count <= limits.maxBytes, !containsDeclaration(data) else {
             throw RemoteLibraryError.invalidResponse
@@ -54,8 +46,7 @@ enum SafeXML {
         return root
     }
 
-    /// `<!DOCTYPE` or `<!ENTITY` anywhere, compared ASCII case-insensitively. UTF-16 and UTF-32
-    /// documents are rejected outright because the scan only understands ASCII-compatible bytes.
+    // Reject UTF-16 and UTF-32 because the DTD and entity preflight checks only ASCII-compatible bytes.
     private static func containsDeclaration(_ data: Data) -> Bool {
         if data.prefix(4).contains(0) { return true }
         if data.starts(with: [0xFE, 0xFF]) || data.starts(with: [0xFF, 0xFE]) { return true }

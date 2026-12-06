@@ -13,7 +13,6 @@ enum FirstLaunchOnboarding {
 }
 
 extension LibraryStoreActor {
-    /// Unlike the public catalog, this checks for any record without loading or exposing vault data.
     func isEmptyForFirstLaunch() throws -> Bool {
         try modelContext.fetchCount(FetchDescriptor<BookRecord>()) == 0
     }

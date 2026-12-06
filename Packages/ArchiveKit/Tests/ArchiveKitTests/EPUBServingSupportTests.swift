@@ -2,7 +2,6 @@
 import Foundation
 import XCTest
 
-/// Thread-safe counters and gates the computations under test report to.
 private final class Probe: @unchecked Sendable {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
@@ -28,7 +27,6 @@ private final class Probe: @unchecked Sendable {
 
     func drop(_ bytes: UInt64) { lock.withLock { current -= bytes } }
 
-    /// Suspends until `release`, or until the calling task is cancelled.
     func waitForRelease() async throws {
         while !isOpen {
             try Task.checkCancellation()
@@ -69,7 +67,6 @@ final class EPUBCoalescingCacheTests: XCTestCase {
         XCTAssertEqual(probe.count("compute"), 1)
     }
 
-    /// A memory warning during a chapter load used to cancel the load the web view was waiting for.
     func testPurgeDuringComputationAnswersWaitingCallersButStoresNothing() async throws {
         let cache = makeCache()
         let probe = Probe()
@@ -148,7 +145,6 @@ final class EPUBCoalescingCacheTests: XCTestCase {
         XCTAssertEqual(probe.count("compute"), 1)
     }
 
-    /// Prefetches used to run at user-initiated priority, competing with the chapter on screen.
     func testComputationRunsAtThePriorityOfTheCallerThatStartedIt() async throws {
         let cache = makeCache()
         let probe = Probe()
@@ -176,13 +172,13 @@ final class EPUBCoalescingCacheTests: XCTestCase {
         }
         _ = try await value(1, "aaaa")
         _ = try await value(2, "bbbb")
-        _ = try await value(1, "aaaa")       // 1 is now the most recent
-        _ = try await value(3, "cccc")       // the count limit evicts 2
+        _ = try await value(1, "aaaa")
+        _ = try await value(3, "cccc")
         _ = try await value(1, "aaaa")
         _ = try await value(2, "bbbb")
         XCTAssertEqual(probe.count("1"), 1)
         XCTAssertEqual(probe.count("2"), 2)
-        _ = try await value(4, "ddddddd")    // cost 7 + 4 > 10 evicts the oldest
+        _ = try await value(4, "ddddddd")
         _ = try await value(5, String(repeating: "e", count: 11))
         _ = try await value(5, String(repeating: "e", count: 11))
         XCTAssertEqual(probe.count("5"), 2, "a value above the whole budget is never stored")
@@ -248,8 +244,6 @@ final class EPUBByteBudgetTests: XCTestCase {
 }
 
 #if compiler(>=6.0)
-/// Runs the jobs of tasks that prefer it only when pumped, so a test decides what happens
-/// between a continuation's resumption and the code after it.
 @available(macOS 15.0, iOS 18.0, *)
 private final class PumpedExecutor: TaskExecutor, @unchecked Sendable {
     private let lock = NSLock()
@@ -260,7 +254,6 @@ private final class PumpedExecutor: TaskExecutor, @unchecked Sendable {
         lock.withLock { jobs.append(job) }
     }
 
-    /// Runs queued jobs, and the jobs they queue, until none is left.
     func drain() {
         while let job = lock.withLock({ jobs.isEmpty ? nil : jobs.removeFirst() }) {
             job.runSynchronously(on: asUnownedTaskExecutor())
@@ -286,7 +279,6 @@ final class EPUBByteReservationTests: XCTestCase {
         let granted = try await waiter.value
         XCTAssertEqual(granted, 4)
         held = nil
-        // Only the first release counted: all ten bytes are free once the second reservation is gone.
         let whole = try await budget.reserve(10)
         XCTAssertEqual(whole.bytes, 10)
         whole.release()
@@ -298,7 +290,6 @@ final class EPUBByteReservationTests: XCTestCase {
     }
 
     #if compiler(>=6.0)
-    /// A waiter whose grant was dequeued, then cancelled before it resumed, used to read anyway.
     func testWaiterCancelledAfterItsGrantGivesTheBytesBackUnread() async throws {
         guard #available(macOS 15.0, iOS 18.0, *) else { throw XCTSkip("needs task executors") }
         let budget = EPUBByteBudget(capacity: 10)
@@ -313,9 +304,9 @@ final class EPUBByteReservationTests: XCTestCase {
                 probe.bump(error is CancellationError ? "cancelled" : "failed")
             }
         }
-        executor.drain()             // the waiter is now queued in the budget
-        holding.release()            // dequeues it and grants its bytes
-        waiter.cancel()              // before its resumption runs
+        executor.drain()
+        holding.release()
+        waiter.cancel()
         executor.drain()
         await waiter.value
         XCTAssertEqual(probe.count("read"), 0)
@@ -327,7 +318,6 @@ final class EPUBByteReservationTests: XCTestCase {
 }
 
 final class EPUBLargeBookSupportTests: XCTestCase {
-    /// The isolated-scalar scan of a long text stops for cancellation; plain normalization does not.
     func testIsolatedScanChecksForCancellation() async throws {
         let text = String(repeating: "가나다라", count: 50_000)
         let scan = Task.detached { () -> (Bool, String) in
@@ -359,7 +349,6 @@ final class EPUBLargeBookSupportTests: XCTestCase {
         XCTAssertNil(book.mimeType(atPath: "../escape.png"))
     }
 
-    /// Every scalar the NFC shortcut returns unchanged is one Foundation's NFC also leaves alone.
     func testNormalizationShortcutAgreesWithFoundation() {
         var scalars = String.UnicodeScalarView()
         for value in UInt32(1)...0xFFFF {
@@ -368,7 +357,6 @@ final class EPUBLargeBookSupportTests: XCTestCase {
         let isolated = String(scalars)
         XCTAssertTrue(isolated.unicodeScalars.elementsEqual(isolated.precomposedStringWithCanonicalMapping.unicodeScalars))
         XCTAssertTrue(EPUBSearchEngine.normalized(isolated).unicodeScalars.elementsEqual(isolated.unicodeScalars))
-        // A conjoining jamo or a combining mark is not isolated, so Foundation decides.
         for text in ["\u{AC00}\u{11A8}", "가나e\u{301}"] {
             XCTAssertTrue(EPUBSearchEngine.normalized(text).unicodeScalars
                 .elementsEqual(text.precomposedStringWithCanonicalMapping.unicodeScalars), text)
@@ -376,8 +364,7 @@ final class EPUBLargeBookSupportTests: XCTestCase {
         XCTAssertEqual(Array(EPUBSearchEngine.normalized("e\u{301}").unicodeScalars), ["\u{E9}"])
     }
 
-    /// Text of isolated scalars takes the extractor's scalar path; U+E000 (a single-scalar
-    /// `Character` outside that set) sends the same text down the `Character` path instead.
+    // U+E000 is a single-scalar Character outside the isolated set, forcing the Character path.
     func testIsolatedScalarTextExtractsLikeTheCharacterPath() throws {
         let alphabet = ["x", "x", "가", "한", "b", " ", " ", "\t", "\n", "\r", "\r\n", "\u{A0}", "“", "。"]
         var seed: UInt64 = 0x5EED

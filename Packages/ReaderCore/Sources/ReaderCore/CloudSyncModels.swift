@@ -1,7 +1,5 @@
 import Foundation
 
-/// What a synced record describes. The raw value is the prefix of the record name; `recordType`
-/// is the CloudKit record type.
 public enum CloudSyncRecordKind: String, Codable, CaseIterable, Sendable, Hashable {
     case bookMeta, readingProgress, bookmark, annotation, folder, tag, collection, readingStats, viewerSettings
 
@@ -24,8 +22,6 @@ public enum CloudSyncRecordKind: String, Codable, CaseIterable, Sendable, Hashab
         self = kind
     }
 
-    /// Records that belong to one book. When the book is missing locally (deleted, not downloaded
-    /// yet, or moved into the secret vault) they are parked, never tombstoned.
     public var isBookScoped: Bool {
         switch self {
         case .readingProgress, .bookmark, .annotation: return true
@@ -33,8 +29,7 @@ public enum CloudSyncRecordKind: String, Codable, CaseIterable, Sendable, Hashab
         }
     }
 
-    /// Inbound records are applied in this order so folders and tags exist before books refer to
-    /// them, and books before their progress, bookmarks, annotations and collections.
+    // Apply dependencies first so book metadata and collections can resolve references.
     public var applyOrder: Int {
         switch self {
         case .folder: return 0
@@ -49,12 +44,10 @@ public enum CloudSyncRecordKind: String, Codable, CaseIterable, Sendable, Hashab
         }
     }
 
-    /// `<kind>.<key>`: ASCII, well under CloudKit's 255-character record name limit.
+    // CloudKit record names are limited to 255 characters.
     public func recordName(key: String) -> String { "\(rawValue).\(key)" }
 }
 
-/// Identifies a book across devices: the content digest when known, otherwise the local ID
-/// (which then only matches on the device that created it).
 public enum CloudSyncBookKey {
     public static func make(contentSHA256: String?, bookID: UUID) -> String {
         if let digest = contentSHA256?.lowercased(), digest.utf8.count == 64,
@@ -64,22 +57,18 @@ public enum CloudSyncBookKey {
         return "id-\(bookID.uuidString.lowercased())"
     }
 
-    /// The content digest inside a key made from one.
     public static func contentSHA256(of key: String) -> String? {
         key.hasPrefix("sha-") ? String(key.dropFirst(4)) : nil
     }
 
-    /// `<sha256>.<ext>` under `Documents/LibraryAssets/` in the iCloud Drive container.
+    // Relative to Documents/LibraryAssets in the iCloud Drive container.
     public static func assetFileName(contentSHA256: String, fileExtension: String) -> String {
         let suffix = fileExtension.lowercased().filter { $0.isLetter || $0.isNumber }
         return suffix.isEmpty ? contentSHA256.lowercased() : "\(contentSHA256.lowercased()).\(suffix)"
     }
 }
 
-/// One synced record: the merge metadata plus a JSON payload. A tombstone (`isDeleted`) keeps its
-/// record name and timestamp so an older live copy delivered later cannot resurrect it.
 public struct CloudSyncEnvelope: Codable, Sendable, Hashable {
-    /// Records of any other version (the pre-release format was 1) are ignored on arrival.
     public static let currentVersion = 2
 
     public var version: Int
@@ -88,9 +77,7 @@ public struct CloudSyncEnvelope: Codable, Sendable, Hashable {
     public var updatedAt: Date
     public var deviceID: String
     public var isDeleted: Bool
-    /// The book a book-scoped or book-meta record belongs to.
     public var bookKey: String?
-    /// Sorted-key JSON of the payload; empty for tombstones.
     public var payload: Data
 
     public init(
@@ -129,7 +116,6 @@ public struct CloudSyncEnvelope: Codable, Sendable, Hashable {
     }
 }
 
-/// Deterministic JSON for payloads and the journal file: equal values encode to equal bytes.
 public enum CloudSyncCoding {
     public static func encode<Value: Encodable>(_ value: Value) throws -> Data {
         let encoder = JSONEncoder()
@@ -142,7 +128,7 @@ public enum CloudSyncCoding {
     }
 }
 
-/// Stable 64-bit FNV-1a digest (Swift's `Hasher` is seeded per process, so it cannot be stored).
+// Persisted FNV-1a digest; Swift's Hasher varies by process.
 public enum CloudSyncDigest {
     public static func hex(of data: Data) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
@@ -155,17 +141,12 @@ public enum CloudSyncDigest {
     }
 }
 
-/// A record as the local stores currently describe it, before it is compared with the journal.
 public struct CloudSyncLocalRecord: Sendable, Hashable {
     public var recordID: String
     public var kind: CloudSyncRecordKind
     public var bookKey: String?
     public var payload: Data
-    /// The record's own modification time (progress, folders, collections, annotations), or nil
-    /// when the store keeps none; such records are stamped with the capture time when they change.
     public var modifiedAt: Date?
-    /// Timestamp for the first upload of a record without `modifiedAt`, so enabling sync on a
-    /// device does not make its old data look newer than edits made elsewhere.
     public var createdAt: Date
 
     public init(
@@ -193,9 +174,6 @@ public struct CloudSyncLocalRecord: Sendable, Hashable {
     public var digest: String { CloudSyncDigest.hex(of: payload) }
 }
 
-// MARK: Payloads
-
-/// Library metadata of a book; the file itself travels through iCloud Drive, if at all.
 public struct CloudBookMetaPayload: Codable, Sendable, Hashable {
     public var bookKey: String
     public var title: String
@@ -225,13 +203,11 @@ public struct CloudBookMetaPayload: Codable, Sendable, Hashable {
         addedAt = book.addedAt
     }
 
-    /// `<sha256>.<ext>` when the content digest is known.
     public var assetFileName: String? {
         contentSHA256.map { CloudSyncBookKey.assetFileName(contentSHA256: $0, fileExtension: fileExtension) }
     }
 }
 
-/// One device's latest reading position of a book, a candidate in `CloudReadingProgressMerge`.
 public struct CloudReadingProgressCandidate: Codable, Sendable, Hashable {
     public var deviceID: String
     public var updatedAt: Date
@@ -246,9 +222,6 @@ public struct CloudReadingProgressCandidate: Codable, Sendable, Hashable {
     }
 }
 
-/// A book's reading position. A local record carries one position and no candidates; a synced
-/// record carries the merge state (every device's latest position inside the tie window) and its
-/// top-level fields name the winner.
 public struct CloudReadingProgressPayload: Codable, Sendable, Hashable {
     public var bookKey: String
     public var byteOffset: UInt64
@@ -274,11 +247,6 @@ public struct CloudReadingProgressPayload: Codable, Sendable, Hashable {
     }
 }
 
-/// Order-independent progress merge. The state keeps each device's latest position; positions
-/// more than `window` seconds older than the newest one are dropped, and the furthest position
-/// left wins (ties: later time, then larger device ID, then larger offset). Joining two states
-/// is commutative, associative and idempotent, so every device converges on the same winner
-/// whatever order the saves arrive in.
 public enum CloudReadingProgressMerge {
     public static let window: TimeInterval = 5
 
@@ -300,7 +268,6 @@ public enum CloudReadingProgressMerge {
         }
     }
 
-    /// The merge state of `candidates`; nil when none is valid.
     public static func state(bookKey: String, candidates: [CloudReadingProgressCandidate]) -> CloudReadingProgressPayload? {
         let kept = normalized(candidates)
         guard let best = winner(kept) else { return nil }
@@ -314,8 +281,6 @@ public enum CloudReadingProgressMerge {
         state(bookKey: lhs.bookKey, candidates: lhs.candidates + rhs.candidates)
     }
 
-    /// The record for a merge state: stamped with its newest time and the winner's device, so
-    /// two devices holding the same state hold byte-identical envelopes.
     public static func envelope(recordID: String, state: CloudReadingProgressPayload) throws -> CloudSyncEnvelope {
         let newest = state.candidates.map(\.updatedAt).max() ?? state.updatedAt ?? Date(timeIntervalSinceReferenceDate: 0)
         let device = winner(state.candidates)?.deviceID ?? ""
@@ -325,7 +290,6 @@ public enum CloudReadingProgressMerge {
         )
     }
 
-    /// A device's newer position replaces its older one.
     private static func supersedes(_ lhs: CloudReadingProgressCandidate, _ rhs: CloudReadingProgressCandidate) -> Bool {
         (lhs.updatedAt, lhs.fraction, lhs.byteOffset) > (rhs.updatedAt, rhs.fraction, rhs.byteOffset)
     }
@@ -351,7 +315,6 @@ public struct CloudBookmarkPayload: Codable, Sendable, Hashable {
     }
 }
 
-/// An annotation without its device-local book ID.
 public struct CloudAnnotationPayload: Codable, Sendable, Hashable {
     public var id: UUID
     public var bookKey: String
@@ -383,7 +346,6 @@ public struct CloudAnnotationPayload: Codable, Sendable, Hashable {
     }
 }
 
-/// A collection whose members are book keys rather than device-local IDs.
 public struct CloudCollectionPayload: Codable, Sendable, Hashable {
     public var id: UUID
     public var name: String
@@ -400,11 +362,6 @@ public struct CloudCollectionPayload: Codable, Sendable, Hashable {
     }
 }
 
-// MARK: Applying inbound records
-
-/// References in an applied record that this library could not satisfy yet: collection members
-/// whose book is not here, a book's folder or tags that do not exist here. Kept with the journal
-/// entry so a local edit does not drop them and the record is applied again once they arrive.
 public struct CloudSyncUnresolvedReferences: Codable, Sendable, Hashable {
     public var bookKeys: [String]
     public var folderID: UUID?
@@ -418,18 +375,15 @@ public struct CloudSyncUnresolvedReferences: Codable, Sendable, Hashable {
 
     public var isEmpty: Bool { bookKeys.isEmpty && folderID == nil && tagIDs.isEmpty }
 
-    /// Record names of the folder and tags referred to.
     public var entityRecordIDs: [String] {
         (folderID.map { [CloudSyncRecordKind.folder.recordName(key: CloudSyncEntityKey.make($0))] } ?? [])
             + tagIDs.map { CloudSyncRecordKind.tag.recordName(key: CloudSyncEntityKey.make($0)) }
     }
 }
 
-/// Record keys of folders, tags, collections, bookmarks and annotations.
 public enum CloudSyncEntityKey {
     public static func make(_ id: UUID) -> String { id.uuidString.lowercased() }
 
-    /// The entity ID in a record name made by `make`.
     public static func id(in recordID: String, kind: CloudSyncRecordKind) -> UUID? {
         let prefix = kind.rawValue + "."
         guard recordID.hasPrefix(prefix) else { return nil }
@@ -437,8 +391,7 @@ public enum CloudSyncEntityKey {
     }
 }
 
-/// A record to apply locally, valid only while the local record still has the digest the journal
-/// resolved it against (`nil`: the record did not exist locally).
+// Apply only while the local digest equals `expectedLocalDigest`; nil expects no local record.
 public struct CloudSyncApplyRequest: Sendable, Hashable {
     public var envelope: CloudSyncEnvelope
     public var expectedLocalDigest: String?
@@ -449,8 +402,6 @@ public struct CloudSyncApplyRequest: Sendable, Hashable {
     }
 }
 
-/// The result of applying `appliedEnvelope`: the local digest afterwards (nil when the record does
-/// not exist locally) and what it still refers to that is missing here.
 public struct CloudSyncApplyOutcome: Sendable, Hashable {
     public var appliedEnvelope: CloudSyncEnvelope
     public var localDigest: String?
@@ -467,13 +418,10 @@ public struct CloudSyncApplyOutcome: Sendable, Hashable {
 
 public enum CloudSyncApplyResult: Sendable, Hashable {
     case applied(CloudSyncApplyOutcome)
-    /// The local record changed after the journal resolved the request; it is captured again.
     case stale(recordID: String)
-    /// Cannot be applied yet (book file mid-replacement); stays pending.
     case deferred(recordID: String)
 }
 
-/// Where a library book's file is with respect to iCloud Drive.
 public enum BookCloudAssetState: String, Codable, CaseIterable, Sendable, Hashable {
     case localOnly, inCloudNotDownloaded, downloading, downloaded, uploading
 

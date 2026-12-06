@@ -35,8 +35,6 @@ struct TextViewerView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Reading is never gated; only starting smooth auto-scroll, RSVP or translation is Pro.
-    /// Translation is a new action and always follows the resolved entitlement.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
@@ -70,9 +68,7 @@ struct TextViewerView: View {
     private var footerEnabled: Bool {
         settings.value.reader.showStatusFooter && !model.anchors.isEmpty && model.loadError == nil
     }
-    /// CJK vertical writing: Core Text columns, pages turning right to left.
     private var verticalWriting: Bool { settings.value.text.writingDirection == .vertical }
-    /// Vertical writing is always paged; its columns have no scrolling form.
     private var pagedReading: Bool { TextReaderSettingsObservers.readingMode(settings.value) == .paged }
     private var showsAutoScroll: Bool { !pagedReading || verticalWriting }
     private var autoScrollSuspended: Bool {
@@ -121,7 +117,7 @@ struct TextViewerView: View {
             .onChange(of: ReaderPowerPolicy.shared.reduced) { _, reduced in
                 if reduced { model.cancelAdjacentWindowPrefetch() }
             }
-            // A vertical page's dwell waits on a deadline, with no frame to notice the heat on.
+            // Vertical page dwell has no display-link tick to notice thermal changes.
             .onChange(of: ReaderPowerPolicy.shared.critical) { _, critical in
                 if critical { stopAutoScroll() }
             }
@@ -265,7 +261,6 @@ struct TextViewerView: View {
         if case let .textByteRange(start, _) = annotation.anchor { model.jump(to: start) }
     }
 
-    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
     private var commandHandler: ReaderCommandHandler {
         ReaderCommandHandler(
             turn: { turn($0) },
@@ -298,8 +293,6 @@ struct TextViewerView: View {
         )
     }
 
-    /// The text keeps one frame whether or not the bars show: it stays clear of the status bar
-    /// area (at least 20 pt, also when the status bar hides) and of the home indicator and footer.
     private func readerSurface(_ palette: ReaderPalette) -> some View {
         GeometryReader { proxy in
             let safe = proxy.safeAreaInsets
@@ -490,7 +483,6 @@ struct TextViewerView: View {
         if (chrome.isVisible && !model.chunks.isEmpty && !hasAutoScroll) || model.speech.isActive {
             Group {
                 if chrome.isPinned {
-                    // At accessibility sizes, scroll the retained controls rather than covering the whole reader.
                     ViewThatFits(in: .vertical) {
                         bottomHUDControls(palette, speechMaxHeight: speechMaxHeight)
                         ScrollView { bottomHUDControls(palette, speechMaxHeight: speechMaxHeight) }
@@ -562,9 +554,6 @@ struct TextViewerView: View {
         }
     }
 
-    /// Takes taps outside the text itself, in the margins and the strips above and below it.
-    /// Every tap path (this surface, the text view shifted by its screen top, the reading guide's grip)
-    /// classifies a point of `ReaderSurfaceCoordinateSpace` against the same full-screen `size`.
     private func tapSurface(in size: CGSize) -> some View {
         Color.clear
             .contentShape(Rectangle())
@@ -575,7 +564,6 @@ struct TextViewerView: View {
     @ViewBuilder
     private func placeholder(_ palette: ReaderPalette) -> some View {
         if model.needsFileRecovery {
-            // The old text is closed until the interrupted replacement is replayed.
             VStack(spacing: ReadingSpacing.item) {
                 EmptyState(
                     title: "인코딩 변환을 마무리해야 해요",
@@ -609,7 +597,6 @@ struct TextViewerView: View {
         }
     }
 
-    /// Screen distances from the top and bottom edges to the text view, and what of it the bars cover.
     private func viewportCovers(frame: TextReadingFrame, margin: CGFloat) -> TextViewportCovers {
         let textTop = frame.top + margin
         let aboveSafeBottom = frame.bottom + margin - frame.safeBottom
@@ -626,7 +613,6 @@ struct TextViewerView: View {
 
     private func viewportStyle(_ palette: ReaderPalette, frame: TextReadingFrame) -> TextViewportStyle {
         var textSettings = settings.value.text
-        // A spread kept from an earlier Pro period shows single pages again without Pro.
         if !pro.allows(.twoPageSpread) { textSettings.pageSpread = .off }
         return TextViewportStyle(
             settings: textSettings, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
@@ -639,8 +625,6 @@ struct TextViewerView: View {
         )
     }
 
-    /// Sits where the text view does, also before the first window, and reports how a window
-    /// shown now would be laid out, so the model typesets it off the main thread.
     private func layoutProbe(_ palette: ReaderPalette, frame: TextReadingFrame, margin: CGFloat) -> some View {
         let covers = viewportCovers(frame: frame, margin: margin)
         return TextLayoutProbeRepresentable(
@@ -668,13 +652,11 @@ struct TextViewerView: View {
         let reversed = settings.value.reader.reverseTapZones
         let paged = pagedReading
         let vertical = verticalWriting
-        // A turn that had to load this window arrives with the turn's own transition and announcement.
         let slides = paged && pageTurnAnimated
         let curl = pageTurn == .curl
         let shownBottomCover = covers.shownBottom
         let shownTopCover = covers.shownTop
         let style = viewportStyle(palette, frame: frame)
-        // Vertical pages lie right to left, so a swipe toward the left goes back.
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
         return Group {
             if vertical {
@@ -729,7 +711,6 @@ struct TextViewerView: View {
         }
         .id(displayID)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Each spoken word and each load state reaches only these small views, not the reader body.
         .background { TextSpokenWordRelay(model: model, handle: viewport) }
         .overlay { TextWindowLoadingIndicator(model: model, palette: palette) }
     }
@@ -737,7 +718,6 @@ struct TextViewerView: View {
     private func handleTap(_ point: CGPoint, in size: CGSize) {
         guard !hasPresentation, !scrubbing, !textInteraction, model.loadError == nil else { return }
         let reader = settings.value.reader
-        // Vertical pages turn right to left, so their side zones flip.
         switch ReaderTapZone.classify(
             point, in: size, reversed: reader.reverseTapZones != verticalWriting, layout: reader.tapZoneLayout
         ) {
@@ -800,7 +780,6 @@ struct TextViewerView: View {
         if model.autoScroll.start(pointsPerSecond: settings.value.autoScroll.pointsPerSecond, onEnd: {
             advanceAutoScroll(from: displayID)
         }) { return true }
-        // A short window already at its bottom does not need a display-link frame.
         if let text = view as? TextViewport, text.autoScrollBoundary() != nil, model.canMoveForward {
             advanceAutoScroll(from: view.displayID)
             return true
@@ -845,8 +824,6 @@ struct TextViewerView: View {
         return chrome.isVisible != wasVisible
     }
 
-    /// A turn hides the bars and moves on in the same gesture; past the shown window's first or last
-    /// page it loads the adjacent window, which opens on its last or first page.
     @discardableResult
     private func turn(_ step: Int) -> Bool {
         guard !hasPresentation, !scrubbing, !textInteraction else { return false }
@@ -863,14 +840,12 @@ struct TextViewerView: View {
         let turnDispatch = paged ? ReaderMetrics.begin("TXT Page Turn Dispatch") : nil
         defer { turnDispatch?.end() }
         let wasVisible = chrome.isVisible
-        // A turn always clears the bars, whatever the auto-hide timer setting; only a VoiceOver pin keeps them.
         chrome.hide()
         let revealed = wasVisible && !chrome.isVisible
         if let view {
             if paged && !continuingSpeech {
                 view.prepareForManualPageTurn(chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned)
             }
-            // Pages are cut for the bars that stay up, so only scrolling adjusts its clearance per turn.
             if !paged { view.setRetainedChrome(chrome.isVisible) }
             let oldStart = continuingSpeech ? view.visibleSpeechStart() : nil
             if view.step(step, animated: animated, revealingChrome: revealed) {
@@ -882,21 +857,16 @@ struct TextViewerView: View {
             }
         }
         guard step < 0 ? model.canMoveBack : model.canMoveForward else { return revealed }
-        // The adjacent window replaces this view; its first page pushes out (or curls away) a
-        // picture of this one, taken as it is on screen, so a turn during a running push continues
-        // from where it is.
         if let view, paged, animated {
             viewport.outgoingPage = view.outgoingPicture(turning: step)
         }
         let preserve = continuingSpeech && model.restartReadAloud(afterDisplay: model.displayID)
-        // A spread the window cannot hold whole continues in a window starting (or ending) there.
         let boundary = paged ? view?.windowBoundary : nil
         if step < 0 { model.previous(preservingSpeech: preserve, endingAt: boundary) }
         else { model.next(preservingSpeech: preserve, from: boundary) }
         return true
     }
 
-    /// The page turn transition in effect: none under Reduce Motion or reduced power.
     private var pageTurn: ViewerSettings.ReaderBehavior.PageTransition {
         settings.value.reader.pageTransition.resolved(
             reduceMotion: reduceMotion, reducedPower: ReaderPowerPolicy.shared.reduced
@@ -905,8 +875,6 @@ struct TextViewerView: View {
 
     private var pageTurnAnimated: Bool { pageTurn != .instant }
 
-    /// "107 / 365쪽 · 29%" while paging from the book's page index, "약 107 / 365쪽 · 29%" while the
-    /// pages are still estimated, "29%" while scrolling; page numbers and percentage cover the whole file.
     static func summary(fraction: Double, page: TextPagePosition?, paged: Bool, scrubbing: Bool = false) -> String {
         let clamped = min(max(fraction, 0), 1)
         let percent = Int((clamped * 100).rounded(.down))
@@ -922,13 +890,11 @@ struct TextViewerView: View {
     }
 }
 
-/// The settings that reload or re-scan the document, observed apart from the reader body.
 @MainActor
 private struct TextReaderSettingsObservers: ViewModifier {
     let settings: ViewerSettingsStore
     let model: TextViewerViewModel
 
-    /// The book's own chapter rules (set from its contents sheet), else the default rules.
     private var chapterRules: String {
         TextChapterBookRules.shared.effectiveRules(
             for: model.selection.id, default: settings.value.text.chapterKeywords
@@ -954,13 +920,11 @@ private struct TextReaderSettingsObservers: ViewModifier {
             }
     }
 
-    /// The reading mode in effect: vertical writing is always paged.
     static func readingMode(_ settings: ViewerSettings) -> ViewerSettings.ReadingMode {
         settings.text.writingDirection == .vertical ? .paged : settings.readingMode
     }
 }
 
-/// "UTF-8로 영구 변환" and "원본으로 되돌리기" for the open TXT file, each behind a confirmation.
 @MainActor
 private struct TextEncodingConversionRows: View {
     let model: TextViewerViewModel
@@ -1014,8 +978,6 @@ private struct TextEncodingConversionRows: View {
     }
 }
 
-/// Passes each spoken word straight to the shown viewport. Only this empty view depends on the
-/// word, so read-aloud does not rebuild the reader for every word.
 @MainActor
 private struct TextSpokenWordRelay: View {
     let model: TextViewerViewModel
@@ -1034,8 +996,6 @@ private struct TextSpokenWordRelay: View {
     }
 }
 
-/// "불러오는 중…" only for a window load that takes noticeably long; a quick turn into the
-/// adjacent window would otherwise flash it over the page.
 @MainActor
 private struct TextWindowLoadingIndicator: View {
     let model: TextViewerViewModel
@@ -1070,7 +1030,6 @@ private struct TextViewportCovers {
     let shownTop: CGFloat
 }
 
-/// Where the text sits on screen: `top` and `bottom` are its distances from the screen edges.
 private struct TextReadingFrame {
     let top: CGFloat
     let bottom: CGFloat

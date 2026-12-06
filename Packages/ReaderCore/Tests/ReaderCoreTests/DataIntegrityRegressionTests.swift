@@ -17,20 +17,15 @@ final class DataIntegrityRegressionTests: XCTestCase {
         .init(id: id, title: title, fileSizeBytes: size, format: format, isSecretVault: vault, contentSHA256: digest)
     }
 
-    // MARK: Restore matching
-
     func testRestoreAppliesPositionsOnlyToVerifiedContent() {
         let sameID = UUID()
         let renamed = UUID()
         let exactLocal = candidate(sameID, digest: digestB)
         let exactEntry = candidate(sameID, digest: digestA)
-        // Same title and size, different file: metadata only.
         let titleLocal = candidate(title: "Twin", size: 5, digest: digestB)
         let titleEntry = candidate(title: "Twin", size: 5, digest: String(repeating: "c", count: 64))
-        // Renamed locally, same content: verified through the digest.
         let contentLocal = candidate(renamed, title: "New name", size: 7, digest: digestA.uppercased())
         let contentEntry = candidate(title: "Old name", size: 7, digest: digestA)
-        // Only size and format agree: never a match.
         let sizeLocal = candidate(title: "Unrelated", size: 9, digest: digestB)
         let sizeEntry = candidate(title: "Legacy", size: 9)
 
@@ -46,7 +41,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let verified = BackupRestoreMatching.match(entries: [candidate(sameID, digest: digestA)],
                                                    locals: [candidate(sameID, digest: digestA)])
         XCTAssertEqual(verified[sameID], .matched(localID: sameID, contentVerified: true))
-        // A legacy backup without digests cannot prove content, even for the same ID.
         let legacy = BackupRestoreMatching.match(entries: [candidate(sameID)], locals: [candidate(sameID, digest: digestA)])
         XCTAssertEqual(legacy[sameID], .matched(localID: sameID, contentVerified: false))
     }
@@ -70,7 +64,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let firstLocal = candidate(title: "First", size: 3, digest: digestA)
         let secondLocal = candidate(title: "Second", size: 4, digest: digestB)
         let sameIDLocal = candidate(shared, title: "Same", size: 5, digest: digestA)
-        // Each entry alone would match a different local book as verified.
         let outcomes = BackupRestoreMatching.match(
             entries: [candidate(shared, title: "First", size: 3, digest: digestA),
                       candidate(shared, title: "Second", size: 4, digest: digestB)],
@@ -95,7 +88,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let unique = Ref(id: UUID(), format: .epub, digest: digestA)
         let local = Ref(id: UUID(), format: .epub, digest: digestA.uppercased())
         XCTAssertEqual(BackupRestoreMatching.uniqueContentMatches(entries: [unique], locals: [local]), [unique.id: local.id])
-        // Two local copies with the content: which one is reused would depend on order, so neither is.
         let twin = Ref(id: UUID(), format: .epub, digest: digestA)
         XCTAssertEqual(BackupRestoreMatching.uniqueContentMatches(entries: [unique], locals: [local, twin]), [:])
         let secondEntry = Ref(id: UUID(), format: .epub, digest: digestA)
@@ -103,8 +95,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let pdf = Ref(id: UUID(), format: .pdf, digest: digestA)
         XCTAssertEqual(BackupRestoreMatching.uniqueContentMatches(entries: [pdf], locals: [local]), [:])
     }
-
-    // MARK: Full backup completeness
 
     func testArchiveManifestRecordsMissingFilesAndOlderManifestsStillDecode() throws {
         let present = LibraryBackupSnapshot.BookEntry(
@@ -131,8 +121,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertEqual(older.books.count, 2)
     }
 
-    // MARK: Import dedup revalidation
-
     func testStaleDuplicateMatchIsNotAcknowledged() {
         let matched = Book(title: "Book", format: .epub, relativePath: "Library/x.epub", fileSizeBytes: 10,
                            contentSHA256: digestA)
@@ -152,11 +140,9 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertTrue(ImportDuplicateRevalidation.isSameFile(
             hashed: 1, current: 1, linked: true, hashedBookmark: bookmark, currentBookmark: bookmark
         ))
-        // The row was relinked to another original while it was hashed.
         XCTAssertFalse(ImportDuplicateRevalidation.isSameFile(
             hashed: 1, current: 1, linked: true, hashedBookmark: bookmark, currentBookmark: Data([9])
         ))
-        // The original changed in place (another identity) or is gone.
         XCTAssertFalse(ImportDuplicateRevalidation.isSameFile(
             hashed: 1, current: 2, linked: true, hashedBookmark: bookmark, currentBookmark: bookmark
         ))
@@ -168,13 +154,10 @@ final class DataIntegrityRegressionTests: XCTestCase {
         ))
     }
 
-    // MARK: Deletion cleanup journal
-
     func testDeletionCleanupRemovesOnlyUnreferencedManagedFiles() throws {
         let id = UUID()
         let copied = Book(id: id, title: "Gone", format: .epub, relativePath: "Library/\(id.uuidString).epub",
                           fileSizeBytes: 1)
-        // An entry without recorded files (older journal): both managed locations, unfingerprinted.
         var journal = LibraryDeletionJournal()
         journal.record([.init(copied)])
         let decoded = try JSONDecoder().decode(LibraryDeletionJournal.self, from: JSONEncoder().encode(journal))
@@ -190,7 +173,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let escape = Book(id: id, title: "Escape", format: .pdf, relativePath: "Library/../\(id.uuidString).pdf",
                           fileSizeBytes: 1)
         XCTAssertEqual(LibraryDeletionJournal.candidateFiles(for: .init(escape)), [])
-        // A recorded path outside the book's own managed locations is never a candidate.
         let outside = LibraryDeletionJournal.Entry(copied, files: [.init(path: "Library/other.epub", fingerprint: nil)])
         XCTAssertEqual(LibraryDeletionJournal.candidateFiles(for: outside), [])
     }
@@ -208,12 +190,9 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertEqual(decoded, entry)
         let file = try XCTUnwrap(LibraryDeletionJournal.candidateFiles(for: decoded).first)
 
-        // The ID is live again in the vault: the old public leftover still goes, the restored
-        // book's cover and converted copies stay.
         XCTAssertEqual(LibraryDeletionJournal.action(for: file, referenced: false, current: deletedFile), .remove)
         XCTAssertFalse(LibraryDeletionJournal.removesIDKeyedFiles(for: decoded, liveIDs: [id]))
         XCTAssertTrue(LibraryDeletionJournal.removesIDKeyedFiles(for: decoded, liveIDs: []))
-        // A live row records the path (rolled-back deletion), or another file is there now: kept.
         XCTAssertEqual(LibraryDeletionJournal.action(for: file, referenced: true, current: deletedFile), .release)
         var other = deletedFile
         other.inode = 8
@@ -221,8 +200,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertEqual(LibraryDeletionJournal.action(for: file, referenced: false, current: nil), .release)
         XCTAssertFalse(LibraryDeletionJournal.candidateFiles(for: decoded).contains { $0.path == vaultPath })
     }
-
-    // MARK: Vault statistics withdrawal
 
     func testFailedOrReversedVaultMoveRestoresWithdrawnStatistics() throws {
         let id = UUID()
@@ -239,15 +216,12 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertNil(state.ownContribution(deviceID: "A") { $0 == id ? key : nil }.finishedDayByBook[key])
         XCTAssertFalse(state.publicDisplayStats(calendar: calendar).logs.contains { $0.finishedBookIDs.contains(id) })
 
-        // Another vault book still uses the key: it stays withdrawn.
         XCTAssertFalse(state.reconcileWithdrawals(publicBooks: [UUID(): key], vaultBookKeys: [key]))
-        // The move never committed (or the book left the vault): everything comes back.
         XCTAssertTrue(state.reconcileWithdrawals(publicBooks: [id: key], vaultBookKeys: []))
         XCTAssertEqual(state.ownContribution(deviceID: "A") { $0 == id ? key : nil }, before)
         XCTAssertTrue(state.publicDisplayStats(calendar: calendar).logs.contains { $0.finishedBookIDs.contains(id) })
         XCTAssertFalse(state.reconcileWithdrawals(publicBooks: [id: key], vaultBookKeys: []))
 
-        // A withdrawal survives a save and load until it is reconciled.
         state.withdrawBooks(keys: [key], ids: [id])
         let reloaded = try JSONDecoder().decode(CloudReadingStatsState.self, from: JSONEncoder().encode(state))
         var restored = reloaded
@@ -273,7 +247,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         XCTAssertEqual(state.ownContribution(deviceID: "A") { $0 == id ? key : nil }.finishedDayByBook[key],
                        ReadingDay(date: publicDay, calendar: calendar).key)
 
-        // A book first finished in the vault stays private after leaving it.
         let vaultOnly = UUID()
         state.withdrawBooks(keys: [], ids: [vaultOnly])
         state.markLocalFinished(bookID: vaultOnly, at: vaultDay, calendar: calendar, isPrivate: true)
@@ -287,7 +260,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 4, day: 2, hour: 21)))
         var state = CloudReadingStatsState()
         state.markLocalFinished(bookID: kept, at: day, calendar: calendar, isPrivate: false)
-        // The backup named `kept` too, but the restore could not verify it, so the remap dropped it.
         var backup = ReadingStats()
         backup.record(seconds: 600, endingAt: day, calendar: calendar)
         backup.markFinished(bookID: restoredBook, at: day, calendar: calendar)
@@ -307,7 +279,6 @@ final class DataIntegrityRegressionTests: XCTestCase {
         let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2000, month: 1, day: 1, hour: 12)))
         var state = CloudReadingStatsState()
         state.markLocalFinished(bookID: archived, at: start, calendar: calendar, isPrivate: false)
-        // Enough later days to compact the first one into the archive, whose provenance is unknown.
         for offset in 1...3_700 {
             let day = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: start))
             state.recordLocal(seconds: 120, endingAt: day, calendar: calendar, isPrivate: false)

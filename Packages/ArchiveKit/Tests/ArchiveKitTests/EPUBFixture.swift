@@ -2,8 +2,6 @@ import ArchiveKit
 import Foundation
 import XCTest
 
-/// EPUB archives assembled in code. `mimetype` is stored; other files are
-/// deflated unless marked stored, so both ZIP methods are exercised.
 enum EPUBFixture {
     struct File {
         var name: String
@@ -59,8 +57,6 @@ enum EPUBFixture {
         }
         return try ZipFixture.make(entries)
     }
-
-    // MARK: Books
 
     static func epub2Book() -> [File] {
         [
@@ -198,7 +194,6 @@ enum EPUBFixture {
         ]
     }
 
-    /// A minimal EPUB 2 package with the given manifest and spine bodies.
     static func minimalBook(manifest: String, spine: String, extra: [File] = []) -> [File] {
         [
             container(),

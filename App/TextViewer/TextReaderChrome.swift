@@ -2,8 +2,6 @@ import DesignSystem
 import ReaderCore
 import SwiftUI
 
-/// The position slider and its summary line. The dragged position lives here, so scrubbing
-/// redraws only this bar; the document moves once, on release.
 @MainActor
 struct TextReaderProgressControls: View {
     let model: TextViewerViewModel
@@ -79,8 +77,6 @@ struct TextReaderProgressControls: View {
         .accessibilityHint(direction < 0 ? "읽는 위치 앞의 책갈피로 이동해요." : "읽는 위치 뒤의 책갈피로 이동해요.")
     }
 
-    /// The nearest saved bookmark before or after the shown position; saved progress stands in only
-    /// until the shown window is laid out.
     private func bookmark(toward direction: Int) -> Bookmark? {
         let current = model.visibleOffset ?? model.byteOffset
         return direction < 0
@@ -89,7 +85,6 @@ struct TextReaderProgressControls: View {
     }
 }
 
-/// The footer reads the position itself, so a page turn redraws only this line rather than the whole reader.
 @MainActor
 struct TextReaderStatusFooter: View {
     let model: TextViewerViewModel

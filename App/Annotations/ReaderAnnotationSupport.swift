@@ -56,11 +56,9 @@ final class ReaderAnnotations {
     var draft: AnnotationDraft?
     var dictionary: DictionaryTerm?
     var notice: String?
-    /// Set when the user tried to create a highlight or note without Pro; shows the upgrade sheet.
     var upgrade: ProFeature?
     var hasPresentation: Bool { draft != nil || dictionary != nil || notice != nil || upgrade != nil }
 
-    /// Creating highlights and notes is Pro; viewing, editing and deleting existing ones never is.
     static var allowsCreation: Bool {
         ProAccessStore.current?.allows(.annotations) ?? ProAccessSnapshot.shared.allows(.annotations)
     }
@@ -122,7 +120,6 @@ final class ReaderAnnotations {
 }
 
 extension Book {
-    /// For an already-open reader. The global screen never selects the vault scope.
     var readerAnnotationScope: LibraryOrganizer.Scope { isSecretVault ? .vaultUnlocked : .library }
 }
 
@@ -186,7 +183,6 @@ private struct ReaderAnnotationActions: ViewModifier {
                 }
             }
             .sheet(item: $model.draft) { draft in
-                // The single creation point for notes: a new one without Pro explains Pro instead.
                 if draft.existing == nil && !ReaderAnnotations.allowsCreation {
                     ProUpgradeSheet(feature: .annotations)
                 } else {
@@ -435,7 +431,6 @@ private final class DictionaryHostViewController: UIViewController {
         if sheet.presentingViewController == nil {
             presentedSheet = nil
             presentedTermID = nil
-            // Deferred: this can run inside a SwiftUI view update, where mutating the binding warns.
             Task { @MainActor [weak self] in self?.onDismiss?(id) }
         }
     }
@@ -473,7 +468,6 @@ private final class DictionaryContainerViewController: UIViewController {
     }
 }
 
-/// Used where the system viewer owns the native Copy/Select menu (WebKit and PDFKit).
 @MainActor
 struct AnnotationSelectionMenu: View {
     let canAnnotate: Bool

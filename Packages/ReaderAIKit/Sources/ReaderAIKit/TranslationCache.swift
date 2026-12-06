@@ -1,27 +1,23 @@
 import Foundation
 
-/// The engine that produced a translation; cached results of one engine are not served for another.
 public enum TranslationEngineID: String, Codable, Sendable, CaseIterable {
     case foundationModels, appleTranslation
 }
 
 public enum TranslationCacheKey {
-    /// A stable key for one paragraph's translation. The glossary only shapes language-model
-    /// output, so pass its fingerprint for that engine and "" otherwise.
+    // Only the language-model engine consumes the glossary; other callers pass an empty fingerprint.
     public static func make(
         text: String, targetLanguage: String, engine: TranslationEngineID, glossaryFingerprint: String
     ) -> String {
         AIHash.key(["translation.v1", engine.rawValue, targetLanguage, glossaryFingerprint, text])
     }
 
-    /// The cache file name for a book, so file names never reveal book identifiers.
+    // Keep book identifiers out of visible cache filenames.
     public static func bookFileName(bookID: String) -> String {
         AIHash.key(["translation.book.v1", bookID]) + ".json"
     }
 }
 
-/// The cache keys of a set of paragraphs. Identical paragraphs (repeated dialogue such as
-/// "Yes.") share one key, so one cached translation answers every one of them.
 public struct TranslationCacheLookup: Equatable, Sendable {
     public let indicesByKey: [String: [Int]]
 
@@ -31,10 +27,8 @@ public struct TranslationCacheLookup: Equatable, Sendable {
         indicesByKey = grouped.mapValues { $0.sorted() }
     }
 
-    /// Each distinct key once, in a stable order.
     public var keys: [String] { indicesByKey.keys.sorted() }
 
-    /// Every paragraph index whose key has a cached translation.
     public func translations(from found: [String: String]) -> [Int: String] {
         var result: [Int: String] = [:]
         for (key, text) in found {
@@ -54,8 +48,6 @@ public struct TranslationCacheRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// One book's cached translations as stored on disk, versioned so a format change discards old
-/// files instead of misreading them.
 public struct TranslationCacheFile: Codable, Equatable, Sendable {
     public static let currentVersion = 1
     public static let defaultMaxEntries = 20_000
@@ -76,7 +68,6 @@ public struct TranslationCacheFile: Codable, Equatable, Sendable {
         entries[key] = TranslationCacheRecord(translation: translation, storedAt: date)
     }
 
-    /// Keeps the newest `maxEntries` records.
     public mutating func prune(maxEntries: Int = TranslationCacheFile.defaultMaxEntries) {
         guard entries.count > maxEntries else { return }
         let keep = entries.sorted {
@@ -93,7 +84,6 @@ public struct TranslationCacheFile: Codable, Equatable, Sendable {
         return try encoder.encode(self)
     }
 
-    /// The stored file, or an empty cache when the data is damaged or from another format version.
     public static func decode(_ data: Data) -> TranslationCacheFile {
         struct Header: Decodable { let version: Int }
         let decoder = JSONDecoder()

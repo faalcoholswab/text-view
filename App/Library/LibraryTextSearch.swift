@@ -152,7 +152,6 @@ enum LibraryTextSearch {
         var hits: [ReaderSearchHit<LibraryTextSearchTarget>] = []
         for pageIndex in 0..<totalPages {
             try await checkpoint()
-            // Bound PDFKit's page cache without retaining extracted text between pages.
             if pageIndex > 0, pageIndex.isMultiple(of: 120) { pdf = nil }
             try autoreleasepool {
                 guard let text = try open().page(at: pageIndex)?.string else { return }

@@ -49,7 +49,6 @@ public enum PDFMarginCropMath {
         }
     }
 
-    /// Geometry only. Overlapping mode requests may finish the same scan, including unmeasurable pages.
     public final class Measurements: @unchecked Sendable {
         public let pageCount: Int
         private let lock = NSLock()
@@ -80,7 +79,7 @@ public enum PDFMarginCropMath {
             && (rect.origin.x + rect.size.width).isFinite && (rect.origin.y + rect.size.height).isFinite
     }
 
-    /// Bitmap rows run top-down; PDF page coordinates start at the bottom left.
+    // Bitmap rows run top-down; PDF page coordinates start at the bottom left.
     public static func inkBounds(inRGBX pixels: UnsafeBufferPointer<UInt8>, width: Int, height: Int) -> CGRect {
         var minX = width
         var minRow = height
@@ -98,7 +97,6 @@ public enum PDFMarginCropMath {
             }
         }
         guard maxX >= 0 else { return .null }
-        // Keep two proxy pixels for antialiasing and rasterization rounding.
         let left = max(0, minX - 2)
         let right = min(width, maxX + 3)
         let top = max(0, minRow - 2)
@@ -109,8 +107,6 @@ public enum PDFMarginCropMath {
         )
     }
 
-    /// A nil page is unmeasurable and prevents its group from hiding any margins. A measured
-    /// blank page uses its group's crop, if any, without constraining pages that contain ink.
     public static func crops(for mode: ViewerSettings.PDF.MarginCropMode, pages: [Page?]) -> [Int: Crop] {
         guard mode != .off else { return [:] }
         let separatesParity = mode == .oddEven

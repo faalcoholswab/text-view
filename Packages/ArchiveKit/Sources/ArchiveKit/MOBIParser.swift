@@ -1,21 +1,5 @@
 import Foundation
 
-/// Converts Mobipocket / Kindle books (PalmDB containers) into a `ConvertedBook`.
-///
-/// Supported:
-/// - PalmDB `BOOKMOBI` (MOBI, AZW, PRC) and `TEXtREAd` (PalmDOC .pdb) containers.
-/// - Text records stored uncompressed (1) or PalmDOC LZ77-compressed (2), trailing entries removed.
-/// - MOBI header and EXTH metadata: title (full name / EXTH 503), authors (EXTH 100), language
-///   (EXTH 524), cover (EXTH 201).
-/// - MOBI 6 HTML: `<mbp:pagebreak>` chapters, `filepos` links, `recindex` images.
-/// - Combined MOBI+KF8 files: the MOBI 6 part is read.
-/// - Unindexed AZW3 / KF8 with PalmDOC or no compression: HTML from FDST flow 0, `kindle:embed`
-///   raster images; `kindle:pos` links keep only their text. Indexed SKEL/FRAG layouts are rejected.
-///
-/// Rejected with an error:
-/// - Any DRM (`encryptionType != 0`): `ConvertedBookError.drmProtected`; never decrypted.
-/// - HUFF/CDIC compression (17480), other compression types, and other PalmDB book types
-///   (eReader, Plucker …): `ConvertedBookError.unsupported`.
 public enum MOBIParser {
     public static func convert(fileURL: URL, limits: ConvertedBookLimits = .standard) throws -> ConvertedBook {
         try convert(data: limits.readInput(fileURL), limits: limits)
@@ -64,8 +48,6 @@ public enum MOBIParser {
             throw ConvertedBookError.unsupported("PalmDB 형식 \(database.typeCreator)")
         }
     }
-
-    // MARK: PalmDOC
 
     private static func palmDOC(_ database: PalmDatabase, limits: ConvertedBookLimits) throws -> ConvertedBook {
         let bytes = try decompressText(palmDOCInput(database), in: database, limits: limits)
@@ -116,8 +98,6 @@ public enum MOBIParser {
         let title = paragraphs.first.map { XHTMLText.shortTitle($0, limit: 40) } ?? "\(index + 1)장"
         return ConvertedBook.Chapter(title: title, body: paragraphs.map { "<p>" + XHTMLText.escape($0) + "</p>\n" }.joined())
     }
-
-    // MARK: Decompression
 
     fileprivate struct TextInput {
         let records: Range<Int>
@@ -191,13 +171,12 @@ public enum MOBIParser {
         return output
     }
 
-    /// Bytes of the trailing entries MOBI appends to each text record (extra data flags).
     static func trailingEntriesSize(_ record: [UInt8], flags: UInt16) -> Int {
         var size = 0
         var bits = flags >> 1
         while bits != 0 {
             if bits & 1 != 0 {
-                // A backward-encoded variable-width integer at the end of the remaining bytes.
+                // MOBI trailing-entry sizes are backward-encoded variable-width integers.
                 var value = 0, shift = 0, position = record.count - size
                 while position > 0 {
                     let byte = record[position - 1]
@@ -218,11 +197,9 @@ public enum MOBIParser {
     }
 }
 
-/// PalmDOC's LZ77 variant (compression type 2).
 public enum PalmDOCLZ77 {
     public enum Error: Swift.Error, Equatable { case corrupted }
 
-    /// Appends the decompressed `input` to `output`, never letting it grow past `limit`.
     public static func decompress(_ input: [UInt8], into output: inout [UInt8], limit: Int) throws {
         let recordStart = output.count
         var index = 0
@@ -248,7 +225,7 @@ public enum PalmDOCLZ77 {
                 let distance = pair >> 3
                 let length = (pair & 0x7) + 3
                 guard distance > 0, distance <= output.count - recordStart else { throw Error.corrupted }
-                // Byte by byte: the source may overlap the bytes being produced.
+                // LZ77 copies can overlap the bytes being produced.
                 var source = output.count - distance
                 for _ in 0..<length where output.count < limit {
                     output.append(output[source])
@@ -258,7 +235,6 @@ public enum PalmDOCLZ77 {
         }
     }
 
-    /// Decompresses a whole buffer (at most `limit` bytes of output).
     public static func decompress(_ input: [UInt8], limit: Int = 1 << 26) throws -> [UInt8] {
         var output: [UInt8] = []
         try decompress(input, into: &output, limit: limit)
@@ -266,7 +242,6 @@ public enum PalmDOCLZ77 {
     }
 }
 
-/// A PalmDB container: header plus record list, every record bounds-checked.
 struct PalmDatabase {
     private struct MemorySource: RandomAccessByteSource {
         let data: Data
@@ -340,7 +315,6 @@ extension Data {
 }
 
 extension String {
-    /// nil unless `bytes` are valid UTF-8.
     init?(validatingUTF8Bytes bytes: [UInt8]) {
         var scalars = String.UnicodeScalarView()
         var decoder = UTF8()
@@ -356,7 +330,6 @@ extension String {
     }
 }
 
-/// One `BOOKMOBI` book: MOBI header, EXTH metadata, text and images.
 private struct MOBIBook {
     let database: PalmDatabase
     let limits: ConvertedBookLimits
@@ -371,7 +344,6 @@ private struct MOBIBook {
         self.limits = limits
         header = try database.record(0)
         guard header.count >= 16 else { throw ConvertedBookError.damaged("MOBI 헤더") }
-        // Encryption is decided before anything else is read: DRM books are never decoded.
         guard header.uint16(at: 12) == 0 else { throw ConvertedBookError.drmProtected }
         guard header.count >= 0x84, header[header.startIndex + 16 ..< header.startIndex + 20] == Data("MOBI".utf8) else {
             throw ConvertedBookError.damaged("MOBI 헤더")
@@ -421,7 +393,7 @@ private struct MOBIBook {
         let headerLength = Int(header.uint32(at: 20))
         let isKF8 = header.uint32(at: 36) >= 8
         if isKF8 {
-            // These offsets are relative to the PalmDOC record, not to the MOBI magic.
+            // MOBI header offsets are relative to the PalmDOC record, not the MOBI magic.
             for offset in [0xF8, 0xFC] where 16 + headerLength >= offset + 4 && header.count >= offset + 4 {
                 if header.uint32(at: offset) != UInt32.max {
                     throw ConvertedBookError.unsupported("AZW3/KF8 색인형 본문(SKEL/FRAG)")
@@ -493,7 +465,6 @@ private struct MOBIBook {
         })
     }
 
-    /// Package path of image record `recordIndex` (1-based from the first image record).
     private mutating func image(recordIndex: Int) -> String? {
         guard (0..<database.count).contains(firstImageIndex),
               (1...(database.count - firstImageIndex)).contains(recordIndex) else { return nil }
@@ -503,8 +474,6 @@ private struct MOBIBook {
         guard let size = try? database.recordSize(index) else { return nil }
         return resources.image(key: key, inputBytes: size) { try? database.record(index) }
     }
-
-    // MARK: MOBI 6
 
     private func parts(_ text: [UInt8], isKF8: Bool) throws -> ([UInt8], [Range<Int>]) {
         if isKF8 { return kf8Parts(text) }
@@ -520,8 +489,6 @@ private struct MOBIBook {
         return (anchored, ranges)
     }
 
-    /// Inserts `<a id="fileposN"></a>` at every offset a `filepos` link targets (moved before a
-    /// tag the offset falls inside), so links survive the split into chapters.
     static func insertingFileposAnchors(_ text: [UInt8]) -> [UInt8] {
         let key = Array("filepos=".utf8)
         var targets = Set<Int>()
@@ -546,7 +513,6 @@ private struct MOBIBook {
         var insertions: [(position: Int, id: Int)] = []
         for target in targets {
             var position = target
-            // Inside a tag: the anchor goes before it. Tags are short, so the look-back is bounded.
             var scan = target - 1
             while scan >= max(0, target - 4_096), text[scan] != UInt8(ascii: ">") {
                 if text[scan] == UInt8(ascii: "<") { position = scan; break }
@@ -567,7 +533,6 @@ private struct MOBIBook {
         return output
     }
 
-    /// Byte ranges between `<mbp:pagebreak …>` tags (the tags themselves excluded).
     static func pageBreakRanges(_ text: [UInt8]) -> [Range<Int>] {
         let key = Array("<mbp:pagebreak".utf8)
         var ranges: [Range<Int>] = []
@@ -598,8 +563,6 @@ private struct MOBIBook {
         return true
     }
 
-    // MARK: KF8
-
     private func kf8Parts(_ text: [UInt8]) -> ([UInt8], [Range<Int>]) {
         var flow = text[...]
         let fdst = Int(header.uint32(at: 0xC0))
@@ -608,7 +571,6 @@ private struct MOBIBook {
             let start = Int(record.uint32(at: 12)), end = Int(record.uint32(at: 16))
             if start <= end, end <= text.count { flow = text[start..<end] }
         }
-        // Each HTML file of the book starts with its skeleton's `<html` tag.
         let bytes = Array(flow)
         var starts: [Int] = []
         let key = Array("<html".utf8)
@@ -627,7 +589,6 @@ private struct MOBIBook {
         })
     }
 
-    /// Base-32 (0-9, A-V) record number in `kindle:embed:XXXX`.
     static func kindleEmbedIndex(_ src: String) -> Int? {
         let prefix = "kindle:embed:"
         guard src.lowercased().hasPrefix(prefix) else { return nil }
@@ -635,8 +596,6 @@ private struct MOBIBook {
         guard !digits.isEmpty, digits.count <= 6 else { return nil }
         return Int(digits, radix: 32)
     }
-
-    // MARK: Chapters
 
     private func parse(_ markup: Data) throws -> [MarkupElement.Node] {
         do {
@@ -648,9 +607,6 @@ private struct MOBIBook {
         }
     }
 
-    /// Chapters from parsed parts: long parts are split between top-level blocks, parts without
-    /// content are carried into the next one (their anchors still resolve), and links are
-    /// resolved through the ids each chapter ends up holding.
     private struct ChapterGroups {
         var groups: [[MarkupElement.Node]] = []
         var carried: [MarkupElement.Node] = []
@@ -717,8 +673,6 @@ private struct MOBIBook {
         return ConvertedBook.Chapter(title: title.isEmpty ? "\(index + 1)장" : title, body: serializer.serialize(group))
     }
 
-    /// Resolves the image records the nodes reference (`recindex` or `kindle:embed`) up front, so
-    /// the serializer's lookups need no mutation.
     private mutating func collectImages(_ nodes: [MarkupElement.Node], into images: inout [String: String], depth: Int = 0) {
         guard depth < limits.maxDepth else { return }
         for case let .element(element) in nodes {

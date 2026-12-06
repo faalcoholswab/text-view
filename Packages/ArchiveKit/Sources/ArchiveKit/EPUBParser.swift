@@ -1,13 +1,9 @@
 import Foundation
 
 public enum EPUBParser {
-    /// `dc:creator` values kept; later creators are ignored.
     static let maxAuthors = 64
-    /// UTF-8 bytes kept per metadata field.
     static let maxMetadataFieldBytes = 4_096
-    /// UTF-8 bytes kept per TOC label.
     static let maxTOCLabelBytes = 1_024
-    /// Manifest `fallback` hops followed from one spine item.
     static let maxFallbackChain = 16
 
     public static func open(fileURL: URL, limits: EPUBLimits = .standard) throws -> EPUBPackage {
@@ -20,8 +16,6 @@ public enum EPUBParser {
         return try parse(archive: reader, limits: limits)
     }
 
-    /// Reads only container.xml, encryption.xml, the package document and its
-    /// navigation document or NCX; chapters and resources are read on demand.
     public static func parse(archive: any ArchiveReading, limits: EPUBLimits = .standard) throws -> EPUBPackage {
         try Task.checkCancellation()
         let index = try EPUBArchiveIndex(archive: archive)
@@ -40,8 +34,6 @@ public enum EPUBParser {
                     == "pre-paginated"
         }
 
-        // Only items naming an existing file are kept, and their count and retained id/path
-        // bytes stay within the archive's own entry and name budgets.
         let maxManifestItems = Int(clamping: limits.archive.maxEntryCount)
         let maxRetainedBytes = Int(clamping: limits.archive.maxIndexNameBytes)
         let manifestItems = manifestElement.descendants("item")
@@ -85,14 +77,10 @@ public enum EPUBParser {
         let spine = package.firstDescendant("spine")
         let itemrefs = spine?.descendants("itemref") ?? []
         let initialSpineCapacity = min(itemrefs.count, manifest.count)
-        // A chapter is one spine item: only a repeated itemref is dropped, so distinct items that
-        // share a fallback document stay separate chapters.
         var chapters: [EPUBChapter] = []
         chapters.reserveCapacity(initialSpineCapacity)
         var spineIDs: Set<String> = []
         spineIDs.reserveCapacity(initialSpineCapacity)
-        // A target naming a spine item's own document lands on that item's chapter; a target
-        // naming a resolved fallback document lands on the first chapter showing it.
         var chapterIndexBySpinePath: [String: Int] = [:]
         chapterIndexBySpinePath.reserveCapacity(initialSpineCapacity)
         var chapterIndexByPath: [String: Int] = [:]
@@ -107,7 +95,6 @@ public enum EPUBParser {
                 chapterIndexBySpinePath[primary.path] = chapters.count
             }
             if chapterIndexByPath[item.path] == nil { chapterIndexByPath[item.path] = chapters.count }
-            // An itemref's own rendition:layout property overrides the book's.
             let itemProperties = (itemref.attribute("properties") ?? "").split(whereSeparator: \.isWhitespace)
             let prePaginated = itemProperties.contains("rendition:layout-pre-paginated")
                 || (bookPrePaginated && !itemProperties.contains("rendition:layout-reflowable"))
@@ -172,9 +159,6 @@ public enum EPUBParser {
         )
     }
 
-    /// Reads and parses a bounded metadata document. A tree over `MarkupElement.Budget.metadata`
-    /// throws `overBudget`, or yields nil when `overBudget` is nil. A non-nil `notWellFormed`
-    /// parses strictly and throws it for any markup that is not well-formed.
     static func document(
         at path: String, index: EPUBArchiveIndex, limits: EPUBLimits, html: Bool = false, overBudget: EPUBError?,
         notWellFormed: EPUBError? = nil
@@ -190,8 +174,6 @@ public enum EPUBParser {
         }
     }
 
-    /// The spine item itself when it is a readable chapter document, else the first readable
-    /// one along its manifest `fallback` chain (bounded, cycles stop the walk).
     private static func spineDocument(
         _ primary: EPUBManifestItem, manifestByID: [String: EPUBManifestItem], fallbackByID: [String: String],
         isReadable: (EPUBManifestItem) -> Bool
@@ -205,8 +187,6 @@ public enum EPUBParser {
         }
         return nil
     }
-
-    // MARK: Container and encryption
 
     private static func packageDocumentPath(index: EPUBArchiveIndex, limits: EPUBLimits) throws -> String {
         guard let containerPath = index.existingPath("META-INF/container.xml") else { throw EPUBError.notEPUB }
@@ -236,13 +216,8 @@ public enum EPUBParser {
         "http://ns.adobe.com/pdf/enc#rc",
     ]
 
-    /// Children an obfuscation record may carry besides its method and cipher data.
     private static let optionalRecordChildren: Set<String> = ["keyinfo", "encryptionproperties"]
 
-    /// Archive paths of obfuscated fonts. Fails closed: when encryption.xml exists, a document
-    /// that is not well-formed, and everything that is not a complete font-obfuscation record,
-    /// throws `drmProtected` (see `EPUBError`).
-    /// `META-INF/rights.xml` alone does not mark a book as protected.
     private static func obfuscatedFonts(
         index: EPUBArchiveIndex, limits: EPUBLimits, mediaTypeByPath: [String: String]
     ) throws -> Set<String> {
@@ -279,7 +254,6 @@ public enum EPUBParser {
         return fonts
     }
 
-    /// An OCF-root-relative reference to one existing font entry: no fragment, query or scheme.
     private static func obfuscatedFontPath(
         _ uri: String, index: EPUBArchiveIndex, mediaTypeByPath: [String: String]
     ) -> String? {
@@ -295,10 +269,6 @@ public enum EPUBParser {
         return path
     }
 
-    // MARK: Package document
-
-    /// Direct children of `<metadata>` (and of a legacy OPF 1.x `<dc-metadata>` or
-    /// `<x-metadata>` child); nested elements are never package metadata.
     private static func metadataFields(_ metadata: MarkupElement) -> [MarkupElement] {
         metadata.childElements.flatMap {
             $0.localName == "dc-metadata" || $0.localName == "x-metadata" ? $0.childElements : [$0]
@@ -326,9 +296,6 @@ public enum EPUBParser {
         return EPUBMetadata(title: first("title"), authors: authors, language: first("language"), identifier: identifier)
     }
 
-    /// Image candidates in priority order: EPUB 3 `cover-image`, EPUB 2 `<meta name="cover">`
-    /// as a manifest id, then as an href resolved against the OPF, then an image named "cover".
-    /// When no candidate is an image, a declared non-image cover document is returned.
     private static func coverPath(
         metadataFields: [MarkupElement], manifest: [EPUBManifestItem],
         manifestByID: [String: EPUBManifestItem], packagePath: String, index: EPUBArchiveIndex,
@@ -359,9 +326,7 @@ public enum EPUBParser {
     }
 }
 
-/// Flattens nav `<ol>` trees and NCX `navPoint` trees, keeping depth and bounded by the limits.
-/// Work is bounded too: at most four list items or nav points are visited per allowed entry,
-/// and each label reads at most `EPUBParser.maxTOCLabelBytes`.
+// An entry cap alone does not bound traversal of TOC nodes that yield nothing.
 private struct TOCBuilder {
     let index: EPUBArchiveIndex
     let chapterIndexByPath: [String: Int]
@@ -382,7 +347,6 @@ private struct TOCBuilder {
         visits = 0
     }
 
-    /// A navigation document over the tree budget is ignored so the next TOC source is tried.
     mutating func readNavigationDocument(at path: String) throws {
         guard let document = try EPUBParser.document(at: path, index: index, limits: limits, html: true,
                                                      overBudget: nil) else { return }

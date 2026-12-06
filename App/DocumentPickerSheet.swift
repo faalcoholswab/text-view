@@ -5,8 +5,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Keep `.item` available to providers that label their documents as generic data. These
-/// declarations identify supported documents when the picker supplies a UTI but no extension.
 enum BookDocumentTypes {
     private static let declaredExtensions = [
         "net.daringfireball.markdown": "md",
@@ -22,19 +20,7 @@ enum BookDocumentTypes {
     }
 }
 
-/// One document-picker request at a time.
-///
-/// The picker is presented with UIKit from the top-most view controller instead of being nested in
-/// a SwiftUI `.sheet`. Nested, the picker dismisses the sheet's hosting controller itself, and with
-/// `asCopy: true` (slow providers, LiveContainer's hooked picker) the delegate callback can arrive
-/// after the sheet's `onDismiss`: the old flow then treated the pick as a cancel, deleted the copies
-/// and added nothing, or lost the callback because the coordinator had already been released.
-/// Here the delegate is owned by its session until the request is answered, and picked files are
-/// secured in app storage inside the callback itself.
-///
-/// Every answer carries the ID of the request it belongs to. A pick that arrives after the request
-/// already timed out is still delivered under its own ID, so the receiver can tell it from a newer
-/// request instead of attaching it to whatever is pending at that moment.
+// A nested picker can dismiss its SwiftUI host before a slow provider or LiveContainer delivers `asCopy`.
 @MainActor
 @Observable
 final class DocumentPickerPresentation {
@@ -44,7 +30,6 @@ final class DocumentPickerPresentation {
 
     var isActive: Bool { requestID != nil }
 
-    /// Starts a request and returns its ID, or nil while another request is still active.
     @discardableResult
     func present(mode: BookStorageMode = .copied) -> UUID? {
         guard !isActive else { return nil }
@@ -64,7 +49,7 @@ final class DocumentPickerPresentation {
 private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     private enum Phase { case presenting, shown, timedOut, finished }
 
-    /// UIKit holds the delegate weakly; a session stays here until no answer can arrive any more.
+    // UIKit holds the delegate weakly even while a provider callback is pending.
     private static var live: [UUID: DocumentPickerSession] = [:]
 
     private let request: UUID
@@ -76,7 +61,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
     private let onDeliver: (UUID, [DeliveredFile]) -> Void
     private let onCancel: (UUID) -> Void
     private var phase = Phase.presenting
-    /// The last picker handed to UIKit; UIKit retains it only if it accepted the presentation.
     private weak var offered: UIDocumentPickerViewController?
 
     init(
@@ -97,14 +81,10 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
 
     func start() {
         Self.live[request] = self
-        // After SwiftUI finishes the current update pass.
         Task { await self.presentPicker() }
     }
 
-    /// UIKit silently refuses `present` while another controller is presenting or dismissing, and
-    /// a refused request would otherwise stay active forever (disabling import). So wait for the
-    /// transition to end, confirm the picker really is on screen, retry a bounded number of times,
-    /// then unwind this request as cancelled.
+    // UIKit can silently refuse `present` during another presentation or dismissal.
     private func presentPicker() async {
         for attempt in 0..<8 {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(250)) }
@@ -115,8 +95,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
             }
             guard let host = presenter(), host.viewIfLoaded?.window != nil, host.transitionCoordinator == nil,
                   !host.isBeingPresented, !host.isBeingDismissed else { continue }
-            // asCopy: the system hands over private temporary copies, which need no security scope
-            // (LiveContainer forces this anyway and widens the types to item + folder).
             let picker = UIDocumentPickerViewController(
                 forOpeningContentTypes: contentTypes, asCopy: storageMode == .copied
             )
@@ -128,8 +106,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
             }
             offered = picker
             host.present(picker, animated: true)
-            // A refused presentation leaves `presentingViewController` nil; an accepted one sets it
-            // at once, so a short poll confirms the outcome without relying on the completion.
             for _ in 0..<10 {
                 guard phase == .presenting else { return }
                 if Self.isOnScreen(picker) {
@@ -155,8 +131,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
         }
         let alreadyCancelled = phase == .timedOut
         phase = .finished
-        // Secured now, before returning: the picker's temporary copies are not guaranteed to outlive
-        // this callback, and LiveContainer redirects them into a folder it manages itself.
         let files = FileImportService.stageDeliveries(urls, origin: .picker, mode: storageMode)
         let request = self.request
         afterDismissal(of: controller) {
@@ -180,9 +154,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
         }
     }
 
-    /// Interactive or host-driven dismissal without any delegate callback must not leave the
-    /// request active forever (that disables "파일 가져오기"). A late pick is still delivered, under
-    /// this request's ID, for a bounded time.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         Task {
             try? await Task.sleep(for: .seconds(2))
@@ -201,8 +172,6 @@ private final class DocumentPickerSession: NSObject, UIDocumentPickerDelegate, U
         Self.live[request] = nil
     }
 
-    /// The picker dismisses itself around its callback; a reader or alert presented before it is
-    /// gone would fail, so wait (bounded) until it has left the screen.
     private func afterDismissal(of controller: UIViewController, _ action: @escaping @MainActor () -> Void) {
         Task { @MainActor in
             var attempts = 0
@@ -223,7 +192,6 @@ private final class DocumentPickerHostController: UIViewController {
         allowsMultipleSelection: Bool, onDeliver: @escaping (UUID, [DeliveredFile]) -> Void,
         onCancel: @escaping (UUID) -> Void
     ) {
-        // Kept on the presentation so a recreated host never presents the same request twice.
         guard presentation.shownRequest != request else { return }
         presentation.shownRequest = request
         DocumentPickerSession(
@@ -234,8 +202,6 @@ private final class DocumentPickerHostController: UIViewController {
         ).start()
     }
 
-    /// The top-most presented controller, even one still being dismissed, so the session waits for
-    /// that transition instead of presenting underneath or on top of it.
     private func topPresenter() -> UIViewController? {
         guard let root = viewIfLoaded?.window?.rootViewController else { return nil }
         return Self.top(from: root)
@@ -282,9 +248,6 @@ private struct DocumentPickerHost: UIViewControllerRepresentable {
 }
 
 extension View {
-    /// Picked files arrive secured in app storage, tagged with the request (from `present()`) they
-    /// answer; a late answer may name a request that already ended. Pass each file to
-    /// `FileImportService.importDelivered` or `discardDelivery`. `onCancel` gets the request ID too.
     @MainActor
     func documentPickerSheet(
         _ presentation: DocumentPickerPresentation, contentTypes: [UTType], allowsMultipleSelection: Bool,

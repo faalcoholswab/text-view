@@ -3,15 +3,12 @@ import ReaderCore
 import XCTest
 @testable import RemoteKit
 
-/// A scripted in-memory HTTP transport. The handler sees each request and its zero-based index.
 final class MockHTTPTransport: RemoteHTTPTransport, @unchecked Sendable {
     struct Reply: Sendable {
         var status: Int
         var headers: [String: String] = [:]
         var chunks: [Data] = []
-        /// Thrown by the body stream after `chunks`.
         var failure: RemoteLibraryError?
-        /// Keep the body open after `chunks` until the consuming task is cancelled.
         var blocksAfterChunks = false
 
         static func status(_ status: Int, headers: [String: String] = [:], body: Data = Data()) -> Reply {
@@ -31,7 +28,6 @@ final class MockHTTPTransport: RemoteHTTPTransport, @unchecked Sendable {
     private var cancelled = 0
     private let handler: Handler
 
-    /// Bodies whose stream terminated unfinished (`onTermination(.cancelled)`).
     var cancelledBodies: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -42,7 +38,6 @@ final class MockHTTPTransport: RemoteHTTPTransport, @unchecked Sendable {
         self.handler = handler
     }
 
-    /// Replies in order; extra requests fail the test.
     convenience init(replies: [Reply]) {
         self.init { _, index in
             guard index < replies.count else {
@@ -102,7 +97,6 @@ final class MockHTTPTransport: RemoteHTTPTransport, @unchecked Sendable {
     }
 }
 
-/// An in-memory SMB share keyed by `SMBPath.description`.
 final class MockSMBTransport: SMBTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [String] = []
@@ -197,7 +191,6 @@ let rfcCNonce = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ"
 let rfcNonce = "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v"
 let rfcOpaque = "FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS"
 
-/// The value of one `name=value` field in an Authorization header, quotes removed.
 func authorizationField(_ header: String?, _ name: String) -> String? {
     guard let header else { return nil }
     let challenge = RemoteAuthChallenge.parse(header).first

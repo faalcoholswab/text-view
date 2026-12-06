@@ -5,11 +5,8 @@ import UIKit
 
 @MainActor
 final class TextViewportHandle {
-    /// The shown horizontal `TextViewport` or `VerticalTextPageView`.
     weak var view: (any TextReaderPageSurface)?
-    /// A picture of the page a turn left, for the window it is loading to push out.
     var outgoingPage: UIView?
-    /// The word read aloud, for a viewport that appears while it is spoken.
     var spokenBytes: Range<UInt64>?
     weak var autoScrollView: UIView?
     var autoScrollID: UUID?
@@ -54,11 +51,8 @@ struct TextViewportStyle: Equatable {
     let paged: Bool
     let text: UIColor
     let tint: UIColor
-    /// Behind the word read aloud.
     let highlight: UIColor
-    /// The page color, behind a curling page's picture and on its back.
     let paper: UIColor
-    /// The whole reader is landscape (`TextSpreadLayout.isLandscape`); spreads need it.
     let landscape: Bool
     let importedFontID: UUID?
 
@@ -77,7 +71,6 @@ struct TextViewportStyle: Equatable {
         importedFontID = ReaderFont.importedRecord(for: settings.customFontName)?.id
     }
 
-    /// The text columns of a page area `width` wide; a spread only while paging a landscape reader.
     func columns(forWidth width: CGFloat) -> TextSpreadLayout.Columns {
         TextSpreadLayout.columns(
             paged ? settings.pageSpread : .off, width: Double(width), landscape: landscape,
@@ -85,12 +78,10 @@ struct TextViewportStyle: Equatable {
         )
     }
 
-    /// Extra points after each space for `settings.wordSpacing`; nil at the default.
     var wordSpacingPoints: CGFloat? {
         settings.wordSpacing == 0 ? nil : CGFloat(settings.wordSpacing) * CGFloat(settings.fontSize) * scale
     }
 
-    /// Whether `other` lays the text out the same way and differs at most in its colors.
     func hasSameLayout(as other: TextViewportStyle) -> Bool {
         settings == other.settings && scale == other.scale && rightToLeft == other.rightToLeft
             && paged == other.paged && importedFontID == other.importedFontID && landscape == other.landscape
@@ -111,7 +102,6 @@ struct TextViewportStyle: Equatable {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: text, .paragraphStyle: paragraph
         ]
-        // Leave the font's built-in kerning alone at the default setting.
         if settings.letterSpacing != 0 { attributes[.kern] = CGFloat(settings.letterSpacing) * size }
         return attributes
     }
@@ -123,15 +113,12 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let autoScroll: SmoothAutoScrollController
     let document: TextViewerDocument
     let displayID: Int
-    /// This window's typesetting done off the main thread, if any.
     let prepared: TextPreparedWindow?
     let opening: TextOpening
     let arrival: Int
     let announcesArrival: Bool
-    /// The book continues before or after this window.
     let hasPreceding: Bool
     let hasFollowing: Bool
-    /// Turns curl instead of sliding.
     let curl: Bool
     let speechActive: Bool
     let speechCover: CGFloat
@@ -165,7 +152,6 @@ struct TextViewportRepresentable: UIViewRepresentable {
 
     func updateUIView(_ view: TextViewport, context: Context) {
         if handle.view !== view {
-            // A new window takes over; only a turn's arrival pushes out the page it left.
             if arrival != 0 { view.outgoingPage = handle.outgoingPage }
             handle.outgoingPage = nil
         }

@@ -1,14 +1,9 @@
 import Foundation
 
-/// One challenge from a `WWW-Authenticate` header (RFC 9110 §11.6.1).
 struct RemoteAuthChallenge: Sendable, Hashable {
-    /// Lowercased scheme name.
     let scheme: String
-    /// Parameter names lowercased; quoted values unescaped.
     let parameters: [String: String]
 
-    /// Parses every challenge in a header value. Several challenges may share one header (repeated headers are
-    /// joined with ", "), and quoted strings may contain commas and backslash-escaped quotes.
     static func parse(_ header: String) -> [RemoteAuthChallenge] {
         var challenges: [RemoteAuthChallenge] = []
         var scheme: String?
@@ -26,7 +21,6 @@ struct RemoteAuthChallenge: Sendable, Hashable {
             var probe = index
             skipSpaces(element, &probe)
             if probe < element.count, element[probe] == UInt8(ascii: "=") {
-                // `name=value` continues the current challenge (unless it is a token68 like `abc==`).
                 guard scheme != nil else { continue }
                 if let (name, value) = parseParameter(element) { parameters[name] = value }
                 continue
@@ -40,7 +34,6 @@ struct RemoteAuthChallenge: Sendable, Hashable {
         return challenges
     }
 
-    /// Splits on commas outside quoted strings.
     private static func splitElements(_ bytes: [UInt8]) -> [[UInt8]] {
         var elements: [[UInt8]] = []
         var current: [UInt8] = []
@@ -156,17 +149,12 @@ struct RemoteDigestChallenge: Sendable, Hashable {
     let nonce: String
     let opaque: String?
     let algorithm: RemoteDigestAlgorithm
-    /// Whether the server sent `algorithm`; legacy servers that omit it get none back.
     let algorithmWasSent: Bool
-    /// `qop=auth`; false for legacy RFC 2069 challenges without `qop`.
     let usesQualityOfProtection: Bool
     let hashesUsername: Bool
     let stale: Bool
-    /// The `domain` URIs (RFC 7616 §3.3) as sent, unresolved; nil when the challenge has no `domain`.
     let domain: [String]?
 
-    /// Nil when the challenge needs something this client does not implement (unknown algorithm,
-    /// `auth-int` only, missing nonce).
     init?(_ challenge: RemoteAuthChallenge) {
         let parameters = challenge.parameters
         guard challenge.scheme == "digest", let nonce = parameters["nonce"], !nonce.isEmpty,
@@ -188,7 +176,6 @@ struct RemoteDigestChallenge: Sendable, Hashable {
         self.domain = parameters["domain"].map { $0.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init) }
     }
 
-    /// The `response` value of RFC 7616 §3.4.1.
     func response(credential: RemoteCredential, method: String, uri: String, nonceCount: String, cnonce: String) -> String {
         var ha1 = algorithm.hash("\(credential.username):\(realm):\(credential.password)")
         if algorithm.isSession { ha1 = algorithm.hash("\(ha1):\(nonce):\(cnonce)") }
@@ -229,12 +216,9 @@ struct RemoteDigestChallenge: Sendable, Hashable {
 }
 
 enum RemoteAuthScheme: Sendable, Hashable {
-    /// `unicodeNormalized`: the challenge sent `charset="UTF-8"`, so user-id and password are NFC-normalized
-    /// (RFC 7617 §2.1).
     case basic(realm: String, unicodeNormalized: Bool)
     case digest(RemoteDigestChallenge)
 
-    /// Digest SHA-256 > Digest MD5 > Basic. Throws `.unsupportedAuthentication` when nothing usable is offered.
     static func select(from challenges: [RemoteAuthChallenge]) throws -> RemoteAuthScheme {
         var best: (rank: Int, scheme: RemoteAuthScheme)?
         for challenge in challenges {
@@ -258,7 +242,6 @@ enum RemoteAuthScheme: Sendable, Hashable {
         return false
     }
 
-    /// Basic and Digest realms are separate protection spaces even when they share a name.
     var realmKey: String {
         switch self {
         case let .basic(realm, _): return "basic:" + realm
@@ -266,9 +249,6 @@ enum RemoteAuthScheme: Sendable, Hashable {
         }
     }
 
-    /// Path prefixes (percent-encoded) the credentials may be sent to without a new challenge. Digest uses its
-    /// same-origin `domain` URIs when given (RFC 7616 §3.3); otherwise the directory of the challenged URI
-    /// and below (RFC 7617 §2.2).
     func protectionSpace(challengedURL: URL, origin: RemoteOrigin) -> [String] {
         if case let .digest(challenge) = self, let domain = challenge.domain {
             return domain.compactMap { uri in
@@ -283,8 +263,6 @@ enum RemoteAuthScheme: Sendable, Hashable {
     }
 }
 
-/// Per-client authentication memory: per server, the last accepted challenge bound to the endpoint origin
-/// and its protection space (for preemptive authorization), and the nonce count of every Digest nonce in use.
 actor RemoteAuthState {
     static let maxProtectionSpaces = 16
 
@@ -308,8 +286,6 @@ actor RemoteAuthState {
         return RemoteHash.hex((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
     }
 
-    /// The client's credential for an endpoint origin. It is bound to the first origin it is used with; for any
-    /// other origin (a server whose endpoint moved) the client behaves as if no credential were configured.
     func credential(_ credential: RemoteCredential?, for origin: RemoteOrigin) -> RemoteCredential? {
         guard let credential else { return nil }
         if let credentialOrigin { return credentialOrigin == origin ? credential : nil }
@@ -317,9 +293,6 @@ actor RemoteAuthState {
         return credential
     }
 
-    /// The `Authorization` value from the cached challenge, or nil when nothing is cached for this endpoint
-    /// origin or the request lies outside the challenged protection space. A cache entry for another origin
-    /// (the server's endpoint changed) is dropped.
     func preemptiveAuthorization(for request: RemoteHTTPRequest, serverID: UUID, origin: RemoteOrigin,
                                  credential: RemoteCredential) throws -> String? {
         guard let cached = cache[serverID] else { return nil }
@@ -332,7 +305,6 @@ actor RemoteAuthState {
         return try authorization(cached.scheme, for: request, credential: credential)
     }
 
-    /// Remembers a challenge answered for `request` and returns the `Authorization` value for it.
     func install(_ scheme: RemoteAuthScheme, challengedBy request: RemoteHTTPRequest, serverID: UUID,
                  origin: RemoteOrigin, credential: RemoteCredential) throws -> String {
         var spaces: [String] = []
@@ -372,7 +344,6 @@ actor RemoteAuthState {
         }
     }
 
-    /// The origin-form request target (RFC 9112 §3.2.1) used as the Digest `uri`.
     static func requestTarget(_ url: URL) -> String {
         let components = URLComponents(url: url, resolvingAgainstBaseURL: true)
         var target = components?.percentEncodedPath ?? "/"
@@ -381,7 +352,6 @@ actor RemoteAuthState {
         return target
     }
 
-    /// The percent-encoded path, "/" when empty.
     static func path(of url: URL) -> String {
         let path = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? ""
         return path.isEmpty ? "/" : path

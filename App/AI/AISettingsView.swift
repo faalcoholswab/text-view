@@ -26,7 +26,6 @@ struct AIComicSettingsSection: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Turning these on is Pro; either can always be turned off.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
@@ -75,13 +74,12 @@ private struct AITranslationSettingsSection: View {
 @MainActor
 struct AIModelSettingsView: View {
     private var store: OnDemandMLModelStore { .shared }
-    /// Separate from the kind: SwiftUI clears the presentation before the completion runs.
+    // SwiftUI clears the presentation before the completion runs.
     @State private var showsImporter = false
     @State private var importKind: OnDemandMLModelKind?
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Imported models stay listed and deletable; importing a new one is Pro.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {

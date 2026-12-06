@@ -72,8 +72,6 @@ extension RemoteHTTPClient {
         from start: UInt64, through end: UInt64, version: RangeVersion? = nil,
         send: (RemoteHTTPRequest) async throws -> RemoteHTTPStreamedResponse
     ) async throws -> (RangeVersion, Data) {
-        // Send the original scoped URL on every read. The backend owns redirects, and we
-        // compare the final response URL against the original representation after each send.
         var input = RemoteHTTPRequest(url: request.url, timeout: request.timeout)
         input[header: "accept"] = request[header: "accept"]
         input[header: "range"] = "bytes=\(start)-\(end)"

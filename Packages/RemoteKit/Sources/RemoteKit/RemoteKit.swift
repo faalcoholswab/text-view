@@ -1,8 +1,7 @@
 import Foundation
 import ReaderCore
 
-/// A user name and password for one server. Deliberately not `Codable`: it exists only in memory and
-/// in the app's device-only Keychain item, never in server settings, logs, or backups.
+// Credentials stay in memory or device-only Keychain storage, never in settings, logs, or backups.
 public struct RemoteCredential: Sendable, Hashable, CustomStringConvertible, CustomDebugStringConvertible,
     CustomReflectable {
     public var username: String
@@ -13,7 +12,6 @@ public struct RemoteCredential: Sendable, Hashable, CustomStringConvertible, Cus
         self.password = password
     }
 
-    /// The API key occupies the secret field of the existing device-only credential record.
     public init(kavitaAPIKey: String) {
         self.init(username: "", password: kavitaAPIKey)
     }
@@ -29,7 +27,6 @@ public struct RemoteCredential: Sendable, Hashable, CustomStringConvertible, Cus
 public struct RemoteItem: Codable, Sendable, Hashable, Identifiable {
     public struct ID: Codable, Sendable, Hashable {
         public let serverID: UUID
-        /// Backend key, opaque to callers; meaningful only on the issuing server.
         public let key: String
 
         public init(serverID: UUID, key: String) {
@@ -43,17 +40,12 @@ public struct RemoteItem: Codable, Sendable, Hashable, Identifiable {
     }
 
     public let id: ID
-    /// Display name. For files this is the name to save under, without any path.
     public let name: String
     public let isDirectory: Bool
     public var byteCount: UInt64?
     public var modifiedAt: Date?
-    /// Lowercased extension (no dot) the downloaded file is saved with; from the file name for
-    /// WebDAV and SMB, from the acquisition media type for OPDS. Nil for directories.
     public var fileExtension: String?
-    /// One secondary line, such as an OPDS author list.
     public var detail: String?
-    /// Absolute http(s) URL of a cover thumbnail, without credentials.
     public var thumbnailURL: URL?
     public var etag: String?
 
@@ -73,15 +65,11 @@ public struct RemoteItem: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// One page of a directory or catalog listing.
 public struct RemoteListing: Sendable, Hashable {
     public var title: String?
     public var items: [RemoteItem]
-    /// The next page of this listing; pass it to `list(_:on:)`.
     public var nextPage: RemoteItem.ID?
-    /// A search entry point (OPDS OpenSearch description or templated link); pass it to `search(_:using:on:)`.
     public var search: RemoteItem.ID?
-    /// The server returned more entries than the client can display in one listing.
     public var isTruncated: Bool
 
     public init(title: String? = nil, items: [RemoteItem], nextPage: RemoteItem.ID? = nil, search: RemoteItem.ID? = nil,
@@ -96,7 +84,6 @@ public struct RemoteListing: Sendable, Hashable {
 
 public struct RemoteDownloadProgress: Sendable, Hashable {
     public let receivedBytes: UInt64
-    /// Total size when the server reported one.
     public let expectedBytes: UInt64?
 
     public init(receivedBytes: UInt64, expectedBytes: UInt64?) {
@@ -108,28 +95,21 @@ public struct RemoteDownloadProgress: Sendable, Hashable {
 public typealias RemoteDownloadProgressHandler = @Sendable (RemoteDownloadProgress) -> Void
 
 public protocol RemoteLibrary: Sendable {
-    /// Pass `nil` for the server's root. Reject IDs issued by another server.
     func list(_ directory: RemoteItem.ID?, on server: RemoteServer) async throws -> RemoteListing
 
-    /// Runs a search through an entry point from `RemoteListing.search`.
     func search(_ query: String, using search: RemoteItem.ID, on server: RemoteServer) async throws -> RemoteListing
 
-    /// Downloads a file issued by this server to a new, caller-owned temporary
-    /// file URL in a trusted directory. Never overwrite an existing file.
-    /// Enforce `maxBytes` on bytes written, honor task cancellation, and close
-    /// and remove any file created by this attempt before throwing.
+    // Download to a new file in a trusted directory; never overwrite an existing file.
+    // Enforce the byte cap, honor cancellation, and close and remove the new file on failure.
     func download(_ item: RemoteItem.ID, from server: RemoteServer, to temporaryFileURL: URL,
                   maxBytes: UInt64, progress: RemoteDownloadProgressHandler?) async throws
 }
 
-/// The original download endpoint, for consumers such as HTTP Range readers.
 public protocol RemoteHTTPDownloadLibrary: RemoteLibrary {
-    /// The scoped GET, with an authorization header when available. Treat the request as secret.
-    /// WebDAV can be challenge-only; use `sendDownloadRequest` rather than following redirects yourself.
+    // Treat the scoped request as secret; use sendDownloadRequest rather than following redirects yourself.
     func downloadRequest(for item: RemoteItem.ID, on server: RemoteServer) async throws -> RemoteHTTPRequest
 
-    /// Sends the item's GET/HEAD with caller-added range/validator headers. Handles authentication,
-    /// restricted redirects, and (Kavita) token renewal. The caller owns the returned response body.
+    // The caller owns the response body; sendDownloadRequest handles auth, redirect policy, and token renewal.
     func sendDownloadRequest(_ request: RemoteHTTPRequest, for item: RemoteItem.ID,
                              on server: RemoteServer) async throws -> RemoteHTTPStreamedResponse
 }
@@ -146,7 +126,6 @@ extension RemoteLibrary {
     }
 }
 
-/// Shared URL construction and bounded responses for native catalog APIs.
 struct RemoteCatalogHTTP: Sendable {
     let http: RemoteHTTPClient
     let kind: RemoteServer.Kind
@@ -193,7 +172,6 @@ struct RemoteCatalogHTTP: Sendable {
 }
 
 extension RemoteHTTPRequest {
-    /// Prevent other URLs, methods, headers or a body from borrowing a backend's credentials.
     func downloadVariant(of base: Self, item: RemoteItem.ID) throws -> Self {
         let method = method.uppercased()
         guard ["GET", "HEAD"].contains(method), url == base.url, body == nil, bodyFileURL == nil else {
@@ -209,22 +187,17 @@ extension RemoteHTTPRequest {
     }
 }
 
-/// Why a request never produced an HTTP response.
 public enum RemoteConnectionFailure: String, Codable, Sendable, Hashable {
     case offline, timedOut, cannotFindHost, cannotConnect, secureConnectionFailed
-    /// App Transport Security refused plain HTTP to a non-local host.
     case insecureConnectionBlocked
-    /// The connection dropped after the response started.
     case interrupted
     case other
 }
 
 public enum RemoteLibraryError: Error, Equatable, Sendable {
-    // Configuration, IDs, and local files
     case unsupportedBackend(RemoteServer.Kind)
     case serverMismatch
     case unknownServer(UUID)
-    /// The key does not name a resource this server may serve (other origin, outside the root, bad scheme).
     case invalidItem(String)
     case directoryNotFound(String)
     case itemNotFound(String)
@@ -233,27 +206,16 @@ public enum RemoteLibraryError: Error, Equatable, Sendable {
     case byteLimitExceeded(limit: UInt64)
     case searchUnavailable
 
-    // Authentication (HTTP 401 / 403)
-    /// The server asked for credentials and none are configured.
     case authenticationRequired
-    /// The server rejected the configured credentials.
     case authenticationFailed
-    /// The server offered only authentication schemes this app does not implement.
     case unsupportedAuthentication
-    /// HTTP 403.
     case accessDenied
 
-    // Connection and server
     case connectionFailed(RemoteConnectionFailure)
-    /// The server has not been authorized to receive credentials over plaintext HTTP.
     case plaintextCredentialsNotAllowed
-    /// Too many redirects, an HTTPS-to-HTTP downgrade, or a redirect to a non-HTTP(S) URL.
     case redirectRejected
-    /// HTTP 5xx.
     case serverError(status: Int)
-    /// Any other status the operation does not accept.
     case unexpectedStatus(Int)
-    /// A malformed, unsafe, or oversized XML/JSON body, or a missing required header.
     case invalidResponse
 
     public enum Category: Sendable, Hashable {
@@ -340,7 +302,6 @@ extension RemoteLibraryError: LocalizedError {
 
 public struct InMemoryRemoteLibrary: RemoteLibrary {
     public struct Fixture: Sendable {
-        /// Use `"/"` for the root; each listed item's ID must name this fixture's server.
         fileprivate let directories: [String: [RemoteItem]]
         fileprivate let files: [String: Data]
 
@@ -411,7 +372,7 @@ public struct InMemoryRemoteLibrary: RemoteLibrary {
                 if let didWriteChunk { await didWriteChunk(written) }
             }
         } catch {
-            try? handle.close() // Preserve the write failure; the caller removes the file.
+            try? handle.close()
             throw error
         }
         try handle.close()

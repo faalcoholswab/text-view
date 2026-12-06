@@ -4,9 +4,6 @@ import ReaderAIKit
 import SwiftUI
 
 extension View {
-    /// Zooms a viewport-sized page view onto `panel` (normalized to the drawn image), keeping the
-    /// aspect ratio with `padding` around it; nil shows the whole page. Apply to the view whose
-    /// bounds are the viewport, before clipping it.
     func comicPanelZoom(_ panel: AIRect?, imageFrame: CGRect, viewport: CGSize, padding: CGFloat = 12) -> some View {
         modifier(ComicPanelZoomModifier(transform: panel.map {
             ComicZoomTransform.focusing(
@@ -30,7 +27,6 @@ private struct ComicPanelZoomModifier: ViewModifier {
     }
 }
 
-/// The comic menu toggle for panel-by-panel reading.
 @MainActor
 struct ComicPanelZoomAction {
     let model: ComicViewerViewModel

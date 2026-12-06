@@ -2,8 +2,6 @@ import DesignSystem
 import MonetizationKit
 import SwiftUI
 
-/// The contextual upgrade sheet for one Pro feature, shown only after the user taps a Pro control.
-/// It explains the feature with a live preview and leads to the full paywall.
 @MainActor
 struct ProUpgradeSheet: View {
     let feature: ProFeature
@@ -80,7 +78,6 @@ struct ProUpgradeSheet: View {
     }
 }
 
-/// "광고 0% · 트래커 0%" and the promise that existing books stay readable.
 struct ProPromiseFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
@@ -95,7 +92,6 @@ struct ProPromiseFooter: View {
     }
 }
 
-/// The interactive preview for a feature; pure SwiftUI drawing, no image assets.
 @MainActor
 struct ProFeaturePreviewCard: View {
     let feature: ProFeature
@@ -116,9 +112,6 @@ struct ProFeaturePreviewCard: View {
     }
 }
 
-// MARK: Margin crop
-
-/// Before / after: drag the divider across a drawn comic page.
 private struct MarginCropComparison: View {
     @State private var split = 0.5
 
@@ -182,7 +175,6 @@ private struct MarginCropComparison: View {
     }
 }
 
-/// A comic page: three ink-bordered panels on paper, with or without the blank margins.
 private struct ComicPageDrawing: View {
     let cropped: Bool
 
@@ -244,8 +236,6 @@ private struct ComicPageDrawing: View {
     }
 }
 
-// MARK: Fonts, vertical text and colors
-
 private struct TypographyPreview: View {
     let showsColors: Bool
     @State private var vertical: Bool
@@ -296,7 +286,6 @@ private struct TypographyPreview: View {
                                 .overlay(Circle().strokeBorder(palette == index ? Color.accentColor : Color.secondary.opacity(0.4),
                                                                lineWidth: palette == index ? 3 : 1))
                                 .frame(width: 34, height: 34)
-                                // The swatch stays small; the tap target meets the 44 pt minimum.
                                 .frame(width: ReadingSpacing.minTouchTarget, height: ReadingSpacing.minTouchTarget)
                                 .contentShape(Rectangle())
                         }
@@ -325,7 +314,6 @@ private struct TypographyPreview: View {
     private var page: some View {
         let font = Font.system(size: 17, design: design)
         if vertical {
-            // Columns run top to bottom; the first column is the rightmost.
             let columns = Self.columns(of: sample, length: 9)
             HStack(alignment: .top, spacing: 10) {
                 ForEach(columns.indices.reversed(), id: \.self) { index in
@@ -356,8 +344,6 @@ private struct TypographyPreview: View {
         }
     }
 }
-
-// MARK: iCloud sync
 
 private struct CloudSyncValuePreview: View {
     @State private var progress = 0.42
@@ -415,8 +401,6 @@ private struct CloudSyncValuePreview: View {
     }
 }
 
-// MARK: On-device AI
-
 private struct OnDeviceAIValuePreview: View {
     @State private var translated = true
     @State private var sharpened = true
@@ -453,8 +437,6 @@ private struct OnDeviceAIValuePreview: View {
         }
     }
 }
-
-// MARK: Summary
 
 private struct FeatureGroupSummary: View {
     let feature: ProFeature

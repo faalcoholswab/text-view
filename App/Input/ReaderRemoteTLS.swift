@@ -4,9 +4,7 @@ import Network
 import ReaderCore
 import Security
 
-/// A recording permits offline PIN guesses. Enrollment exchanges ephemeral public keys and proofs.
-/// Paired traffic still uses static TLS 1.2 PSK and can be decrypted after a pairing key compromise.
-/// DHE/ECDHE-PSK support with Network.framework's external PSK API is unverified.
+// Recorded enrollment permits offline PIN guesses; static TLS 1.2 PSK traffic can be decrypted after pairing key compromise.
 enum ReaderRemoteTLS {
     private static let pskCipherSuite: UInt16 = 0x00A8
     private static let exporterLabel = "EXPORTER-TextView-Remote-Pairing-v2"
@@ -36,8 +34,7 @@ enum ReaderRemoteTLS {
 
     static func hostParameters(keys: ReaderRemoteHostSession.AcceptedKeys) -> NWParameters? {
         guard !keys.isEmpty else { return nil }
-        // The selection block selects a client identity, not a server key. Register the server
-        // key table up front so TLS matches the exact identity; unknown identities get no key.
+        // Network.framework selects a client identity, not a server key; register the exact identity-to-key table up front.
         return parameters { options in
             for pairing in keys.pairings {
                 add(pairing.secret.bytes, identity: pairing.pskIdentity, to: options)
@@ -68,7 +65,6 @@ enum ReaderRemoteTLS {
         return sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata).rawValue == pskCipherSuite
     }
 
-    /// Binds the app's pairing identity to this TLS connection without sending the key again.
     static func proof(key: ReaderRemotePairingSecret, channelBinding: Data) -> ReaderRemotePairingSecret? {
         let mac = HMAC<SHA256>.authenticationCode(for: channelBinding, using: SymmetricKey(data: key.bytes))
         return ReaderRemotePairingSecret(bytes: Data(mac))
@@ -89,7 +85,6 @@ enum ReaderRemoteTLS {
         let local = privateKey.publicKey.rawRepresentation
         let clientKey = role == .client ? local : peerPublicKey
         let hostKey = role == .host ? local : peerPublicKey
-        // Both IDs are fixed-length ASCII hex. Public keys are 32 bytes each, client first.
         var info = Data("TextView-Remote-Pairing-v2".utf8)
         info.append(contentsOf: hostID.utf8)
         info.append(contentsOf: ReaderRemotePairing.pskIdentity(for: pairingID).utf8)

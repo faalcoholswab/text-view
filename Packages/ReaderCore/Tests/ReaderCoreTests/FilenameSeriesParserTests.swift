@@ -20,7 +20,6 @@ final class FilenameSeriesParserTests: XCTestCase {
         assertSeries("전지적 독자 시점 제7화.txt", "전지적 독자 시점", 7, "제7화")
         assertSeries("나 혼자만 레벨업 12.5권.txt", "나 혼자만 레벨업", 12.5, "12.5권")
         assertSeries("제목 12권완결.txt", "제목", 12, "12권")
-        // `제` inside a word is part of the title, not the 제N권 prefix.
         assertSeries("황제 3권.txt", "황제", 3, "3권")
         assertSeries("[원피스] 01권.zip", "원피스", 1, "01권")
     }
@@ -31,12 +30,10 @@ final class FilenameSeriesParserTests: XCTestCase {
         assertSeries("시리즈명 1권-5권 합본.txt", "시리즈명", 1, "1권-5권", rangeEnd: 5)
         assertSeries("제목 (1~200화).txt", "제목", 1, "1~200화", rangeEnd: 200)
         assertSeries("Title Vol.1-3.epub", "Title", 1, "Vol.1-3", rangeEnd: 3)
-        // A prefixed range keeps its end when the unit repeats.
         assertSeries("시리즈명 제1권-5권 합본.txt", "시리즈명", 1, "제1권-5권", rangeEnd: 5)
         assertSeries("シリーズ 第1巻-5巻.zip", "シリーズ", 1, "第1巻-5巻", rangeEnd: 5)
         assertSeries("シリーズ 第1巻~第5巻.zip", "シリーズ", 1, "第1巻~第5巻", rangeEnd: 5)
         assertSeries("시리즈명 제1-5권.txt", "시리즈명", 1, "제1-5권", rangeEnd: 5)
-        // A reversed range keeps its first number only.
         assertSeries("시리즈명 5-1권.txt", "시리즈명", 5, "5-1권")
     }
 
@@ -46,7 +43,6 @@ final class FilenameSeriesParserTests: XCTestCase {
         assertSeries("魔法少女 第05話.cbz", "魔法少女", 5, "第05話")
         assertSeries("【完結】転生したらスライム 第3巻.epub", "転生したらスライム", 3, "第3巻")
         assertSeries("斗破苍穹 第12卷.txt", "斗破苍穹", 12, "第12卷")
-        // Full-width digits and letters are read through NFKC.
         assertSeries("ＦＵＬＬ ３巻.cbz", "FULL", 3, "3巻")
     }
 

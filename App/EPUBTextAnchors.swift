@@ -1,24 +1,13 @@
 import ArchiveKit
 import Foundation
 
-/// Text-only paragraphs that keep the source document's link targets.
-///
-/// `EPUBTextExtractor` (which also builds the search index) reports text only, so before
-/// extracting, a private marker is placed in front of every start tag that carries an `id`,
-/// `xml:id`, or (on `<a>`) a `name`. The markers come out inside the paragraphs, are removed again,
-/// and tell which paragraph each anchor starts. Removing a marker restores the extractor's own
-/// spacing (it never emits leading, trailing, or doubled spaces), so the paragraphs equal those of
-/// an unmarked extraction and search occurrences still line up with the generated page.
 enum EPUBTextAnchors {
     struct Extraction: Sendable {
         let paragraphs: [String]
-        /// Anchor names by the paragraph they start; `paragraphs.count` means after the last one.
         let anchors: [Int: [String]]
     }
 
-    /// Call off the main actor; checks cancellation.
     static func extract(fromMarkup source: [UInt8]) throws -> Extraction {
-        // Scanned as UTF-8, exactly as the extractor's tokenizer sees it after its own transcoding.
         let bytes = utf8(source)
         var scanner = Scanner(bytes: bytes)
         let marked = try scanner.mark()
@@ -29,8 +18,6 @@ enum EPUBTextAnchors {
         let raw = try EPUBTextExtractor.paragraphs(fromMarkup: Data(marked), maxCharacters: .max)
         return strip(raw, names: scanner.names)
     }
-
-    // MARK: Markers
 
     // These noncharacters are valid scalar values but Swift rejects them in string literals.
     private static let open = Unicode.Scalar(0xFDD0)!
@@ -44,7 +31,6 @@ enum EPUBTextAnchors {
         var paragraphs: [String] = []
         var anchors: [Int: [String]] = [:]
         var seen = Set<String>()
-        // Anchors whose marker formed a paragraph of its own belong to the next real paragraph.
         var waiting: [String] = []
 
         func register(_ found: [String], at paragraph: Int) {
@@ -87,7 +73,6 @@ enum EPUBTextAnchors {
         return Extraction(paragraphs: paragraphs, anchors: anchors)
     }
 
-    /// The marker number and the index just past its closing scalar.
     private static func markerNumber(in scalars: [Unicode.Scalar], from start: Int) -> (Int, Int)? {
         var value = 0
         var index = start
@@ -99,8 +84,6 @@ enum EPUBTextAnchors {
         return (value, index + 1)
     }
 
-    /// UTF-16 (byte order mark, or `<?` sniffed without one) decoded to UTF-8 with the same rules
-    /// as ArchiveKit's markup decoding; a UTF-8 byte order mark is dropped; anything else is kept.
     private static func utf8(_ bytes: [UInt8]) -> [UInt8] {
         if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { return Array(bytes.dropFirst(3)) }
         let bigEndian: Bool
@@ -131,10 +114,7 @@ enum EPUBTextAnchors {
         return Array(String(decoding: units, as: UTF16.self).utf8)
     }
 
-    // MARK: Scanning
-
-    /// Walks the markup with the same tag, comment, declaration, and raw-text rules as ArchiveKit's
-    /// tokenizer, so every marker lands in front of a start tag the extractor also sees.
+    // Match ArchiveKit's tokenizer so anchor markers do not shift extracted search offsets.
     private struct Scanner {
         let bytes: [UInt8]
         var index = 0
@@ -324,7 +304,6 @@ enum EPUBTextAnchors {
             return Self.decodeEntities(String(decoding: bytes[start..<end], as: UTF8.self))
         }
 
-        /// The predefined XML entities and numeric references; ids rarely hold anything else.
         private static func decodeEntities(_ value: String) -> String {
             guard value.contains("&") else { return value }
             var result = ""

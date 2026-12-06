@@ -1,20 +1,12 @@
 import Foundation
 
-/// The device-to-device remote over Bonjour (`_textview-rc._tcp`). The transport is TLS-PSK:
-/// a new remote connects with a key derived from the host's 4-digit PIN, but only while the
-/// host's pairing window is open, and agrees on its own 256-bit key using ephemeral X25519;
-/// from then on it connects with that key. Neither the PIN nor the pairing key is sent to set up
-/// a connection. Inside the channel, every message is one frame: a 4-byte big-endian payload
-/// length followed by that many bytes of JSON. The first frame is a hello (`pairV2` or `resume`)
-/// that tells the host which key the peer holds; nothing else is handled before it.
+// Each frame is a 4-byte big-endian payload length followed by JSON.
 public enum ReaderRemoteProtocol {
     public static let serviceType = "_textview-rc._tcp"
-    /// The Bonjour TXT key carrying the host ID.
     public static let hostIDTXTKey = "host"
     public static let pairingVersion = 2
     public static let versionTXTKey = "version"
     public static let publicKeyLength = 32
-    /// The TLS PSK identity of the PIN-derived key.
     public static let pinKeyIdentity = "textview-rc/2"
     public static let maxPayloadLength = 4096
     public static let headerLength = 4
@@ -23,17 +15,14 @@ public enum ReaderRemoteProtocol {
     public static let pinLength = 4
     public static let maxConnections = 8
     public static let failuresPerPINRotation = 5
-    /// Handshakes (TLS and hello) run one at a time, so parallel connections cannot multiply guesses.
+    // Handshakes (TLS and hello) run one at a time, so parallel connections cannot multiply guesses.
     public static let maxPendingHandshakes = 1
 }
 
-/// What a remote controller sends once TLS has completed.
 public enum ReaderRemoteClientMessage: Equatable, Sendable, Codable {
-    /// A v1 hello can be decoded to return an explicit version error.
     case pair(name: String, proof: ReaderRemotePairingSecret)
     case pairV2(name: String, publicKey: Data, proof: ReaderRemotePairingSecret)
     case confirmPairing(proof: Data)
-    /// First frame of a connection made with a pairing key: HMAC of the TLS exporter with that key.
     case resume(pairingID: String, proof: ReaderRemotePairingSecret)
     case command(ReaderRemoteCommand)
     case requestStatus
@@ -94,25 +83,18 @@ public enum ReaderRemoteClientMessage: Equatable, Sendable, Codable {
     }
 }
 
-/// Sent before the host closes a connection.
 public enum ReaderRemoteErrorCode: String, Codable, Sendable {
     case unsupportedPairingVersion
     case malformedMessage
     case frameTooLarge
-    /// A pairing was asked for while the host's pairing window was closed or its list was full.
     case pairingUnavailable
-    /// The host no longer has this pairing (or the key did not match); the remote must pair again.
     case pairingRejected
 }
 
-/// What the reading device answers. Status always goes through `ReaderRemoteStatus`, so a
-/// secret vault book never reveals its title or position.
 public enum ReaderRemoteHostMessage: Equatable, Sendable, Codable {
-    /// The host half of the ephemeral key exchange.
     case paired(ReaderRemotePairingGrant)
     case pairingConfirmed(proof: Data)
     case ack(command: ReaderRemoteCommand, outcome: ReaderCommandOutcome, status: ReaderRemoteStatus)
-    /// Also the answer to `resume`.
     case status(ReaderRemoteStatus)
     case error(ReaderRemoteErrorCode)
 
@@ -160,16 +142,12 @@ public enum ReaderRemoteHostMessage: Equatable, Sendable, Codable {
 }
 
 public enum ReaderRemoteFrameError: Error, Equatable, Sendable {
-    /// The header announced an empty payload.
     case empty
-    /// The header announced more than `ReaderRemoteProtocol.maxPayloadLength` bytes.
     case tooLarge(Int)
-    /// The payload is not a message of the expected kind.
     case malformed
 }
 
 public enum ReaderRemoteFraming {
-    /// One frame: the big-endian length header and the JSON payload.
     public static func frame<Message: Encodable>(_ message: Message) throws -> Data {
         let payload = try JSONEncoder().encode(message)
         guard payload.count <= ReaderRemoteProtocol.maxPayloadLength else {
@@ -190,8 +168,7 @@ public enum ReaderRemoteFraming {
     }
 }
 
-/// Splits a byte stream into frame payloads. The buffer never holds more than one header and
-/// one bounded payload; after an error the stream is unusable and the connection should close.
+// After an error, the stream is unusable; close the connection.
 public struct ReaderRemoteFrameDecoder: Sendable {
     public let maxPayloadLength: Int
     private var buffer = Data()
@@ -203,7 +180,6 @@ public struct ReaderRemoteFrameDecoder: Sendable {
 
     public var bufferedByteCount: Int { buffer.count }
 
-    /// The payloads completed by `data`, in order.
     public mutating func append(_ data: Data) throws -> [Data] {
         var cursor = data.startIndex
         var payloads: [Data] = []

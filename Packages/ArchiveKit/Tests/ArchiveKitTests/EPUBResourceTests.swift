@@ -22,7 +22,6 @@ final class EPUBResourceTests: XCTestCase {
         for path in ["META-INF/container.xml", "meta-inf/container.xml", "mimetype"] {
             assertEPUBError(try book.resource(atPath: path), .unsafeResourcePath(path))
         }
-        // META-INF resolves to a real entry, but its bytes are never served.
         XCTAssertEqual(try book.resolve("../../META-INF/container.xml", relativeTo: chapter), "META-INF/container.xml")
     }
 

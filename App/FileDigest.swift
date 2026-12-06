@@ -29,7 +29,7 @@ struct FileIdentity: Equatable, Sendable {
         changedNanoseconds = attributes.st_ctimespec.tv_nsec
     }
 
-    /// Identity after this process renamed the file: rename(2) may update the change time.
+    // rename(2) may update the change time.
     func matchesAfterRename(_ other: FileIdentity) -> Bool {
         size == other.size && inode == other.inode && device == other.device
             && modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds

@@ -65,8 +65,7 @@ struct PrivacyLockAttempts: Codable, Sendable {
         guard let cooldown, cooldown.bootID == now.bootID, cooldown.startedAt <= now.uptime,
               cooldown.deadline >= cooldown.startedAt,
               cooldown.deadline - cooldown.startedAt == duration else { return nil }
-        // Without a boot ID, a changed boot with nondecreasing uptime is ambiguous.
-        // The credited delta still cannot exceed the time elapsed since the reboot.
+        // Without a boot ID, nondecreasing uptime does not rule out a reboot.
         return cooldown.deadline
     }
 }

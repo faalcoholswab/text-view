@@ -21,17 +21,17 @@ final class EPUBViewerSupportTests: XCTestCase {
 
     func testWellFormedXMLRejectsBrokenDocuments() throws {
         for text in [
-            "<html><body><p>open</body></html>",   // mismatched end tag
-            "<html><br></html>",                    // HTML void element left open
-            "<html></html></html>",                 // stray end tag
-            "<html><body>",                         // unclosed at EOF
-            "<html><p class=\"a></p></html>",       // attribute cut off
-            "<html><!-- cut",                       // comment cut off
-            "<html><P></p></html>",                 // XML names are case-sensitive
-            "<x:p xmlns:x='u' xmlns:y='u'></y:p>",  // qualified names must match
-            "<a/><b/>",                             // two roots
-            "text<a/>",                             // text outside the root
-            "",                                     // no root
+            "<html><body><p>open</body></html>",
+            "<html><br></html>",
+            "<html></html></html>",
+            "<html><body>",
+            "<html><p class=\"a></p></html>",
+            "<html><!-- cut",
+            "<html><P></p></html>",
+            "<x:p xmlns:x='u' xmlns:y='u'></y:p>",
+            "<a/><b/>",
+            "text<a/>",
+            "",
         ] {
             XCTAssertFalse(try wellFormed(text), text)
         }
@@ -44,12 +44,12 @@ final class EPUBViewerSupportTests: XCTestCase {
     func testWellFormedXMLRejectsDuplicateAndNonXMLAttributes() throws {
         XCTAssertTrue(try wellFormed("<p xmlns:x='u' a='1' x:a='2' b=\"&amp;&#60;\"/>"))
         for text in [
-            "<p a='1' a='2'/>",           // duplicate qualified name
+            "<p a='1' a='2'/>",
             "<p xmlns:x='u' x:a='1' b='2' x:a='3'/>",
-            "<p a=1/>",                   // unquoted value
-            "<input disabled/>",          // valueless attribute
-            "<p a='<'/>",                 // `<` in a value
-            "<p a='&nbsp;'/>",            // undeclared entity in a value
+            "<p a=1/>",
+            "<input disabled/>",
+            "<p a='<'/>",
+            "<p a='&nbsp;'/>",
         ] {
             XCTAssertFalse(try wellFormed(text), text)
         }
@@ -73,10 +73,10 @@ final class EPUBViewerSupportTests: XCTestCase {
 
         XCTAssertTrue(try wellFormed("<!DOCTYPE html [<!ENTITY nbsp \"&#160;\"><!ENTITY mdash '&#8212;'>]>" + body))
         for subset in [
-            "<!ENTITY nbsp \"&#160;\">",                          // mdash missing
-            "<!ENTITY % nbsp 'x'><!ENTITY % mdash 'y'>",          // parameter entities only
-            "<!-- <!ENTITY nbsp 'x'><!ENTITY mdash 'y'> -->",     // inside a comment
-            "<!ENTITY x \"<!ENTITY nbsp 'x'><!ENTITY mdash 'y'>\">", // inside a literal
+            "<!ENTITY nbsp \"&#160;\">",
+            "<!ENTITY % nbsp 'x'><!ENTITY % mdash 'y'>",
+            "<!-- <!ENTITY nbsp 'x'><!ENTITY mdash 'y'> -->",
+            "<!ENTITY x \"<!ENTITY nbsp 'x'><!ENTITY mdash 'y'>\">",
         ] {
             XCTAssertFalse(try wellFormed("<!DOCTYPE html [\(subset)]>" + body), subset)
         }
@@ -165,8 +165,8 @@ final class EPUBViewerSupportTests: XCTestCase {
     }
 
     func testSearchMatchesComposedAndDecomposedKorean() throws {
-        let composed = "\u{C548}\u{B155}"                                     // 안녕
-        let decomposed = "\u{110B}\u{1161}\u{11AB}\u{1102}\u{1167}\u{11BC}"  // 안녕 as conjoining jamo
+        let composed = "\u{C548}\u{B155}"
+        let decomposed = "\u{110B}\u{1161}\u{11AB}\u{1102}\u{1167}\u{11BC}"
         for (query, text) in [(composed, "\(decomposed)하세요 \(decomposed)히"), (decomposed, "\(composed)하세요 \(composed)히")] {
             let results = try EPUBSearchEngine.search(
                 query, chapterCount: 1, chapterTitle: { _ in "1장" }, chapterText: { _ in text }

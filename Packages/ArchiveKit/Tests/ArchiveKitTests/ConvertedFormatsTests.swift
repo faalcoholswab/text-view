@@ -2,9 +2,7 @@
 import Foundation
 import XCTest
 
-/// FB2, DOCX and MOBI conversion, and the EPUB package written from it.
 final class ConvertedFormatsTests: XCTestCase {
-    // MARK: PalmDOC LZ77
 
     func testPalmDOCLiteralsBackReferencesAndSpacePairs() throws {
         // "abc", copy distance 3 length 3, " A", two literal bytes, then an overlapping run.
@@ -16,7 +14,6 @@ final class ConvertedFormatsTests: XCTestCase {
     func testPalmDOCRejectsReferencesBeforeTheStartAndBoundsOutput() throws {
         XCTAssertThrowsError(try PalmDOCLZ77.decompress([0x61, 0x80, 0x18]))
         XCTAssertThrowsError(try PalmDOCLZ77.decompress([0x05, 0x61]))
-        // A run that would expand past the limit stops at it.
         XCTAssertEqual(try PalmDOCLZ77.decompress([0x61, 0x80, 0x0F, 0x80, 0x0F, 0x80, 0x0F], limit: 7).count, 7)
     }
 
@@ -29,8 +26,6 @@ final class ConvertedFormatsTests: XCTestCase {
             XCTAssertEqual($0 as? ConvertedBookError, .damaged("PalmDOC 레코드 2"))
         }
     }
-
-    // MARK: MOBI
 
     func testMOBISearchReadsTextWithoutFetchingTheCoverRecord() async throws {
         struct TextBytes: RandomAccessByteSource {
@@ -58,13 +53,11 @@ final class ConvertedFormatsTests: XCTestCase {
         XCTAssertEqual(book.language, "en")
         XCTAssertEqual(book.chapters.map(\.title), ["Chapter One", "Chapter Two"])
         XCTAssertEqual(book.toc.map(\.chapterIndex), [0, 1])
-        // The filepos link points into chapter two, at the anchor inserted before its heading.
         XCTAssertTrue(book.chapters[0].body.contains("href=\"ch0002.xhtml#filepos"), book.chapters[0].body)
         XCTAssertTrue(book.chapters[1].body.contains("<a id=\"filepos"), book.chapters[1].body)
         XCTAssertEqual(book.resources.map(\.mediaType), ["image/png"])
         XCTAssertEqual(book.coverPath, book.resources.first?.path)
         XCTAssertTrue(book.chapters[1].body.contains("<img src=\"../\(book.resources[0].path)\""))
-        // Scripts never survive, and trailing entries were stripped from every record.
         XCTAssertFalse(book.chapters.contains { $0.body.contains("script") || $0.body.contains("alert") })
         XCTAssertFalse(book.chapters.contains { $0.body.contains("&quot;") })
         for chapter in book.chapters { try assertWellFormed(chapter.body) }
@@ -137,8 +130,6 @@ final class ConvertedFormatsTests: XCTestCase {
         XCTAssertEqual(book.chapters[0].body, "<p>First line</p>\n<p>Second &amp; &lt;line&gt;</p>\n<p>Third</p>\n")
     }
 
-    // MARK: FB2
-
     func testFB2ConvertsSectionsNotesImagesAndWindows1251() throws {
         let book = try FB2Parser.convert(data: FB2Fixture.windows1251())
         XCTAssertEqual(book.title, "Война и мир")
@@ -195,8 +186,6 @@ final class ConvertedFormatsTests: XCTestCase {
             XCTAssertEqual($0 as? ConvertedBookError, .limitExceeded("문서 구성 요소 수"))
         }
     }
-
-    // MARK: DOCX
 
     func testDOCXConvertsHeadingsRunsListsTablesLinksAndImages() async throws {
         let url = try await DOCXFixture.write(in: directory())
@@ -267,8 +256,6 @@ final class ConvertedFormatsTests: XCTestCase {
         }
     }
 
-    // MARK: EPUB package
-
     func testConvertedBooksOpenAsEPUBWithTOCAndCover() async throws {
         let parent = try directory()
         for (name, book) in [
@@ -321,8 +308,6 @@ final class ConvertedFormatsTests: XCTestCase {
         XCTAssertEqual(package.toc[1].fragment, "x y")
     }
 
-    // MARK: Helpers
-
     private func assertWellFormed(_ body: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let document = "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>\(body)</body></html>"
         XCTAssertTrue(try EPUBMarkupCheck.isWellFormedXML(Data(document.utf8)), body, file: file, line: line)
@@ -336,11 +321,7 @@ final class ConvertedFormatsTests: XCTestCase {
     }
 }
 
-// MARK: Fixtures
-
 enum MOBIFixture {
-    /// A MOBI 6 book: two chapters split by a page break, a `filepos` link, a `recindex` image
-    /// used as the EXTH cover, a script that must be dropped, and one trailing entry per record.
     static func make(
         encryption: UInt16 = 0, compression: UInt16 = 2, kf8: Bool = false, indexed: Bool = false,
         firstImage: UInt32 = 3, imageReference: String = "00001", includeCover: Bool = true
@@ -350,7 +331,6 @@ enum MOBIFixture {
         let tail = "<h1>Chapter Two</h1><p>Target text</p><img recindex=\"\(imageReference)\"/></body></html>"
         let target = head.utf8.count
         let html: String
-        // KF8: two files, each a skeleton followed by its fragment, then a CSS flow.
         let kf8Flow0 = "<html><head><link href=\"kindle:flow:0001?mime=text/css\"/></head><body aid=\"0\"></body></html>"
             + "<div aid=\"1\"><h1>Chapter One</h1><p>Hello <a href=\"kindle:pos:fid:0000:off:0000000000\">pos</a></p></div>"
             + "<html><head></head><body></body></html><div><h2>Chapter Two</h2><img src=\"kindle:embed:0001?mime=image/png\"/></div>"
@@ -360,7 +340,6 @@ enum MOBIFixture {
             html = head.replacingOccurrences(of: "0000000000", with: String(format: "%010d", target)) + tail
         }
         let text = Array(html.utf8)
-        // Two text records (PalmDOC literals are plain ASCII); each gets a 3-byte trailing entry.
         let split = text.count / 2
         let records = [Array(text[..<split]), Array(text[split...])].map { Data($0 + [0x11, 0x22, 0x83]) }
         var exth = Data()
@@ -379,17 +358,17 @@ enum MOBIFixture {
         let headerLength: UInt32 = kf8 ? 0xF0 : 0xE8
         var mobi = Data("MOBI".utf8)
         mobi.be32(headerLength)
-        mobi.be32(2) // book
+        mobi.be32(2)
         mobi.be32(65001) // UTF-8
         mobi.append(Data(count: Int(headerLength) - mobi.count))
         func put(_ value: UInt32, at offset: Int) {
             let bytes = [UInt8(value >> 24), UInt8(value >> 16 & 0xFF), UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)]
             mobi.replaceSubrange((offset - 16)..<(offset - 12), with: bytes)
         }
-        put(kf8 ? 8 : 6, at: 36) // file version
+        put(kf8 ? 8 : 6, at: 36)
         put(firstImage, at: 0x6C)
         if kf8 {
-            put(4, at: 0xC0) // FDST record
+            put(4, at: 0xC0)
             put(indexed ? 5 : UInt32.max, at: 0xF8)
             put(indexed ? 6 : UInt32.max, at: 0xFC)
         }
@@ -397,7 +376,7 @@ enum MOBIFixture {
         let name = Data("Full Name".utf8)
         put(UInt32(16 + Int(headerLength) + 12 + exth.count), at: 0x54)
         put(UInt32(name.count), at: 0x58)
-        mobi.replaceSubrange((0xF2 - 16)..<(0xF4 - 16), with: [0x00, 0x02]) // one trailing entry kind
+        mobi.replaceSubrange((0xF2 - 16)..<(0xF4 - 16), with: [0x00, 0x02])
         record0.append(mobi)
         record0.append(Data("EXTH".utf8))
         record0.be32(UInt32(12 + exth.count))
@@ -429,9 +408,9 @@ enum MOBIFixture {
     static func palmDatabase(type: String, name: String, records: [Data]) -> Data {
         var data = Data(name.utf8.prefix(31))
         data.append(Data(count: 32 - data.count))
-        data.append(Data(count: 28)) // attributes, version, dates, modification, app/sort info
+        data.append(Data(count: 28))
         data.append(Data(type.utf8))
-        data.append(Data(count: 8)) // unique id seed, next record list
+        data.append(Data(count: 8))
         data.be16(UInt16(records.count))
         var offset = 78 + records.count * 8 + 2
         for (index, record) in records.enumerated() {
@@ -477,7 +456,6 @@ enum FB2Fixture {
         return Data(encode1251(xml))
     }
 
-    /// ASCII plus the Cyrillic letters U+0410–U+044F (0xC0–0xFF in windows-1251).
     private static func encode1251(_ text: String) -> [UInt8] {
         text.unicodeScalars.map { scalar in
             if scalar.value < 0x80 { return UInt8(scalar.value) }

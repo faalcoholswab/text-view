@@ -10,7 +10,6 @@ final class ThemeContrastTests: XCTestCase {
         XCTAssertTrue(pass.meetsAA)
         XCTAssertFalse(fail.meetsAA)
 
-        // This pair rounds to 4.50 at two decimals but does not meet AA.
         let justBelow = ReaderPaletteMath.evaluateTextContrast(background: 0xFFFFFF, text: 0x647C72)
         XCTAssertEqual(justBelow.ratio, 4.5, accuracy: 0.005)
         XCTAssertFalse(justBelow.meetsAA)

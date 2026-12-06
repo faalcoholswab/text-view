@@ -3,35 +3,20 @@ import Foundation
 import OSLog
 import ReaderCore
 
-/// What the sync service reports to `CloudSyncCoordinator`.
 enum CloudSyncServiceEvent: Sendable {
-    /// Fetched or conflicting records are waiting to be applied locally.
     case inboundChanges
-    /// The server accepted saved or deleted records.
     case sendAcknowledged
     case queueChanged
-    /// The iCloud account changed; local sync state was reset and the probe should run again.
     case accountChanged
-    /// The `ReadingSync` zone was deleted or purged from iCloud; syncing stops.
     case cloudDataDeleted
     case quotaExceeded
 }
 
-/// Metadata sync through `CKSyncEngine` in the private database, custom zone `ReadingSync`.
-/// Every field is stored in `encryptedValues`. Create it only after `CloudSyncEntitlementProbe`
-/// reported `.available`.
-///
-/// Live records are never deleted on the server: a deletion is a tombstone record, so the merge
-/// rules see it and an older copy cannot resurrect the item. Only records of books withdrawn into
-/// the secret vault are deleted.
-///
-/// After `shutdown()` the service is inert: delegate callbacks, batches and late results are
-/// ignored, and nothing is written to the state file any more.
+// Create only after the entitlement probe succeeds. All fields use `encryptedValues`.
 actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     static let zoneName = "ReadingSync"
 
     private static let logger = Logger(subsystem: "com.local.textview", category: "cloud-sync")
-    /// The state file holds every known record; bursts of events are written once.
     private static let saveDelay: Duration = .seconds(3)
 
     private let container: CKContainer
@@ -48,7 +33,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     private var inFlightDeleteGenerations: [String: UInt64] = [:]
     private var zoneRetryTask: Task<Void, Never>?
     private var zoneFailures = 0
-    /// Saves held back at batch time because their book became hidden; offered again at the next capture.
     private var withheld = Set<String>()
 
     init(containerIdentifier: String, state: CloudSyncLocalState, visibility: CloudSyncVisibility) {
@@ -62,19 +46,16 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     var hasEngineState: Bool { state.journal.engineState != nil }
     var pendingAssetRemovals: Set<String> { state.journal.pendingAssetRemovals }
 
-    /// Live book records known in iCloud, for the iCloud Drive book list.
     var cloudBooks: [CloudBookMetaPayload] {
         state.journal.liveEnvelopes(of: .bookMeta).compactMap { try? $0.decodePayload(CloudBookMetaPayload.self) }
     }
 
-    /// The cloud copy of a device's statistics record.
     func statsContribution(of deviceID: String) -> CloudReadingStatsContribution? {
         let id = CloudSyncRecordKind.readingStats.recordName(key: deviceID)
         guard let envelope = state.journal.mirror[id]?.envelope else { return nil }
         return CloudReadingStatsContribution(envelope: envelope)
     }
 
-    /// Creates the engine from the saved state and hands it what the journal still owes the server.
     func start(events: @escaping @Sendable (CloudSyncServiceEvent) -> Void) {
         guard engine == nil, !isActive else { return }
         isActive = true
@@ -97,8 +78,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         scheduleSave()
     }
 
-    /// Stops everything: cancels engine operations and timers, writes the state once, and makes
-    /// every later callback a no-op.
     func shutdown() async {
         guard isActive else { return }
         isActive = false
@@ -119,9 +98,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         await engine?.cancelOperations()
     }
 
-    // MARK: Coordinator calls
-
-    /// Compares local records with the journal, queues what changed, and returns what to apply.
     func capture(
         _ records: [CloudSyncLocalRecord], scope: CloudSyncCaptureScope, availableBookKeys: Set<String>,
         hiddenBookKeys: Set<String>
@@ -143,7 +119,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         return state.journal.applyRequests(availableBookKeys: availableBookKeys)
     }
 
-    /// Acknowledges applied records; a record replaced by a newer fetch meanwhile stays pending.
     func markApplied(_ outcomes: [CloudSyncApplyOutcome]) throws {
         _ = try activeEngine()
         guard !outcomes.isEmpty else { return }
@@ -159,7 +134,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         scheduleSave()
     }
 
-    /// "지금 동기화": hands due retries over, fetches, then sends, ignoring power-saving deferral.
     func syncNow() async throws {
         let engine = try activeEngine()
         hand(state.journal.promoteDue(now: Date(), includingFresh: false), to: engine)
@@ -169,14 +143,12 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         _ = try activeEngine()
     }
 
-    /// Fetches only; sending runs automatically when changes are queued.
     func fetch() async throws {
         let engine = try activeEngine()
         try await engine.fetchChanges()
         _ = try activeEngine()
     }
 
-    /// Writes the state file now (app going to the background).
     func flush() {
         guard isActive else { return }
         saveTask?.cancel()
@@ -188,8 +160,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         guard isActive, let engine else { throw CancellationError() }
         return engine
     }
-
-    // MARK: CKSyncEngineDelegate
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
         guard isActive, syncEngine === engine else { return }
@@ -217,7 +187,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard isActive, syncEngine === engine else { return nil }
         let power = ReaderPowerPolicy.current
-        // Under critical thermal pressure only a user-requested sync sends; the queue persists.
         if power.critical, context.reason == .scheduled { return nil }
         let limit = power.reduced ? 50 : 200
         let scope = context.options.scope
@@ -230,7 +199,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             switch change {
             case .saveRecord(let recordID):
                 let name = recordID.recordName
-                // Only the queued version, only once its backoff ended, never for a hidden book.
                 guard recordID.zoneID == zoneID, let envelope = state.journal.batchEnvelope(for: name, now: now) else {
                     dropped.append(change)
                     continue
@@ -260,7 +228,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
                 dropped.append(change)
             }
         }
-        // Dropped changes come back through the retry timer or the next capture.
         if !dropped.isEmpty { syncEngine.state.remove(pendingRecordZoneChanges: dropped) }
         guard !saves.isEmpty || !deletes.isEmpty else { return nil }
         return CKSyncEngine.RecordZoneChangeBatch(recordsToSave: saves, recordIDsToDelete: deletes, atomicByZone: false)
@@ -269,8 +236,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     private func withheldBook(_ key: String) -> Bool {
         visibility.isHidden(key) || state.journal.pendingDeletionChecks[CloudSyncRecordKind.bookMeta.recordName(key: key)] != nil
     }
-
-    // MARK: Events
 
     private func handleFetchedRecords(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges, engine: CKSyncEngine) {
         var due = CloudSyncDueChanges()
@@ -291,7 +256,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         }
         scheduleDeletionChecks(using: engine)
         hand(due, to: engine)
-        // Children buffered before their book's metadata are re-saved during this fetch's replay.
         hand(state.journal.promoteDue(now: Date(), includingFresh: false), to: engine)
         if received {
             scheduleSave()
@@ -346,7 +310,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             guard let envelope = Self.envelope(from: saved) else { continue }
             acknowledged = true
             let gen = inFlightSaveGenerations.removeValue(forKey: saved.recordID.recordName)
-            // A newer version queued while this one was in flight is sent next.
             if state.journal.acknowledge(envelope, serverSystemFields: Self.systemFields(of: saved), generation: gen) {
                 due.saves.append(saved.recordID.recordName)
             }
@@ -372,7 +335,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
                     continue
                 }
                 guard let envelope = Self.envelope(from: server), envelope.version == CloudSyncEnvelope.currentVersion else {
-                    // Another schema version: an older one is overwritten, a newer one never.
                     if state.journal.resolveForeignVersion(
                         recordID: name, serverVersion: Self.schemaVersion(of: server),
                         serverSystemFields: Self.systemFields(of: server), now: now,
@@ -383,7 +345,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
                     continue
                 }
                 conflicts = true
-                // The server's version joins the queued one under the same rules before a resend.
                 switch state.journal.receive(envelope, serverSystemFields: Self.systemFields(of: server)) {
                 case .keepLocal, .merged: due.saves.append(name)
                 case .revoked: due.deletes.append(name)
@@ -392,7 +353,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
             case .zoneNotFound, .unknownItem:
                 if failure.error.code == .zoneNotFound { needsZone = true }
                 state.journal.clearServerSystemFields(recordID: name)
-                // Resent once at once; a repeat goes through the backoff and the retry timer.
                 if state.journal.recordRecovery(recordID: name, now: now, retryAfter: failure.error.retryAfterSeconds) {
                     due.saves.append(name)
                 }
@@ -423,7 +383,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         if conflicts { events?(.inboundChanges) }
     }
 
-    /// A failed zone save is retried with the journal's backoff, never in a tight loop.
     private func handleSentDatabaseChanges(_ sent: CKSyncEngine.Event.SentDatabaseChanges, engine: CKSyncEngine) {
         if sent.savedZones.contains(where: { $0.zoneID == zoneID }) {
             zoneFailures = 0
@@ -454,13 +413,11 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         for deletion in changes.deletions where deletion.zoneID == zoneID {
             switch deletion.reason {
             case .encryptedDataReset:
-                // The data is gone but the user still wants it: upload everything again.
                 state.journal.requeueAll(afterZoneReset: true)
                 engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
                 hand(state.journal.promoteDue(now: Date()), to: engine)
                 scheduleSave()
             default:
-                // Deleted from iCloud settings or another device: do not upload it back.
                 state.journal.reset()
                 deactivate(with: .cloudDataDeleted)
                 return
@@ -471,7 +428,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
     private func handleAccountChange(_ change: CKSyncEngine.Event.AccountChange, engine: CKSyncEngine) {
         switch change.changeType {
         case .signIn:
-            // Persisted state is bound to an account; the coordinator re-probes and re-binds.
             deactivate(with: .accountChanged)
         case .signOut, .switchAccounts:
             // Another account must never receive this account's queue or tombstones.
@@ -483,7 +439,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         }
     }
 
-    /// Writes the final state and goes inert before telling the coordinator.
     private func deactivate(with event: CloudSyncServiceEvent) {
         let notify = events
         isActive = false
@@ -505,8 +460,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         notify?(event)
     }
 
-    // MARK: Queue
-
     private func hand(_ due: CloudSyncDueChanges, to engine: CKSyncEngine) {
         var changes: [CKSyncEngine.PendingRecordZoneChange] = due.saves.map {
             .saveRecord(CKRecord.ID(recordName: $0, zoneID: zoneID))
@@ -515,7 +468,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         if !changes.isEmpty { engine.state.add(pendingRecordZoneChanges: changes) }
     }
 
-    /// Sleeps until the earliest backoff deadline, then hands over only what expired.
     private func scheduleRetry() {
         retryTask?.cancel()
         retryTask = nil
@@ -553,8 +505,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         }
     }
 
-    // MARK: Records
-
     private func makeRecord(_ envelope: CloudSyncEnvelope, systemFields: Data?) -> CKRecord {
         let recordID = CKRecord.ID(recordName: envelope.recordID, zoneID: zoneID)
         let record: CKRecord
@@ -591,7 +541,6 @@ actor CloudKitMetaSyncService: CKSyncEngineDelegate {
         )
     }
 
-    /// Any version is read; `CloudSyncJournal.receive` ignores every version but the current one.
     private static func schemaVersion(of record: CKRecord) -> Int? {
         record.encryptedValues["version"] as? Int
     }

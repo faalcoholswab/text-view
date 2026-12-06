@@ -29,7 +29,6 @@ struct ReadingSelection: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Keep progress observation at the row, rather than at the list's filter and sort.
 @MainActor
 @Observable
 final class LibraryCatalogRow {
@@ -48,7 +47,6 @@ final class LibraryCatalogRow {
         savedProgress = selection.progress
     }
 
-    /// Reports whether progress changed smart-collection membership.
     func updateProgress(_ next: ReadingProgress?) -> Bool {
         guard next != savedProgress else { return false }
         let previousState = LibraryOrganizer.readingState(for: book, progress: savedProgress)

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Coordinates download admission with vault transitions, including across router restarts.
 public actor TransferDownloadRegistry {
     public struct Revocation: Sendable {
         fileprivate let id: UUID
@@ -12,8 +11,7 @@ public actor TransferDownloadRegistry {
 
     public init() {}
 
-    /// Block new opens before cancelling the admitted operations. Returns only after their cleanup.
-    /// Hold the returned revocation until the caller's vault move commits or fails.
+    // Hold the revocation until the vault move commits or fails.
     public func revokeDownloads(for bookIDs: Set<UUID>) async -> Revocation {
         let revocation = Revocation(id: UUID(), bookIDs: bookIDs)
         var draining: [Task<Void, Never>] = []
@@ -33,7 +31,6 @@ public actor TransferDownloadRegistry {
         }
     }
 
-    /// Registration happens before opening the file so a concurrent transition also drains pending opens.
     func withDownload(for bookID: UUID, operation: @escaping @Sendable () async -> Void) async -> Bool {
         guard blocks[bookID] == nil else { return false }
         let id = UUID()

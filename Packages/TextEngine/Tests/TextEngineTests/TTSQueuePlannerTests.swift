@@ -34,10 +34,10 @@ final class TTSQueuePlannerTests: XCTestCase {
         XCTAssertTrue(current.allSatisfy { $0.token.generation == queue.generation })
         XCTAssertFalse(queue.isCurrent(stale[0].token))
         XCTAssertFalse(queue.didFinish(stale[0].token))
-        XCTAssertFalse(queue.didFinish(current[1].token)) // Waiting, not speaking.
+        XCTAssertFalse(queue.didFinish(current[1].token))
         XCTAssertTrue(queue.isCurrent(current[0].token))
         XCTAssertTrue(queue.didFinish(current[0].token))
-        XCTAssertFalse(queue.didFinish(current[0].token)) // Duplicate.
+        XCTAssertFalse(queue.didFinish(current[0].token))
         XCTAssertEqual(queue.sentenceIndex, 3)
     }
 

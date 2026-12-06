@@ -3,7 +3,6 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-/// What a user-imported Core ML model is used for. No model ships with the app.
 enum OnDemandMLModelKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case panelSegmentation, superResolution
 
@@ -26,15 +25,12 @@ enum OnDemandMLModelKind: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
-/// An installed model: a compiled `.mlmodelc` in the app's model folder.
 struct OnDemandMLModel: Codable, Hashable, Identifiable, Sendable {
     let id: UUID
     let kind: OnDemandMLModelKind
     var displayName: String
     let byteCount: Int64
     let importedAt: Date
-    /// Super-resolution only: the image feature names, the fixed input tile size and the
-    /// integer upscale factor, read from the model description at import.
     var inputName: String?
     var outputName: String?
     var tileWidth: Int?
@@ -56,10 +52,6 @@ enum OnDemandMLModelError: LocalizedError {
     }
 }
 
-/// A loaded model, shared by the services that run it. Every use of the `MLModel` goes through
-/// one lock, so the super-resolution lanes never run predictions on it at the same time (the
-/// lanes still overlap cropping, blending and encoding). Created where the model is loaded, so
-/// only this wrapper ever crosses an isolation boundary.
 final class LoadedMLModel: @unchecked Sendable {
     let info: OnDemandMLModel
     private let model: MLModel
@@ -70,7 +62,6 @@ final class LoadedMLModel: @unchecked Sendable {
         self.model = model
     }
 
-    /// Loads the compiled model at `url` off any actor and wraps it before returning.
     nonisolated static func load(_ info: OnDemandMLModel, at url: URL) async throws -> LoadedMLModel {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .all
@@ -78,7 +69,6 @@ final class LoadedMLModel: @unchecked Sendable {
         return LoadedMLModel(info: info, model: model)
     }
 
-    /// Runs `body` with exclusive use of the model; call it from a worker thread.
     func withExclusiveModel<T>(_ body: (MLModel) throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -86,14 +76,11 @@ final class LoadedMLModel: @unchecked Sendable {
     }
 }
 
-/// Imports, lists and deletes user-supplied Core ML models in `Application Support/MLModels`
-/// (excluded from backup: the user can import them again). Models are never downloaded.
 @MainActor
 @Observable
 final class OnDemandMLModelStore {
     static let shared = OnDemandMLModelStore()
 
-    /// File types the importer offers; packages and compiled models are directories.
     static let importTypes: [UTType] = {
         var types = ["mlmodel", "mlpackage", "mlmodelc"].compactMap { UTType(filenameExtension: $0) }
         types += [.package, .folder, .item]
@@ -111,14 +98,12 @@ final class OnDemandMLModelStore {
 
     var totalBytes: Int64 { models.reduce(0) { $0 + $1.byteCount } }
 
-    /// The most recently imported model of `kind`.
     func installed(_ kind: OnDemandMLModelKind) -> OnDemandMLModel? {
         models.filter { $0.kind == kind }.max { $0.importedAt < $1.importedAt }
     }
 
     func hasModel(_ kind: OnDemandMLModelKind) -> Bool { installed(kind) != nil }
 
-    /// Loads the installed model of `kind`; nil when none is installed or it cannot load.
     func loadedModel(_ kind: OnDemandMLModelKind) async -> LoadedMLModel? {
         guard let info = installed(kind), let url = try? Self.compiledURL(for: info.id) else { return nil }
         return try? await OnDemandMLModelLoader.shared.model(for: info, at: url)
@@ -153,8 +138,6 @@ final class OnDemandMLModelStore {
         Task { await OnDemandMLModelLoader.shared.evict(model.id) }
     }
 
-    // MARK: Storage
-
     nonisolated static func rootDirectory() throws -> URL {
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -182,7 +165,6 @@ final class OnDemandMLModelStore {
     private nonisolated static func readManifest() throws -> [OnDemandMLModel] {
         let data = try Data(contentsOf: manifestURL())
         let models = try JSONDecoder().decode([OnDemandMLModel].self, from: data)
-        // A model whose files are gone (deleted folder, restored device) is not listed.
         return models.filter { model in
             (try? compiledURL(for: model.id)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         }
@@ -192,7 +174,6 @@ final class OnDemandMLModelStore {
         try JSONEncoder().encode(models).write(to: manifestURL(), options: .atomic)
     }
 
-    /// Copies (and when needed compiles) the model off the main actor, then validates it.
     private nonisolated static func install(from source: URL, kind: OnDemandMLModelKind) async throws -> OnDemandMLModel {
         let accessing = source.startAccessingSecurityScopedResource()
         defer { if accessing { source.stopAccessingSecurityScopedResource() } }
@@ -238,7 +219,6 @@ final class OnDemandMLModelStore {
         }
     }
 
-    /// Checks the model's features for its kind and records what super-resolution needs.
     private nonisolated static func describe(_ description: MLModelDescription, kind: OnDemandMLModelKind, into info: inout OnDemandMLModel) throws {
         let imageInputs = description.inputDescriptionsByName.filter { $0.value.type == .image }
         guard let input = imageInputs.min(by: { $0.key < $1.key }) else { throw OnDemandMLModelError.needsImageInput }
@@ -275,7 +255,6 @@ final class OnDemandMLModelStore {
     }
 }
 
-/// Keeps at most one loaded model per kind; dropped on memory warnings.
 actor OnDemandMLModelLoader {
     static let shared = OnDemandMLModelLoader()
 

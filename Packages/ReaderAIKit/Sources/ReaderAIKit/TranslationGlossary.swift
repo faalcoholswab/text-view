@@ -1,6 +1,5 @@
 import Foundation
 
-/// A fixed translation for a name or term, so characters and places keep one rendering.
 public struct TranslationGlossaryEntry: Hashable, Codable, Sendable, Identifiable {
     public static let maxFieldLength = 80
 
@@ -15,20 +14,17 @@ public struct TranslationGlossaryEntry: Hashable, Codable, Sendable, Identifiabl
         self.note = note.isEmpty ? nil : note
     }
 
-    /// Entries are identified by their source term, ignoring case and spacing.
     public var id: String { Self.normalizedKey(source) }
 
     public static func normalizedKey(_ term: String) -> String {
         cleaned(term).precomposedStringWithCanonicalMapping.lowercased()
     }
 
-    /// One line, whitespace collapsed, capped at `maxFieldLength` characters.
     static func cleaned(_ text: String) -> String {
         String(TranslationBatcher.singleLine(text).prefix(maxFieldLength))
     }
 }
 
-/// A per-book glossary of at most 80 entries, one per source term.
 public struct TranslationGlossary: Hashable, Codable, Sendable {
     public static let maxEntries = 80
 
@@ -38,7 +34,6 @@ public struct TranslationGlossary: Hashable, Codable, Sendable {
         case added, updated, limitReached, invalid
     }
 
-    /// Duplicate source terms keep their last entry; entries beyond the limit are dropped.
     public init(entries: [TranslationGlossaryEntry] = []) {
         var result: [TranslationGlossaryEntry] = []
         for entry in entries where !entry.source.isEmpty && !entry.target.isEmpty {
@@ -75,15 +70,11 @@ public struct TranslationGlossary: Hashable, Codable, Sendable {
         entries.removeAll { $0.id == key }
     }
 
-    /// Entries whose source term occurs in `text` (case-insensitive), so a prompt only carries
-    /// the terms its batch needs.
     public func relevantEntries(in text: String) -> [TranslationGlossaryEntry] {
         let haystack = text.precomposedStringWithCanonicalMapping.lowercased()
         return entries.filter { haystack.contains($0.id) }
     }
 
-    /// The glossary block of a translation prompt, or "" when no entry applies. With `text`,
-    /// only entries occurring in it are listed.
     public func promptBlock(for text: String? = nil) -> String {
         let listed = text.map(relevantEntries(in:)) ?? entries
         guard !listed.isEmpty else { return "" }
@@ -94,7 +85,6 @@ public struct TranslationGlossary: Hashable, Codable, Sendable {
         return "Glossary (always translate these terms exactly as given):\n" + lines.joined(separator: "\n")
     }
 
-    /// Changes whenever any entry changes; part of translation cache keys.
     public var fingerprint: String {
         guard !entries.isEmpty else { return "" }
         let sorted = entries.sorted { $0.id < $1.id }
@@ -102,9 +92,8 @@ public struct TranslationGlossary: Hashable, Codable, Sendable {
     }
 }
 
-/// Prompts for language-model translation with `[n]` markers.
 public enum TranslationPrompt {
-    /// Session instructions. `targetLanguage` is an English language name such as "Korean".
+    // The model prompt expects an English language name, not a locale identifier.
     public static func instructions(targetLanguage: String, glossaryBlock: String) -> String {
         var text = """
         You are a literary translator. Translate every numbered line the user sends into \(targetLanguage).

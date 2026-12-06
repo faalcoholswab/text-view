@@ -14,7 +14,6 @@ extension EPUBWebView {
         private var annotations: [BookAnnotation] = []
         private var renderedAnnotations: [BookAnnotation]?
         private var annotationClearRevision = 0
-        /// The background last given to the web view.
         var appliedBackground: UIColor?
         private let server: EPUBContentServer
         private let schemeHandler: EPUBSchemeHandler
@@ -22,7 +21,6 @@ extension EPUBWebView {
         private let dataStore = WKWebsiteDataStore.nonPersistent()
         private weak var webView: WKWebView?
         private var rules = RulesState.pending
-        /// The display request a failed rule installation answered; a newer request retries.
         private var rulesFailedToken: Int?
         private var appliedToken: Int?
         private var autoScrollLease: UUID?
@@ -31,7 +29,6 @@ extension EPUBWebView {
         private var loaded: Loaded?
         private var style: EPUBReaderStyle
         private var pageTurn: EPUBPageTurn
-        /// The page of the running curl turn, over the web view.
         private weak var curlView: PageCurlView?
         private var purgedGeneration: Int?
         private var chaptersLoadedSinceCachePurge = 0
@@ -40,14 +37,12 @@ extension EPUBWebView {
         private var modelGeneration: UInt64 = 0
 
         private static let messageHandlerName = "tvReader"
-        /// Periodically trims WebKit's in-memory subresource cache during long reading sessions.
         private static let chapterCachePurgeInterval = 12
 
         private enum RulesState {
             case pending, installed, failed
         }
 
-        /// The document in the web view: what it shows and the request it last answered.
         private struct Loaded {
             let chapter: Int
             let mode: EPUBRenderMode
@@ -57,7 +52,6 @@ extension EPUBWebView {
             var pageTurn: EPUBPageTurn
             var pageKeys: [String: Bool]
             var navigation: WKNavigation?
-            /// The app script reported from this document, so in-place jumps can use it.
             var bridgeReady = false
         }
 
@@ -78,7 +72,6 @@ extension EPUBWebView {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = dataStore
             configuration.setURLSchemeHandler(schemeHandler, forURLScheme: EPUBContentServer.scheme)
-            // Book markup never runs script; the app's script lives in the client world below.
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
             configuration.dataDetectorTypes = []
@@ -101,7 +94,6 @@ extension EPUBWebView {
             webView.scrollView.backgroundColor = background
             webView.underPageBackgroundColor = background
             appliedBackground = background
-            // The SwiftUI frame already keeps clear of the system bars; the page fills it exactly.
             webView.scrollView.contentInsetAdjustmentBehavior = .never
             Self.configureScrolling(webView, paged: style.layout.paged)
             self.webView = webView
@@ -110,7 +102,6 @@ extension EPUBWebView {
             return webView
         }
 
-        /// Paged chapters move only by the app script's page turns: no panning, bouncing, or pinching.
         static func configureScrolling(_ webView: WKWebView, paged: Bool) {
             let scrollView = webView.scrollView
             if scrollView.isScrollEnabled == paged { scrollView.isScrollEnabled = !paged }
@@ -194,8 +185,6 @@ extension EPUBWebView {
             model.pageTurner = { [weak self] step in self?.turnPage(step) ?? false }
         }
 
-        /// Turns one page (or one screen in scroll mode) in the shown chapter; at a chapter edge the
-        /// script asks for the adjacent chapter. False when the script cannot take the turn yet.
         func turnPage(_ step: Int) -> Bool {
             guard let webView, let loaded, loaded.bridgeReady, loaded.token == model.display?.token else { return false }
             webView.callAsyncJavaScript(
@@ -205,8 +194,7 @@ extension EPUBWebView {
             return true
         }
 
-        /// Nothing loads before the blocking rules are settled. The book's own markup loads only
-        /// with the rules installed; without them only app-generated text-only pages do.
+        // Fail closed for book markup; only app-generated text may load without blocking rules.
         private func installRules() {
             rules = .pending
             Task { [weak self] in
@@ -228,7 +216,6 @@ extension EPUBWebView {
             autoScrollToken = nil
             if let id = autoScrollLease { Task { model.autoScroll.detach(id) } }
             autoScrollLease = nil
-            // The position is read before the document goes; the model waits briefly for it.
             model.webViewWillTearDown(beginSample())
             dropCurl()
             webView.stopLoading()
@@ -246,7 +233,6 @@ extension EPUBWebView {
 
         func apply(style: EPUBReaderStyle, pageTurn: EPUBPageTurn, in webView: WKWebView) {
             guard style != self.style || pageTurn != self.pageTurn else { return }
-            // A relayout or a new transition ends the turn the picture belongs to.
             if !style.differsOnlyInColors(from: self.style) || pageTurn != self.pageTurn { dropCurl() }
             self.style = style
             self.pageTurn = pageTurn
@@ -258,8 +244,6 @@ extension EPUBWebView {
             }
         }
 
-        /// Only the color custom properties change: the chapter repaints in place, keeping its
-        /// layout, page and measured page count.
         private func recolor(_ webView: WKWebView) {
             loaded?.style = style
             webView.callAsyncJavaScript(
@@ -276,28 +260,24 @@ extension EPUBWebView {
             dataStore.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {}
         }
 
-        /// Applies a display request once: a jump inside the shown document runs in place, anything
-        /// else loads the chapter's document.
+        // May run inside a SwiftUI update; defer writes to the model.
         func show(_ display: EPUBDisplayRequest?, in webView: WKWebView) {
             guard !invalidated, let display else { return }
             if display.token == appliedToken {
                 syncPageKeys(in: webView)
                 return
             }
-            // A jump or another chapter ends any curl turn of the shown request.
             dropCurl()
             switch rules {
             case .pending:
                 return
             case .failed where display.mode == .richWithImages:
                 guard rulesFailedToken == display.token else {
-                    // A new request (retry, another chapter) tries the installation again.
                     installRules()
                     return
                 }
                 appliedToken = display.token
                 let token = display.token
-                // Deferred: this can run inside a SwiftUI update.
                 Task { @MainActor [weak self] in self?.model.contentRulesUnavailable(token: token) }
                 return
             case .failed, .installed:
@@ -337,7 +317,6 @@ extension EPUBWebView {
             let token = display.token
             guard let url = server.documentURL(chapter: display.chapterIndex, mode: display.mode, token: token) else {
                 loaded = nil
-                // Deferred: this can run inside a SwiftUI update.
                 Task { @MainActor [weak self] in self?.model.chapterDidFail(token: token, error: nil) }
                 return
             }
@@ -435,9 +414,6 @@ extension EPUBWebView {
             )
         }
 
-        /// Asks the app script for the current scroll position right away, so a scroll the script
-        /// has not reported yet (its report is debounced) is not lost when the reader leaves.
-        /// The answer is awaited for at most 300 ms; nil when there is none.
         func beginSample() -> Task<EPUBPositionSample?, Never>? {
             guard let webView, let loaded, loaded.bridgeReady else { return nil }
             let box = EPUBSampleBox()
@@ -463,8 +439,6 @@ extension EPUBWebView {
                 return sample
             }
         }
-
-        // MARK: Script messages
 
         private func quoteContext(from value: Any?) -> EPUBQuoteContext? {
             guard let object = value as? [String: Any],
@@ -593,13 +567,11 @@ extension EPUBWebView {
             }
         }
 
-        /// A zoom request counts only when it came the way the current setting asks for.
         private func matchesZoomSetting(_ body: [String: Any]) -> Bool {
             let longPress = (body["longPress"] as? NSNumber)?.boolValue == true
             return style.layout.imageZoom == (longPress ? .longPress : .tap)
         }
 
-        /// A held picture is about to open: a light tap tells the reader the hold registered.
         private func confirmLongPress(_ body: [String: Any]) {
             guard (body["longPress"] as? NSNumber)?.boolValue == true, model.zoom == nil, model.canNavigate else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -626,12 +598,7 @@ extension EPUBWebView {
             model.didReportPages(token: token, index: index, count: count, perScreen: perScreen, layoutKey: layoutKey)
         }
 
-        /// A curl turn: pictures the page as the screen shows it (a running curl included), asks
-        /// the script to move on beneath the picture, and peels the picture away only once the
-        /// script confirms it took this turn. The picture matches the screen, so it can cover the
-        /// page while the script is asked; any other answer drops it.
         private func curl(step: Int, id: Int, token: Int, in webView: WKWebView) {
-            // Paged vertical writing turns right to left: a forward turn lifts the left edge.
             let page = PageCurlView(
                 capturing: webView, liftsRightEdge: (step > 0) != style.layout.verticalWriting,
                 paper: appliedBackground ?? webView.backgroundColor ?? .systemBackground
@@ -656,16 +623,11 @@ extension EPUBWebView {
             }
         }
 
-        /// Removes the picture of a curl turn, running or still waiting for the script.
         private func dropCurl() {
             curlView?.removeFromSuperview()
             curlView = nil
         }
 
-        // MARK: Navigation
-
-        /// Only this book's own document loads are allowed. Taps on other links are cancelled and
-        /// handed to the view model, which turns in-book links into chapter jumps.
         func webView(
             _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences
         ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
@@ -674,13 +636,11 @@ extension EPUBWebView {
                 return (.cancel, preferences)
             }
             if let loaded, Self.sameDocument(url, loaded.url) {
-                // Route paged and vertical jumps through the bridge to report their logical position.
                 if navigationAction.navigationType == .linkActivated,
                    style.layout.paged || style.layout.verticalWriting {
                     model.followLink(url, from: loaded.chapter)
                     return (.cancel, preferences)
                 }
-                // The requested chapter, or a fragment link inside it.
                 return (.allow, preferences)
             }
             if navigationAction.navigationType == .linkActivated { model.followLink(url, from: loaded?.chapter) }
@@ -695,7 +655,6 @@ extension EPUBWebView {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard let loaded, let navigation, navigation === loaded.navigation else { return }
             model.didFinishLoading(token: loaded.token)
-            // A page can still fail just after navigation finishes, while images are laid out or painted.
             stableLoad?.cancel()
             stableLoad = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -723,7 +682,6 @@ extension EPUBWebView {
 
         private func navigationFailed(_ navigation: WKNavigation?, _ error: Error) {
             let failure = error as NSError
-            // A replaced load or a cancelled policy decision is not a failure of the shown chapter.
             if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
             if failure.domain == "WebKitErrorDomain",
                failure.code == 102 || failure.code == WKError.Code.webContentProcessTerminated.rawValue { return }
@@ -741,7 +699,6 @@ extension EPUBWebView {
     }
 }
 
-/// One answer, delivered by whichever comes first: the script's reply or the timeout.
 @MainActor
 private final class EPUBSampleBox {
     private var outcome: EPUBPositionSample??
@@ -762,7 +719,7 @@ private final class EPUBSampleBox {
     }
 }
 
-/// The user content controller retains its handlers; this proxy keeps that from retaining the coordinator.
+// The user content controller retains its handlers; this proxy keeps that from retaining the coordinator.
 @MainActor
 private final class EPUBScriptMessageProxy: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?

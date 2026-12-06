@@ -1,5 +1,4 @@
-/// OEM Code Page 437, using the Unicode vendor mapping (CP437.TXT).
-/// Bytes below 0x80 retain ASCII values, including the path delimiters.
+// Mapping source: Unicode vendor table CP437.TXT; bytes below 0x80 stay ASCII.
 func zipDecodeCP437(_ bytes: ArraySlice<UInt8>) -> String {
     var decoded = String.UnicodeScalarView()
     for byte in bytes {

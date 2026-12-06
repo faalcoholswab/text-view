@@ -30,8 +30,7 @@ final class ZipArchiveWriterTests: XCTestCase {
         let parent = try directory()
         let input = parent.appendingPathComponent("book.txt")
         let output = parent.appendingPathComponent("backup.zip")
-        // A reproducible high-entropy prefix exercises multiple DEFLATE output
-        // buffers; the long run after it should shrink the entry substantially.
+        // High-entropy prefix spans several DEFLATE output buffers; the trailing run compresses.
         var state: UInt32 = 7
         var data = Data((0..<(256 * 1_024)).map { _ -> UInt8 in
             state = 1_664_525 &* state &+ 1_013_904_223

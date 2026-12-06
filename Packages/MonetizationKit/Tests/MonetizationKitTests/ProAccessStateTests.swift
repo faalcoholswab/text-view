@@ -133,7 +133,6 @@ final class ProAccessStateTests: XCTestCase {
     }
 
     func testUndeterminedRuntimeHonorsACachedFreeResult() {
-        // A re-signed sideload that kept the preferences of an earlier App Store install.
         let state = run([.cacheRestored(CachedAccess(isPro: false, validUntil: nil)), .clockAdvanced(now)])
         XCTAssertEqual(state.runtime, .undetermined)
         XCTAssertFalse(state.isProActive)
@@ -151,7 +150,6 @@ final class ProAccessStateTests: XCTestCase {
             productID: ProProductID.annual.rawValue, transactionID: 7, purchaseDate: now - 400 * day,
             expirationDate: now - day, verification: .verified
         )
-        // Billing retry: the subscription is no longer a current entitlement, only its status says Pro.
         return EntitlementInputs(subscriptionStatuses: [
             SubscriptionStatusRecord(state: .inBillingRetryPeriod, transaction: lapsed, renewalInfoVerified: true)
         ])
@@ -171,7 +169,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertEqual(state.cacheToPersist, cache)
         XCTAssertEqual(state.nextReevaluationDate, deadline)
 
-        // The App Store's real answer (no statuses) still ends it.
         let empty = ProAccessState.reduce(state, .entitlementsLoaded(EntitlementInputs(), at: now + 120))
         XCTAssertFalse(empty.isProActive)
 
@@ -246,7 +243,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertTrue(cachedPro.isProActive)
         XCTAssertNil(cachedPro.cacheToPersist, "a non-answer must not overwrite the cached Pro")
 
-        // A current entitlement still counts on its own.
         let annual = annualInputs(expires: now + day)
         let entitled = run([.runtimeResolved(.enforced), .entitlementsLoaded(
             EntitlementInputs(currentEntitlements: annual.currentEntitlements, subscriptionStatusLookupFailed: true), at: now
@@ -254,7 +250,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertTrue(entitled.isProActive)
     }
 
-    // R1: verified StoreKit evidence always beats the cache.
     func testVerifiedRefundVoidsTheCachedGrantDespiteAFailedLookupOfAnotherProduct() {
         let refundDate = now - day
         let refunded = TransactionRecord(
@@ -270,7 +265,6 @@ final class ProAccessStateTests: XCTestCase {
             XCTAssertFalse(state.isProActive, "the annual-status failure must not resurrect the refunded lifetime")
             XCTAssertEqual(state.cacheToPersist, CachedAccess(isPro: false, validUntil: nil))
         }
-        // A cache from a different, unrevoked product still gives temporary access.
         let other = run([
             .clockAdvanced(now), .runtimeResolved(.enforced), .cacheRestored(CachedAccess(isPro: true, validUntil: now + day, product: .annual)),
             .entitlementsLoaded(read, at: now),
@@ -279,7 +273,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertNil(other.cacheToPersist)
     }
 
-    // R2: a snapshot never grants a transaction ID known to be revoked; a newer purchase still does.
     func testSnapshotOfARevokedTransactionNeverGrants() {
         let stale = TransactionRecord(
             productID: ProProductID.annual.rawValue, transactionID: 10, purchaseDate: now - 30 * day,
@@ -303,7 +296,6 @@ final class ProAccessStateTests: XCTestCase {
         repurchased.currentEntitlements.append(newer)
         XCTAssertTrue(run([.runtimeResolved(.enforced), .entitlementsLoaded(repurchased, at: now)]).isProActive)
 
-        // A verified `.revoked` status is evidence even without a revocation date.
         let dateless = EntitlementInputs(
             currentEntitlements: [stale],
             subscriptionStatuses: [SubscriptionStatusRecord(state: .revoked, transaction: stale, renewalInfoVerified: true)]
@@ -320,7 +312,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertTrue(run([.runtimeResolved(.enforced), .entitlementsLoaded(undatedRepurchase, at: now)]).isProActive)
     }
 
-    // R3: without a definitive answer the displayed status is unknown; the cache only decides access.
     func testFailedLookupDisplaysUnknownWhateverTheCache() {
         let failed = EntitlementInputs(subscriptionStatusLookupFailed: true)
         let noCache = run([.runtimeResolved(.enforced), .entitlementsLoaded(failed, at: now)])
@@ -336,7 +327,6 @@ final class ProAccessStateTests: XCTestCase {
 
         let definitive = run([.runtimeResolved(.enforced), .entitlementsLoaded(EntitlementInputs(), at: now)])
         XCTAssertEqual(definitive.status, .free(.neverPurchased))
-        // The cache does not override a signature-level sideload's free-mode preview.
         let sideload = run([
             .runtimeResolved(.sideload(.unsigned)), .freePreviewChanged(true), .cacheRestored(CachedAccess(isPro: true, validUntil: nil)),
         ])
@@ -363,7 +353,6 @@ final class ProAccessStateTests: XCTestCase {
     }
 
     func testEnforcementIsPublishedTogetherWithItsFirstDecision() {
-        // Foreground re-probe after an unreachable App Store: unconfirmed straight to the answer.
         let unconfirmed = run([.clockAdvanced(now), .runtimeResolved(.sideload(.appTransactionUnavailable))])
         XCTAssertFalse(unconfirmed.isProActive)
 
@@ -378,7 +367,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertEqual(free.status, .free(.neverPurchased))
         XCTAssertFalse(free.isProActive)
 
-        // Same result as the two separate events, without the answerless step in between.
         let stepwise = run([.runtimeResolved(.enforced), .entitlementsLoaded(lifetimeInputs, at: now)], from: unconfirmed)
         XCTAssertEqual(stepwise, paying)
     }
@@ -437,10 +425,8 @@ final class ProAccessStateTests: XCTestCase {
             productID: ProProductID.lifetime.rawValue, transactionID: 1, purchaseDate: now - day,
             revocationDate: now, verification: .verified
         )
-        // The read started before the refund: its snapshot still lists the lifetime as current.
         let olderRead = lifetimeInputs
 
-        // While establishing enforcement (no inputs yet).
         let establishing = run([
             .runtimeResolved(.sideload(.appTransactionUnavailable)), .transactionRevoked(refund),
             .enforcementEstablished(olderRead, at: now),
@@ -449,7 +435,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertFalse(establishing.isProActive)
         XCTAssertEqual(establishing.revocations, [refund])
 
-        // While a refresh is running in enforced mode.
         var enforced = run([.runtimeResolved(.enforced), .entitlementsLoaded(lifetimeInputs, at: now)])
         XCTAssertTrue(enforced.isProActive)
         enforced.apply(.transactionRevoked(refund))
@@ -459,7 +444,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertEqual(enforced.inputs?.revokedTransactions, [refund])
         XCTAssertEqual(enforced.cacheToPersist, CachedAccess(isPro: false, validUntil: nil))
 
-        // Only a newer verified purchase of the product supersedes it.
         let repurchase = TransactionRecord(
             productID: ProProductID.lifetime.rawValue, transactionID: 2, purchaseDate: now + 2, verification: .verified
         )
@@ -467,7 +451,6 @@ final class ProAccessStateTests: XCTestCase {
         XCTAssertTrue(enforced.isProActive)
         XCTAssertEqual(enforced.revocations, [])
 
-        // Unverified or undated updates are ignored.
         let ignored = run([
             .transactionRevoked(TransactionRecord(
                 productID: ProProductID.lifetime.rawValue, transactionID: 3, purchaseDate: now, verification: .verified
@@ -511,14 +494,12 @@ final class ProAccessStateTests: XCTestCase {
             XCTAssertFalse(state.isProActive, testCase.name)
             XCTAssertEqual(state.revocations.map(\.transactionID), [testCase.stale.currentEntitlements[0].transactionID], testCase.name)
 
-            // A later read that only has the stale, undated snapshot of the same transaction.
             state.apply(.cacheRestored(state.cacheToPersist))
             state.apply(.entitlementsLoaded(testCase.stale, at: now + 60))
             XCTAssertFalse(state.isProActive, "\(testCase.name): the stale snapshot must not regrant")
             guard case .free = state.status else { return XCTFail("\(testCase.name): expected Free, got \(state.status)") }
             XCTAssertEqual(state.cacheToPersist, CachedAccess(isPro: false, validUntil: nil), testCase.name)
 
-            // A newer purchase with a different transaction ID still grants.
             var repurchase = testCase.stale.currentEntitlements[0]
             repurchase.transactionID = 99
             repurchase.purchaseDate = now
@@ -600,7 +581,6 @@ final class RuntimeModeResolverTests: XCTestCase {
             RuntimeModeResolver.resolve(facts(signature: signed("ZZZZZ99999.com.local.textview"))), .sideload(.applicationIdentifierMismatch),
             "the prefix must be the signing team"
         )
-        // A hosted process is sideload even when the binary on disk looks App Store signed.
         XCTAssertEqual(RuntimeModeResolver.resolve(facts(hosted: true, profile: false)), .sideload(.hostedContainer))
         XCTAssertTrue(RuntimeMode.sideload(.unsigned).isSideload)
         XCTAssertFalse(RuntimeMode.undetermined.isSideload)
@@ -694,7 +674,6 @@ final class PaywallPresenterTests: XCTestCase {
         XCTAssertEqual(cards[0].badges, [.recommended])
         XCTAssertFalse(cards[0].isFamilyShareable)
 
-        // A storefront currency without a reference price shows no early-bird claim.
         let euro = LiveProductInfo(product: .lifetime, displayPrice: "€9,99", price: Decimal(string: "9.99")!, currencyCode: "EUR", isFamilyShareable: true)
         cards = PaywallPresenter.cards(live: [.lifetime: euro], regionCode: "DE")
         XCTAssertEqual(cards[0].badges, [.recommended])

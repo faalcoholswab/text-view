@@ -22,7 +22,6 @@ actor RemoteProgressSyncService {
         let library: any RemoteLibrary
     }
 
-    /// The writer calls this only after a local change commits.
     nonisolated static func didSave(_ progress: ReadingProgress, isSecretVault: Bool, store: LibraryStoreActor) {
         guard !isSecretVault, !applyingRemoteProgress else { return }
         Task(priority: .utility) { await Self.shared.enqueue(progress, store: store) }
@@ -44,9 +43,7 @@ actor RemoteProgressSyncService {
         }
     }
 
-    /// Gate new work before cancelling. A request already committed to transport gets a bounded
-    /// chance to settle before the book moves; an unresponsive server must not stall the vault move
-    /// with the books already hidden. Such a request carries only the pre-move public position.
+    // Block new pushes before cancelling; give dispatched writes of public progress only until the deadline to settle.
     func beginVaultTransition(_ ids: Set<UUID>) async {
         transitioningToVault.formUnion(ids)
         let dispatched = ids.compactMap { self.dispatchedWrites[$0] }
@@ -81,17 +78,14 @@ actor RemoteProgressSyncService {
         transitioningToVault.subtract(ids)
     }
 
-    /// Persists durable remote-origin removal intent before the vault move commits.
     func prepareVaultOriginRemoval(_ ids: Set<UUID>) async throws {
         try await origins.stageVaultRemovals(ids)
     }
 
-    /// Reverts staged origin removal if the vault move rolled back before committing.
     func cancelVaultOriginRemoval(_ ids: Set<UUID>) async {
         try? await origins.unstageVaultRemovals(ids)
     }
 
-    /// After a vault move commits. Vault books never sync again, so their links and pending pushes go.
     func enteringVault(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         do {
@@ -102,7 +96,6 @@ actor RemoteProgressSyncService {
         }
     }
 
-    /// Retries pushes left pending by an earlier failure or app exit, including for books not reopened.
     func drainPendingPushes(store: LibraryStoreActor) async {
         if let pendingRemovals = try? await origins.pendingVaultRemovalIDs(), !pendingRemovals.isEmpty {
             var toRemove: Set<UUID> = []
@@ -112,7 +105,6 @@ actor RemoteProgressSyncService {
                     if try await store.remoteSyncSelection(id) == nil {
                         toRemove.insert(id)
                     } else {
-                        // A pre-commit crash left the book public; drop stale removal intent without unlinking it.
                         toUnstage.insert(id)
                     }
                 } catch {
@@ -150,8 +142,6 @@ actor RemoteProgressSyncService {
 
     private typealias Session = (server: RemoteServer, library: any RemoteLibrary)
 
-    /// Opening a local file must not wait for an unavailable NAS. Cancel the pull at the deadline,
-    /// including its eventual store write if the library is still unwinding an authentication request.
     private func boundedPull(_ id: UUID, store: LibraryStoreActor, session: Session?) async {
         guard !transitioningToVault.contains(id), pulls[id] == nil, !Task.isCancelled else { return }
         let observedAt = Date()
@@ -244,7 +234,6 @@ actor RemoteProgressSyncService {
 
     private func drain(_ id: UUID, token: UUID, store: LibraryStoreActor) async {
         defer {
-            // A cancelled drain must not unregister a newer one scheduled after cancelSync.
             if pushes[id]?.token == token {
                 pushes[id] = nil
                 revisions[id] = nil
@@ -279,7 +268,6 @@ actor RemoteProgressSyncService {
         }
         let session = try await resolve(origin)
         let (state, context) = try await remoteState(origin, id: id, using: session, store: store)
-        // Refresh from the writer immediately before sending; don't send stale debounce snapshots.
         guard let current = try await store.remoteSyncSelection(id), let local = current.progress,
               local.updatedAt == queued else {
             try await origins.clearPending(queued, for: id)
@@ -289,11 +277,7 @@ actor RemoteProgressSyncService {
         if let position = RemoteProgressMapping.push(local, book: current.book, against: state,
                                                      lastPushed: origin.lastPushed) {
             if let write = progressWrite(position, state: state, context: context, item: origin.item, session: session) {
-                // Neither Kavita nor Komga supports a conditional progress write. Re-read the server
-                // right before writing and drop the write if anything moved since the decision read;
-                // the retained pending update is decided again on retry. A write from another client
-                // landing between this read and the write (well under a second) can still be
-                // overwritten; that remaining race is accepted.
+                // Kavita and Komga lack conditional writes: re-read before sending, but a concurrent write can still be overwritten.
                 let (latest, _) = try await remoteState(origin, id: id, using: session, store: store)
                 guard RemoteProgressMapping.isUnchanged(since: state, now: latest) else {
                     throw RemoteProgressRace.serverChanged
@@ -375,8 +359,6 @@ actor RemoteProgressSyncService {
         throw RemoteLibraryError.unsupportedBackend(origin.kind)
     }
 
-    /// Reuses one client per server and credential, so Kavita keeps its bearer between syncs.
-    /// An edited server or credential yields a different key or credential and replaces the entry.
     private func resolve(_ origin: RemoteOriginStore.Origin) async throws -> Session {
         let (server, credential) = try await Task.detached(priority: .utility) {
             try RemoteServerStore.progressServer(for: origin)
@@ -391,8 +373,6 @@ actor RemoteProgressSyncService {
         return (server, library)
     }
 
-    /// The server position moved between the push decision and the write; the pending update is
-    /// kept and the drain's retry decides again against the new position.
     private enum RemoteProgressRace: Error { case serverChanged }
 
     private func removeOrigins(_ ids: Set<UUID>) async {

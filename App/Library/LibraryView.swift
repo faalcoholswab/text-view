@@ -24,7 +24,6 @@ private struct PendingBookDeletion: Identifiable {
 @MainActor
 @Observable
 private final class LibraryFileActivity {
-    // The library is shared by the app, even if the view that started recovery is rebuilt.
     static let shared = LibraryFileActivity()
     private(set) var bookIDs = Set<UUID>()
 
@@ -596,8 +595,6 @@ struct LibraryView: View {
         renamingBook = book
     }
 
-    /// One "다시 가져오기" request: the picker request it opened and the book it targets, fixed when
-    /// the picker opens so a late answer can never be applied to a newer request's book.
     private struct ReplacementRequest: Equatable {
         let request: UUID
         let bookID: UUID
@@ -621,8 +618,6 @@ struct LibraryView: View {
 
     private func finishPickingReplacement(_ request: UUID, _ files: [DeliveredFile]) {
         guard let pending = pendingReplacement, pending.request == request else {
-            // The pick answers a request that already timed out (and may have been followed by one
-            // for another book): its file was chosen for a request that no longer exists.
             files.forEach(FileImportService.discardDelivery)
             if !files.isEmpty, !replacementPicker.isActive, pendingReplacement == nil {
                 replacementFailure = String(localized: "선택한 파일이 늦게 전달되어 이미 끝난 요청이라 사용하지 않았어요. ‘다시 가져오기’를 눌러 파일을 다시 선택해 주세요.")
@@ -716,8 +711,6 @@ struct LibraryView: View {
         }
     }
 
-    /// Single-book removal deletes the stored file, progress and bookmarks, so it always asks first,
-    /// matching the bulk-delete confirmation.
     private func requestDelete(_ ids: [UUID]) {
         let unique = Array(Set(ids))
         guard library.canWrite, !unique.isEmpty else { return }
@@ -796,7 +789,6 @@ struct LibraryView: View {
                 defer { verified.discard() }
                 try await library.write { try await $0.recover(book, verified: verified) }
             } catch is CancellationError {
-                // Cancellation is not a failure the user needs to act on.
             } catch let error as FileImportError {
                 recoveryFailure = error.errorDescription
             } catch {

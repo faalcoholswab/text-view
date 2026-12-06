@@ -1,25 +1,11 @@
 import Foundation
 
-/// Renders a subset of Mermaid to a self-contained, script-free SVG, entirely offline.
-///
-/// Supported: `flowchart` / `graph` (TB, TD, BT, LR, RL; node shapes `[ ]`, `( )`, `([ ])`,
-/// `[[ ]]`, `[( )]`, `(( ))`, `{ }`, `{{ }}`, `> ]`, `[/ /]`; edges `-->`, `---`, `-.->`, `==>`,
-/// `<-->` with `|label|` or `-- label -->`; chains and `&`), `sequenceDiagram` (participants,
-/// actors, `as` aliases, messages `->>`, `-->>`, `->`, `-->`, `-x`, `--x`, `-)`, `--)`, notes,
-/// `loop` / `alt` / `else` / `opt` / `par` / `and` / `critical` / `break` / `rect` frames,
-/// `autonumber`) and `stateDiagram` / `stateDiagram-v2` (`[*]`, transitions with labels,
-/// `state "…" as X`, descriptions, `<<choice>>`, `<<fork>>`, `<<join>>`, `direction`). Styling
-/// lines (`classDef`, `class`, `style`, `linkStyle`) are ignored and `click` is never honoured.
-/// Anything else — subgraphs, composite states, notes in state diagrams, other diagram types —
-/// returns nil so the caller shows the source as a code block.
 public enum MermaidRenderer {
     static let maxSourceBytes = 64 * 1_024
     static let maxNodes = 200
     static let maxEdges = 400
     static let maxLabelCharacters = 300
 
-    /// SVG markup, or nil when the source uses syntax this renderer does not support.
-    /// `diagramIndex` keeps the SVG's ids unique within one document.
     public static func render(_ source: String, diagramIndex: Int) -> String? {
         guard source.utf8.count <= maxSourceBytes else { return nil }
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
@@ -44,7 +30,6 @@ public enum MermaidRenderer {
         }
     }
 
-    /// Label lines: quotes dropped, `<br>` variants split, length bounded.
     static func labelLines(_ raw: String) -> [String]? {
         var text = raw.trimmingCharacters(in: .whitespaces)
         if text.count >= 2, text.first == "\"", text.last == "\"" { text = String(text.dropFirst().dropLast()) }
@@ -54,7 +39,6 @@ public enum MermaidRenderer {
         return text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    /// Estimated rendered width at `fontSize`: wide (CJK, Hangul, kana) characters take a full em.
     static func textWidth(_ text: String, fontSize: Double) -> Double {
         var width = 0.0
         for scalar in text.unicodeScalars {
@@ -69,8 +53,6 @@ public enum MermaidRenderer {
         return width
     }
 }
-
-// MARK: Graph model (flowchart and state diagrams)
 
 struct MermaidGraph {
     enum Shape { case rect, round, stadium, subroutine, cylinder, circle, doubleCircle, diamond, hexagon, asymmetric,
@@ -90,7 +72,6 @@ struct MermaidGraph {
         var arrowEnd: Bool
     }
 
-    /// TB, BT, LR or RL.
     var direction: String
     private(set) var nodes: [Node] = []
     private(set) var edges: [Edge] = []
@@ -100,7 +81,6 @@ struct MermaidGraph {
         self.direction = ["TD": "TB", "TB": "TB", "BT": "BT", "LR": "LR", "RL": "RL"][direction] ?? "TB"
     }
 
-    /// The node with `id`, created with `lines` / `shape` when new; a later definition updates it.
     mutating func node(_ id: String, lines: [String]?, shape: Shape?) -> Int? {
         if let existing = indexByID[id] {
             if let lines { nodes[existing].lines = lines }
@@ -142,7 +122,6 @@ enum MermaidFlowchartParser {
         return graph.nodes.isEmpty ? nil : graph
     }
 
-    /// `A[x] --> B & C -- y --> D`.
     private static func parseChain(_ s: [Unicode.Scalar], into graph: inout MermaidGraph) -> Bool {
         var index = 0
         func skipSpace() { while index < s.count, s[index] == " " || s[index] == "\t" { index += 1 } }
@@ -218,7 +197,6 @@ enum MermaidFlowchartParser {
         for candidate in shapes where matches(candidate.open, in: s, at: index) {
             let labelStart = index + candidate.open.count
             var position = labelStart
-            // A quoted label may hold the closing characters.
             if position < s.count, s[position] == "\"" {
                 position += 1
                 while position < s.count, s[position] != "\"" { position += 1 }
@@ -241,7 +219,6 @@ enum MermaidFlowchartParser {
             index = end + length
             break
         }
-        // `:::className` suffixes only style the node.
         if index + 2 < s.count, s[index] == ":", s[index + 1] == ":", s[index + 2] == ":" {
             index += 3
             while index < s.count, isIDCharacter(s[index]) || s[index] == "-" { index += 1 }
@@ -251,7 +228,6 @@ enum MermaidFlowchartParser {
 
     private static func isLinkCharacter(_ c: Unicode.Scalar) -> Bool { c == "-" || c == "." || c == "=" }
 
-    /// An edge operator, with its label (`|text|` after it, or `-- text -->` around it).
     private static func parseEdge(_ s: [Unicode.Scalar], at index: inout Int) -> EdgeStyle? {
         var style = EdgeStyle()
         if index < s.count, s[index] == "<" || s[index] == "x" || s[index] == "o",
@@ -270,7 +246,6 @@ enum MermaidFlowchartParser {
             style.arrowEnd = true
             index += 1
         } else if index < s.count, s[index] == " ", opening == "--" || opening == "==" || opening == "-." {
-            // `-- text -->`: the text runs to the closing operator.
             var end = index
             while end < s.count {
                 if isLinkCharacter(s[end]), end + 1 < s.count, isLinkCharacter(s[end + 1]) || s[end + 1] == ">" { break }
@@ -370,7 +345,6 @@ enum MermaidStateParser {
         }
     }
 
-    /// `[*]` is the start state as a source and the end state as a target.
     private static func state(_ id: String, isSource: Bool, graph: inout MermaidGraph) -> Int? {
         if id == "[*]" {
             return isSource ? graph.node("[*]start", lines: [], shape: .start) : graph.node("[*]end", lines: [], shape: .end)
@@ -379,8 +353,6 @@ enum MermaidStateParser {
         return graph.node(id, lines: nil, shape: .round)
     }
 }
-
-// MARK: Layered layout
 
 enum MermaidLayout {
     static let fontSize = 14.0
@@ -412,10 +384,9 @@ enum MermaidLayout {
 
     static func svg(_ graph: MermaidGraph, index: Int) -> String {
         let count = graph.nodes.count
-        // Ranks by longest path over the edges that remain after DFS back edges are dropped.
         var outgoing = Array(repeating: [Int](), count: count)
         for edge in graph.edges where edge.from != edge.to { outgoing[edge.from].append(edge.to) }
-        var state = Array(repeating: 0, count: count) // 0 new, 1 on stack, 2 done
+        var state = Array(repeating: 0, count: count)
         var forward = Array(repeating: [Int](), count: count)
         var order: [Int] = []
         for root in 0..<count where state[root] == 0 {
@@ -446,7 +417,6 @@ enum MermaidLayout {
         let rankCount = (rank.max() ?? 0) + 1
         var layers = Array(repeating: [Int](), count: rankCount)
         for node in 0..<count { layers[rank[node]].append(node) }
-        // Barycentre ordering sweeps reduce crossings.
         var neighbours = Array(repeating: [Int](), count: count)
         for edge in graph.edges where edge.from != edge.to {
             neighbours[edge.from].append(edge.to)
@@ -478,7 +448,6 @@ enum MermaidLayout {
         let rankGap = horizontal ? 70.0 : 56.0
         let nodeGap = horizontal ? 24.0 : 30.0
         let margin = 16.0
-        // Main axis: one band per rank; cross axis: nodes side by side, each band centred.
         var bandStart = margin
         var crossExtents: [Double] = []
         for layer in layers {
@@ -507,7 +476,6 @@ enum MermaidLayout {
         }
         var width = horizontal ? bandStart - rankGap + margin : crossSize + 2 * margin
         var height = horizontal ? crossSize + 2 * margin : bandStart - rankGap + margin
-        // Self loops and labels may reach past the nodes.
         width += 30
         height += 10
         if graph.direction == "BT" {
@@ -518,7 +486,6 @@ enum MermaidLayout {
 
         struct Pair: Hashable { let from: Int, to: Int }
         let pairs = Set(graph.edges.map { Pair(from: $0.from, to: $0.to) })
-        // Bowed edges reach sideways past the node columns.
         if horizontal {
             height += 40
             for node in boxes.indices { boxes[node].y += 20 }
@@ -536,7 +503,6 @@ enum MermaidLayout {
                 svg.label(edge.label, x: x + 24, y: y)
                 continue
             }
-            // Opposite edges bow apart, and edges across several ranks bow around the nodes between.
             let ca = (a.x + a.width / 2, a.y + a.height / 2), cb = (b.x + b.width / 2, b.y + b.height / 2)
             let span = abs(rank[edge.to] - rank[edge.from])
             var bend = pairs.contains(Pair(from: edge.to, to: edge.from)) ? 12.0 : 0
@@ -557,7 +523,6 @@ enum MermaidLayout {
         return svg.finish()
     }
 
-    /// Where the segment from the box centre toward `target` leaves the node outline.
     private static func boundary(of box: Box, shape: MermaidGraph.Shape, toward target: (Double, Double)) -> (Double, Double) {
         let cx = box.x + box.width / 2, cy = box.y + box.height / 2
         let dx = target.0 - cx, dy = target.1 - cy
@@ -578,7 +543,6 @@ enum MermaidLayout {
     static func n(_ value: Double) -> String { String(format: "%.1f", value) }
 }
 
-/// Accumulates SVG markup; every colour is the surrounding text colour, so diagrams follow the reader theme.
 struct MermaidSVG {
     let width: Double
     let height: Double
@@ -628,7 +592,6 @@ struct MermaidSVG {
         body += "</text>"
     }
 
-    /// An edge label on a backdrop in the page colour, so it reads over the line.
     mutating func label(_ lines: [String], x: Double, y: Double) {
         guard !lines.isEmpty, lines.contains(where: { !$0.isEmpty }) else { return }
         let textWidth = lines.map { MermaidRenderer.textWidth($0, fontSize: 12) }.max() ?? 0
@@ -692,8 +655,6 @@ struct MermaidSVG {
             + body + "</svg>"
     }
 }
-
-// MARK: Sequence diagrams
 
 struct MermaidSequence {
     struct Participant {
@@ -895,7 +856,6 @@ enum MermaidSequenceLayout {
         }
         let bottom = y + 10
         var frame = MermaidSVG(width: max(right, extent + margin), height: bottom + headerHeight + margin, index: index)
-        // Lifelines, then the participant boxes at the top and bottom.
         for (offset, participant) in diagram.participants.enumerated() {
             frame.line(x1: x[offset], y1: margin + headerHeight, x2: x[offset], y2: bottom, dashed: true, width: 1)
             let width = headerWidths[offset]

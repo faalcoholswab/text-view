@@ -32,7 +32,6 @@ actor RemoteOriginStore {
 
     private var entries: [UUID: Origin]?
     private var unreadable = false
-    /// Unreadable raw pairs preserved in native `[UUID: Origin]` wire format without a sidecar file.
     private var quarantinedPairs: [(rawKeyData: Data, uuid: UUID?, rawValueData: Data)] = []
     private var pendingVaultRemovals: Set<UUID> = []
 
@@ -45,7 +44,6 @@ actor RemoteOriginStore {
     func record(_ origin: Origin, for id: UUID) throws -> Bool {
         var next = try load()
         if let existing = next[id] {
-            // A deduplicated import must not redirect an earlier book's sync to a different origin.
             return existing.item == origin.item && existing.kind == origin.kind && existing.endpoint == origin.endpoint
         }
         next[id] = origin
@@ -100,8 +98,7 @@ actor RemoteOriginStore {
         }
     }
 
-    /// Durable cleanup journal for books moved into the vault: persisted before the catalog move
-    /// commits so a crash or failed origin cleanup is retried on next launch or sync pass.
+    // Journal origin removal before the vault move commits so cleanup can resume after a crash.
     func stageVaultRemovals(_ ids: Set<UUID>) throws {
         guard !ids.isEmpty else { return }
         var staged = try loadPendingVaultRemovals()
@@ -153,9 +150,6 @@ actor RemoteOriginStore {
         return loaded
     }
 
-    /// Recovers all valid origin records individually when a single entry fails to decode.
-    /// Swift encodes `[UUID: Origin]` as an alternating `[key, value, ...]` JSON array; we also
-    /// support a legacy JSON object so both layouts salvage cleanly without creating a sidecar copy.
     private func salvageEntries(from data: Data) throws -> [UUID: Origin] {
         let parsed: Any
         do {

@@ -11,7 +11,6 @@ enum EPUBUserFontURL {
         parts.scheme = EPUBContentServer.scheme
         parts.host = host
         parts.path = "/\(record.fileName)"
-        // A collection's CSS URL fragment selects the face by its PostScript name.
         if record.format == .trueTypeCollection { parts.fragment = face }
         return parts.url
     }
@@ -41,9 +40,7 @@ enum EPUBUserFontURL {
     }
 }
 
-/// Serves `tv-epub:` requests from the open book off the main actor. Every task is answered on the
-/// main actor and only while it is still registered: `stop` unregisters it, so a stopped task is
-/// never called again.
+// Only answer registered `tv-epub:` tasks on the main actor; `stop` forbids later callbacks.
 @MainActor
 final class EPUBSchemeHandler: NSObject, WKURLSchemeHandler {
     private nonisolated static let fontReads = EPUBByteBudget(capacity: UInt64(UserFontMetadata.maximumSizeBytes))
@@ -117,7 +114,6 @@ final class EPUBSchemeHandler: NSObject, WKURLSchemeHandler {
                 result = .failure(error)
             }
             await self?.finish(key, id: id, url: url, isDocument: isDocument, userFont: userFont, result: result)
-            // Delivered, failed or stopped: WebKit has taken its copy of the bytes, if any.
             if case let .success(served) = result { served.reservation?.release() }
         }
         running[key] = Running(id: id, task: urlSchemeTask, work: work)
@@ -131,7 +127,7 @@ final class EPUBSchemeHandler: NSObject, WKURLSchemeHandler {
         _ key: ObjectIdentifier, id: UUID, url: URL, isDocument: Bool, userFont: RegisteredUserFontFile?,
         result: Result<EPUBServedResource, Error>
     ) {
-        // A stopped task was unregistered; a reused identifier belongs to a newer task with another id.
+        // WebKit may reuse an identifier before the old task finishes unwinding.
         guard let entry = running[key], entry.id == id else { return }
         running[key] = nil
         let task = entry.task
@@ -149,8 +145,7 @@ final class EPUBSchemeHandler: NSObject, WKURLSchemeHandler {
                     task.didFailWithError(URLError(.resourceUnavailable))
                     return
                 }
-                // The sandboxed chapter and font have different hosts (WebKit may serialize the
-                // chapter's origin as "null"). Only this allowlisted font response needs CORS.
+                // WebKit can serialize a sandboxed chapter's origin as "null"; allow CORS only for the font.
                 headers["Access-Control-Allow-Origin"] = "*"
             }
             guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {

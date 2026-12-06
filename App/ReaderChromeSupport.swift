@@ -5,7 +5,6 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-/// What a single tap on the reading area does. Positions are normalized to 0...1 of the reading area.
 enum ReaderTapZone: Equatable, Sendable {
     case previous, next, toggleChrome
 
@@ -15,8 +14,6 @@ enum ReaderTapZone: Equatable, Sendable {
     static let leftStrip = Layout.leftStrip
     static let rightStrip = Layout.rightStrip
 
-    /// Zones follow `layout` (see `TapZoneLayout.action(x:y:reversed:)`); `reversed` swaps previous and next
-    /// for `leftRight` (left and right strips only) and `topBottom`.
     static func classify(x: Double, y: Double, reversed: Bool, layout: Layout = .leftRight) -> ReaderTapZone {
         switch layout.action(x: x, y: y, reversed: reversed) {
         case .previous: return .previous
@@ -36,15 +33,12 @@ enum ReaderTapZone: Equatable, Sendable {
     }
 }
 
-/// Shows and hides a viewer's floating top and bottom bars. The bars appear when a book opens and
-/// hide after `autoHideDelay` unless auto-hide is off or something on screen still needs them.
 @MainActor
 @Observable
 final class ReaderChromeController {
     static let autoHideDelay: Duration = .seconds(3)
 
     private(set) var isVisible = true
-    /// While pinned (VoiceOver is on) the bars stay up: page turns and toggles never hide them.
     private(set) var isPinned = false
     private var moreMenuOwner: ObjectIdentifier?
     var isMoreMenuPresented: Bool { moreMenuOwner != nil }
@@ -53,7 +47,6 @@ final class ReaderChromeController {
     @ObservationIgnored private var reduceMotion = false
     @ObservationIgnored private var hideTask: Task<Void, Never>?
 
-    /// `blocked` covers sheets, alerts, error states, slider scrubs, and other HUD interaction.
     func configure(autoHide: Bool, blocked: Bool, pinned: Bool = false, reduceMotion: Bool = false) {
         self.autoHide = autoHide
         self.blocked = blocked
@@ -78,7 +71,6 @@ final class ReaderChromeController {
         if isVisible { hide() } else { show() }
     }
 
-    /// Restarts the countdown after the reader touches a bar control.
     func noteInteraction() {
         if isVisible { scheduleHide() }
     }
@@ -100,7 +92,6 @@ final class ReaderChromeController {
     private func setVisible(_ visible: Bool) {
         guard isVisible != visible else { return }
         if reduceMotion {
-            // Skip slide transitions under Reduce Motion; opacity-only overlays handle subtle crossfades.
             isVisible = visible
         } else {
             withAnimation(.easeInOut(duration: 0.22)) { isVisible = visible }
@@ -124,9 +115,7 @@ final class ReaderChromeController {
     }
 }
 
-/// Counts holders that want the screen to stay on, so overlapping viewers never switch it off early.
-/// `UIApplication.isIdleTimerDisabled` is app-wide: any other owner (Wi-Fi transfer) should hold through
-/// `acquire()`/`release()` too instead of saving and restoring the flag, or the two can undo each other.
+// `UIApplication.isIdleTimerDisabled` is global; one reader must not release another's hold.
 @MainActor
 enum ReaderScreenAwake {
     private static var holders = 0
@@ -163,7 +152,6 @@ private struct ReaderChromeModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // The countdown waits while the app is not in front, so the bars are still there on return.
         let conditions = Conditions(
             autoHide: autoHide, blocked: blocked || scenePhase != .active,
             voiceOver: voiceOver, reduceMotion: reduceMotion
@@ -172,7 +160,6 @@ private struct ReaderChromeModifier: ViewModifier {
             .statusBarHidden(!controller.isVisible)
             .persistentSystemOverlays(controller.isVisible ? .automatic : .hidden)
             .onChange(of: conditions, initial: true) { _, conditions in
-                // VoiceOver has no tap zones, so its users always keep the bars within reach.
                 controller.configure(
                     autoHide: conditions.autoHide, blocked: conditions.blocked,
                     pinned: conditions.voiceOver, reduceMotion: conditions.reduceMotion
@@ -195,15 +182,10 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
         let interactionRevision: UInt
     }
 
-    /// A reader under the privacy lock is not being read, so it never keeps the screen on.
     private var wantsAwake: Bool {
         (enabled || remoteIsTurningPages) && scenePhase == .active && !(privacyLock?.isLocked ?? false)
     }
 
-    /// Another device is connected as a page-turning remote. Auto-Lock would background the app and
-    /// with it stop the remote host, so the screen stays on while it is in use; remote page turns
-    /// count as interactions, so the usual idle limit still lets it sleep once reading stops.
-    /// The host is not touched while hosting is off (its first use reads the Keychain).
     private var remoteIsTurningPages: Bool {
         ReaderRemoteHostPreference.shared.isEnabled && ReaderRemoteHost.shared.connectedRemotes > 0
     }
@@ -240,12 +222,10 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
     }
 }
 
-/// The thin one-line position line shown while the bars are hidden. It never takes touches.
 @MainActor
 struct ReaderStatusFooter: View {
     nonisolated static let height: CGFloat = 18
 
-    /// Scaled height matching `ReadingTypography.statusFooter` for a SwiftUI `DynamicTypeSize`.
     static func height(for size: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
         let scaled = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: height, compatibleWith: traits)
@@ -254,7 +234,6 @@ struct ReaderStatusFooter: View {
 
     let text: String
     let palette: ReaderPalette
-    /// Over artwork (comics, PDF pages) the line gets a compact opaque backing so it stays legible.
     var backed = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
@@ -262,7 +241,6 @@ struct ReaderStatusFooter: View {
     private var showsClock: Bool { settings?.value.reader.showClock == true }
     private var showsBattery: Bool { settings?.value.reader.showBattery == true }
     private var showsProgress: Bool { settings?.value.reader.showFooterProgress != false }
-    /// With every item switched off the line stays (so the text never moves) but draws nothing.
     private var showsAnything: Bool { showsProgress || showsClock || showsBattery }
 
     private var resolvedHeight: CGFloat {
@@ -324,25 +302,20 @@ struct ReaderStatusFooter: View {
         }
     }
 
-    /// Distance from the screen's bottom edge to the footer. On screens with a home indicator the
-    /// footer sits in the top of the bottom safe area, right under the text, clear of the indicator.
     static func bottomGap(safeBottom: CGFloat, footerHeight: CGFloat = height) -> CGFloat {
         if safeBottom >= footerHeight + 10 { return safeBottom - footerHeight }
         if safeBottom > 0 { return 10 }
         return 4
     }
 
-    /// Distance from the screen's bottom edge to the footer for the given SwiftUI `DynamicTypeSize`.
     static func bottomGap(safeBottom: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         bottomGap(safeBottom: safeBottom, footerHeight: height(for: dynamicTypeSize))
     }
 
-    /// Extra room the text needs above the bottom safe area so the footer never covers a line.
     static func reservedInset(safeBottom: CGFloat, footerHeight: CGFloat = height) -> CGFloat {
         max(0, bottomGap(safeBottom: safeBottom, footerHeight: footerHeight) + footerHeight - safeBottom)
     }
 
-    /// Extra room the text needs above the bottom safe area for the given SwiftUI `DynamicTypeSize`.
     static func reservedInset(safeBottom: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         reservedInset(safeBottom: safeBottom, footerHeight: height(for: dynamicTypeSize))
     }
@@ -373,7 +346,6 @@ private struct ReaderFooterBattery: View {
     }
 }
 
-/// UIDevice monitoring is global; the last footer restores the pre-existing ownership state.
 @MainActor
 @Observable
 private final class ReaderFooterBatteryMonitor {
@@ -426,7 +398,6 @@ private struct ReaderStatusFooterModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
-        // The container reads the parent's safe area, so the reserved padding never feeds back into it.
         GeometryReader { proxy in
             let safeBottom = proxy.safeAreaInsets.bottom
             let reserve = enabled && reservesSpace
@@ -452,7 +423,6 @@ private struct ReaderStatusFooterModifier: ViewModifier {
 }
 
 extension ViewerSettings.ReaderBehavior.ReadingGuideDimming {
-    /// Opacity of the background color laid over text outside the band.
     var overlayOpacity: Double {
         switch self {
         case .low: return 0.45
@@ -462,8 +432,6 @@ extension ViewerSettings.ReaderBehavior.ReadingGuideDimming {
     }
 }
 
-/// The coordinate space a reader names on its full-screen reading surface (`.coordinateSpace(.named(name))`);
-/// taps on the reading guide's grip are reported in it.
 enum ReaderSurfaceCoordinateSpace {
     static let name = "readerSurface"
 }
@@ -482,22 +450,16 @@ private struct ReaderReadingGuideModifier: ViewModifier {
     }
 }
 
-/// The dimmed areas never take touches, so taps still turn pages and toggle the bars; only the
-/// trailing grip moves the band, by dragging or with the VoiceOver adjustable action. A tap on the
-/// grip that does not move goes to `onTap`, so the grip's area still turns pages like the rest.
 @MainActor
 private struct ReaderReadingGuideOverlay: View {
     let dimming: ViewerSettings.ReaderBehavior.ReadingGuideDimming
     let palette: ReaderPalette
     let onTap: ((CGPoint) -> Void)?
-    /// Movement before the grip takes a touch as a drag rather than a tap.
     private static let dragThreshold: CGFloat = 5
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
-    /// Band center as a fraction of the surface height.
     @State private var center = 0.4
     @State private var dragStart: Double?
 
-    /// About three lines of the current text settings.
     private var bandHeight: CGFloat {
         let text = settings?.value.text ?? ViewerSettings.Text()
         return CGFloat(text.fontSize * text.lineHeightMultiple * 3) + ReadingSpacing.compact
@@ -609,7 +571,6 @@ private struct ReaderHUDSurfaceModifier: ViewModifier {
     }
 }
 
-/// Consistent 44pt icon button styling with non-layout-shifting pressed feedback and disabled dimming.
 @MainActor
 struct ReaderHUDIconButtonStyle: ButtonStyle {
     let palette: ReaderPalette
@@ -644,29 +605,22 @@ private struct ReaderHUDIconButtonBody: View {
 }
 
 extension View {
-    /// Keep the native menu's anchor mounted even if the chrome countdown expires.
     func readerTopBarVisibility(_ visible: Bool) -> some View {
         opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
             .accessibilityHidden(!visible)
     }
 
-    /// Floating-bar behavior for a reader: hides the status bar and home indicator with the bars and
-    /// runs the auto-hide countdown. The viewer draws its own bars as overlays from `controller.isVisible`.
     @MainActor
     func readerChrome(_ controller: ReaderChromeController, autoHide: Bool, blocked: Bool) -> some View {
         modifier(ReaderChromeModifier(controller: controller, autoHide: autoHide, blocked: blocked))
     }
 
-    /// Keeps the screen on while `enabled`, active, and within the interaction idle limit.
     @MainActor
     func readerKeepsScreenAwake(_ enabled: Bool) -> some View {
         modifier(ReaderKeepAwakeModifier(enabled: enabled))
     }
 
-    /// Shows `ReaderStatusFooter` while the bars are hidden. With `reservesSpace` the content keeps a
-    /// constant bottom inset whenever the footer is enabled, so toggling the bars never moves the text;
-    /// `backed` keeps the line legible over pages that extend behind it.
     @MainActor
     func readerStatusFooter(
         _ text: String, palette: ReaderPalette, enabled: Bool, chromeVisible: Bool, reservesSpace: Bool = true,
@@ -678,9 +632,6 @@ extension View {
         ))
     }
 
-    /// Reading guide: a clear band about three lines tall over the reading surface, the rest dimmed
-    /// toward the background. Attach it to the reading surface only (not the bars), so the bars stay bright.
-    /// `onTap` receives taps on the grip, in `ReaderSurfaceCoordinateSpace`, for the reader's tap zones.
     @MainActor
     func readerReadingGuide(
         enabled: Bool, dimming: ViewerSettings.ReaderBehavior.ReadingGuideDimming, palette: ReaderPalette,
@@ -689,15 +640,12 @@ extension View {
         modifier(ReaderReadingGuideModifier(enabled: enabled, dimming: dimming, palette: palette, onTap: onTap))
     }
 
-    /// Palette surface for a floating reader bar; the fill reaches into the screen edge.
     @MainActor
     func readerHUDSurface(_ palette: ReaderPalette, edge: VerticalEdge, speechActive: Bool = false) -> some View {
         modifier(ReaderHUDSurfaceModifier(palette: palette, edge: edge, speechActive: speechActive))
     }
 }
 
-/// Pill over the bottom bar that returns to the reading place before a jump (contents, search,
-/// bookmark, slider, link), or, after going back, forward again to where the jump landed.
 @MainActor
 struct ReaderJumpReturnButton: View {
     let direction: ReaderJumpDirection
@@ -725,7 +673,6 @@ struct ReaderJumpReturnButton: View {
 }
 
 extension View {
-    /// Floats `ReaderJumpReturnButton` just above this view (the reader's bottom bar), at the leading edge.
     @MainActor
     func readerJumpReturn(
         _ direction: ReaderJumpDirection?, palette: ReaderPalette, action: @escaping () -> Void
@@ -744,7 +691,6 @@ extension View {
     }
 }
 
-/// Floating top bar shared by the viewers: close button, book title, and the viewer's actions.
 @MainActor
 struct ReaderTopBar<Actions: View>: View {
     let title: String
@@ -865,8 +811,7 @@ struct ReaderMoreMenu: View {
     }
 }
 
-/// SwiftUI Menu doesn't report open or dismiss. Use the native pull-down button's delegate so
-/// reading time and page commands can stay blocked until the dismissal animation finishes.
+// SwiftUI `Menu` does not report dismissal; the native delegate can wait for the animation.
 @MainActor
 private struct ReaderMoreMenuControl: UIViewRepresentable {
     let palette: ReaderPalette
@@ -955,7 +900,6 @@ private struct ReaderMoreMenuControl: UIViewRepresentable {
             chrome?.setMoreMenuPresented(false, source: ObjectIdentifier(self))
             let action = selectedAction
             selectedAction = nil
-            // Menu commands can show a sheet or start auto-scroll only after dismissal.
             if window != nil, privacyLock?.isLocked != true { action?() }
         }
 

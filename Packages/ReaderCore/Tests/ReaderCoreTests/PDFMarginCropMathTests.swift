@@ -156,7 +156,6 @@ final class PDFMarginCropMathTests: XCTestCase {
             PDFMarginCropMath.inkBounds(inRGBX: $0, width: 32, height: 32)
         }
         let pages = [page(ink), book[1], book[2]]
-        // The pale pixel at column 3, row 8 occupies 8 × 8 PDF points at (24, 184).
         let mark = CGRect(x: 24, y: 184, width: 8, height: 8)
         for mode in [ViewerSettings.PDF.MarginCropMode.uniform, .oddEven, .perPage] {
             let crop = try XCTUnwrap(PDFMarginCropMath.crops(for: mode, pages: pages)[0])

@@ -6,8 +6,6 @@ final class LibraryOrganizationTests: XCTestCase {
     private let bookID = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
     private let date = Date(timeIntervalSinceReferenceDate: 720_000_000)
 
-    // MARK: Book
-
     func testVersionOneBookJSONDecodesWithOrganizationDefaults() throws {
         let json = Data("""
             {"id":"\(bookID.uuidString)","title":"첫 번째 책","format":"epub","relativePath":"Library/a.epub",
@@ -78,8 +76,6 @@ final class LibraryOrganizationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Book.self, from: json).storageMode, .copied)
     }
 
-    // MARK: Folders, tags, collections
-
     func testFolderDefaultsAndRoundTrip() throws {
         let parent = BookFolder(name: "소설 모음", createdAt: date)
         XCTAssertNil(parent.parentID)
@@ -118,8 +114,6 @@ final class LibraryOrganizationTests: XCTestCase {
         XCTAssertEqual(decoded.bookIDs, ids)
         XCTAssertEqual(decoded, collection)
     }
-
-    // MARK: Annotations
 
     func testHighlightColorHasFiveStableCases() {
         XCTAssertEqual(HighlightColor.allCases.map(\.rawValue), ["yellow", "green", "blue", "pink", "purple"])
@@ -168,8 +162,6 @@ final class LibraryOrganizationTests: XCTestCase {
         XCTAssertEqual(json["kind"] as? String, "note")
         XCTAssertEqual(json["color"] as? String, "purple")
     }
-
-    // MARK: Backup
 
     func testVersionOneBackupFixtureDecodesLosslessly() throws {
         let bookmarkID = UUID(uuidString: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE")!
@@ -235,7 +227,6 @@ final class LibraryOrganizationTests: XCTestCase {
         XCTAssertNil(entry.seriesIndex)
         XCTAssertNil(entry.author)
         XCTAssertNil(entry.customVoiceID)
-        // Re-exporting a V1 backup keeps everything it held.
         XCTAssertEqual(try LibraryBackupSnapshot.decode(fromJSON: decoded.encodedJSON()), decoded)
     }
 

@@ -712,7 +712,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             .accepted(message: "ok")
         }
 
-        // Inactive session -> 503
         do {
             let body = #"{"pin":"123456"}"#
             let req = "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
@@ -722,7 +721,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertEqual(resp.status, 503)
         }
 
-        // Start session and authenticate via JSON
         let pin1 = auth.startSession()
         do {
             let body = #"{"pin":"\#(pin1)"}"#
@@ -736,7 +734,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertTrue(auth.isValid(token: token))
         }
 
-        // Reject form-urlencoded auth requests without consuming the rotated PIN
         let pin2 = try XCTUnwrap(auth.pin)
         do {
             let body = "pin=\(pin2)"
@@ -748,7 +745,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertEqual(auth.pin, pin2)
         }
 
-        // Oversized auth body rejected 413 without reading body
         do {
             let head = "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n"
             let conn = MockTransferConnection(chunks: [Data(head.utf8)], closeAtEnd: false)
@@ -758,7 +754,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertEqual(conn.receiveCalls, 1)
         }
 
-        // 5 wrong PINs -> 429 with Retry-After
         let wrong = auth.pin == "000000" ? "999999" : "000000"
         for attempt in 1...5 {
             let body = #"{"pin":"\#(wrong)"}"#
@@ -848,7 +843,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             spy.record(file)
         }
 
-        // NFD Korean filename percent-encoded
         let nfdName = "한글 책.txt"
         let encodedName = try XCTUnwrap(nfdName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed))
         let payload = Data("첫 번째 줄\n두 번째 줄\n".utf8)
@@ -892,7 +886,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             spy.record(file)
         }
 
-        // Disallowed extension -> 415 without reading body or calling handler
         do {
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nX-Filename: malware.exe\r\nContent-Length: 10\r\n\r\n"
             let conn = MockTransferConnection(chunks: [Data(head.utf8)], closeAtEnd: false)
@@ -902,7 +895,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertTrue(spy.captures.isEmpty)
         }
 
-        // Declared Content-Length > maxBytes -> 413 without reading body
         do {
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nX-Filename: big.txt\r\nContent-Length: 101\r\n\r\n"
             let conn = MockTransferConnection(chunks: [Data(head.utf8)], closeAtEnd: false)
@@ -912,7 +904,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             XCTAssertTrue(spy.captures.isEmpty)
         }
 
-        // Valid upload rejected by app handler -> 422 and temp files removed
         do {
             let body = Data("hello".utf8)
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nX-Filename: book.txt\r\nContent-Length: \(body.count)\r\n\r\n"
@@ -944,7 +935,6 @@ final class TransferHTTPRouterTests: XCTestCase {
         }
 
         let boundary = "----TestBoundary42"
-        // Payload includes a near-match "\r\n--\(boundary)FAKE" to verify false-boundary handling
         let filePayload = Data("PK\u{03}\u{04}epub-data\r\n--\(boundary)FAKE-more-bytes".utf8)
 
         var multipartBody = Data()
@@ -958,7 +948,6 @@ final class TransferHTTPRouterTests: XCTestCase {
         var full = Data(head.utf8)
         full.append(multipartBody)
 
-        // Feed in 1-byte chunks so boundary is split at every possible offset
         let conn = MockTransferConnection.split(full, chunkSize: 1)
         await router.serve(conn)
 
@@ -986,12 +975,11 @@ final class TransferHTTPRouterTests: XCTestCase {
             spy.record(file)
         }
 
-        // 1. Actual multipart part bytes > policy.maxBytes (11 > 10), while Content-Length <= 10 + 512
         do {
             let boundary = "B1"
             var body = Data()
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\n".utf8))
-            body.append(Data("12345678901".utf8)) // 11 bytes
+            body.append(Data("12345678901".utf8))
             body.append(Data("\r\n--\(boundary)--\r\n".utf8))
 
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nContent-Type: multipart/form-data; boundary=\(boundary)\r\nContent-Length: \(body.count)\r\n\r\n"
@@ -1006,7 +994,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             try assertNoTempArtifacts(under: tempRoot)
         }
 
-        // 2. Declared Content-Length > maxBytes + multipartOverheadBytes -> 413 without reading body
         do {
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nContent-Type: multipart/form-data; boundary=B1\r\nContent-Length: 523\r\n\r\n"
             let conn = MockTransferConnection(chunks: [Data(head.utf8)], closeAtEnd: false)
@@ -1018,7 +1005,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             try assertNoTempArtifacts(under: tempRoot)
         }
 
-        // 3. Second file part rejected -> 400 and no temp files
         do {
             let boundary = "B2"
             var body = Data()
@@ -1038,7 +1024,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             try assertNoTempArtifacts(under: tempRoot)
         }
 
-        // 4. Missing file part -> 400
         do {
             let boundary = "B3"
             let body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhi\r\n--\(boundary)--\r\n".utf8)
@@ -1054,7 +1039,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             try assertNoTempArtifacts(under: tempRoot)
         }
 
-        // 5. Missing closing delimiter -> 400 and no temp files
         do {
             let boundary = "B4"
             let body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nhello".utf8)
@@ -1126,7 +1110,6 @@ final class TransferHTTPRouterTests: XCTestCase {
     }
 
     func testMultipartPreambleLimitIsSplitIndependent() async throws {
-        // The first candidate is not a delimiter and counts toward the preamble.
         let initial = "--test-boundaryNO\r\n--test-boundaryNO"
         let preamble = initial + String(repeating: "p", count: 1024 - initial.utf8.count)
         for chunkSize in [1, 9, 4096] {
@@ -1154,7 +1137,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             spy.record(file)
         }
 
-        // Connection closed mid-body (Content-Length 100, only 5 bytes arrive before EOF)
         do {
             let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nX-Filename: partial.txt\r\nContent-Length: 100\r\n\r\nhello"
             let conn = MockTransferConnection(chunks: [Data(head.utf8)], closeAtEnd: true)
@@ -1163,7 +1145,6 @@ final class TransferHTTPRouterTests: XCTestCase {
             try assertNoTempArtifacts(under: tempRoot)
         }
 
-        // Task cancellation mid-body
         do {
             let head = Data("POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\nX-Filename: cancel.txt\r\nContent-Length: 100\r\n\r\nhello".utf8)
             let conn = MockTransferConnection(steps: [
@@ -1288,12 +1269,32 @@ final class TransferHTTPRouterTests: XCTestCase {
             "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: \(formBody.utf8.count)\r\n\r\n\(formBody)",
             "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: \(jsonBody.utf8.count)\r\n\r\n\(jsonBody)",
             "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(jsonBody.utf8.count)\r\n\r\n\(jsonBody)",
+            "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 5000\r\n\r\n",
         ]
         for raw in rejectedCases {
             let conn = MockTransferConnection(chunks: [Data(raw.utf8)])
             await router.serve(conn)
             XCTAssertEqual(try parseResponse(conn.sentData).status, 415, "Request: \(raw)")
+            XCTAssertEqual(conn.receiveCalls, 1)
         }
         XCTAssertEqual(auth.pin, pin)
+    }
+
+    func testAuthRejectsMalformedJSONWithoutConsumingThePIN() async throws {
+        let tempRoot = try makeTempRoot()
+        let auth = TransferSessionAuth()
+        let pin = auth.startSession()
+        let policy = UploadPolicy(allowedExtensions: ["txt"], maxBytes: 1024)
+        let router = TransferHTTPRouter(auth: auth, policy: policy, temporaryDirectory: tempRoot) { _ in
+            .accepted(message: "ok")
+        }
+
+        for body in ["{", #"{"pin":123456}"#] {
+            let head = "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\n\r\n"
+            let conn = MockTransferConnection(chunks: [Data(head.utf8), Data(body.utf8)])
+            await router.serve(conn)
+            XCTAssertEqual(try parseResponse(conn.sentData).status, 400, "Body: \(body)")
+            XCTAssertEqual(auth.pin, pin)
+        }
     }
 }

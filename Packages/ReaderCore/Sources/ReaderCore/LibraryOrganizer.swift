@@ -1,12 +1,10 @@
 import Foundation
 
-/// Pure library queries. Book queries default to the normal library and never mix it with the vault.
 public enum LibraryOrganizer {
-    /// The app must authenticate before choosing `vaultUnlocked`; this value grants no access on its own.
+    // The app must authenticate before choosing `vaultUnlocked`; this value grants no access on its own.
     public enum Scope: String, Codable, Sendable, Hashable {
         case library, vaultUnlocked
 
-        /// A vault scope contains only vault books, not a superset of the normal library.
         public func includes(_ book: Book) -> Bool { book.isSecretVault == (self == .vaultUnlocked) }
     }
 
@@ -24,20 +22,14 @@ public enum LibraryOrganizer {
     }
 
     public static let finishedFraction = 0.99
-    /// Recent means opened within the last 30 elapsed days, inclusive; future dates are excluded.
     public static let recentInterval: TimeInterval = 30 * 24 * 60 * 60
 
-    /// At least 99% is finished. Otherwise, positive progress or any open date means reading.
-    /// An unopened book with no positive progress is unread. Progress for another book is ignored.
     public static func readingState(for book: Book, progress: ReadingProgress? = nil) -> ReadingState {
         let fraction = progress.flatMap { $0.bookID == book.id ? $0.fraction : nil } ?? 0
         if fraction >= finishedFraction { return .finished }
         return fraction > 0 || book.lastOpenedAt != nil ? .reading : .unread
     }
 
-    /// Intersects the smart collection, tag query, and text query after enforcing the scope.
-    /// Empty tags or whitespace-only text impose no restriction. Text searches title, author and series.
-    /// Preserves input order except for `.recent`, which is newest-opened first (ties keep input order).
     public static func books(
         _ books: [Book], in collection: SmartCollection = .all,
         progressByBookID: [UUID: ReadingProgress] = [:], tagIDs: [UUID] = [], tagMatch: TagMatch = .all,
@@ -71,18 +63,14 @@ public enum LibraryOrganizer {
 
     public enum SeriesItem: Codable, Sendable, Hashable {
         case standalone(Book)
-        /// `key` is the normalized grouping key; `title` is the first member's display spelling.
         case series(key: String, title: String, volumes: [Book])
     }
 
-    /// Case, width and whitespace do not distinguish series. An empty key means no series.
     public static func normalizedSeriesTitle(_ title: String) -> String {
         title.folding(options: [.caseInsensitive, .widthInsensitive], locale: ReadingSearchTerm.locale)
             .split(whereSeparator: \.isWhitespace).joined()
     }
 
-    /// Groups the visible books, placing each series at its first member's position in the input.
-    /// Singletons remain standalone. Volumes sort by index (missing/nonfinite last), then natural title.
     public static func groupSeries(_ books: [Book], scope: Scope = .library) -> [SeriesItem] {
         let visible = books.filter(scope.includes)
         let keyed = visible.map { book in (book, normalizedSeriesTitle(book.seriesTitle ?? "")) }
@@ -96,7 +84,7 @@ public enum LibraryOrganizer {
         }
     }
 
-    private static func volumePrecedes(_ lhs: Book, _ rhs: Book) -> Bool {
+    static func volumePrecedes(_ lhs: Book, _ rhs: Book) -> Bool {
         let a = lhs.seriesIndex.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
         let b = rhs.seriesIndex.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
         if a != b { return a < b }
@@ -109,13 +97,11 @@ public enum LibraryOrganizer {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 
-    /// An indexed view of the supplied folders. Root folders are at depth one.
     public struct FolderTree: Sendable {
         public static let maxDepth = 5
         private let byID: [UUID: BookFolder]
         private let byParent: [UUID?: [BookFolder]]
 
-        /// For duplicate IDs in imported data, the first record wins.
         public init(_ folders: [BookFolder]) {
             byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             byParent = Dictionary(grouping: byID.values, by: \.parentID).mapValues { siblings in
@@ -126,10 +112,8 @@ public enum LibraryOrganizer {
             }
         }
 
-        /// Direct children, sorted by sortOrder, then name. Pass nil for the root listing.
         public func children(of parentID: UUID? = nil) -> [BookFolder] { byParent[parentID] ?? [] }
 
-        /// Root through the requested folder, inclusive. Missing ancestors or cycles yield an empty path.
         public func breadcrumb(for folderID: UUID) -> [BookFolder] {
             var path: [BookFolder] = []
             var seen = Set<UUID>()
@@ -142,14 +126,10 @@ public enum LibraryOrganizer {
             return path.reversed()
         }
 
-        /// All descendants (excluding the folder itself), in depth-first sibling order, for cascade delete.
-        /// Even malformed cyclic data terminates and returns each reachable descendant at most once.
         public func descendants(of folderID: UUID) -> [BookFolder] {
             subtree(of: folderID).dropFirst().map(\.folder)
         }
 
-        /// Rejects missing folders/parents, cycles, and moves where any descendant would exceed maxDepth.
-        /// Pass nil to move to the root.
         public func canMoveFolder(_ folderID: UUID, to newParentID: UUID?) -> Bool {
             guard byID[folderID] != nil else { return false }
             let parentPath = newParentID.map(breadcrumb) ?? []
@@ -159,8 +139,6 @@ public enum LibraryOrganizer {
             return parentPath.count + height <= Self.maxDepth
         }
 
-        /// Counts visible books directly in the folder and in all of its descendants.
-        /// For a nil folder ID, counts the whole scoped library (including unfiled books).
         public func recursiveBookCount(in folderID: UUID? = nil, books: [Book], scope: Scope = .library) -> Int {
             let folderIDs = folderID.map { Set(subtree(of: $0).map { $0.folder.id }) }
             return books.reduce(into: 0) { count, book in
@@ -184,7 +162,6 @@ public enum LibraryOrganizer {
     }
 }
 
-/// Shared, locale-stable text matching for library and annotation search.
 struct ReadingSearchTerm {
     static let locale = Locale(identifier: "en_US_POSIX")
     private let needle: String

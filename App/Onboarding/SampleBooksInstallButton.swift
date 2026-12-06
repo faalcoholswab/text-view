@@ -85,7 +85,6 @@ private enum SampleBooksInstaller {
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: folder) }
         var summary = Summary()
-        // A canceled or partially successful install can still have committed an earlier book.
         defer { library.refreshCatalog() }
         for sample in BuiltInSampleBooks.generate() {
             try Task.checkCancellation()

@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 
 extension BookFormat {
-    /// Font, spacing, and margin settings apply (text, EPUB, HTML, and converted document formats).
     var usesTextTypography: Bool {
         switch self {
         case .plainText, .epub, .html, .markdown, .fb2, .docx, .mobi: return true
@@ -14,12 +13,9 @@ extension BookFormat {
     }
 }
 
-/// Quick appearance and layout controls for the open format. Look and layout follow the scope
-/// chosen at the top (all books or this book); `documentFields` always belong to the open document.
 @MainActor
 struct ViewerSettingsFields<DocumentFields: View>: View {
     @Bindable var store: ViewerSettingsStore
-    /// Shows the page-turn / scroll choice and the page transition style.
     let showsReadingMode: Bool
     let format: BookFormat
     private let documentFields: DocumentFields
@@ -100,7 +96,6 @@ extension ViewerSettingsFields where DocumentFields == EmptyView {
     }
 }
 
-/// Live sample of the current theme and typography.
 @MainActor
 struct ReaderSettingsPreviewSection: View {
     let store: ViewerSettingsStore
@@ -114,7 +109,6 @@ struct ReaderSettingsPreviewSection: View {
     }
 }
 
-/// Unified theme swatches and reading presets (built-in + saved), with custom color editing.
 @MainActor
 struct ReaderThemeSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -269,7 +263,6 @@ private struct CustomColorsBadge: View {
 @MainActor
 struct SavedThemePaletteSection: View {
     @Bindable var store: ViewerSettingsStore
-    /// The theme choice whose custom colors this edits.
     var slot: ReaderThemeSlot = .light
     @State private var draftName = ""
     @State private var nameEdit: NameEdit?
@@ -304,7 +297,6 @@ struct SavedThemePaletteSection: View {
                     presetRow(preset)
                 }
                 Button {
-                    // Saved presets stay usable without Pro; saving a new one is Pro.
                     pro.run(.customThemes) { begin(.save(colors), name: "") }
                 } label: {
                     ProLockedLabel("현재 색 조합 저장", systemImage: "plus", locked: pro.isLocked(.customThemes))
@@ -429,7 +421,6 @@ private struct CustomThemeContrastBadge: View {
     init(colors: CustomThemeColors) {
         let result = ReaderPaletteMath.evaluateTextContrast(background: colors.backgroundRGB, text: colors.textRGB)
         self.result = result
-        // Show a ratio just below 4.5 as below the threshold, not as a rounded 4.50.
         ratio = ((result.ratio * 100).rounded(.down) / 100).formatted(.number.precision(.fractionLength(2)))
     }
 
@@ -459,14 +450,11 @@ private struct CustomThemeContrastBadge: View {
     }
 }
 
-/// Font, size, spacing, and margin rows shared by the reader sheet and the app's settings screens.
 @MainActor
 struct ReaderTypographyFields: View {
     enum Part {
-        /// Font size buttons and line spacing for fast adjustment.
         case quickSize
         case font
-        /// Size and line spacing.
         case textLines
         case paragraphs
         case margins
@@ -576,7 +564,6 @@ struct ReaderTypographyFields: View {
         .accessibilityValue(Text("\(fontSize)포인트"))
     }
 
-    /// A− / A+ buttons; VoiceOver reads it as one adjustable element.
     private var fontSizeButtonsRow: some View {
         let size = store.value.text.fontSize
         let fontSize = Self.points(size)
@@ -707,7 +694,6 @@ struct ReaderTypographyFields: View {
         .accessibilityValue(Text("\(vertical)포인트"))
     }
 
-    /// Resets only what it names; TXT line-break cleanup and chapter rules are left alone.
     private var resetSection: some View {
         Section {
             Button("글자와 여백 기본값으로 되돌리기", role: .destructive) {
@@ -817,8 +803,6 @@ struct ReaderTypographyFields: View {
     }
 }
 
-/// Live sample card inside the settings form showing theme, font, weight, spacing, indent, alignment,
-/// and margins with a uniform preview scale across the full control ranges.
 @MainActor
 private struct ReaderTypographyPreview: View {
     private static let previewScale: CGFloat = 0.7
@@ -883,8 +867,6 @@ private struct ReaderTypographyPreview: View {
     }
 }
 
-/// Renders the preview sample with UIKit/CoreText paragraph styling so justified alignment,
-/// line-height multiple, first-line indent, kerning, and custom font weights match the reader.
 @MainActor
 private struct ReaderPreviewAttributedText: UIViewRepresentable {
     private static let sampleText = String(localized: "창밖으로 천천히 어스름이 내려앉고, 책장 넘기는 소리만 조용히 방 안을 채웠어요.\n글자 크기와 자간, 여백을 바꾸면 이곳에서 바로 확인할 수 있어요.")
@@ -913,7 +895,6 @@ private struct ReaderPreviewAttributedText: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func updateUIView(_ label: UILabel, context: Context) {
-        // Unrelated settings changes re-run the form; the sample only re-renders when its inputs change.
         if let rendered = context.coordinator.rendered, rendered.settings == settings, rendered.color == textColor,
            rendered.scale == scale, rendered.rightToLeft == rightToLeft {
             return
@@ -958,11 +939,9 @@ private struct ReaderPreviewAttributedText: UIViewRepresentable {
     }
 }
 
-/// Visual theme swatch selector (four presets and 직접 지정) shared by every settings sheet.
 @MainActor
 struct ThemeSwatchPicker: View {
     @Binding var selection: ViewerSettings.Theme
-    /// Colors for the 직접 지정 swatch; nil reads them from the environment's settings store.
     var customColors: CustomThemeColors? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
@@ -975,7 +954,6 @@ struct ThemeSwatchPicker: View {
         theme.palette(custom: customColors ?? settings?.value.customColors ?? .default)
     }
 
-    /// The four presets are free; 직접 지정 is a custom theme.
     private var gatedSelection: Binding<ViewerSettings.Theme> {
         pro.binding($selection, .customThemes) { $0 == .custom }
     }
@@ -1090,7 +1068,6 @@ struct ThemeSwatchPicker: View {
     }
 }
 
-/// Paging or scrolling, how a page turn looks, and two-page spreads for TXT and EPUB.
 @MainActor
 struct ReaderPageTurnSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1100,7 +1077,6 @@ struct ReaderPageTurnSection: View {
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
-    /// Pages turn: paging, or vertical writing (TXT always pages it).
     private var turnsPages: Bool {
         store.value.readingMode == .paged || store.value.text.writingDirection == .vertical
     }
@@ -1113,8 +1089,6 @@ struct ReaderPageTurnSection: View {
                     Text("세로 스크롤").tag(ViewerSettings.ReadingMode.scroll)
                 }
             }
-            // Only page turning animates between pages; scrolling has no transition to choose.
-            // Vertical writing always turns pages in TXT, whatever the stored mode.
             Picker("페이지 전환", selection: $store.value.reader.pageTransition) {
                 ForEach(ViewerSettings.ReaderBehavior.PageTransition.allCases, id: \.self) { transition in
                     Text(transition.koreanName).tag(transition)
@@ -1147,11 +1121,9 @@ struct ReaderPageTurnSection: View {
     }
 }
 
-/// Keep-awake and the reading guide band.
 @MainActor
 struct ReaderReadingAidSection: View {
     @Bindable var store: ViewerSettingsStore
-    /// The guide band only makes sense over reflowable text.
     var includesReadingGuide = true
 
     var body: some View {
@@ -1186,7 +1158,6 @@ extension ViewerSettings.ReaderBehavior {
     var hasStatusFooterContent: Bool { showFooterProgress || showClock || showBattery }
 }
 
-/// The one-line footer shown while the bars are hidden.
 @MainActor
 struct ReaderStatusFooterSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1234,7 +1205,6 @@ struct ReaderStatusFooterSection: View {
     }
 }
 
-/// The floating bars: auto-hide and quick jump buttons.
 @MainActor
 struct ReaderMenuSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1250,7 +1220,6 @@ struct ReaderMenuSection: View {
     }
 }
 
-/// Read-aloud preferences kept in settings; speed, sleep timer, and voice live on the read-aloud bar.
 @MainActor
 struct ReaderSpeechSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1288,7 +1257,6 @@ struct ReaderSpeechSection: View {
     }
 }
 
-/// TXT line-break cleanup and automatic table of contents; applies to every TXT document.
 @MainActor
 struct ReaderTextCleanupSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1323,7 +1291,6 @@ struct ReaderTextCleanupSection: View {
     }
 }
 
-/// Comic page order and fit.
 @MainActor
 struct ComicLayoutSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1403,7 +1370,6 @@ struct ComicLayoutSection: View {
     }
 }
 
-/// Horizontal or CJK vertical text flow for TXT and EPUB.
 @MainActor
 struct TextWritingDirectionSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1431,7 +1397,6 @@ struct TextWritingDirectionSection: View {
     }
 }
 
-/// PDF page layout and fit.
 @MainActor
 struct PDFLayoutSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1493,7 +1458,6 @@ struct PDFLayoutSection: View {
     }
 }
 
-/// How EPUB and HTML chapters are shown; a change applies at once to the open chapter.
 @MainActor
 struct EPUBRenderModeSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1517,7 +1481,6 @@ struct EPUBRenderModeSection: View {
     }
 }
 
-/// How a picture in an EPUB chapter opens in the zoom view.
 @MainActor
 struct EPUBImageZoomSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -1555,7 +1518,6 @@ extension ViewerSettings.Theme {
         }
     }
 
-    /// For previews; `custom` shows the default custom colors. Readers use `ViewerSettings.palette`.
     var palette: ReaderPalette {
         palette(custom: .default)
     }
@@ -1572,8 +1534,6 @@ extension ViewerSettings.Theme {
 }
 
 extension ViewerSettings {
-    /// The reading palette for the system's current appearance, with `custom` resolved from that
-    /// choice's colors. Read in a view body, the view redraws when the system turns dark or light.
     @MainActor
     var palette: ReaderPalette {
         let dark = SystemAppearance.shared.isDark
@@ -1583,15 +1543,12 @@ extension ViewerSettings {
     @MainActor
     var shownTheme: Theme { displayedTheme(systemIsDark: SystemAppearance.shared.isDark) }
 
-    /// Selects the custom theme with `colors` for one choice; the other choice stays.
     mutating func selectCustom(_ colors: CustomThemeColors, in slot: ReaderThemeSlot) {
         self[keyPath: slot.colors] = colors
         self[keyPath: slot.theme] = .custom
     }
 }
 
-/// The light choice (the only one with a fixed theme) or the dark choice of a theme that follows
-/// the system, each with its own custom colors.
 enum ReaderThemeSlot {
     case light, dark
 

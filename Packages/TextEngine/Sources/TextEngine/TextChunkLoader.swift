@@ -6,19 +6,16 @@ import Glibc
 #endif
 
 public struct TextChunk: Sendable, Hashable {
-    /// Absolute file offsets at scalar boundaries, excluding any initial BOM.
+    // Ranges use absolute bytes even when the initial BOM is skipped.
     public let byteRange: Range<UInt64>
     public let text: String
     public let encoding: TextEncodingKind
-    /// The chunk start, then each position after a line break that is still in the chunk.
     public let lineStarts: [TextLineStart]
-    // Navigation metadata stays out of value equality.
     var legacyEndProof: UUID? = nil
     var snapshotID: UUID? = nil
     var needsStartAlignment = false
 
-    /// Maps every decoded UTF-16 unit to its source byte, given this chunk's raw payload.
-    /// Both halves of a surrogate pair reference the same source byte.
+    // Both halves of a surrogate pair map to the same source byte.
     public func utf16ByteOffsets(sourceBytes: [UInt8]) throws -> [UInt64] {
         try utf16ByteOffsets(sourceBytes: sourceBytes[...])
     }
@@ -50,8 +47,6 @@ public struct TextChunk: Sendable, Hashable {
         return offsets
     }
 
-    /// The loop above over the decoded text's UTF-8 storage and the raw bytes together; nil when
-    /// they do not pair up.
     @inline(__always)
     private static func utf16ByteOffsets(
         decoded: UnsafeBufferPointer<UInt8>, source: UnsafeBufferPointer<UInt8>, encoding: TextEncodingKind, base: UInt64
@@ -59,7 +54,6 @@ public struct TextChunk: Sendable, Hashable {
         var failed = false
         if case .utf8 = encoding, decoded.count == source.count,
            source.isEmpty || memcmp(decoded.baseAddress!, source.baseAddress!, source.count) == 0 {
-            // Valid UTF-8: every scalar's source byte is its lead byte.
             return [UInt64](unsafeUninitializedCapacity: TextUnits.utf16Count(decoded)) { out, initialized in
                 for index in 0..<source.count {
                     let byte = source[index]
@@ -116,14 +110,13 @@ public enum TextLoadingError: Error, Equatable, Sendable {
     case fileUnavailable, readFailed, decoderUnavailable(TextEncodingKind)
 }
 
-/// Reads a stable file snapshot; close and reopen after replacing its contents.
+// Reopen after replacement: an existing loader still reads its open snapshot.
 public actor FileTextChunkLoader {
     private typealias Boundary = (offset: UInt64, isProven: Bool)
     typealias ChunkRead = (chunk: TextChunk, offsets: [UInt64])
     private typealias ForwardRead = (chunk: TextChunk, offsets: [UInt64], sourceBytes: ArraySlice<UInt8>)
 
     public static let defaultChunkSize = 64 * 1024
-    /// The configured chunk size is clamped to 1 byte through this limit.
     public static let maximumChunkSize = 1024 * 1024
     private static let legacySeekWindow: UInt64 = 128 * 1024
     private static let legacyProbeSize: UInt64 = 4 * 1024
@@ -169,7 +162,6 @@ public actor FileTextChunkLoader {
         self.fileURL = fileURL
         self.fileSize = size
         self.chunkSize = min(max(1, chunkSize), Self.maximumChunkSize)
-        // Space checkpoints farther apart on larger files, up to one scan block.
         self.checkpointSpacing = min(
             UInt64(Self.defaultChunkSize), max(Self.minimumCheckpointSpacing, size / Self.targetCheckpointCount)
         )
@@ -186,10 +178,7 @@ public actor FileTextChunkLoader {
     public var encoding: TextEncodingKind { detection.encoding }
     public var contentRange: Range<UInt64> { UInt64(detection.bomLength)..<fileSize }
 
-    /// Aligns backward from the requested byte, clamped to the final content
-    /// byte for requests at or past EOF. Empty content yields an empty chunk.
-    /// A CP949 seek uses a bounded window; if it cannot recover the pairing
-    /// phase, its guess may mis-pair locally until the next byte below 0x41.
+    // A bounded CP949 seek may guess the pairing phase until a byte below 0x41.
     public func chunk(at offset: UInt64) throws -> TextChunk {
         try requireOpen()
         guard !contentRange.isEmpty else { return try forward(from: (contentRange.lowerBound, true)).chunk }
@@ -215,9 +204,7 @@ public actor FileTextChunkLoader {
         return (start, isProven)
     }
 
-    /// The chunk that starts exactly at `start`, which must be a scalar boundary taken from an
-    /// earlier chunk, such as its end or a line start. Unlike `chunk(at:)` it never realigns, so a
-    /// multibyte run without line breaks continues in the phase it was read in. Returns nil at EOF.
+    // Use a known scalar boundary here: realigning could change the phase of a legacy run.
     public func chunk(startingAt start: UInt64) throws -> TextChunk? {
         try chunk(startingAt: start, mappingOffsets: false)?.chunk
     }
@@ -257,8 +244,6 @@ public actor FileTextChunkLoader {
         return try chunk.utf16ByteOffsets(sourceBytes: bytes)
     }
 
-    // Used by search when source widths cannot be inferred from decoded scalars.
-    // Walk the payload using the same boundaries as the loader, not the decoded text.
     func sourceScalarWidths(in chunk: TextChunk) throws -> [UInt8] {
         try requireCurrent(chunk)
         let bytes = try read(at: chunk.byteRange.lowerBound, count: Int(chunk.byteRange.count))
@@ -279,8 +264,7 @@ public actor FileTextChunkLoader {
         return try self.chunk(endingAt: end)
     }
 
-    /// The chunk that ends exactly at `end`, which must be a scalar boundary of the content, such
-    /// as a chunk or line start taken from an earlier chunk. Returns nil at the content start.
+    // `end` must be a known scalar boundary, not an arbitrary file byte.
     public func chunk(endingAt end: UInt64) throws -> TextChunk? {
         try requireOpen()
         let contentStart = contentRange.lowerBound
@@ -308,7 +292,6 @@ public actor FileTextChunkLoader {
     }
 
     public func close() {
-        // Cleanup must still run when called by a cancelled task.
         try? handle?.close()
         handle = nil
         checkpoints.removeAll()
@@ -350,7 +333,6 @@ public actor FileTextChunkLoader {
             ? Self.utf8Boundary(in: bytes, atOrBefore: target)
             : Self.lastBoundary(in: bytes, encoding: encoding, from: 0, atOrBefore: target)
         if end == 0 && !bytes.isEmpty {
-            // A configured chunk smaller than one scalar still makes progress.
             end = TextBoundaries.width(encoding, in: bytes, at: 0)
         }
         let range = start..<(start + UInt64(end))
@@ -452,8 +434,6 @@ public actor FileTextChunkLoader {
             return (first + UInt64(Self.lastBoundary(in: bytes, encoding: encoding, from: 0, atOrBefore: target)), true)
         }
         if requireProof || encoding != .cp949 {
-            // Long anchor-free runs can be ambiguous from any fixed window.
-            // Scan from a proven boundary, recording sparse checkpoints as we go.
             var position = checkpoint ?? contentStart
             while position < offset {
                 let remaining = offset - position
@@ -466,7 +446,6 @@ public actor FileTextChunkLoader {
             }
             return (position, true)
         }
-        // Preserve CP949's existing bounded cold-seek behavior.
         let unshifted = Self.cp949Scan(bytes, from: 0, through: target)
         let shifted = Self.cp949Scan(bytes, from: 1, through: target)
         let best = shifted.invalid < unshifted.invalid ? shifted : unshifted
@@ -510,8 +489,7 @@ public actor FileTextChunkLoader {
     }
 
     private static func utf8Boundary(in bytes: [UInt8], atOrBefore target: Int) -> Int {
-        // A UTF-8 lead cannot be a continuation, even for a malformed
-        // prefix. Only a lead in the preceding three bytes can cross target.
+        // Only a lead in the preceding three bytes can straddle the target.
         guard target < bytes.count else { return target }
         for i in (max(0, target - 3)..<target).reversed() {
             if i + TextBoundaries.utf8(bytes, at: i).width > target { return i }
@@ -525,7 +503,6 @@ public actor FileTextChunkLoader {
         bytes.withUnsafeBufferPointer { bytes in
             var index = start
             if encoding.hasLegacyMultibyteUnits {
-                // A seek anchor is a whole unit in any walk, so the walk may resume after the last one.
                 var anchor = target - 1
                 while anchor >= start, !TextBoundaries.isLegacySeekAnchor(bytes[anchor], encoding: encoding) { anchor -= 1 }
                 if anchor >= start { index = anchor + 1 }

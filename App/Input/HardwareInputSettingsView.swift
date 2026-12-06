@@ -4,7 +4,6 @@ import MonetizationKit
 import ReaderCore
 import SwiftUI
 
-/// Settings for volume keys, game controllers, Back Tap, and the Bonjour remote.
 @MainActor
 struct HardwareInputSettingsView: View {
     let store: ViewerSettingsStore
@@ -48,7 +47,6 @@ struct HardwareInputSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// One line for the settings list row.
     static func summary(_ input: ViewerSettings.HardwareInput) -> String {
         let parts = [
             input.volumeKeysTurnPages ? String(localized: "볼륨 버튼") : nil,
@@ -165,7 +163,6 @@ private struct GamepadMappingView: View {
 @MainActor
 private struct BackTapSettingsSection: View {
     @Bindable var store: ViewerSettingsStore
-    /// Read once: Core Motion works best with a single manager, which the reader's input owns.
     private static let accelerometerAvailable = CMMotionManager().isAccelerometerAvailable
 
     private var available: Bool { Self.accelerometerAvailable }

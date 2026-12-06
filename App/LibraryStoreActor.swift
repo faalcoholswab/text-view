@@ -6,8 +6,6 @@ import ReaderCore
 import SwiftData
 import TextEngine
 
-/// `Backups/<bookID>.bak` originals of TXT files converted to UTF-8, with their offset maps and
-/// pending replacement journals. App-private (Application Support), outside the shared Documents.
 enum TextConversionPaths {
     static func store(create: Bool) throws -> TextUTF8BackupStore {
         let support = try FileManager.default.url(
@@ -22,8 +20,6 @@ enum TextConversionPaths {
 
 enum LibraryStoreError: LocalizedError {
     case unavailable, bookNotFound, duplicateID, emptyTitle
-    /// A TXT file replacement (UTF-8 conversion or restore) is not recorded yet; the book is not
-    /// read and no position is written until it is replayed or resolved.
     case textRecoveryPending
 
     var errorDescription: String? {
@@ -90,30 +86,20 @@ struct BackupRestoreSummary: Sendable {
     var collections = 0
     var unmatchedCollectionBooks = 0
     var readingStatsEntries = 0
-    /// Backup book ID → local book ID, only for matches whose content was verified by digest.
     var restoredBookIDs: [UUID: UUID] = [:]
-    /// Matched books (counted in `matched`) whose stored digest could not prove the same file:
-    /// only fill-only metadata was restored, not their progress, bookmarks or annotations.
     var unverifiedPositions = 0
-    /// Backup completions not restored because their book had no verified match.
     var skippedCompletions = 0
     var vaultConflictBookIDs: Set<UUID> = []
-    /// Backup annotations skipped because the local copy with the same ID belongs to another book.
     var annotationConflicts = 0
-    /// TXT books found in the backup whose file replacement is not recorded yet: their encoding,
-    /// positions, bookmarks and text annotations were not restored, and they are not in `matched`.
     var textRecoveryPending = 0
 }
 
 @ModelActor
 actor LibraryStoreActor {
     private static let logger = Logger(subsystem: "com.local.textview", category: "storage")
-    /// Import transactions whose replay failed; keeps the warning visible across refreshes.
     private var failedReplays = Set<UUID>()
     private var onBookOpened: (@Sendable (UUID) -> Void)?
-    /// iCloud sync bookkeeping while a sync session runs (see the iCloud sync extension below).
     private var cloudSync: CloudSyncTracking?
-    /// Set while fetched iCloud records are applied, so their save is not reported as a local change.
     private var applyingCloudRecords = false
 
     func initialCatalog(onBookOpened handler: @escaping @Sendable (UUID) -> Void) throws -> CatalogSnapshot {
@@ -134,7 +120,6 @@ actor LibraryStoreActor {
             Self.logger.error("Vault transfer recovery will retry on the next library open.")
         }
         try repairMismatchedVaultFlags()
-        // Files of books deleted before an interruption, before inventory could offer them as orphans.
         reconcileDeletionCleanup()
         let initialInventory: LibraryInventory
         if publicationReady {
@@ -144,7 +129,6 @@ actor LibraryStoreActor {
             pending.unfinishedImports = true
             initialInventory = pending
         }
-        // An interrupted TXT conversion or restore is finished before any reader opens.
         reconcileTextReplacements()
         return (initialInventory, publicationReady)
     }
@@ -181,8 +165,7 @@ actor LibraryStoreActor {
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
             throw conflict
         } catch {
-            // A move across volumes or containers (e.g. LiveContainer external data storage) can be
-            // refused outright; copy instead, then drop the staged original.
+            // LiveContainer external storage can refuse cross-container moves.
             guard try !LibraryPaths.itemExists(destination) else { throw conflict }
             do {
                 try FileManager.default.copyItem(at: source, to: destination)
@@ -203,7 +186,6 @@ actor LibraryStoreActor {
         if let existing {
             guard existing.storageMode == .copied, !existing.isSecretVault else { throw conflict }
             guard journal.replacesMissing else { throw LibraryStoreError.duplicateID }
-            // The record's format decides which viewer and progress rules apply; it never changes.
             guard existing.format == journal.book.format else {
                 throw FileImportError.formatMismatch(expected: existing.format)
             }
@@ -230,8 +212,6 @@ actor LibraryStoreActor {
                 do {
                     return try indexImport(journal.book, replacing: existing)
                 } catch {
-                    // Fresh imports clean up their staging copy; interrupted replays leave the
-                    // destination file intact so the retained journal can verify and retry later.
                     if rollBackToStagedOnSaveFailure {
                         guard let moved = try? FileIdentity(of: target),
                               moved.matchesAfterRename(verified.identity) else { throw conflict }
@@ -252,7 +232,6 @@ actor LibraryStoreActor {
             install(staged, target)
         }
         if outcome == nil, let coordinationError {
-            // Both files are app-private; when the coordinator itself refuses, install uncoordinated.
             Self.logger.error("Install coordination failed (\(coordinationError.domain, privacy: .public) \(coordinationError.code)); installing directly.")
             install(verified.file, destination)
         }
@@ -263,7 +242,6 @@ actor LibraryStoreActor {
         return result
     }
 
-    // Runs before LibrarySession exposes this writer.
     func reconcileImports(backupPublicationsReconciled: Bool = false) async throws -> LibraryInventory {
         if !backupPublicationsReconciled { try reconcileBackupPublications() }
         let incoming = try LibraryPaths.incoming(create: true)
@@ -285,7 +263,6 @@ actor LibraryStoreActor {
                     throw FileImportError.recoveryConflict(journal.bookID)
                 }
                 if let existing, journal.replacesMissing, existing.format != journal.book.format {
-                    // Written before formats were checked; it can never be indexed, so roll it back.
                     if try LibraryPaths.itemExists(destination) {
                         let verified = try await ImportContentValidator.offWriter {
                             try journal.verifiedIdentity(at: destination)
@@ -328,7 +305,6 @@ actor LibraryStoreActor {
                         }
                         if journal.book.format == .epub,
                    existing?.format == .epub, existing?.relativePath == journal.book.relativePath {
-                        // Covers are not journaled. Rebuild off the writer so opening the EPUB never blocks writes.
                         let verifiedCover = try await ImportContentValidator.offWriter {
                             try CoordinatedFileRead.read(destination) { file, _ in
                             guard file.standardizedFileURL == destination.standardizedFileURL,
@@ -363,12 +339,10 @@ actor LibraryStoreActor {
                 journal.discard()
                 failedReplays.remove(transaction)
             } catch FileImportError.recoveryConflict {
-                // Inventory inspects the retained journal before offering manual recovery.
                 usedStaging.insert(transaction)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // Leave a failed transaction in place; storage may be writable on a later launch.
                 unfinished = true
                 failedReplays.insert(transaction)
                 usedStaging.insert(transaction)
@@ -424,8 +398,6 @@ actor LibraryStoreActor {
 
     func inventory(pruneCovers: Bool = false) async throws -> LibraryInventory {
         try reconcileBackupPublications()
-        // A deleted book's file is never offered back as an orphan: every journaled ID is fenced, and
-        // while any journal is unreadable no file is (the public folder can hold either tier's files).
         let deletion = reconcileDeletionCleanup()
         let books = try modelContext.fetch(FetchDescriptor<BookRecord>()).map(\.snapshot)
         let ids = Set(books.map(\.id))
@@ -435,7 +407,6 @@ actor LibraryStoreActor {
         let incoming = try LibraryPaths.incoming(create: true)
         let staging = try LibraryPaths.privateStaging(create: true)
         let pending = try pendingJournals(in: incoming)
-        // Forget failures whose journals are gone (replayed or recovered manually).
         failedReplays.formIntersection(pending.journals.map(\.transaction))
         result.unfinishedImports = pending.hasUnreadable || !failedReplays.isEmpty
         let journalsByBook = Dictionary(grouping: pending.journals, by: \.bookID)
@@ -500,6 +471,7 @@ actor LibraryStoreActor {
                 conflicts.insert(id)
                 continue
             }
+            // An unreadable journal can hide which files must not be adopted.
             guard !pending.hasUnreadable, !deletion.hasUnknownPending else { continue }
             result.orphans.append(Book(id: id, title: name, format: format, relativePath: path, fileSizeBytes: entry.size))
         }
@@ -526,7 +498,6 @@ actor LibraryStoreActor {
         return files[name] != nil
     }
 
-    /// `verified` comes from `RecoveryContentCheck.verify`, run off this actor beforehand.
     func recover(_ book: Book, verified: RecoveryContentCheck.VerifiedFile) throws {
         try Task.checkCancellation()
         let pending = try pendingJournals(in: LibraryPaths.incoming(create: false))
@@ -605,8 +576,6 @@ actor LibraryStoreActor {
                 do {
                     _ = try indexImport(book, replacing: existing)
                 } catch {
-                    // If saving fails and the staged file is gone, the original path stays
-                    // recoverable; with a journal, keep the file there so replay can retry.
                     if journal == nil {
                         _ = try? FileManager.default.moveItem(at: original, to: staged)
                     }
@@ -629,7 +598,6 @@ actor LibraryStoreActor {
         var outcome: Result<T, Error>?
         func checkAndAct(_ coordinatedURL: URL) {
             outcome = Result {
-                // A moved item cannot back the record's original relative path.
                 guard coordinatedURL.standardizedFileURL.path == file.standardizedFileURL.path,
                       try FileIdentity(of: coordinatedURL) == expected else {
                     throw FileImportError.recoveryConflict(bookID)
@@ -673,12 +641,10 @@ actor LibraryStoreActor {
         onBookOpened?(id)
     }
 
-    /// Books recorded with this format and file size; the caller confirms a match by content digest.
     func duplicateCandidates(size: UInt64, format: BookFormat, mode: BookStorageMode) throws -> [Book] {
         let target = Int64(clamping: size)
         let formatRaw = format.rawValue
         let modeRaw = mode.rawValue
-        // Filtered in the store so an import never materializes the whole catalog.
         let descriptor = FetchDescriptor<BookRecord>(
             predicate: #Predicate {
                 $0.fileSizeBytes == target && $0.formatRaw == formatRaw &&
@@ -688,12 +654,7 @@ actor LibraryStoreActor {
         return try modelContext.fetch(descriptor).map(\.snapshot)
     }
 
-    /// Revalidates a dedup match at the moment the import is answered with it. Deletes and vault
-    /// moves are not serialized with imports, so the row is re-read here, in one actor turn, and must
-    /// still be the same public book, and its file the one that was hashed (`identity`): the managed
-    /// copy for a copied book; for a linked book the row must still hold `bookmarkData` and the
-    /// resolved original (`fileURL`, whose scope the caller holds open) must be unchanged. Nil means
-    /// the match went stale and the import decides again.
+    // Deletes and vault moves can invalidate a match while its file is hashed.
     func confirmDuplicate(_ matched: Book, identity: FileIdentity, fileURL: URL, bookmarkData: Data?) throws -> Book? {
         try Task.checkCancellation()
         let record = try lookup(matched.id)
@@ -735,8 +696,6 @@ actor LibraryStoreActor {
         return backups
     }
 
-    /// Throws while a TXT replacement of the book is journaled but not recorded: its offsets
-    /// belong to neither file for sure.
     private func requireRecordedTextFile(_ id: UUID) throws {
         if pendingTextReplacement(id) != nil { throw LibraryStoreError.textRecoveryPending }
     }
@@ -755,7 +714,6 @@ actor LibraryStoreActor {
         let previous = book.progress
         let valid = progress.validated(format: format, fileSize: size)
         guard previous?.hasSameReadingPosition(as: valid) != true else { return nil }
-        // Only a clean context makes this save exclusively a change to the three position fields.
         let onlyProgress = cloudSync != nil && !modelContext.hasChanges
         setValidatedProgress(valid, on: book)
         try save(progressOnly: onlyProgress ? book : nil)
@@ -774,14 +732,9 @@ actor LibraryStoreActor {
         try save()
     }
 
-    // MARK: TXT UTF-8 conversion
-
-    /// Where a TXT book stands with UTF-8 conversion, for the reader's encoding section.
     enum TextConversionState: Sendable, Equatable {
         case none
-        /// A conversion is recorded and its verified original is kept: it can be restored.
         case committed
-        /// A replacement is journaled but not recorded; the book stays closed until it is replayed.
         case unresolved
     }
 
@@ -797,10 +750,6 @@ actor LibraryStoreActor {
         return .committed
     }
 
-    /// Replaces a TXT book's file with its prepared UTF-8 conversion (the original stays as the
-    /// backup) and moves the record, progress, bookmarks and annotations onto the new bytes.
-    /// `identity` is the file the conversion was read from; any other file is left alone. Bytes
-    /// that are already identical only change the recorded encoding.
     @discardableResult
     func commitTextConversion(_ prepared: TextUTF8PreparedConversion, replacing identity: FileIdentity) throws -> Book {
         let info = prepared.info
@@ -821,7 +770,6 @@ actor LibraryStoreActor {
         )
     }
 
-    /// The UTF-8 bytes are the file's own: no file or position changes, one save of the encoding.
     private func recordIdenticalConversion(_ info: TextUTF8BackupInfo, expected: FileIdentity) throws -> Book {
         guard let id = UUID(uuidString: info.bookID) else { throw LibraryStoreError.bookNotFound }
         try requireRecordedTextFile(id)
@@ -840,8 +788,6 @@ actor LibraryStoreActor {
         return book.snapshot
     }
 
-    /// Puts a converted book's original back and moves positions back into its byte offsets; the
-    /// backup is removed once the record describes the original again, before the journal.
     @discardableResult
     func commitTextRestore(_ prepared: TextUTF8PreparedRestore, replacing identity: FileIdentity) throws -> Book {
         let info = prepared.info
@@ -859,12 +805,6 @@ actor LibraryStoreActor {
         )
     }
 
-    /// Journal, coordinated verified replace, record update in one save, cleanup with the journal
-    /// last. A failure before the rename changes nothing (and `abandon` drops the attempt's files;
-    /// when it cannot, the journal stays and its `abandon` replay retries); after the rename, a
-    /// failed save or cleanup throws `textRecoveryPending` and keeps the journal, which the next
-    /// `readingSelection` or launch replays. Until then the book is not read and no position is
-    /// written.
     private func replaceTextFile(
         journal proposed: TextConversionJournal, expected: FileIdentity, backups: TextUTF8BackupStore,
         replace: (URL) throws -> Void, remap: ([UInt64]) throws -> [UInt64], abandon: () throws -> Void
@@ -886,13 +826,11 @@ actor LibraryStoreActor {
                 throw FileImportError.recoveryConflict(id)
             }
             file = try BookFileAccess.managedURL(for: book.snapshot)
-            // The destination is recorded so the staging file can be removed even once the row is gone.
             journal = proposed.replacing(fileNamed: file.lastPathComponent)
             guard let destination = journal.destinationURL(in: try LibraryPaths.directory(create: false)),
                   LibraryPaths.isSameLocation(destination, file) else {
                 throw FileImportError.recoveryConflict(id)
             }
-            // Remap before touching anything, so an unreadable map changes nothing.
             plan = try remapPlan(for: book, remap: remap)
         } catch {
             Self.abandonUnjournaled(abandon)
@@ -901,20 +839,14 @@ actor LibraryStoreActor {
         do {
             try backups.writeJournal(journal)
         } catch {
-            // An atomic write that failed left no journal.
             Self.abandonUnjournaled(abandon)
             throw error
         }
-        // A conversion's preparation marker stays until `finish`: the journal now accounts for
-        // the backup, and only a recorded replacement may keep it.
         do {
-            // `replace` stages and checks the replacement, then the live bytes and identity, and
-            // throws only before its rename.
+            // Abandonment is safe only because the replacement cannot throw after rename.
             try withVerifiedIdentity(at: file, expected: expected, bookID: id, access: .replace) { try replace($0) }
         } catch {
             do {
-                // Every file of the attempt goes before the journal; any failure keeps the journal,
-                // which resolves as `abandon` (the file is still the original) and retries this.
                 try abandon()
                 try TextUTF8Converter.removeStaging(for: file, transactionID: journal.transactionID)
                 try backups.removeJournal(bookID: journal.bookID)
@@ -938,9 +870,6 @@ actor LibraryStoreActor {
         return book.snapshot
     }
 
-    /// Drops an attempt before any journal exists. A file left behind is a conversion's (its
-    /// preparation marker stays and launch drops it) or a restore copy (launch removes restore
-    /// copies without a journal).
     private static func abandonUnjournaled(_ abandon: () throws -> Void) {
         do {
             try abandon()
@@ -949,10 +878,6 @@ actor LibraryStoreActor {
         }
     }
 
-    /// Cleanup after the record describes the replaced file: the staging file, the working copies
-    /// (a conversion's candidate, a restore copy), a restore's backup, the preparation marker and
-    /// stale page indexes, with the journal last. Any failure throws and keeps the journal, whose
-    /// replay (`alreadyApplied`) is only this cleanup.
     private func finish(_ journal: TextConversionJournal, file: URL, backups: TextUTF8BackupStore) throws {
         try TextUTF8Converter.removeStaging(for: file, transactionID: journal.transactionID)
         if journal.kind == .restore {
@@ -1003,10 +928,6 @@ actor LibraryStoreActor {
         return plan
     }
 
-    /// The record update of a replacement, in one save: size, encoding, hash, the journal's
-    /// transaction ID (how a replay tells whether this save happened) and every remapped position.
-    /// A book without a reading position gets none. A remapped position is stamped now, newer than
-    /// any the reader queued against the old bytes, so none of those overwrites it.
     private func apply(_ plan: TextRemapPlan, journal: TextConversionJournal, to book: BookRecord) throws {
         let size = journal.toByteCount
         book.fileSizeBytes = Int64(clamping: size)
@@ -1027,8 +948,6 @@ actor LibraryStoreActor {
         try save()
     }
 
-    /// Run before readers open: drops preparations a crash left before any journal (their backup
-    /// never stood for a replaced file), then replays or resolves every journal.
     func reconcileTextReplacements() {
         guard let backups = try? TextConversionPaths.store(create: false) else { return }
         for id in backups.preparingBookIDs() where !backups.hasJournal(bookID: id) {
@@ -1038,7 +957,6 @@ actor LibraryStoreActor {
                 Self.logger.error("An interrupted TXT conversion could not be cleaned up; it is retried next launch.")
             }
         }
-        // A restore copy without a journal is from a restore that failed before replacing anything.
         for id in backups.restoreCopyBookIDs() where !backups.hasJournal(bookID: id) {
             do {
                 try backups.removeRestoreCopy(bookID: id)
@@ -1053,20 +971,14 @@ actor LibraryStoreActor {
         }
     }
 
-    /// Replays a journal only on verified facts: the library file is verifiably the replacement
-    /// (apply, from a backup and map checked first) or verifiably the file it replaced (abandon).
-    /// Anything else keeps the journal and the backup, and the book stays closed.
     private func reconcile(_ journal: TextConversionJournal, backups: TextUTF8BackupStore, findBook: () throws -> BookRecord?) {
         do {
             let library = try LibraryPaths.directory(create: false)
             guard let staging = journal.stagingURL(in: library) else {
-                // Without a valid destination its staging file cannot be found: keep everything.
                 Self.logger.error("A TXT replacement journal names no valid file; it and its backup are kept.")
                 return
             }
             guard let book = try findBook() else {
-                // The book was deleted: nothing refers to these files. The staging file goes first,
-                // so a failure keeps the journal that finds it.
                 try TextUTF8BackupStore.removeFile(staging)
                 try backups.discardPreparation(bookID: journal.bookID)
                 try backups.removeJournal(bookID: journal.bookID)
@@ -1085,7 +997,6 @@ actor LibraryStoreActor {
             let recorded = book.lastTextReplacementID == journal.transactionID
             switch journal.resolve(fileSHA256: fileDigest, recordApplied: recorded) {
             case .apply:
-                // The backup, its info and map must describe exactly this journal's two files.
                 let remapper = try backups.verifiedRemapper(for: journal)
                 let plan = try remapPlan(for: book) { offsets in
                     try journal.kind == .convert
@@ -1099,10 +1010,8 @@ actor LibraryStoreActor {
             case .abandon:
                 try TextUTF8Converter.removeStaging(for: file, transactionID: journal.transactionID)
                 if journal.kind == .convert {
-                    // The original is still in place, so its copy is not needed.
                     try backups.discardPreparation(bookID: journal.bookID)
                 } else {
-                    // The converted file is still in place; its original stays restorable.
                     try backups.removePreparedCopies(bookID: journal.bookID)
                 }
                 try backups.removeJournal(bookID: journal.bookID)
@@ -1117,8 +1026,6 @@ actor LibraryStoreActor {
     func addBookmark(_ bookmark: Bookmark) throws {
         try requireRecordedTextFile(bookmark.bookID)
         let book = try require(bookmark.bookID)
-        // The reader's bookmark query can lag behind a completed write. Deduplicate local adds
-        // in the same actor turn as the save; backup and sync upserts still match by ID.
         let offset = Int64(clamping: normalizedBookmarkOffset(bookmark.byteOffset, for: book))
         guard !book.bookmarks.contains(where: { $0.byteOffset == offset && $0.bookmarkID != bookmark.id }) else { return }
         upsertBookmark(bookmark, on: book)
@@ -1143,7 +1050,6 @@ actor LibraryStoreActor {
         try Self.catalogSnapshot(in: modelContext)
     }
 
-    /// Also used by `LibraryCatalogReader`, which reads the whole library off this writer.
     static func catalogSnapshot(in modelContext: ModelContext) throws -> CatalogSnapshot {
         let records = try modelContext.fetch(FetchDescriptor<BookRecord>())
         let all = records.map { ReadingSelection(book: $0.snapshot, progress: $0.progress) }
@@ -1189,9 +1095,7 @@ actor LibraryStoreActor {
         guard !targets.isEmpty else { return BookDeletionSummary(deletedCount: 0, remainingFiles: [], remainingCovers: []) }
         let snapshots = targets.map(\.snapshot)
         let deletedIDs = Set(snapshots.map(\.id))
-        // Fetched before anything changes, so a failed fetch leaves nothing half-applied.
         let bookSettings = try viewerSettingsOverrideRecords(forBooks: deletedIDs)
-        // Earlier leftovers first, then this deletion's files are journaled before any row goes.
         reconcileDeletionCleanup()
         try recordDeletionCleanup(snapshots)
         for record in try modelContext.fetch(FetchDescriptor<CollectionRecord>()) {
@@ -1206,7 +1110,6 @@ actor LibraryStoreActor {
             modelContext.delete(book)
         }
         do { try save() } catch {
-            // The rows are back; replay drops their entries without touching a file.
             reconcileDeletionCleanup()
             throw error
         }
@@ -1215,9 +1118,6 @@ actor LibraryStoreActor {
         for snapshot in snapshots {
             if snapshot.format == .plainText, let textBackups {
                 let key = snapshot.id.uuidString
-                // The journal goes only after its staging file (found through the journal's own
-                // recorded destination) and the backup; whatever is left keeps the journal, whose
-                // replay with the row gone (`reconcile`) or the next launch removes it.
                 do {
                     if let journal = textBackups.journal(bookID: key) {
                         guard let staging = journal.stagingURL(in: try LibraryPaths.directory(create: false)) else {
@@ -1235,7 +1135,6 @@ actor LibraryStoreActor {
                 TextPaginationDiskCache.shared.removeAll(documentID: snapshot.id.uuidString)
             }
         }
-        // Managed files, covers and converted copies; what fails stays journaled for the next replay.
         let leftovers = reconcileDeletionCleanup()
         let remainingFiles = snapshots.filter { leftovers.files.contains($0.id) }.map(\.title)
         let remainingCovers = snapshots.filter { leftovers.covers.contains($0.id) }.map(\.title)
@@ -1254,7 +1153,6 @@ actor LibraryStoreActor {
         )
     }
 
-    /// `localFiles` comes from `FullLibraryBackup.verifyLocalCopies` over `restoreContentCheckSources`.
     func restore(
         _ backup: LibraryBackupSnapshot, includeSettings: Bool,
         localFiles: [UUID: FullLibraryBackup.LocalFileCheck] = [:], authorization: VaultAuthorization? = nil
@@ -1282,9 +1180,6 @@ actor LibraryStoreActor {
         }
     }
 
-    /// No save here: full restore commits the book rows and metadata together. `verifiedDigests`
-    /// holds the digests of local files' current bytes (`verifiedDigests(_:localFiles:)`); a book
-    /// without one can receive metadata but never positions.
     func applyBackupMetadata(
         _ backup: LibraryBackupSnapshot, includeSettings: Bool, books allBooks: [BookRecord],
         verifiedDigests: [UUID: String], allowsVault: Bool
@@ -1293,31 +1188,24 @@ actor LibraryStoreActor {
             let bookID: UUID
             let annotationID: UUID
         }
-        // Hidden UUIDs must not reserve a match or prevent fallback to a public book.
+        // A hidden UUID must not block a match to a public copy.
         let books = allowsVault ? allBooks : allBooks.filter { !$0.isSecretVault }
         let localFolders = Dictionary(
             uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<FolderRecord>()).map { ($0.folderID, $0) }
         )
         var tagIDs = Set(try modelContext.fetch(FetchDescriptor<TagRecord>()).map(\.tagID))
         let byID = Dictionary(uniqueKeysWithValues: books.map { ($0.bookID, $0) })
-        // Books with a journaled TXT replacement take no encoding or position until it is
-        // replayed: their offsets belong to neither file for sure.
         let textBackups = try? TextConversionPaths.store(create: false)
         let pendingText = Set(books.filter { textBackups?.hasJournal(bookID: $0.bookID.uuidString) == true }.map(\.bookID))
-        // Same ID, then same content, then an unambiguous title; positional data only where the
-        // backup digest equals the digest of the local file's current bytes (`BackupRestoreMatching`).
         let outcomes = BackupRestoreMatching.match(
             entries: backup.books.map(BackupRestoreMatching.Candidate.init),
             locals: books.map { Self.restoreCandidate($0, digest: verifiedDigests[$0.bookID]) }
         )
         let annotatedEntries = Set(backup.annotations.map(\.bookID))
         var result = BackupRestoreSummary()
-        // Backup book ID → the local book it restored into: all matches for collections, verified
-        // matches for annotations and statistics.
         var restoredBooks: [UUID: BookRecord] = [:]
         var positionalBooks: [UUID: BookRecord] = [:]
 
-        // Folders and tags first, so books only point at ones that exist.
         var folderIDs = Set(localFolders.keys)
         for folder in backup.folders {
             if let existing = localFolders[folder.id] {
@@ -1338,30 +1226,22 @@ actor LibraryStoreActor {
         func apply(_ entry: LibraryBackupSnapshot.BookEntry, to book: BookRecord, contentVerified: Bool) {
             let offsetsBlocked = pendingText.contains(book.bookID)
             if offsetsBlocked { result.textRecoveryPending += 1 }
-            // An encoding choice describes the bytes of one file, like a position.
             if includeSettings, !offsetsBlocked, contentVerified { book.preferredEncodingID = entry.preferredEncodingID }
-            // These fields have no timestamps, so a backup only fills values the book lacks: an old
-            // backup can neither clear nor overwrite a local edit. The hash and storage mode describe
-            // this device's file and stay as they are.
             if includeSettings, book.customVoiceID == nil { book.customVoiceID = entry.customVoiceID }
             if book.folderID == nil, let folderID = entry.folderID, folderIDs.contains(folderID) {
                 book.folderID = folderID
             }
             let addedTags = entry.tagIDs.filter { tagIDs.contains($0) && !book.tagIDs.contains($0) }
             if !addedTags.isEmpty { book.tagIDs += addedTags }
-            // Title and index describe one placement, so they are taken together or not at all.
             if book.seriesTitle == nil, book.seriesIndex == nil {
                 book.seriesTitle = entry.seriesTitle
                 book.seriesIndex = entry.seriesIndex
             }
             if book.author == nil { book.author = entry.author }
-            // Vault membership describes the physical file. Only full restore can install it there.
             if restoredBooks[entry.bookID] == nil { restoredBooks[entry.bookID] = book }
-            // Counted apart, not as matched: its text data was not restored.
             guard !offsetsBlocked else { return }
             result.matched += 1
             guard contentVerified else {
-                // Another edition or a replaced file: its offsets would point into unrelated content.
                 if entry.progress != nil || !entry.bookmarks.isEmpty || annotatedEntries.contains(entry.bookID) {
                     result.unverifiedPositions += 1
                 }
@@ -1432,7 +1312,7 @@ actor LibraryStoreActor {
 
             let record = AnnotationRecord(annotation)
             if !allowsVault {
-                // An absent source ID and a hidden collision use the same random allocation.
+                // A locked restore must not reveal a hidden annotation ID collision.
                 repeat { record.annotationID = UUID() } while !reservedAnnotationIDs.insert(record.annotationID).inserted
                 record.restoreSourceAnnotationID = annotation.id
                 restoredAliases[source] = record
@@ -1454,8 +1334,6 @@ actor LibraryStoreActor {
         return result
     }
 
-    /// Size of the record's library file, or nil when it is missing. A row whose stored path
-    /// does not fit its format is reported as missing so one bad row cannot disable the library.
     private func storedFileSize(_ book: Book) throws -> UInt64? {
         do {
             let data = book.storageMode == .linked ? try linkedBookmarkData(for: book.id) : nil
@@ -1501,7 +1379,6 @@ actor LibraryStoreActor {
         return min(offset, UInt64(clamping: book.fileSizeBytes))
     }
 
-    /// `existing` is the book's bookmark with this ID, if any (iCloud sync looks it up once per book).
     @discardableResult
     private func upsertBookmark(_ bookmark: Bookmark, on book: BookRecord, existing: BookmarkRecord?) -> BookmarkRecord {
         let offset = normalizedBookmarkOffset(bookmark.byteOffset, for: book)
@@ -1524,7 +1401,6 @@ actor LibraryStoreActor {
     func save() throws { try save(progressOnly: nil) }
 
     private func save(progressOnly book: BookRecord?) throws {
-        // iCloud sync learns what changed from the pending models, before they are saved.
         let progressID = book.flatMap { book -> UUID? in
             guard let index = cloudSync?.index, index.vaultByBookID[book.bookID] == book.isSecretVault,
                   index.keyByBookID[book.bookID] == CloudSyncBookKey.make(contentSHA256: book.contentSHA256, bookID: book.bookID)
@@ -1552,8 +1428,7 @@ actor LibraryStoreActor {
 }
 
 extension LibraryStoreActor {
-    /// V2 stores could record `isSecretVault = true` without moving the file into `.secret/`.
-    /// Vault membership requires the physical `.secret/` file, so normalize stale flags first.
+    // V2 stores could set the vault flag without moving the file.
     func repairMismatchedVaultFlags() throws {
         let records = try modelContext.fetch(FetchDescriptor<BookRecord>(
             predicate: #Predicate { $0.isSecretVault == true }
@@ -1566,8 +1441,6 @@ extension LibraryStoreActor {
         if changed { try save() }
     }
 
-    /// Database state is authoritative. A private write-ahead record lets launch finish or roll
-    /// back a transfer before any catalog or import-recovery UI can see the two locations.
     func reconcileVaultTransfers() throws {
         let journalURL = try vaultJournalURL()
         guard try LibraryPaths.itemExists(journalURL) else { return }
@@ -1673,8 +1546,6 @@ extension LibraryStoreActor {
     }
 
     private static func moveVaultFile(_ source: URL, to target: URL) throws {
-        // These directories are on the same app volume. Do not fall back to copying: replay
-        // depends on the original being at exactly one of the two paths after interruption.
         guard Darwin.renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -1771,7 +1642,6 @@ extension LibraryStoreActor {
         value.updatedAt = Date()
         let records = try modelContext.fetch(FetchDescriptor<FolderRecord>())
         let existing = records.first { $0.folderID == value.id }
-        // Index a newly created folder at root first so creation uses the same move validation.
         var folders = records.map(\.snapshot)
         if existing == nil {
             var root = value
@@ -1794,8 +1664,6 @@ extension LibraryStoreActor {
         try save()
     }
 
-    /// Removing one folder promotes its direct children and books to its parent (or root).
-    /// This includes vault books without exposing their names or counts.
     func deleteFolder(_ id: UUID) throws {
         let folders = try modelContext.fetch(FetchDescriptor<FolderRecord>())
         guard let folder = folders.first(where: { $0.folderID == id }) else { return }
@@ -1927,12 +1795,7 @@ extension LibraryStoreActor {
     }
 }
 
-// MARK: iCloud sync
-
-/// The library as iCloud sync records. Secret vault books and everything attached to them are
-/// left out; a book whose every copy is in the vault is "hidden" and withdrawn from the cloud.
 struct CloudLibraryExport: Sendable {
-    /// Kinds the library store owns.
     static let kinds: Set<CloudSyncRecordKind> = [
         .bookMeta, .readingProgress, .bookmark, .annotation, .folder, .tag, .collection,
     ]
@@ -1941,11 +1804,9 @@ struct CloudLibraryExport: Sendable {
     var scope: CloudSyncCaptureScope
     var availableBookKeys: Set<String> = []
     var hiddenBookKeys: Set<String> = []
-    /// Books inserted since the previous export (or all books for a complete one).
     var hasNewBooks = false
 }
 
-/// Book identities while sync runs, kept current at every save so visibility is never stale.
 struct CloudBookIndex: Sendable {
     private(set) var keyByBookID: [UUID: String] = [:]
     private(set) var vaultByBookID: [UUID: Bool] = [:]
@@ -1965,7 +1826,6 @@ struct CloudBookIndex: Sendable {
         if isVault { vaultIDs[key, default: []].insert(id) } else { publicIDs[key, default: []].insert(id) }
     }
 
-    /// Of several local copies of one file, the first by ID stands for all.
     func representative(_ key: String) -> UUID? {
         publicIDs[key]?.min { $0.uuidString < $1.uuidString }
     }
@@ -1979,13 +1839,11 @@ struct CloudBookIndex: Sendable {
         return index
     }
 
-    /// The synced key of a public book.
     func publicKey(of id: UUID) -> String? {
         vaultByBookID[id] == false ? keyByBookID[id] : nil
     }
 }
 
-/// What a save changed, read from the context before saving.
 struct CloudPendingChanges: Sendable {
     var books: [(id: UUID, key: String?, isVault: Bool)] = []
     var insertedBooks = false
@@ -1996,11 +1854,9 @@ struct CloudPendingChanges: Sendable {
     var childRecordIDs = Set<String>()
 }
 
-/// Changes since the previous export.
 struct CloudDirtySet: Sendable {
     var bookIDs = Set<UUID>()
     var progressBookIDs = Set<UUID>()
-    /// Books added, removed, re-keyed or moved in or out of the vault.
     var memberBookIDs = Set<UUID>()
     var bookKeys = Set<String>()
     var folderIDs = Set<UUID>()
@@ -2010,9 +1866,7 @@ struct CloudDirtySet: Sendable {
     var hasNewBooks = false
 }
 
-/// Tells own saves (tracked precisely) from saves elsewhere in the store's extensions, which make
-/// the next export a complete one. Saves run on the actor's serial executor; the lock only makes
-/// the flags `Sendable` for the notification observer.
+// The save observer accesses these flags outside actor isolation.
 final class CloudSyncSaveMonitor: @unchecked Sendable {
     private let lock = NSLock()
     private var ownSaves = 0
@@ -2024,7 +1878,6 @@ final class CloudSyncSaveMonitor: @unchecked Sendable {
     func endOwnSave() { lock.withLock { ownSaves -= 1 } }
     func setFullExportRequired(_ required: Bool) { lock.withLock { fullExportRequired = required } }
 
-    /// Returns true when the save was not one of the store's own.
     func noteDidSave() -> Bool {
         lock.withLock {
             guard ownSaves == 0 else { return false }
@@ -2034,8 +1887,6 @@ final class CloudSyncSaveMonitor: @unchecked Sendable {
     }
 }
 
-/// One public book's synced records while fetched records are applied or resolved again. Built
-/// once per book; an applied record replaces only its own entry.
 struct CloudBookRecordCache {
     let record: BookRecord
     let key: String
@@ -2048,7 +1899,6 @@ struct CloudBookRecordCache {
         self.key = key
     }
 
-    /// The first record of an ID wins, as when the book's records are exported.
     mutating func insert(_ local: CloudSyncLocalRecord, replacing: Bool = false) {
         if replacing || records[local.recordID] == nil { records[local.recordID] = local }
     }
@@ -2067,7 +1917,6 @@ struct CloudBookRecordCache {
 }
 
 struct CloudSyncTracking {
-    /// The sync session's generation; calls from any other session are rejected here.
     let token: UInt64
     let handler: @Sendable () -> Void
     let visibility: CloudSyncVisibility
@@ -2090,10 +1939,6 @@ struct CloudSyncTracking {
 }
 
 extension LibraryStoreActor {
-    // MARK: Tracking
-
-    /// Starts reporting changes for a sync session and publishes which books are hidden. The next
-    /// export is a complete one.
     func startCloudTracking(
         token: UInt64, handler: @escaping @Sendable () -> Void, visibility: CloudSyncVisibility
     ) throws {
@@ -2116,22 +1961,18 @@ extension LibraryStoreActor {
         cloudSync = tracking
     }
 
-    /// Ends tracking for session `token`; another session's tracking is left alone.
     func stopCloudTracking(token: UInt64) {
         guard let tracking = cloudSync, tracking.token == token else { return }
         if let observer = tracking.observer { NotificationCenter.default.removeObserver(observer) }
         cloudSync = nil
     }
 
-    /// The tracking of session `token`; any other session's call is cancelled at this actor.
     private func cloudTracking(_ token: UInt64) throws -> CloudSyncTracking {
         guard let tracking = cloudSync, tracking.token == token else { throw CancellationError() }
         return tracking
     }
 
-    /// Hides early, reveals late: before a save, keys only become hidden or lose public copies, so
-    /// nothing of a book entering the vault is published while the save runs; the final state is
-    /// published after it succeeded (`noteCloudChanges`) or restored if it failed.
+    // Hide before commit so sync cannot publish a book mid-vault move.
     private func publishProvisionalCloudVisibility(_ changes: CloudPendingChanges) {
         guard let tracking = cloudSync, !changes.books.isEmpty else { return }
         let next = tracking.index.applying(changes)
@@ -2172,11 +2013,8 @@ extension LibraryStoreActor {
         return changes
     }
 
-    /// Updates the index and visibility at once (a book moved into the vault is withheld from
-    /// the next batch), then reports the change unless it came from iCloud.
     private func noteCloudChanges(_ changes: CloudPendingChanges) {
         guard var tracking = cloudSync else { return }
-        // Inbound records are reported back through their apply outcomes, not as edits.
         let local = !applyingCloudRecords
         for book in changes.books {
             let old = tracking.index.keyByBookID[book.id]
@@ -2185,7 +2023,6 @@ extension LibraryStoreActor {
             guard local else { continue }
             tracking.dirty.bookIDs.insert(book.id)
             if let old, old != book.key { tracking.dirty.bookKeys.insert(old) }
-            // Collections list members by key without vault books: they change with either.
             if old != book.key || wasVault != book.isVault { tracking.dirty.memberBookIDs.insert(book.id) }
         }
         if !changes.books.isEmpty {
@@ -2205,9 +2042,6 @@ extension LibraryStoreActor {
         if local, touched { tracking.handler() }
     }
 
-    // MARK: Export
-
-    /// Every synced record; also the start of every session.
     func cloudSyncFullExport(token: UInt64) throws -> CloudLibraryExport {
         var tracking = try cloudTracking(token)
         tracking.saveMonitor.setFullExportRequired(true)
@@ -2243,8 +2077,6 @@ extension LibraryStoreActor {
         return export
     }
 
-    /// Records changed since the previous export. A save made outside this file's `save()` is not
-    /// itemized, so it makes this a complete export.
     func cloudSyncChanges(token: UInt64) throws -> CloudLibraryExport {
         var tracking = try cloudTracking(token)
         if tracking.saveMonitor.needsFullExport { return try cloudSyncFullExport(token: token) }
@@ -2267,7 +2099,6 @@ extension LibraryStoreActor {
             if bookKeys.contains(key) {
                 export.records.append(contentsOf: try Self.cloudRecords(for: record, book: record.snapshot, key: key))
             } else if let progress = try Self.cloudProgressRecord(record, key: key) {
-                // A book-wide scope would turn its unexported bookmarks and annotations into deletions.
                 recordIDs.insert(progress.recordID)
                 export.records.append(progress)
             }
@@ -2280,7 +2111,6 @@ extension LibraryStoreActor {
             recordIDs.insert(CloudSyncRecordKind.tag.recordName(key: CloudSyncEntityKey.make(id)))
             if let tag = try tagRecord(id) { export.records.append(try Self.cloudTagRecord(tag.snapshot)) }
         }
-        // A collection's members are exported by key, so a book changing key or vault state changes it too.
         var collectionIDs = dirty.collectionIDs
         if !dirty.memberBookIDs.isEmpty {
             for collection in try modelContext.fetch(FetchDescriptor<CollectionRecord>())
@@ -2300,7 +2130,6 @@ extension LibraryStoreActor {
         return export
     }
 
-    /// The current local versions of these records, to resolve stale applies again.
     func cloudRecords(for envelopes: [CloudSyncEnvelope], token: UInt64) throws -> CloudLibraryExport {
         let tracking = try cloudTracking(token)
         let index = tracking.index
@@ -2312,7 +2141,6 @@ extension LibraryStoreActor {
         return export
     }
 
-    /// Public books copied into the library with a known digest: iCloud Drive upload candidates.
     func cloudDriveCandidates() throws -> [Book] {
         guard let index = cloudSync?.index else { return [] }
         let copied = BookStorageMode.copied.rawValue
@@ -2325,13 +2153,11 @@ extension LibraryStoreActor {
         }
     }
 
-    /// Whether `book` is still a public library book with this digest (checked right before publishing).
     func isCloudPublishable(_ id: UUID, contentSHA256: String) throws -> Bool {
         guard let record = try lookup(id) else { return false }
         return !record.isSecretVault && record.contentSHA256?.lowercased() == contentSHA256.lowercased()
     }
 
-    /// Local books for keys (other devices' finished books): a public copy, else a vault copy.
     func cloudBookIDs(forKeys keys: Set<String>) -> [String: UUID] {
         guard let index = cloudSync?.index else { return [:] }
         var result: [String: UUID] = [:]
@@ -2343,15 +2169,12 @@ extension LibraryStoreActor {
         return result
     }
 
-    /// Synced keys of public books (this device's finished books); vault books have none.
     func cloudBookKeys(forIDs ids: Set<UUID>) -> [UUID: String] {
         guard let index = cloudSync?.index else { return [:] }
         var result: [UUID: String] = [:]
         for id in ids { if let key = index.publicKey(of: id) { result[id] = key } }
         return result
     }
-
-    // MARK: Records
 
     private static func cloudRecords(for record: BookRecord, book: Book, key: String) throws -> [CloudSyncLocalRecord] {
         var records = [try cloudMetaRecord(book, key: key)]
@@ -2406,7 +2229,6 @@ extension LibraryStoreActor {
         try CloudSyncLocalRecord.make(.tag, key: CloudSyncEntityKey.make(tag.id), payload: tag, createdAt: tag.createdAt)
     }
 
-    /// Members by key; vault members are left out.
     private static func cloudCollectionRecord(_ collection: BookCollection, index: CloudBookIndex) throws -> CloudSyncLocalRecord {
         var seen = Set<String>()
         let keys = collection.bookIDs.compactMap { id -> String? in
@@ -2420,7 +2242,6 @@ extension LibraryStoreActor {
         )
     }
 
-    /// One public book's synced records, built once per apply or re-resolve.
     private func cloudBookCache(_ key: String, index: CloudBookIndex) throws -> CloudBookRecordCache? {
         guard let id = index.representative(key), let record = try lookup(id) else { return nil }
         let book = record.snapshot
@@ -2438,7 +2259,6 @@ extension LibraryStoreActor {
         return cache
     }
 
-    /// The local version of the record `envelope` names, nil when it does not exist here.
     private func localCloudRecord(
         _ envelope: CloudSyncEnvelope, index: CloudBookIndex, cache: inout [String: CloudBookRecordCache]
     ) throws -> CloudSyncLocalRecord? {
@@ -2462,17 +2282,12 @@ extension LibraryStoreActor {
         }
     }
 
-    // MARK: Apply
-
     private enum CloudApplyStep {
         case applied(CloudSyncUnresolvedReferences?)
         case deferred
     }
 
-    /// Applies fetched records in order. Each is compare-and-set: applied only while the local
-    /// record still has the digest the journal resolved it against, in this one actor turn, so a
-    /// reader save or remote-server progress committed in between is never overwritten; such a
-    /// record comes back `.stale` and is resolved again against the current value.
+    // Compare and apply in one actor turn so a cloud fetch cannot overwrite newer reader or server progress.
     func applyCloudRecords(_ requests: [CloudSyncApplyRequest], token: UInt64) throws -> [CloudSyncApplyResult] {
         let index = try cloudTracking(token).index
         guard !requests.isEmpty else { return [] }
@@ -2490,7 +2305,6 @@ extension LibraryStoreActor {
             }
             let step: CloudApplyStep
             do { step = try applyCloudRecord(envelope, index: index, cache: &cache) } catch is DecodingError {
-                // A payload this version cannot read does not become readable by retrying.
                 results.append(.applied(CloudSyncApplyOutcome(appliedEnvelope: envelope, localDigest: current?.digest)))
                 continue
             }
@@ -2508,8 +2322,6 @@ extension LibraryStoreActor {
         return results
     }
 
-    /// Applies one record. A book record updates only its own cache entry, so many records of one
-    /// book stay linear; folder and tag changes can touch any book, so they drop the cache.
     private func applyCloudRecord(
         _ envelope: CloudSyncEnvelope, index: CloudBookIndex, cache: inout [String: CloudBookRecordCache]
     ) throws -> CloudApplyStep {
@@ -2536,7 +2348,6 @@ extension LibraryStoreActor {
             return step
         case .bookMeta, .readingProgress:
             guard let key = envelope.bookKey, let book = cache[key] else { return .deferred }
-            // A book deleted on another device stays here: its file and data are this device's.
             guard !envelope.isDeleted else { return .applied(nil) }
             let record = book.record
             if envelope.recordKind == .bookMeta {
@@ -2561,7 +2372,6 @@ extension LibraryStoreActor {
         }
     }
 
-    /// Folder and tags that do not exist here are reported, not dropped.
     private func applyCloudMeta(_ meta: CloudBookMetaPayload, to book: BookRecord) throws -> CloudSyncUnresolvedReferences {
         var unresolved = CloudSyncUnresolvedReferences()
         let title = meta.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2598,10 +2408,8 @@ extension LibraryStoreActor {
             existing.update(from: annotation)
             note = existing
         } else {
-            // `annotationID` is unique, so this lookup is indexed.
             var descriptor = FetchDescriptor<AnnotationRecord>(predicate: #Predicate { $0.annotationID == id })
             descriptor.fetchLimit = 1
-            // The same ID on another local book is left alone.
             guard try modelContext.fetch(descriptor).first == nil else { return .applied(nil) }
             note = AnnotationRecord(annotation)
             modelContext.insert(note)
@@ -2637,7 +2445,6 @@ extension LibraryStoreActor {
         var folder = try envelope.decodePayload(BookFolder.self)
         let records = try modelContext.fetch(FetchDescriptor<FolderRecord>())
         if let parent = folder.parentID, records.contains(where: { $0.folderID == parent }) {
-            // Concurrent moves on two devices can form a cycle or exceed the depth limit.
             var root = folder
             root.parentID = nil
             let tree = LibraryOrganizer.FolderTree(records.map(\.snapshot).filter { $0.id != folder.id } + [root])
@@ -2666,8 +2473,6 @@ extension LibraryStoreActor {
         return .applied(nil)
     }
 
-    /// Members whose book is not here are reported, so the journal keeps them for local edits
-    /// and applies the collection again once the book arrives.
     private func applyCloudCollection(_ envelope: CloudSyncEnvelope, index: CloudBookIndex) throws -> CloudApplyStep {
         if envelope.isDeleted {
             if let id = CloudSyncEntityKey.id(in: envelope.recordID, kind: .collection) { try deleteCollection(id) }

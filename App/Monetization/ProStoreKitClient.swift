@@ -2,8 +2,7 @@ import Foundation
 import MonetizationKit
 import StoreKit
 
-/// The StoreKit 2 boundary: StoreKit values in, MonetizationKit plain values out. Called only in
-/// enforced mode (`ProAccessStore` never touches StoreKit for a sideloaded or hosted process).
+// Do not call StoreKit from sideloaded or hosted processes.
 enum ProStoreKitClient {
     struct LoadedProducts: Sendable {
         var products: [ProProductID: Product] = [:]
@@ -24,10 +23,8 @@ enum ProStoreKitClient {
 
     enum PurchaseOutcome: Sendable {
         case purchased(Delivery)
-        /// Ask to Buy or Strong Customer Authentication: it arrives later on `Transaction.updates`.
         case pending
         case cancelled
-        /// StoreKit returned a transaction that failed verification; nothing is granted.
         case unverified
     }
 
@@ -54,10 +51,7 @@ enum ProStoreKitClient {
         return loaded
     }
 
-    /// `Transaction.currentEntitlements` plus the annual subscription's statuses. A status request
-    /// that fails, or an annual product that could not be loaded, is reported as
-    /// `subscriptionStatusLookupFailed` (never as "no subscription"), so `ProAccessState` keeps
-    /// the last statuses and a subscriber in grace or billing retry stays Pro.
+    // A failed status lookup is not “no subscription”; keep grace and billing-retry grants.
     static func readEntitlements(annual: Product?) async -> EntitlementInputs {
         var current: [TransactionRecord] = []
         for await result in Transaction.currentEntitlements {
@@ -79,7 +73,6 @@ enum ProStoreKitClient {
         )
     }
 
-    /// `product.purchase()` result handling; only the recipient can acknowledge delivery.
     static func complete(_ result: Product.PurchaseResult) -> PurchaseOutcome {
         switch result {
         case let .success(verification):
@@ -87,7 +80,6 @@ enum ProStoreKitClient {
             case let .verified(transaction):
                 return .purchased(delivery(transaction))
             case .unverified:
-                // Left unfinished: StoreKit redelivers it, and it never grants anything.
                 return .unverified
             }
         case .pending:
@@ -99,7 +91,6 @@ enum ProStoreKitClient {
         }
     }
 
-    /// Redelivers transactions left over from an earlier launch without acknowledging them.
     static func replayUnfinished(_ handle: @Sendable (Delivery) async -> Void) async -> Bool {
         var replayed = false
         for await result in Transaction.unfinished {
@@ -113,7 +104,6 @@ enum ProStoreKitClient {
         return replayed
     }
 
-    /// Starts the single app-lifetime `Transaction.updates` listener. The caller owns the task.
     static func observeUpdates(_ handle: @escaping @Sendable (Delivery) async -> Void) -> Task<Void, Never> {
         Task.detached(priority: .utility) {
             for await result in Transaction.updates {
@@ -125,9 +115,7 @@ enum ProStoreKitClient {
         }
     }
 
-    /// Starts the single app-lifetime `Product.SubscriptionInfo.Status.updates` listener: renewal
-    /// state changes (entering or leaving grace / billing retry, auto-renew turned off, expiry)
-    /// that do not always arrive as a new transaction. The caller owns the task.
+    // StoreKit renewal changes do not always arrive as transactions.
     static func observeSubscriptionStatus(_ handle: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
         Task.detached(priority: .utility) {
             for await _ in Product.SubscriptionInfo.Status.updates {
@@ -140,8 +128,6 @@ enum ProStoreKitClient {
     static func restore() async throws {
         try await AppStore.sync()
     }
-
-    // MARK: Mapping
 
     private static func delivery(_ transaction: Transaction) -> Delivery {
         Delivery(record: record(transaction, verification: .verified), transaction: transaction)

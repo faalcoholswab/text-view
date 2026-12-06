@@ -1,7 +1,6 @@
 import Foundation
 import ReaderCore
 
-/// Scheme, lowercased host, and effective port. Credentials only ever go to the server endpoint's origin.
 struct RemoteOrigin: Sendable, Hashable {
     let scheme: String
     let host: String
@@ -26,7 +25,6 @@ struct RemoteOrigin: Sendable, Hashable {
     var isHTTP: Bool { scheme == "http" || scheme == "https" }
 }
 
-/// Capture the credential's destination before the first call, including the feed or mount path.
 struct RemoteEndpointBinding: Sendable {
     private let serverID: UUID?
     private let kind: RemoteServer.Kind?
@@ -49,15 +47,12 @@ struct RemoteEndpointBinding: Sendable {
     private static func path(of server: RemoteServer) -> String? {
         guard let parts = URLComponents(url: server.endpoint, resolvingAgainstBaseURL: true),
               parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil else { return nil }
-        // OPDS uses the feed URL directly; an encoded slash is not a mount separator.
         if server.kind == .opds { return parts.percentEncodedPath }
         guard let segments = RemotePath.segments(percentEncodedPath: parts.percentEncodedPath) else { return nil }
         return RemotePath.key(segments, isDirectory: false)
     }
 }
 
-/// The HTTP core shared by the HTTP libraries: origin-scoped Basic/Digest and bearer authentication,
-/// redirect policy, status mapping, capped bodies, and resumable downloads.
 struct RemoteHTTPClient: Sendable {
     static let maxRedirects = 5
     static let maxResumeAttempts = 3
@@ -67,8 +62,6 @@ struct RemoteHTTPClient: Sendable {
     let auth: RemoteAuthState
     private let endpointBinding: RemoteEndpointBinding?
 
-    /// Carries the factory's endpoint through the backend initializer without hiding the actual
-    /// transport from consumers such as OPDS's public-peer checks.
     struct ConfiguredTransport: RemoteHTTPTransport {
         let underlying: any RemoteHTTPTransport
         let binding: RemoteEndpointBinding
@@ -92,12 +85,8 @@ struct RemoteHTTPClient: Sendable {
         self.auth = RemoteAuthState(makeCNonce: makeCNonce)
     }
 
-    // MARK: Requests
-
-    /// Methods whose redirects may be rewritten to GET (RFC 9110 §15.4); every other method is a write.
     static let safeMethods: Set<String> = ["GET", "HEAD", "OPTIONS", "PROPFIND"]
 
-    /// The origin of a URL RemoteKit may request: http(s) without user info, else nil.
     static func requestOrigin(_ url: URL) -> RemoteOrigin? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
               components.percentEncodedUser == nil, components.percentEncodedPassword == nil,
@@ -109,7 +98,6 @@ struct RemoteHTTPClient: Sendable {
     private func boundCredential(for server: RemoteServer, origin: RemoteOrigin) async throws -> RemoteCredential? {
         guard let credential else { return nil }
         try endpointBinding?.require(server, credential: credential)
-        // Directly initialized clients pin their first server origin even if policy prevents sending.
         return await auth.credential(credential, for: origin)
     }
 
@@ -120,11 +108,6 @@ struct RemoteHTTPClient: Sendable {
         }
     }
 
-    /// Sends a request and follows redirects. Returns the first response that is neither a redirect nor
-    /// 401/403; those throw. Authorization is attached only to requests for `server.endpoint`'s origin.
-    ///
-    /// Every hop must pass `allowsRedirect`. A request with a body never leaves its origin, and a write is
-    /// followed only through 307/308, so its body and method always reach the server that answers.
     func send(_ request: RemoteHTTPRequest, on server: RemoteServer,
               uploadProgress: RemoteUploadProgressHandler? = nil,
               bearerToken: String? = nil,
@@ -143,7 +126,6 @@ struct RemoteHTTPClient: Sendable {
         var redirects = 0
         while true {
             try Task.checkCancellation()
-            // Check each hop before sending a login payload or entering the same-origin auth loop.
             if containsLoginCredentials || (origin == serverOrigin && (credential != nil || bearerToken != nil)) {
                 try Self.requireCredentialTransport(to: origin, on: server)
             }
@@ -166,7 +148,6 @@ struct RemoteHTTPClient: Sendable {
                 }
             } else {
                 streamed = try await exchange(current, on: server, uploadProgress: uploadProgress)
-                // Never re-authenticate to another origin, so a challenge there is a refusal.
                 if streamed.response.statusCode == 401 {
                     await streamed.cancelBody()
                     throw RemoteLibraryError.accessDenied
@@ -239,8 +220,6 @@ struct RemoteHTTPClient: Sendable {
             request[header: "authorization"] = value
             sentAuthorization = true
         }
-        // A preemptive header built from a cached challenge may be answered with a fresh challenge once;
-        // a Digest `stale=true` gets one more retry. Anything beyond that means the credentials are wrong.
         var answeredFreshChallenge = false
         var usedStaleRetry = false
         while true {
@@ -272,7 +251,6 @@ struct RemoteHTTPClient: Sendable {
         containsLoginCredentials: Bool = false
     ) async throws -> RemoteHTTPStreamedResponse {
         try Task.checkCancellation()
-        // A challenge or retry can arrive after the user revoked consent.
         if containsLoginCredentials || request[header: "authorization"] != nil {
             try Self.requireCredentialTransport(to: Self.requestOrigin(request.url), on: server)
         }
@@ -283,7 +261,6 @@ struct RemoteHTTPClient: Sendable {
         }
     }
 
-    /// Keeps `CancellationError` and RemoteKit errors; anything else a transport throws is a connection failure.
     static func normalize(_ error: Error) -> Error {
         if error is CancellationError { return error }
         if let remote = error as? RemoteLibraryError {
@@ -299,7 +276,6 @@ struct RemoteHTTPClient: Sendable {
         return RemoteLibraryError.connectionFailed(.other)
     }
 
-    /// Sends a request and collects a body of at most `maxBytes` bytes.
     func fetch(_ request: RemoteHTTPRequest, on server: RemoteServer, accept: Set<Int>, notFound: RemoteLibraryError,
                maxBytes: Int, oversize: RemoteLibraryError,
                bearerToken: String? = nil,
@@ -331,12 +307,9 @@ struct RemoteHTTPClient: Sendable {
         return (streamed.response, data)
     }
 
-    /// A body chunk larger than `RemoteHTTPStreamedResponse.maxChunkBytes` breaks the transport contract.
     static func checkChunk(_ chunk: Data) throws {
         guard chunk.count <= RemoteHTTPStreamedResponse.maxChunkBytes else { throw RemoteLibraryError.invalidResponse }
     }
-
-    // MARK: Status and headers
 
     static func check(_ response: RemoteHTTPResponse, accept: Set<Int>, notFound: RemoteLibraryError) throws {
         let status = response.statusCode
@@ -350,7 +323,6 @@ struct RemoteHTTPClient: Sendable {
         }
     }
 
-    /// Nil when absent; repeated identical values (joined with ", ") are accepted, anything else is invalid.
     static func contentLength(_ response: RemoteHTTPResponse) throws -> UInt64? {
         guard let value = response[header: "content-length"] else { return nil }
         let values = try value.split(separator: ",", omittingEmptySubsequences: false).map { part -> UInt64 in
@@ -368,13 +340,11 @@ struct RemoteHTTPClient: Sendable {
         return UInt64(string)
     }
 
-    /// A strong entity tag, or nil for weak or missing tags (RFC 9110 §13.1.5: If-Range needs a strong validator).
     static func strongETag(_ response: RemoteHTTPResponse) -> String? {
         guard let tag = entityTag(response[header: "etag"]), !tag.hasPrefix("W/") else { return nil }
         return tag
     }
 
-    /// A single HTTP entity-tag, safe to echo as a conditional header (never a wildcard or list).
     static func entityTag(_ raw: String?) -> String? {
         guard let value = raw?.trimmingCharacters(in: .whitespaces), value.utf8.count <= 1024 else { return nil }
         let tag = value.hasPrefix("W/") ? value.dropFirst(2) : value[...]
@@ -386,13 +356,10 @@ struct RemoteHTTPClient: Sendable {
 }
 
 extension RemoteHTTPStreamedResponse {
-    /// Terminates a body RemoteKit will not read further, so the transport cancels the request and releases
-    /// what it buffered. A `next()` in a cancelled consumer task fires the stream's `onTermination(.cancelled)`;
-    /// the child drains (bounded) buffered chunks until that cancellation arrives.
+    // Start cancelled and drain AsyncThrowingStream's buffered chunks to reach onTermination(.cancelled).
     func cancelBody() async {
         let body = body
         await withTaskGroup(of: Void.self) { group in
-            // Start the consumer already cancelled so it cannot pull from the transport first.
             group.cancelAll()
             group.addTask {
                 var iterator = body.makeAsyncIterator()
@@ -402,11 +369,9 @@ extension RemoteHTTPStreamedResponse {
     }
 }
 
-/// `Content-Range: bytes first-last/complete` (RFC 9110 §14.4).
 struct RemoteContentRange: Sendable, Hashable {
     let first: UInt64
     let last: UInt64
-    /// Nil for `*`.
     let complete: UInt64?
 
     init?(_ header: String?) {

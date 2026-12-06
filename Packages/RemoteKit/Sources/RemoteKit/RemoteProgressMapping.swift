@@ -10,7 +10,6 @@ public struct RemoteProgressState: Sendable {
         public let pageIndex: Int?
         public let completed: Bool
         public let updatedAt: Date?
-        /// The original server timestamp preserves precision for write-echo matching.
         public let serverVersion: String?
 
         public init(pageIndex: Int?, completed: Bool, updatedAt: Date?, serverVersion: String? = nil) {
@@ -28,8 +27,6 @@ public struct RemoteProgressState: Sendable {
     }
 }
 
-/// The last position this device wrote. The server stamps that write with its own clock, so the
-/// echo is not a remote edit and must not outrank local changes made during or after the request.
 public struct RemoteProgressEcho: Codable, Equatable, Sendable {
     public let pageIndex: Int?
     public let completed: Bool
@@ -42,8 +39,7 @@ public struct RemoteProgressEcho: Codable, Equatable, Sendable {
         serverVersion = position.serverVersion
     }
 
-    /// Neither write endpoint returns a version. Only acknowledge a read-back that has a
-    /// fresh server version and confirms the exact wire position we requested.
+    // Kavita and Komga write responses omit a version, so acknowledgement needs a read-back.
     public static func acknowledge(_ sent: RemoteProgressState.Position, before: RemoteProgressState,
                                    after: RemoteProgressState) -> Self? {
         guard let confirmed = after.position, let version = confirmed.serverVersion,
@@ -60,7 +56,6 @@ public struct RemoteProgressEcho: Codable, Equatable, Sendable {
         return Self(confirmed)
     }
 
-    /// Komga marks a page PATCH on the last page completed, even without a completed flag.
     public static func acknowledge(komga payload: KomgaClient.ReadProgress, before: RemoteProgressState,
                                    after: RemoteProgressState) -> Self? {
         let index = payload.page.flatMap { $0 > 0 ? $0 - 1 : nil }
@@ -77,8 +72,6 @@ public struct RemoteProgressEcho: Codable, Equatable, Sendable {
 }
 
 public enum RemoteProgressMapping {
-    /// Apply only a position strictly ahead of the local one, and only if it is known not to
-    /// predate a local edit. Clamp server clock skew to the start of the pull.
     public static func seed(_ state: RemoteProgressState, book: Book, local: ReadingProgress?,
                             chapterCount: Int? = nil, observedAt: Date,
                             lastPushed: RemoteProgressEcho? = nil) -> ReadingProgress? {
@@ -122,12 +115,7 @@ public enum RemoteProgressMapping {
         return candidate
     }
 
-    /// Selects a local position for push only if it differs on the wire and will not replace a newer
-    /// server edit. Neither Kavita nor Komga offers a conditional progress write, so a position
-    /// another client (or a pull this device missed) left ahead of the local one is never moved
-    /// backwards automatically, whatever the timestamps say. Only the server's copy of this device's
-    /// own last write (`lastPushed`) may be stepped back from, and `allowsRegression` is reserved
-    /// for an explicit user reset.
+    // Kavita and Komga lack conditional writes; allow regression only for an explicit user reset.
     public static func push(_ local: ReadingProgress, book: Book, against state: RemoteProgressState,
                             lastPushed: RemoteProgressEcho? = nil,
                             allowsRegression: Bool = false) -> RemoteProgressState.Position? {
@@ -156,9 +144,6 @@ public enum RemoteProgressMapping {
         return .init(pageIndex: index, completed: finished, updatedAt: local.updatedAt)
     }
 
-    /// Whether the server position re-read immediately before a write is still the one `push`
-    /// decided against. Without a conditional write this is the closest check available; any change
-    /// (another client's write, a page count update) cancels the write so the decision is made again.
     public static func isUnchanged(since decided: RemoteProgressState, now current: RemoteProgressState) -> Bool {
         decided.position == current.position && decided.pageCount == current.pageCount
             && decided.supportsPageUpdates == current.supportsPageUpdates
@@ -171,10 +156,7 @@ public enum RemoteProgressMapping {
     }
 
     public static func kavitaPage(_ position: RemoteProgressState.Position, pageCount: Int?) -> Int? {
-        // Kavita stores PageNum as PagesRead: the web reader saves the 0-based image index while
-        // reading and the page count on completion (Kavita develop@7fcf108,
-        // UI/Web/src/app/manga-reader/_components/manga-reader/manga-reader.component.ts:1831-1846,
-        // Kavita.Services/Reading/ReaderService.cs:223-273).
+        // Kavita saves a zero-based index until completion, then the page count (develop@7fcf108, ReaderService.cs:223–273).
         if position.completed { return pageCount.flatMap { $0 > 0 && $0 <= Int(Int32.max) ? $0 : nil } }
         return position.pageIndex.flatMap { (0..<Int(Int32.max)).contains($0) ? $0 : nil }
     }
@@ -187,8 +169,6 @@ public enum RemoteProgressMapping {
 }
 
 enum RemoteProgressDate {
-    /// Kavita (.NET) emits 7 fractional digits and often no zone; Komga emits milliseconds with a zone.
-    /// Parse the whole seconds with the plain internet-date format and add the fraction manually.
     static func parse(_ raw: String?) -> Date? {
         guard let raw, raw.utf8.count <= 40, raw.utf8.allSatisfy({ (0x20...0x7E).contains($0) }),
               let seconds = raw.index(raw.startIndex, offsetBy: 19, limitedBy: raw.endIndex),

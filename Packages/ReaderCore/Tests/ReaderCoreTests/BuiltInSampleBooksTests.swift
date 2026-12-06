@@ -64,7 +64,6 @@ final class BuiltInSampleBooksTests: XCTestCase {
 
     private enum InvalidZIP: Error { case record }
 
-    /// Read via the central directory and cross-check each local header independently.
     private func unpack(_ data: Data) throws -> [String: Data] {
         let bytes = Array(data)
         func slice(_ offset: Int, _ length: Int) throws -> ArraySlice<UInt8> {
@@ -113,7 +112,6 @@ final class BuiltInSampleBooksTests: XCTestCase {
                 XCTAssertEqual(crc, 0x2CAB616F)
             }
             var checksum: UInt32 = 0xFFFFFFFF
-            // MSB-first polynomial with reflected inputs and result, independent of the ZIP writer.
             for byte in payload {
                 for bit in 0..<8 {
                     let incoming = UInt32((byte >> bit) & 1)

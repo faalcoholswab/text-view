@@ -3,8 +3,6 @@ import XCTest
 @testable import ReaderAIKit
 
 final class TranslationTests: XCTestCase {
-    // MARK: Batching
-
     func testSegmentsSkipBlankParagraphsAndFlattenLines() {
         let segments = TranslationBatcher.segments(fromParagraphs: ["첫 문단\n둘째 줄", "   ", "", "셋째"], maxCharacters: 1_000)
         XCTAssertEqual(segments, [
@@ -21,7 +19,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(segments.map(\.part), Array(0..<segments.count))
         let joined = TranslationBatcher.paragraphs(from: Dictionary(uniqueKeysWithValues: segments.map { ($0.id, $0.text) }))
         XCTAssertEqual(joined[0], paragraph)
-        // A single word longer than the budget is still cut; Japanese parts join without spaces.
         let word = String(repeating: "あ", count: 25)
         let cut = TranslationBatcher.segments(fromParagraphs: [word], maxCharacters: 10)
         XCTAssertEqual(cut.map(\.text.count), [10, 10, 5])
@@ -33,7 +30,6 @@ final class TranslationTests: XCTestCase {
         let batches = TranslationBatcher.batches(for: segments, maxCharacters: 80, maxSegments: 10)
         XCTAssertEqual(batches.flatMap(\.segments), segments)
         for batch in batches { XCTAssertLessThanOrEqual(batch.characterCount, 80) }
-        // "[1] " + 20 + "\n[2] " + 20 + "\n[3] " + 20 = 74.
         XCTAssertEqual(batches.first?.segments.count, 3)
         let counted = TranslationBatcher.batches(for: segments, maxCharacters: 10_000, maxSegments: 4)
         XCTAssertEqual(counted.map(\.segments.count), [4, 4, 2])
@@ -50,8 +46,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(halves?.1.segments.map(\.paragraph), [9])
         XCTAssertNil(TranslationBatch(segments: [TranslationSegment(paragraph: 0, text: "x")]).halves())
     }
-
-    // MARK: Parsing and validation
 
     func testParserAcceptsWellFormedResponsesWithPreambleAndContinuations() throws {
         let response = "Here is the translation:\n[1] 안녕\n[2]: 세계\n이어지는 줄\n［3］ 끝"
@@ -86,7 +80,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(error("[1] A [1] B\n[2] C", 2), .duplicateMarker(1))
         XCTAssertEqual(TranslationResponseParser.markedLines("[1] A [2] B\n이어짐 [3] C").map(\.marker), [1, 2, 3])
         XCTAssertEqual(try TranslationResponseParser.parse("[1] A [2] B\n이어짐 [3] C", expectedCount: 3).get(), ["A", "B\n이어짐", "C"])
-        // Brackets glued to a word are not markers.
         XCTAssertEqual(try TranslationResponseParser.parse("[1] note[2] here", expectedCount: 1).get(), ["note[2] here"])
     }
 
@@ -95,8 +88,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(segments.map(\.text), ["See note (3) and (4) but [x] stays."])
         XCTAssertEqual(TranslationBatch(segments: segments).markedText, "[1] See note (3) and (4) but [x] stays.")
     }
-
-    // MARK: Glossary
 
     func testGlossaryDedupesCapsAndRendersRelevantEntries() {
         var glossary = TranslationGlossary(entries: [
@@ -139,8 +130,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("- A => 에이"))
     }
 
-    // MARK: Executor
-
     private actor CallLog {
         private(set) var sizes: [Int] = []
         func record(_ size: Int) { sizes.append(size) }
@@ -165,7 +154,6 @@ final class TranslationTests: XCTestCase {
     func testExecutorRetriesThenSplitsBatchesThatKeepFailingValidation() async throws {
         let log = CallLog()
         let batch = TranslationBatch(segments: segments(4))
-        // Multi-segment batches always drop the last marker; single segments succeed.
         let result = try await TranslationBatchExecutor(attemptsPerBatch: 2).run(batch) { batch in
             await log.record(batch.segments.count)
             guard batch.segments.count > 1 else { return Self.answer(batch) }
@@ -174,7 +162,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(result.translations.count, 4)
         XCTAssertTrue(result.failed.isEmpty)
         let sizes = await log.sizes
-        // 4 twice, then halves of 2 twice each, then the four singles in document order.
         XCTAssertEqual(sizes, [4, 4, 2, 2, 1, 1, 2, 2, 1, 1])
     }
 
@@ -204,8 +191,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(sizes, [4])
     }
 
-    // MARK: Hashing and cache format
-
     func testSHA256MatchesReferenceVectors() {
         XCTAssertEqual(AIHash.sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         XCTAssertEqual(AIHash.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
@@ -223,7 +208,6 @@ final class TranslationTests: XCTestCase {
         XCTAssertNotEqual(key, TranslationCacheKey.make(text: "Hello", targetLanguage: "ja", engine: .foundationModels, glossaryFingerprint: "g"))
         XCTAssertNotEqual(key, TranslationCacheKey.make(text: "Hello", targetLanguage: "ko", engine: .appleTranslation, glossaryFingerprint: "g"))
         XCTAssertNotEqual(key, TranslationCacheKey.make(text: "Hello", targetLanguage: "ko", engine: .foundationModels, glossaryFingerprint: ""))
-        // Moving text between fields changes the key.
         XCTAssertNotEqual(AIHash.key(["ab", "c"]), AIHash.key(["a", "bc"]))
         let file = TranslationCacheKey.bookFileName(bookID: "0F4C")
         XCTAssertTrue(file.hasSuffix(".json"))

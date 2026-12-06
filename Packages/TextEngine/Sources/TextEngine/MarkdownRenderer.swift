@@ -1,16 +1,11 @@
 import Foundation
 
-/// Bounds for one Markdown document.
 public struct MarkdownLimits: Sendable, Hashable {
-    /// UTF-8 bytes of the source.
     public var maxSourceBytes: Int
-    /// Block quotes and lists nested deeper than this are read as plain paragraphs.
     public var maxNesting: Int
     public var maxChapters: Int
     public var maxTableColumns: Int
-    /// Code blocks above this size are shown without syntax colours.
     public var maxHighlightedBytes: Int
-    /// Emphasis delimiters per paragraph; above it emphasis is shown literally (keeps matching linear).
     public var maxDelimitersPerParagraph: Int
 
     public init(
@@ -32,11 +27,9 @@ public enum MarkdownError: Error, Equatable, Sendable {
     case tooLarge
 }
 
-/// GitHub Flavored Markdown rendered as offline, inert XHTML chapters.
 public struct MarkdownDocument: Sendable, Hashable {
     public struct Chapter: Sendable, Hashable {
         public let title: String
-        /// Well-formed XHTML for inside `<body>`.
         public let body: String
     }
 
@@ -45,28 +38,15 @@ public struct MarkdownDocument: Sendable, Hashable {
         public let title: String
         public let id: String
         public let chapterIndex: Int
-        /// nil when the heading opens its chapter (the chapter itself is the target).
         public let fragment: String?
     }
 
-    /// The first level-1 heading, else the first heading.
     public let title: String?
     public let chapters: [Chapter]
-    /// Top-level headings in document order, for the table of contents.
     public let headings: [Heading]
 }
 
-/// Renders GitHub Flavored Markdown — ATX and setext headings, paragraphs, emphasis, strong,
-/// strikethrough, block quotes, ordered / bullet / task lists, tables, code spans, fenced and
-/// indented code with syntax colours, links, images and ```mermaid diagrams — to XHTML.
-///
-/// Safety: raw HTML is never passed through (it is shown as text); links keep only `http`,
-/// `https` and `mailto` targets (which the reader does not open) and in-document `#fragment`
-/// targets; `javascript:`, `data:`, `file:`, relative and any other targets lose their link;
-/// images are shown only from inline `data:image/png|jpeg|gif|webp;base64` sources. Nothing is
-/// fetched from the network.
 public enum MarkdownRenderer {
-    /// `chapterFileName(index)` names chapter `index` for links between chapters.
     public static func render(
         _ source: String, limits: MarkdownLimits = .standard, chapterFileName: @escaping (Int) -> String
     ) throws -> MarkdownDocument {
@@ -77,7 +57,6 @@ public enum MarkdownRenderer {
         return MarkdownDocument(title: title, chapters: chapters, headings: headings)
     }
 
-    /// Returns chapters in reader order without serializing inline image payloads.
     public static func chapterSource(
         _ source: String, limits: MarkdownLimits = .standard, chapterFileName: @escaping (Int) -> String
     ) throws -> () throws -> MarkdownDocument.Chapter? {
@@ -100,7 +79,6 @@ public enum MarkdownRenderer {
             start..<(offset + 1 < points.count ? points[offset + 1] : blocks.count)
         }
 
-        // Pass 1: heading ids (GitHub slugs) and the chapter of each, for links and the TOC.
         let inline = MDInlineParser(references: parser.references, limits: limits, textOnly: textOnly)
         var slugs = MDSlugger()
         var ids: [String] = []
@@ -152,9 +130,7 @@ public enum MarkdownRenderer {
         })
     }
 
-    /// Layout and colours for rendered Markdown. Colours mix a hue into the reader's text colour,
-    /// so they stay legible on every reader theme (the reader forces `color` on all elements,
-    /// hence the specific, `!important` selectors).
+    // Token colors need !important to override the reader's forced color.
     public static let stylesheet = """
     body pre.tv-code .tok-kw { color: color-mix(in srgb, #cf222e 70%, currentColor) !important; }
     body pre.tv-code .tok-str { color: color-mix(in srgb, #0a7d32 70%, currentColor) !important; }
@@ -174,8 +150,6 @@ public enum MarkdownRenderer {
     """
 }
 
-// MARK: Blocks
-
 indirect enum MDBlock {
     case heading(Int, String)
     case paragraph(String)
@@ -185,7 +159,6 @@ indirect enum MDBlock {
     case table(MDTable)
     case rule
 
-    /// Calls `visit(level, text, isTopLevel)` for every heading in document order.
     static func visitHeadings(
         _ block: MDBlock, depth: Int, limit: Int, _ visit: (Int, String, Bool) -> Void
     ) {
@@ -211,7 +184,6 @@ struct MDList {
 }
 
 struct MDListItem {
-    /// nil for an ordinary item; true / false for a checked / unchecked task.
     var task: Bool?
     var blocks: [MDBlock]
 }
@@ -229,7 +201,6 @@ struct MDReference {
     let title: String?
 }
 
-/// Splits a document into chapters at the shallowest heading level that occurs more than once.
 enum MDChapterSplit {
     static func points(levels: [Int?], maxChapters: Int) -> [Int] {
         let maxChapters = max(1, maxChapters)
@@ -248,7 +219,6 @@ enum MDChapterSplit {
     }
 }
 
-/// Line-oriented block parser over UTF-8 lines (Markdown's block syntax is ASCII).
 struct MDBlockParser {
     typealias Line = [UInt8]
     let limits: MarkdownLimits
@@ -258,7 +228,6 @@ struct MDBlockParser {
 
     init(limits: MarkdownLimits) { self.limits = limits }
 
-    /// Lines with CR/LF normalized and leading tabs expanded to 4-column stops.
     static func lines(_ source: String) throws -> [Line] {
         var result: [Line] = []
         var current: Line = []
@@ -321,8 +290,6 @@ struct MDBlockParser {
         return Array(slice)
     }
 
-    // MARK: Recognizers (on a line whose indent is at most 3)
-
     struct Fence {
         let character: UInt8
         let count: Int
@@ -357,7 +324,6 @@ struct MDBlockParser {
         let level = rest.prefix { $0 == UInt8(ascii: "#") }.count
         guard (1...6).contains(level), rest.count == level || rest[level] == 0x20 else { return nil }
         var content = trimmed(Array(rest.dropFirst(level)))
-        // An optional closing sequence of #s preceded by a space.
         let closing = content.reversed().prefix { $0 == UInt8(ascii: "#") }.count
         if closing == content.count {
             content = []
@@ -389,10 +355,8 @@ struct MDBlockParser {
 
     struct Marker {
         let ordered: Bool
-        /// Bullet character, or `.` / `)` for ordered markers.
         let delimiter: UInt8
         let start: Int
-        /// Column where the item's content starts.
         let width: Int
         let content: Line
         var isEmpty: Bool { MDBlockParser.isBlank(content) }
@@ -445,7 +409,6 @@ struct MDBlockParser {
         return result
     }
 
-    /// Cells of a table row: outer pipes dropped, split on pipes outside code spans, `\|` kept.
     static func splitRow(_ row: String, maxCells: Int = 129) -> [String] {
         var text = Substring(row.trimmingCharacters(in: .whitespaces))
         if text.hasPrefix("|") { text = text.dropFirst() }
@@ -477,14 +440,11 @@ struct MDBlockParser {
         return cells
     }
 
-    /// Whether `line` starts a block that interrupts a paragraph.
     static func interruptsParagraph(_ line: Line) -> Bool {
         if fence(line) != nil || atxHeading(line) != nil || isBlockQuote(line) || isThematicBreak(line) { return true }
         if let marker = listMarker(line), !marker.isEmpty, !marker.ordered || marker.start == 1 { return true }
         return false
     }
-
-    // MARK: Parsing
 
     mutating func parse(_ lines: [Line], depth: Int) -> [MDBlock] {
         var blocks: [MDBlock] = []
@@ -557,7 +517,7 @@ struct MDBlockParser {
                         inner.append(rest)
                     } else if !Self.isBlank(current), let last = inner.last, !Self.isBlank(last),
                               !Self.interruptsParagraph(current), Self.fence(last) == nil {
-                        inner.append(current) // lazy continuation
+                        inner.append(current)
                     } else {
                         break
                     }
@@ -632,7 +592,7 @@ struct MDBlockParser {
                 let dropped = Self.dropIndent(line, width)
                 if !loose, sawBlank, currentHasContent, lineIndent - width < 4,
                    Self.listMarker(dropped) == nil {
-                    loose = true // two blocks of one item separated by a blank line
+                    loose = true
                 }
                 current.append(dropped)
                 currentHasContent = true
@@ -651,7 +611,7 @@ struct MDBlockParser {
                 continue
             }
             if !sawBlank, let last = current.last, !Self.isBlank(last), !Self.interruptsParagraph(line) {
-                current.append(Self.trimmed(line)) // lazy continuation
+                current.append(Self.trimmed(line))
                 currentHasContent = true
                 index += 1
                 continue
@@ -677,7 +637,6 @@ struct MDBlockParser {
         return MDList(ordered: first.ordered, start: first.start, loose: loose, items: parsed)
     }
 
-    /// `[label]: destination "title"` on one line.
     private static func referenceDefinition(_ line: Line) -> (label: String, reference: MDReference)? {
         guard line.count <= 5_120, indent(line) <= 3 else { return nil }
         let text = string(trimmed(line))
@@ -709,9 +668,6 @@ struct MDBlockParser {
     }
 }
 
-// MARK: Writing
-
-/// Each append spends its output budget before growing the chapter buffer.
 struct MDOutput {
     private(set) var html = ""
     private(set) var remaining: Int
@@ -870,7 +826,6 @@ struct MDWriter {
     }
 }
 
-/// GitHub-style heading anchors: lowercased, punctuation dropped, spaces to hyphens, deduplicated.
 struct MDSlugger {
     private var seen: Set<String> = []
     private var nextSuffix: [String: Int] = [:]
@@ -901,9 +856,7 @@ struct MDSlugger {
     }
 }
 
-/// Text helpers shared by the Markdown renderer, highlighter and diagram renderer.
 enum MDText {
-    /// XML-escapes `text` and drops characters XML 1.0 forbids.
     static func escape(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
@@ -948,7 +901,6 @@ enum MDText {
         }
     }
 
-    /// Backslash escapes and entity references resolved.
     static func unescaped(_ text: String) -> String {
         let scalars = Array(text.unicodeScalars)
         var result = String.UnicodeScalarView()
@@ -977,7 +929,6 @@ enum MDText {
         "sect": "§", "para": "¶", "plusmn": "±", "frac12": "½", "le": "≤", "ge": "≥", "ne": "≠", "infin": "∞",
     ]
 
-    /// A decoded entity at `index` (`&name;`, `&#123;`, `&#x1F;`) and its source length.
     static func entity(_ scalars: [Unicode.Scalar], at index: Int) -> (String, Int)? {
         var end = index + 1
         while end < scalars.count, end - index <= 32, scalars[end] != ";" {

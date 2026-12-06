@@ -21,7 +21,7 @@ public enum ComicImageCorrectionPreset: String, Codable, CaseIterable, Sendable,
         return (display, source, false)
     }
 
-    /// An affine RGB transform followed by clamping, in normalized sRGB.
+    // Supply normalized sRGB components.
     public struct Tone: Sendable {
         public let red: SIMD3<Double>
         public let green: SIMD3<Double>

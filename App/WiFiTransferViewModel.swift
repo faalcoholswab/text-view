@@ -7,7 +7,6 @@ import ReaderCore
 import TransferKit
 import UIKit
 
-/// The metadata backup download was refused because Wi-Fi download is Pro.
 private struct WiFiDownloadRequiresPro: LocalizedError {
     var errorDescription: String? {
         String(localized: "Wi-Fi로 내려받기는 Pro 기능이에요. 파일 보내기는 무료로 쓸 수 있어요.")
@@ -38,7 +37,6 @@ final class WiFiTransferViewModel: Identifiable {
 
     var canReissuePIN: Bool { isRunning && pin == nil && server?.canReissuePIN == true }
 
-    // The temp directory and idle timer are shared even if two scenes show the sheet.
     private static var workspaceInUse = false
     private static let temporaryDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("WiFiTransfer", isDirectory: true)
@@ -51,7 +49,6 @@ final class WiFiTransferViewModel: Identifiable {
     private let library: LibrarySession
     @ObservationIgnored private var server: WiFiTransferServer?
     @ObservationIgnored private var session: UUID?
-    /// Whether this transfer holds `ReaderScreenAwake`, so each start releases it exactly once.
     @ObservationIgnored private var holdsScreenAwake = false
     @ObservationIgnored private var pendingImport: (id: UUID, task: Task<TransferUploadOutcome, Never>)?
 
@@ -83,7 +80,6 @@ final class WiFiTransferViewModel: Identifiable {
             Task { @MainActor in
                 guard let self, self.session == current else { return }
                 self.server?.pinDidChange(newPIN)
-                // Read the newest PIN rather than replaying potentially reordered callbacks.
                 self.pin = self.server?.pin
             }
         })
@@ -136,7 +132,6 @@ final class WiFiTransferViewModel: Identifiable {
         if draining.isEmpty {
             Self.releaseWorkspace()
         } else {
-            // The importer and router may still be unwinding file I/O after cancellation.
             Task {
                 for task in draining { await task.value }
                 Self.releaseWorkspace()
@@ -194,12 +189,10 @@ final class WiFiTransferViewModel: Identifiable {
         guard session == current else { throw CancellationError() }
     }
 
-    /// Downloading books and the metadata backup over Wi-Fi is Pro; uploading stays free.
     private var allowsDownload: Bool { ProAccessSnapshot.shared.allows(.wifiDownload) }
 
     private func listTransferBooks(session current: UUID) async throws -> [TransferLibraryBook] {
         try requireTransferSession(current)
-        // Without Pro the browser shows an empty download list; uploads keep working.
         guard allowsDownload else { return [] }
         let store = try await library.store()
         let books = try await store.wifiTransferBooks()
@@ -220,7 +213,6 @@ final class WiFiTransferViewModel: Identifiable {
     private func transferBackup(session current: UUID) async throws -> Data {
         try requireTransferSession(current)
         guard allowsDownload else { throw WiFiDownloadRequiresPro() }
-        // Wi-Fi exports metadata only; neither reading history nor vault books are served over LAN.
         let saved = UserDefaults.standard.data(forKey: "textview.viewer-settings.v1")
         let settings = saved.flatMap { try? JSONDecoder().decode(ViewerSettings.self, from: $0) } ?? ViewerSettings()
         let store = try await library.store()

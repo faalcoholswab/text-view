@@ -212,13 +212,13 @@ public struct TransferHTTPRequestParser: Sendable {
 
         let versionSlice = Array(versionBytes)
         guard versionSlice.count == 8,
-              versionSlice[0] == 0x48, // H
-              versionSlice[1] == 0x54, // T
-              versionSlice[2] == 0x54, // T
-              versionSlice[3] == 0x50, // P
-              versionSlice[4] == 0x2F, // /
+              versionSlice[0] == 0x48,
+              versionSlice[1] == 0x54,
+              versionSlice[2] == 0x54,
+              versionSlice[3] == 0x50,
+              versionSlice[4] == 0x2F,
               versionSlice[5] >= 0x30 && versionSlice[5] <= 0x39,
-              versionSlice[6] == 0x2E, // .
+              versionSlice[6] == 0x2E,
               versionSlice[7] >= 0x30 && versionSlice[7] <= 0x39 else {
             throw TransferHTTPParseError.malformedRequestLine
         }
@@ -337,7 +337,6 @@ public struct TransferHTTPRequestParser: Sendable {
         } else {
             let colon = bytes.firstIndex(of: 0x3A) ?? bytes.count
             guard colon > 0, isURIComponent(bytes[..<colon], allowing: {
-                // A comma could combine multiple Host field values.
                 $0 != 0x2C && isURINameCharacter($0)
             }) else { return false }
             port = bytes[colon...]
@@ -400,7 +399,6 @@ public struct TransferHTTPRequestParser: Sendable {
         return true
     }
 
-    // URI unreserved and sub-delimiter characters (RFC 3986).
     private static func isURINameCharacter(_ byte: UInt8) -> Bool {
         switch byte {
         case 0x21, 0x24, 0x26...0x2E, 0x30...0x39, 0x3B, 0x3D, 0x41...0x5A, 0x5F, 0x61...0x7A, 0x7E:

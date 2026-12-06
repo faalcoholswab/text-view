@@ -1,8 +1,6 @@
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
-/// The attaching view is not hit-testable; its recognizer watches the whole window, including
-/// full-screen covers and UIKit/WebKit content, without winning or delaying a gesture.
 @MainActor
 struct ReadingInteractionObserver: UIViewRepresentable {
     let onInteraction: () -> Void

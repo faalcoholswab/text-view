@@ -85,7 +85,6 @@ final class EntitlementResolverTests: XCTestCase {
             resolve(EntitlementInputs(revokedTransactions: [lifetime(ownership: .familyShared, revoked: refundDate)])),
             .free(.revoked(refundDate))
         )
-        // A revocation seen on Transaction.updates overrides a stale entitlement snapshot.
         XCTAssertEqual(
             resolve(EntitlementInputs(currentEntitlements: [lifetime()], revokedTransactions: [lifetime(revoked: refundDate)])),
             .free(.refunded(refundDate))
@@ -107,7 +106,6 @@ final class EntitlementResolverTests: XCTestCase {
         XCTAssertEqual(grant.product, .annual)
         XCTAssertEqual(EntitlementResolver.reconciledRevocations(inputs.revokedTransactions, with: inputs), [])
 
-        // Lifetime: refunded, then bought again.
         let lifetimeInputs = EntitlementInputs(currentEntitlements: [lifetime(2)], revokedTransactions: [lifetime(1, revoked: refundDate)])
         XCTAssertEqual(resolve(lifetimeInputs), .pro(ProGrant(product: .lifetime, source: .lifetime, ownership: .purchased)))
         XCTAssertEqual(EntitlementResolver.reconciledRevocations(lifetimeInputs.revokedTransactions, with: lifetimeInputs), [])
@@ -118,14 +116,12 @@ final class EntitlementResolverTests: XCTestCase {
         let refunded = lifetime(revoked: refundDate)
         let alone = EntitlementInputs(revokedTransactions: [refunded, refunded])
         XCTAssertEqual(EntitlementResolver.reconciledRevocations(alone.revokedTransactions, with: alone), [refunded])
-        // A refunded older renewal never revokes the chain's current renewal.
         let oldRenewal = annual(10, expires: now - 300 * day, revoked: refundDate)
         let current = annual(12, expires: now + 60 * day)
         XCTAssertEqual(
             resolve(EntitlementInputs(currentEntitlements: [current], revokedTransactions: [oldRenewal])),
             .pro(ProGrant(product: .annual, source: .annual, ownership: .purchased, expirationDate: now + 60 * day))
         )
-        // Unverified revocations are not kept.
         let unverified = lifetime(revoked: refundDate, verification: .unverified)
         XCTAssertEqual(EntitlementResolver.reconciledRevocations([unverified], with: EntitlementInputs()), [])
     }
@@ -197,7 +193,6 @@ final class EntitlementResolverTests: XCTestCase {
         let expired = annual(expires: expiry)
         XCTAssertEqual(resolve(EntitlementInputs(subscriptionStatuses: [status(.expired, expired)])),
                        .free(.expired(expiry)))
-        // A "subscribed" status whose period already ended (renewal not fetched yet) counts as expired.
         XCTAssertEqual(resolve(EntitlementInputs(subscriptionStatuses: [status(.subscribed, expired)])),
                        .free(.expired(expiry)))
         let refunded = annual(expires: now + day, revoked: now - day)
@@ -229,6 +224,21 @@ final class EntitlementResolverTests: XCTestCase {
             status(.subscribed, shared), status(.subscribed, own),
         ])) else { return XCTFail("expected Pro") }
         XCTAssertEqual(ownWins.ownership, .purchased)
+    }
+
+    func testCurrentRenewalStatusPreservesAutoRenewDecisionWhenOlderStatusAlsoArrives() {
+        let previous = annual(10, expires: now - day)
+        let expiration = now + 300 * day
+        var renewal = annual(11, expires: expiration)
+        renewal.purchaseDate = now - day
+        let inputs = EntitlementInputs(currentEntitlements: [renewal], subscriptionStatuses: [
+            status(.inBillingRetryPeriod, previous), status(.subscribed, renewal, renews: false),
+        ])
+
+        XCTAssertEqual(resolve(inputs), .pro(ProGrant(
+            product: .annual, source: .annual, ownership: .purchased, billing: .active,
+            expirationDate: expiration, willAutoRenew: false
+        )))
     }
 
     func testEntitlementWithoutStatusStillCountsUntilExpiry() {

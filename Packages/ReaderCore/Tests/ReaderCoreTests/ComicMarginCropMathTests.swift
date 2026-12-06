@@ -15,8 +15,6 @@ final class ComicMarginCropMathTests: XCTestCase {
         XCTAssertEqual(actual.right, expected.right, accuracy: accuracy, "right", file: file, line: line)
     }
 
-    // MARK: Clamping
-
     func testClampLimitsEachSideAndKeepsHalfOfThePage() {
         let clamped = ComicMarginCropMath.clamped(ComicCropInsets(top: 0.4, left: -0.1, bottom: 0.3, right: .nan))
         assertInsets(clamped, ComicCropInsets(top: 0.25, left: 0, bottom: 0.25, right: 0))
@@ -33,8 +31,6 @@ final class ComicMarginCropMathTests: XCTestCase {
         XCTAssertEqual(rect.height, 0.7, accuracy: accuracy)
     }
 
-    // MARK: Harmonization
-
     func testHarmonizedCropWithoutNeighboursIsTheClampedCrop() {
         let own = ComicCropInsets(top: 0.1, left: 0.3, bottom: 0.1, right: 0.1)
         assertInsets(
@@ -44,9 +40,9 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testHarmonizedCropUsesTheLeastAggressiveNeighbourScale() {
-        let current = ComicCropInsets(top: 0.1, left: 0.2, bottom: 0.1, right: 0.2) // 60% wide, 80% tall
-        let previous = ComicCropInsets(top: 0.05, left: 0.1, bottom: 0.05, right: 0.1) // 80% wide, 90% tall
-        let next = ComicCropInsets(top: 0.15, left: 0.15, bottom: 0.15, right: 0.15) // 70% wide, 70% tall
+        let current = ComicCropInsets(top: 0.1, left: 0.2, bottom: 0.1, right: 0.2)
+        let previous = ComicCropInsets(top: 0.05, left: 0.1, bottom: 0.05, right: 0.1)
+        let next = ComicCropInsets(top: 0.15, left: 0.15, bottom: 0.15, right: 0.15)
         let result = ComicMarginCropMath.harmonizedCrop(current: current, previous: previous, next: next)
         assertInsets(result, ComicCropInsets(top: 0.05, left: 0.1, bottom: 0.05, right: 0.1))
         XCTAssertEqual(result.remainingWidth, 0.8, accuracy: accuracy)
@@ -54,7 +50,6 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testHarmonizedCropShiftsTowardTheSideWithSpareMargin() {
-        // Content hugs the left edge; widening to 90% must take everything from the right.
         let current = ComicCropInsets(top: 0, left: 0.02, bottom: 0, right: 0.2)
         let neighbour = ComicCropInsets(top: 0, left: 0.05, bottom: 0, right: 0.05)
         let result = ComicMarginCropMath.harmonizedCrop(current: current, previous: neighbour, next: nil)
@@ -68,7 +63,6 @@ final class ComicMarginCropMathTests: XCTestCase {
         let right = ComicMarginCropMath.harmonizedCrop(current: b, previous: a, next: nil)
         XCTAssertEqual(left.remainingWidth, right.remainingWidth, accuracy: accuracy)
         XCTAssertEqual(left.remainingHeight, right.remainingHeight, accuracy: accuracy)
-        // The harmonized crop never cuts into a page's own content.
         XCTAssertLessThanOrEqual(right.left, b.left + accuracy)
         XCTAssertLessThanOrEqual(right.top, b.top + accuracy)
     }
@@ -82,8 +76,8 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testUnifiedCropsGiveFacingPagesOneScaleWithinTheirOwnCrops() {
-        let left = ComicCropInsets(top: 0.1, left: 0.1, bottom: 0.1, right: 0.1) // 80% × 80%
-        let right = ComicCropInsets(top: 0.2, left: 0.05, bottom: 0.2, right: 0.25) // 70% wide, 60% tall
+        let left = ComicCropInsets(top: 0.1, left: 0.1, bottom: 0.1, right: 0.1)
+        let right = ComicCropInsets(top: 0.2, left: 0.05, bottom: 0.2, right: 0.25)
         let unified = ComicMarginCropMath.unifiedCrops([left, right])
         XCTAssertEqual(unified.count, 2)
         assertInsets(unified[0], left)
@@ -104,9 +98,6 @@ final class ComicMarginCropMathTests: XCTestCase {
         assertInsets(result, ComicCropInsets(top: 0, left: 0.25, bottom: 0, right: 0.05))
     }
 
-    // MARK: Detection
-
-    /// A `width × height` page of `background` with a `content` block covering the given pixel ranges.
     private func page(
         width: Int, height: Int, background: UInt8 = 255, content: UInt8 = 0, rows: Range<Int>, columns: Range<Int>
     ) -> [UInt8] {
@@ -130,7 +121,6 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testFullBleedAndBlankPagesAreNotCropped() {
-        // Artwork runs off the left half of the page, so the border is not one background tone.
         let full = page(width: 64, height: 64, rows: 0..<64, columns: 0..<32)
         XCTAssertEqual(ComicMarginCropMath.detectInsets(gray: full, width: 64, height: 64, aggressive: true), .zero)
         let blank = [UInt8](repeating: 250, count: 64 * 64)
@@ -140,7 +130,6 @@ final class ComicMarginCropMathTests: XCTestCase {
 
     func testAggressiveModeIgnoresLightNoise() {
         var pixels = page(width: 200, height: 200, rows: 41..<161, columns: 41..<161)
-        // A few dust specks and a faint smudge in the top margin.
         for x in [5, 90, 150] { pixels[10 * 200 + x] = 0 }
         for x in 60..<70 { pixels[20 * 200 + x] = 215 }
         let normal = ComicMarginCropMath.detectInsets(gray: pixels, width: 200, height: 200, aggressive: false)
@@ -150,7 +139,6 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testTallPageMarginsAreSafeForEveryBand() {
-        // An 800 × 30000 strip would be 7 × 256 px in one copy; bands keep 64 columns each.
         func band(_ columns: Range<Int>?, rows: Range<Int> = 0..<32) -> ComicGrayBand {
             let pixels = columns.map { page(width: 64, height: 32, rows: rows, columns: $0) }
                 ?? [UInt8](repeating: 255, count: 64 * 32)
@@ -160,10 +148,7 @@ final class ComicMarginCropMathTests: XCTestCase {
             band(nil), band(10..<50, rows: 8..<32), band(nil), band(5..<56), band(20..<30, rows: 0..<20), band(nil),
         ]
         let insets = ComicMarginCropMath.detectBandedInsets(bands: bands, aggressive: false)
-        // The widest band (columns 5…55) sets both sides; content runs from row 40 to row 147 of
-        // 192. One analysis pixel of margin stays on every side.
         assertInsets(insets, ComicCropInsets(top: 39.0 / 192, left: 4.0 / 64, bottom: 43.0 / 192, right: 7.0 / 64))
-        // Vertical reading keeps only the side margins.
         assertInsets(
             insets.map(ComicMarginCropMath.horizontalOnly),
             ComicCropInsets(top: 0, left: 4.0 / 64, bottom: 0, right: 7.0 / 64)
@@ -179,13 +164,10 @@ final class ComicMarginCropMathTests: XCTestCase {
     }
 
     func testThinRuleInAnOtherwiseBlankLeadingBandIsKept() {
-        // One dark row in a 256-row band: every column holds a single differing pixel, within the
-        // column test's noise allowance, but the row test sees it.
         let rule = ComicGrayBand(gray: page(width: 64, height: 256, rows: 100..<101, columns: 10..<54), width: 64, height: 256)
         let art = ComicGrayBand(gray: page(width: 64, height: 256, rows: 0..<256, columns: 5..<56), width: 64, height: 256)
         let insets = ComicMarginCropMath.detectBandedInsets(bands: [rule, art], aggressive: false)
         assertInsets(insets, ComicCropInsets(top: 99.0 / 512, left: 4.0 / 64, bottom: 0, right: 7.0 / 64))
-        // The rule alone sets the sides from its own extent.
         assertInsets(
             ComicMarginCropMath.detectBandedInsets(bands: [rule], aggressive: false),
             ComicCropInsets(top: 99.0 / 256, left: 9.0 / 64, bottom: 154.0 / 256, right: 9.0 / 64)

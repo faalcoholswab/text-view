@@ -1,10 +1,5 @@
 import Foundation
 
-/// Converts a FictionBook 2 document into a `ConvertedBook`: `<description>` metadata (title,
-/// authors, language, cover), one chapter per top-level `<section>` of the main `<body>` (nested
-/// sections become headings and TOC entries), further bodies (notes, comments) as chapters of
-/// their own, and `<binary>` base64 images as package images. XML is read with the bounded
-/// tokenizer, which never expands entities; UTF-8, UTF-16, windows-1251/1252 and Latin-1 are read.
 public enum FB2Parser {
     public static func convert(fileURL: URL, limits: ConvertedBookLimits = .standard) throws -> ConvertedBook {
         try convert(data: limits.readInput(fileURL), limits: limits)
@@ -50,7 +45,6 @@ private struct FB2Converter {
     private var chapterByID: [String: Int] = [:]
     private var toc: [ConvertedBook.TOCEntry] = []
     private var generatedIDs = 0
-    /// The chapter `render` is producing; section ids are keyed per chapter.
     private var currentChapter = 0
 
     init(book: MarkupElement, limits: ConvertedBookLimits, textOnly: Bool) {
@@ -63,11 +57,9 @@ private struct FB2Converter {
         }
     }
 
-    /// A chapter before rendering: its root nodes, title, and heading level of its own title.
     struct Plan {
         var title: String
         var nodes: [MarkupElement]
-        /// The section rendered as the chapter itself (its title becomes `<h1>`), if any.
         var isSection: Bool
     }
 
@@ -81,14 +73,12 @@ private struct FB2Converter {
 
         let plans = try chapterPlans()
 
-        // First pass: ids (for note links) and the table of contents.
         var sectionIDs: [ObjectKey: String] = [:]
         for (index, plan) in plans.enumerated() {
             if !plan.isSection {
                 toc.append(ConvertedBook.TOCEntry(title: plan.title.isEmpty ? "\(index + 1)장" : plan.title, depth: 0, chapterIndex: index))
             }
             for (offset, node) in plan.nodes.enumerated() {
-                // Notes and comments are one TOC entry; their many small sections are not listed.
                 self.index(node, chapter: index, depth: 0, path: [offset], addsTOC: plan.isSection, sectionIDs: &sectionIDs)
             }
         }
@@ -142,14 +132,11 @@ private struct FB2Converter {
         return ConvertedBook.Chapter(title: title, body: body)
     }
 
-    /// Sections are value types; their position (path of child indices) identifies them.
     struct ObjectKey: Hashable {
         let chapter: Int
         let path: [Int]
     }
 
-    /// `path`: the plan node's offset, then the offset of each nested section among its parent's
-    /// sections; `render` walks the same way.
     private mutating func index(
         _ element: MarkupElement, chapter: Int, depth: Int, path: [Int], addsTOC: Bool,
         sectionIDs: inout [ObjectKey: String]
@@ -193,8 +180,6 @@ private struct FB2Converter {
         generatedIDs += 1
         return "tv-section-\(generatedIDs)"
     }
-
-    // MARK: Rendering
 
     private mutating func render(
         _ element: MarkupElement, depth: Int, headingLevel: Int, path: [Int], sectionIDs: [ObjectKey: String],
@@ -277,7 +262,6 @@ private struct FB2Converter {
         case "table":
             renderTable(element, depth: depth, into: &output)
         default:
-            // Unknown block containers keep their content.
             Self.anchor(for: element, into: &output)
             for child in element.childElements {
                 render(child, depth: depth + 1, headingLevel: headingLevel, path: path, sectionIDs: sectionIDs, into: &output)
@@ -385,14 +369,12 @@ private struct FB2Converter {
         return "<img src=\"\(XHTMLText.escape(ConvertedBook.resourceHref(path)))\" alt=\"\(XHTMLText.escape(alt))\"/>"
     }
 
-    /// The package path of the `<binary>` an `#id` href names.
     private mutating func image(for href: String) -> String? {
         guard href.hasPrefix("#") else { return nil }
         let id = String(href.dropFirst())
         if let existing = resources.path(forKey: id) { return existing }
         guard !resources.hasAttempted(id), let binary = binaries[id] else { return nil }
-        // FB2 <binary> has a text payload. Count its raw bytes without allocating a decoded
-        // buffer and reserve the attempt before joining or base64 decoding.
+        // Charge raw base64 bytes before joining or decoding them.
         let rawBytes = binary.children.reduce(0) { sum, node in
             if case let .text(text) = node { return sum + text.utf8.count }
             return sum
@@ -407,7 +389,6 @@ private struct FB2Converter {
         }
     }
 
-    /// `l:href` / `xlink:href` (any prefix).
     private static func href(_ element: MarkupElement) -> String? {
         element.attribute("href")
     }

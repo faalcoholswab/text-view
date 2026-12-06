@@ -18,3 +18,5 @@ Payload/
 .DS_Store
 ._*
 __MACOSX/
+
+/scripts/__pycache__/

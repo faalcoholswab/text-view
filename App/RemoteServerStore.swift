@@ -51,7 +51,6 @@ final class RemoteServerStore {
             defer { withExtendedLifetime(permit) {} }
             try await load()
         } catch {
-            // load() records disk errors; a cancelled waiter does not alter the published state.
         }
     }
 
@@ -115,7 +114,6 @@ final class RemoteServerStore {
         return library
     }
 
-    /// For testing unsaved editor input without touching disk or the Keychain.
     func makeLibrary(for server: RemoteServer, credential: RemoteCredential?) throws -> any RemoteLibrary {
         guard RemoteLibraryCapabilities.supports(server.kind) else {
             throw RemoteLibraryError.unsupportedBackend(server.kind)
@@ -124,7 +122,7 @@ final class RemoteServerStore {
                                          smbTransport: RemoteLibraryCapabilities.smbTransport)
     }
 
-    /// Called off every actor by progress sync; it caches the client so Kavita keeps its bearer.
+    // Reuse the client across progress syncs so Kavita retains its bearer token.
     nonisolated static func progressServer(for origin: RemoteOriginStore.Origin)
         throws -> (RemoteServer, RemoteCredential?) {
         guard let server = try readFile().first(where: { origin.matches($0) }) else {

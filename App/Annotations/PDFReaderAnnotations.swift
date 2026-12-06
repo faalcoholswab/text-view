@@ -6,7 +6,6 @@ import UIKit
 
 @MainActor
 enum PDFReaderAnchor {
-    /// Versioned data in the existing PDF snippet field; untagged legacy snippets still resolve.
     private static let quoteAnchorTag = "\u{0}text-view.pdf-quote.v1:"
 
     static func capture(_ selection: PDFSelection, in document: PDFDocument) -> ReaderAnnotationSelection? {
@@ -75,7 +74,6 @@ enum PDFReaderAnchor {
     }
 }
 
-/// Owns only this reader's transient markup. Never serializes or saves a `PDFDocument`.
 @MainActor
 final class PDFReaderAnnotationOverlay {
     private struct PageMarkup {

@@ -37,10 +37,6 @@ extension LibraryStoreActor {
         return FullBackupPlan(snapshot: snapshot, sources: sources)
     }
 
-    /// Local books whose file a restore of `backup` has to hash before matching or reusing it: only
-    /// files of the same format and size as a backup entry with a digest
-    /// (`BackupRestoreMatching.contentCheckCandidates`). They are hashed off the writer
-    /// (`FullLibraryBackup.verifyLocalCopies`); the commit only rechecks identities (`verifiedDigests`).
     func restoreContentCheckSources(
         _ backup: LibraryBackupSnapshot, authorization: VaultAuthorization? = nil
     ) throws -> [FullBackupPlan.Source] {
@@ -63,9 +59,6 @@ extension LibraryStoreActor {
         )
     }
 
-    /// Book ID → digest of its file's current bytes, for the checks that still describe the file the
-    /// row references now: the same identity at the row's managed path or, for a linked original, the
-    /// same bookmark and resolved file. Runs on the writer, so the result holds for this commit.
     func verifiedDigests(
         _ books: [BookRecord], localFiles: [UUID: FullLibraryBackup.LocalFileCheck]
     ) -> [UUID: String] {
@@ -87,16 +80,12 @@ extension LibraryStoreActor {
         return result
     }
 
-    /// `localFiles` comes from `FullLibraryBackup.verifyLocalCopies` over `restoreContentCheckSources`;
-    /// a local file without a still-valid check is never reused (the archived file is installed) and
-    /// receives no positions.
     func commitFullBackup(
         _ prepared: PreparedFullBackup, includeSettings: Bool, localFiles: [UUID: FullLibraryBackup.LocalFileCheck] = [:],
         authorization: VaultAuthorization? = nil
     ) throws -> BackupRestoreSummary {
         try Self.checkBackupRestoreAuthorization(authorization)
         try reconcileBackupPublications(excluding: prepared.workspace.directory)
-        // A deleted book's leftover file must not collide with a restored one at the same path.
         reconcileDeletionCleanup()
         let books = try modelContext.fetch(FetchDescriptor<BookRecord>())
         let byID = Dictionary(uniqueKeysWithValues: books.map { ($0.bookID, $0) })
@@ -107,18 +96,13 @@ extension LibraryStoreActor {
         var remapped: [UUID: UUID] = [:]
         var publications: [(record: BookRecord, item: BackupPublication, file: PreparedFullBackup.File)] = []
         var stagedPreferencesID: UUID?
-        // Digests of local files as they are now: hashed off this actor, identities rechecked here.
         let liveDigests = verifiedDigests(books, localFiles: localFiles)
 
         func keepsExisting(_ book: BookRecord, entry: LibraryBackupSnapshot.BookEntry, file: PreparedFullBackup.File) -> Bool {
-            // Never replace a live local file, a linked original or a pending import.
             book.isSecretVault == entry.isSecretVault && book.format == entry.format
                 && book.storageMode == .copied && liveDigests[book.bookID] == file.sha256
         }
 
-        // Exact UUIDs are reserved first. Another visible copy is reused only when its content
-        // matches exactly one remaining archived file and no other copy has it, so the result never
-        // depends on order and distinct entries with identical contents restore separately.
         var reuse: [UUID: UUID] = [:]
         if authorization == nil {
             let entries = source.books.compactMap { entry -> BackupRestoreMatching.ContentRef? in
@@ -150,8 +134,7 @@ extension LibraryStoreActor {
                     continue
                 }
                 if authorization == nil || byID[id] != nil {
-                    // Assign every new locked restore the same fresh-ID policy, whether or not
-                    // the source UUID is occupied by a vault book.
+                    // A locked restore must not reveal a hidden UUID collision.
                     repeat { id = UUID() } while !reserved.insert(id).inserted
                     remapped[entry.bookID] = id
                     snapshot.books[index].bookID = id
@@ -196,7 +179,6 @@ extension LibraryStoreActor {
                 }
             }
             try Self.checkBackupRestoreAuthorization(authorization)
-            // Installed files were verified against the archive digest while unpacking.
             var digests = liveDigests
             for publication in publications { digests[publication.record.bookID] = publication.file.sha256 }
             var summary = try applyBackupMetadata(
@@ -248,7 +230,6 @@ extension LibraryStoreActor {
         for index in result.collections.indices {
             result.collections[index].bookIDs.removeAll { vaultIDs.contains($0) }
         }
-        // Statistics have independent provenance and are filtered when staging the journal.
         return result
     }
 
@@ -275,9 +256,7 @@ extension LibraryStoreActor {
         let ids = Set(try modelContext.fetch(FetchDescriptor<BookRecord>()).map(\.bookID))
         for directory in try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) {
             if let excludedDirectory, LibraryPaths.isSameLocation(directory, excludedDirectory) { continue }
-            // A restore still unpacking or committing in this process owns its folder.
             if BackupWorkspace.isActiveRestore(directory) { continue }
-            // A workspace released during this scan may already have removed its own folder.
             guard try LibraryPaths.itemExists(directory) else { continue }
             guard UUID(uuidString: directory.lastPathComponent) != nil,
                   directory.resolvingSymlinksInPath().path == directory.path,
@@ -307,8 +286,6 @@ extension LibraryStoreActor {
         if let stats = backup.readingStats, authorization != nil || backup.readingStatsProvenance == .publicOnly {
             let transformed: ReadingStats
             if authorization == nil {
-                // Unmatched and hidden books are indistinguishable. Only positively matched
-                // public destinations may contribute a completion under locked restore.
                 let publicIDs = Set(books.lazy.filter { !$0.isSecretVault }.map(\.bookID))
                 let publicMatches = summary.restoredBookIDs.filter { publicIDs.contains($0.value) }
                 transformed = stats.remappingFinishedBooks(publicMatches, keepingOnlyMapped: true)
@@ -316,16 +293,13 @@ extension LibraryStoreActor {
                 transformed = stats.remappingFinishedBooks(summary.restoredBookIDs, excluding: summary.vaultConflictBookIDs)
             }
             summary.readingStatsEntries = transformed.logs.count
-            // Completions of books the restore could not match (or verify, for a locked restore)
-            // are not restored; local public completions stay (`CloudReadingStatsState.restore`).
             summary.skippedCompletions = stats.allFinishedBookIDs.count - transformed.allFinishedBookIDs.count
             restoredStats = transformed
         } else {
             restoredStats = nil
         }
         guard restoredSettings != nil || restoredStats != nil else { return nil }
-        // One journal file: a newer restore must not overwrite (or, on rollback, delete) committed,
-        // still-unapplied preferences. Read-only here, since a save would commit this restore early.
+        // A save here would commit the restore before its preferences journal exists.
         let markers = try modelContext.fetch(FetchDescriptor<PendingPreferencesRecord>())
         do {
             if let pending = try BackupPreferencesJournal.read(), markers.contains(where: { $0.journalID == pending.id }) {
@@ -334,10 +308,8 @@ extension LibraryStoreActor {
         } catch let error as BackupPreferencesError {
             throw error
         } catch is DecodingError where markers.isEmpty {
-            // An uncommitted, malformed journal has no commit marker; discard it so a fresh restore can proceed.
             try BackupPreferencesJournal.discard()
         } catch {
-            // Propagate read errors whenever a pending marker exists (or I/O failed) so committed preferences are never overwritten.
             if !markers.isEmpty { throw BackupPreferencesError.previousPending }
             throw error
         }
@@ -347,21 +319,17 @@ extension LibraryStoreActor {
             preservePrivateReadingStats: restoredStats == nil ? nil : authorization == nil
         )
         try Self.withBackupRestoreAuthorization(authorization) { try BackupPreferencesJournal.write(journal) }
-        // Saved by the caller's catalog commit; rolled back with it.
         modelContext.insert(PendingPreferencesRecord(journalID: journal.id))
         return journal.id
     }
 
-    /// The pending preferences journal, only if its restore committed. Runs on the actor, so it never
-    /// interleaves with a restore between its journal write and catalog save. A journal without its
-    /// marker belongs to a rolled-back restore and is discarded, as are markers without a journal.
+    // Replay must not interleave with a restore's journal write and catalog save.
     func committedBackupPreferences() throws -> BackupPreferencesJournal? {
         let markers = try modelContext.fetch(FetchDescriptor<PendingPreferencesRecord>())
         var journal: BackupPreferencesJournal?
         do {
             journal = try BackupPreferencesJournal.read()
         } catch is DecodingError {
-            // An unreadable journal can never be applied; drop it instead of retrying forever.
             try BackupPreferencesJournal.discard()
             try deletePreferencesMarkers(markers)
             return nil
@@ -374,7 +342,7 @@ extension LibraryStoreActor {
         return journal
     }
 
-    /// Called after both stores acknowledged the journal's contents.
+    // Clear only after both stores acknowledge replay.
     func finishBackupPreferences(_ journalID: UUID) throws {
         try BackupPreferencesJournal.clear(matching: journalID)
         let markers = try modelContext.fetch(FetchDescriptor<PendingPreferencesRecord>())
@@ -397,8 +365,6 @@ extension LibraryStoreActor {
                            uncommittedViewerSettings: uncommittedViewerSettings)
     }
 
-    /// `uncommittedViewerSettings` are the settings store's layer changes not yet saved here
-    /// (`ViewerSettingsStore.uncommittedLayers`), so the backup holds every book's current settings.
     func backupSnapshot(
         settings: ViewerSettings, readingStats: ReadingStats?, includeVault: Bool = false,
         allBooks suppliedBooks: [BookRecord]? = nil, readingStatsProvenance: ReadingStatsBackupProvenance? = nil,
@@ -471,7 +437,6 @@ extension LibraryStoreActor {
                 return seen.insert(localID).inserted ? localID : nil
             }
             if let local {
-                // Preserve local-only books outside the backup's matched set instead of dropping them.
                 for localID in local.snapshot.bookIDs where !matchedLocalIDs.contains(localID) {
                     if seen.insert(localID).inserted { merged.append(localID) }
                 }

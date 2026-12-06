@@ -5,7 +5,6 @@ import SwiftUI
 import TextEngine
 import UIKit
 
-/// What the reader's turn, read-aloud and key paths need from a page view, horizontal or vertical.
 @MainActor
 protocol TextReaderPageSurface: UIView {
     var displayID: Int { get }
@@ -15,23 +14,15 @@ protocol TextReaderPageSurface: UIView {
     func visibleSpeechStart() -> UInt64?
     func prepareForManualPageTurn(chromeVisible: Bool, chromePinned: Bool)
     func setRetainedChrome(_ retained: Bool)
-    /// What a turn in `direction` into another window leaves for that window to animate away.
     func outgoingPicture(turning direction: Int) -> UIView?
-    /// Set when `step` returned false: the source byte the adjacent window starts at (forward) or
-    /// ends at (backward) so spreads stay whole; nil means the window's own edge.
     var windowBoundary: UInt64? { get }
 }
 
 extension TextViewport: TextReaderPageSurface {}
 
-/// Draws one vertical page's Core Text frame, laid out in this view's coordinates (flipped), at
-/// the page's scale (below 1 only for a column larger than the page). Highlights (saved ones and
-/// the word read aloud) are painted behind the glyphs from the frame's own line geometry, so they
-/// change without typesetting the page again.
 @MainActor
 private final class VerticalPageCanvas: UIView {
     struct Highlight: Equatable {
-        /// UTF-16 units of the frame's string.
         let characters: NSRange
         let color: UIColor
     }
@@ -72,11 +63,6 @@ private final class VerticalPageCanvas: UIView {
         context.restoreGState()
     }
 
-    /// Fills the glyphs of each column that show `highlight`'s characters, from the frame's own
-    /// glyph runs (so a run laid out in the other direction marks its own glyphs, not the span
-    /// between two carets). A vertical line runs down from its origin (Core Text coordinates,
-    /// origins relative to the frame path's box), glyph positions measure along it, and its
-    /// glyphs lie between `descent` left and `ascent` right of the origin.
     private func fill(_ highlight: Highlight, of page: TextPageTypesetting.VerticalPage, in context: CGContext) {
         guard highlight.characters.length > 0, let lines = CTFrameGetLines(page.frame) as? [CTLine], !lines.isEmpty else {
             return
@@ -97,7 +83,6 @@ private final class VerticalPageCanvas: UIView {
             _ = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
             let x = box.minX + origin.x
             let y = box.minY + origin.y
-            // Overlapping spans (kerning) are merged so a translucent color is not painted twice.
             spans.sort { $0.start < $1.start }
             var merged: [(start: CGFloat, end: CGFloat)] = []
             for span in spans {
@@ -113,7 +98,6 @@ private final class VerticalPageCanvas: UIView {
         }
     }
 
-    /// The extents along the line of `run`'s glyphs whose clusters hold any of `characters`.
     private static func spans(of run: CTRun, showing characters: NSRange) -> [(start: CGFloat, end: CGFloat)] {
         let count = CTRunGetGlyphCount(run)
         let runRange = CTRunGetStringRange(run)
@@ -127,8 +111,6 @@ private final class VerticalPageCanvas: UIView {
         CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
         CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
         CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
-        // A glyph's cluster runs from its string index to the run's next larger one (glyph order
-        // follows the visual order, which is reversed in a right-to-left run).
         let starts = Array(Set(indices)).sorted()
         var clusterEnds: [CFIndex: CFIndex] = [:]
         var nextStarts: [CFIndex] = Array(starts.dropFirst())
@@ -175,15 +157,6 @@ private final class VerticalPageCanvas: UIView {
     }
 }
 
-/// One loaded window as CJK vertical writing: Core Text columns run top to bottom and stack from
-/// right to left (`kCTFrameProgressionAttributeName` = right to left, `kCTVerticalFormsAttributeName`),
-/// and pages turn right to left. Each page is laid out and drawn by
-/// `TextPageTypesetting.verticalPage`, the function the index measures with, and pages come from
-/// `TextWindowPager` (the book index's once it is ready). Always paged; there is no scrolling.
-///
-/// Core Text has no range selection; a long press looks up the word at that point.
-/// Read-aloud turns to the spoken word's page and paints that word behind its glyphs, as saved
-/// highlights are painted (read-only); VoiceOver reads the shown page and turns pages.
 @MainActor
 final class VerticalTextPageView: UIView, TextReaderPageSurface {
     let displayID: Int
@@ -191,30 +164,21 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     private var style: TextViewportStyle?
     private var needsTypesetting = true
     private var pager: TextWindowPager?
-    /// This document's first pages, cut off the main thread.
     var preparedPages: TextPreparedPages?
-    /// The text areas of the shown pages, in reading order (a spread's first page on the right).
     private var pageRects: [CGRect] = []
     private var pageIndex = 0
     private var pendingOpening: TextOpening?
-    /// The reader's place in the window. Only the opening, an explicit turn and following the
-    /// spoken word move it; every cut (a new page size or style) shows the page holding it.
     private var readingCharacter: Int?
     private var spokenBytes: Range<UInt64>?
     private var annotations: [BookAnnotation] = []
-    /// A spoken word arrived while a layout was due; the next layout paints it whatever it changes.
     private var needsSpeechRedraw = false
     private let canvas = VerticalPageCanvas()
-    /// The second page of a two-page spread, left of the first: only while a spread shows, and
-    /// only as large as its column.
     private var spreadCanvas: VerticalPageCanvas?
     private var slideCover: UIView?
-    /// Spreads start at pages of this parity (`SpreadPaging`).
     private var spreadPairing = 0
     var hasPrecedingWindow = false
     var hasFollowingWindow = false
     private(set) var windowBoundary: UInt64?
-    /// Turns curl the page away (`PageCurlView`) instead of sliding.
     var pageCurl = false
     private var pagesPerScreen: Int { max(1, pageRects.count) }
     private var paginationTask: Task<Void, Never>?
@@ -229,7 +193,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     private var chromeVisible = true
     private var retainedChrome = false
     var progressCover: CGFloat = 0
-    /// The picture of the page a turn left, pushed out by this window's first page.
     var outgoingPage: UIView?
     private let readerTap = UITapGestureRecognizer()
     private let pageSwipes = [UISwipeGestureRecognizer(), UISwipeGestureRecognizer()]
@@ -237,15 +200,12 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     var onPosition: ((UInt64, Bool, Bool) -> Void)?
     var onPage: ((TextWindowPagination) -> TextPagePosition?)?
     var onTap: ((CGPoint) -> Void)?
-    /// Called with true for a swipe toward the left.
     var onSwipe: ((Bool) -> Void)?
     var onToggleChrome: (() -> Bool)?
     var onTurn: ((Int) -> Bool)?
-    /// Read-aloud reached a spread this window ends inside; the window from this page start shows it.
     var onSpeechSpread: ((UInt64) -> Void)?
     var onLookup: ((String) -> Void)?
 
-    /// No selection exists in vertical pages.
     var hasTextInteraction: Bool { false }
 
     private static let transitionKey = "verticalPageTurn"
@@ -255,7 +215,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         super.init(frame: .zero)
         isOpaque = false
         backgroundColor = .clear
-        // A page turn slides both pages side by side; neither shows outside the page.
         clipsToBounds = true
         addSubview(canvas)
         isAccessibilityElement = true
@@ -383,10 +342,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         layoutIfNeeded()
     }
 
-    // MARK: Layout
-
-    /// The shown pages' text areas in reading order: the reader's side margins (a spread's
-    /// columns, its first page on the right, as vertical pages lie), clear of the bars that stay up.
     private func textRects(_ style: TextViewportStyle) -> [CGRect] {
         Self.textRects(
             style, size: bounds.size, top: retainedChrome ? shownTopCover : 0,
@@ -394,7 +349,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         )
     }
 
-    /// The text areas of a view of `size` whose pages clear `top` and `bottom`.
     static func textRects(_ style: TextViewportStyle, size: CGSize, top: CGFloat, bottom: CGFloat) -> [CGRect] {
         let columns = style.columns(forWidth: size.width)
         let height = max(1, size.height - top - bottom)
@@ -407,8 +361,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         super.layoutSubviews()
         if canvas.frame != bounds { canvas.frame = bounds }
         if bounds.width != autoScrollMeasuredWidth {
-            // The dwell measures one page width: a rotation or Split View resize waits out the rest
-            // of the progress made so far against the new width.
             autoScrollMeasuredWidth = bounds.width
             autoScrollMaximumChanged?()
         }
@@ -419,7 +371,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         var recut = false
         if needsTypesetting || pager?.typesetting.pageSize != size {
             needsTypesetting = false
-            // The page area exactly as it is drawn: the index is keyed and cut to it.
             let typesetting = TextPageTypesetting(style: style, vertical: true, pageSize: size)
             if pager?.typesetting != typesetting {
                 stopPagination()
@@ -432,7 +383,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         pageRects = rects
         arrangeSpreadCanvas(rects)
         guard let pager, recut || opening != nil || spreadChanged else {
-            // A spoken word deferred to this layout is painted even when nothing else changed.
             if !followSpokenWord() {
                 if moved { renderPage() } else if needsSpeechRedraw { updateHighlights() }
             }
@@ -447,17 +397,14 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         case .offset(let offset)?: readingCharacter = document.character(atOrAfter: offset)
         case nil: break
         }
-        // Every cut is resolved against the anchor; while read aloud, the spoken word is the anchor.
         let spoken = spokenCharacters()
         if let spoken { readingCharacter = spoken.location }
         if recut || opening != nil {
             spreadPairing = TextViewport.pairing(of: pager)
-            // A turn back arrived: the window's last page closes its spread.
             if opening == .end, !pager.isExact { spreadPairing = SpreadPaging.pairing(endingWith: pager.count) }
         }
         let shownPage = pager.page(containing: readingCharacter ?? 0)
         pageIndex = SpreadPaging.leadingPage(showing: shownPage, pagesPerScreen: pagesPerScreen, pairing: spreadPairing)
-        // A spoken spread this window cannot fill reloads from its start, as following the word does.
         if spoken != nil, case let .followingWindow(from: leading) = SpreadPaging.follow(
             page: shownPage, pagesPerScreen: pagesPerScreen, pairing: spreadPairing,
             hasFollowing: hasFollowingWindow, hasPage: pager.hasPage
@@ -483,15 +430,10 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         spokenBytes.flatMap { document?.characterRange(for: $0) }
     }
 
-    // MARK: Pages
-
-    /// Shows the current page; a nonzero `transition` slides the previous page out beside it.
     private func showPage(transition: Int) {
         guard let pager, pager.hasPage(pageIndex) else { return }
         let outgoing: UIView?
         if transition != 0, bounds.width > 0 {
-            // A turn into this window brings the previous window's picture; a turn inside it
-            // pictures the pages shown now.
             outgoing = outgoingPage ?? (canvas.page != nil ? outgoingPicture(turning: transition) : nil)
         } else {
             outgoing = nil
@@ -514,18 +456,14 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
 
     func outgoingPicture(turning direction: Int) -> UIView? {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        // Pages lie right to left: a forward turn lifts the left edge.
         if pageCurl, let style { return PageCurlView(capturing: self, liftsRightEdge: direction < 0, paper: style.paper) }
         return pageRects.count > 1 ? snapshotView(afterScreenUpdates: false) : canvas.snapshotView(afterScreenUpdates: false)
     }
 
-    /// The canvases of the shown pages, in reading order, with the page index each shows.
     private var shownCanvases: [(canvas: VerticalPageCanvas, page: Int)] {
         [(canvas, pageIndex)] + (spreadCanvas.map { [($0, pageIndex + 1)] } ?? [])
     }
 
-    /// Adds, places or removes the second page's canvas: it covers the second column and half
-    /// the gutter on each side, never the whole view.
     private func arrangeSpreadCanvas(_ rects: [CGRect]) {
         guard rects.count > 1 else {
             spreadCanvas?.removeFromSuperview()
@@ -543,10 +481,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         if spread.frame != frame { spread.frame = frame }
     }
 
-    /// Lays each shown page out with `TextPageTypesetting.verticalPage`, as the cutter measured
-    /// it, from the page start through its paragraph. The frame depends only on the page, its
-    /// area and the style; the spoken word and saved highlights are painted over it
-    /// (`updateHighlights`).
     private func renderPage() {
         for (index, shown) in shownCanvases.enumerated() {
             guard let pager, let style, index < pageRects.count, pager.hasPage(shown.page) else {
@@ -555,11 +489,9 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
                 shown.canvas.spoken = nil
                 continue
             }
-            // The page area in the canvas's own coordinates.
             let rect = pageRects[index].offsetBy(dx: -shown.canvas.frame.minX, dy: -shown.canvas.frame.minY)
             let range = pager.range(shown.page)
             let beginsParagraph = pager.beginsParagraph(at: range.location)
-            // Core Text's origin is bottom-left; the canvas flips its context, so the page area is flipped here.
             let origin = CGPoint(x: rect.minX, y: shown.canvas.bounds.height - rect.maxY)
             var page = pager.typesetting.verticalPage(
                 pager.typesetting.attributedString(
@@ -568,7 +500,7 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
                 origin: origin
             )
             if page.length > range.length {
-                // A page cut here at the window's end: what fits after it is the next window's text.
+                // Core Text may fit context beyond the window edge; drawing it would repeat text.
                 page = pager.typesetting.verticalPage(
                     pager.typesetting.attributedString(pager.text(range), beginsParagraph: beginsParagraph, color: style.text),
                     origin: origin
@@ -579,7 +511,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         updateHighlights()
     }
 
-    /// Paints the spoken word and the saved highlights on the shown pages, without typesetting them.
     private func updateHighlights() {
         needsSpeechRedraw = false
         for shown in shownCanvases {
@@ -589,7 +520,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
                 continue
             }
             let range = pager.range(shown.page)
-            // The frame's string starts at the page start.
             func local(_ characters: NSRange) -> NSRange? {
                 let visible = NSIntersectionRange(characters, range)
                 return visible.length > 0 ? NSRange(location: visible.location - range.location, length: visible.length) : nil
@@ -609,16 +539,12 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         }
     }
 
-    /// Saved highlights of this book, painted read-only (vertical pages have no selection).
     func setAnnotations(_ values: [BookAnnotation]) {
         guard annotations != values else { return }
         annotations = values
         updateHighlights()
     }
 
-    /// Both pages move together, side by side, in this clipped view: one render-server animation of
-    /// `sublayerTransform` carries the canvas and the outgoing picture. Pages lie right to left, so a
-    /// forward turn brings the next page in from the left.
     private func startSlide(_ outgoing: UIView, forward: Bool) {
         let width = bounds.width
         let direction: CGFloat = forward ? -1 : 1
@@ -648,8 +574,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         slideCover = nil
     }
 
-    /// Returns false only at a window edge, where the model loads the adjacent window (from
-    /// `windowBoundary` when a spread would otherwise be split).
     func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> Bool {
         guard let pager, pendingOpening == nil else { return true }
         windowBoundary = nil
@@ -675,9 +599,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         return true
     }
 
-    // This Core Text surface has real pages, not a scrollable canvas. Use one page-width of
-    // travel as its dwell interval, then let the existing pager advance the column layout. Nothing
-    // moves meanwhile, so the controller waits on a deadline rather than display frames.
     private var autoScrollPageProgress: CGFloat = 0
     private var autoScrollMeasuredWidth: CGFloat = 0
     private var autoScrollMaximumChanged: (@MainActor () -> Void)?
@@ -697,8 +618,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         observeMaximum: { [weak self] in self?.autoScrollMaximumChanged = $0 })
     }
 
-    // MARK: Position
-
     private func reportPosition(userMoved: Bool, followingSpeech: Bool = false) {
         guard let document, let pager, pager.hasPage(pageIndex),
               let offset = document.byteOffset(at: pager.range(pageIndex).location) else { return }
@@ -709,12 +628,10 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         let pagination = TextWindowPagination(
             layout: pager.typesetting, byteRange: lower..<upper, pageIndex: pageIndex, pageCount: pager.count,
             pageStartByte: offset, isComplete: pager.isComplete, isExact: pager.isExact,
-            // The stable source place, not the page start: relayouts and replacements reopen there.
             anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen
         )
         let report = userMoved || lastReport.map { $0.offset != offset || $0.atEnd != atEnd } ?? true
         if report { lastReport = (offset, atEnd) }
-        // Layout may run inside a SwiftUI update; publish after it.
         Task { @MainActor [weak self] in
             guard let self else { return }
             if report { onPosition?(offset, userMoved && !followingSpeech, atEnd) }
@@ -730,8 +647,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         return document?.byteOffset(at: pager.range(pageIndex).location)
     }
 
-    /// Follows the spoken word to its page. Before the first layout (or while a new cut is due)
-    /// it is only kept; `layoutSubviews` resolves it against the pages it cuts.
     func setSpokenBytes(_ bytes: Range<UInt64>?) {
         guard bytes != spokenBytes else { return }
         spokenBytes = bytes
@@ -743,8 +658,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         if !followSpokenWord() { updateHighlights() }
     }
 
-    /// Turns to the spoken word's page if it is on another one; true when it turned (and drew).
-    /// A word past the last page (layout context) is the next window's, which the model loads.
     private func followSpokenWord() -> Bool {
         guard let pager, let characters = spokenCharacters(), pager.shows(characters.location) else { return false }
         let page = pager.page(containing: characters.location)
@@ -755,7 +668,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         ) {
         case let .show(leading): pageIndex = leading
         case let .followingWindow(from: leading):
-            // The window ends inside the word's spread: the model reloads from it.
             if let boundary = document?.byteOffset(at: pager.range(leading).location) { onSpeechSpread?(boundary) }
             return false
         default: return false
@@ -765,8 +677,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         reportPosition(userMoved: false, followingSpeech: true)
         return true
     }
-
-    // MARK: Interaction and accessibility
 
     override var accessibilityValue: String? {
         get {
@@ -780,7 +690,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         let step: Int
         switch direction {
-        // Pages lie right to left: content to the left is the next page.
         case .up, .right, .next: step = 1
         case .down, .left, .previous: step = -1
         @unknown default: return false
@@ -793,7 +702,6 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         return true
     }
 
-    /// The book page from the model: with the total only once the index is ready.
     private func announcePage() {
         guard pager != nil, let resolved = bookPagePosition else { return }
         UIAccessibility.post(notification: .pageScrolled, argument: TextViewport.pageAnnouncement(resolved))
@@ -815,15 +723,12 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
     let autoScroll: SmoothAutoScrollController
     let document: TextViewerDocument
     let displayID: Int
-    /// This window's typesetting done off the main thread, if any.
     let prepared: TextPreparedWindow?
     let opening: TextOpening
     let arrival: Int
     let announcesArrival: Bool
-    /// The book continues before or after this window.
     let hasPreceding: Bool
     let hasFollowing: Bool
-    /// Turns curl instead of sliding.
     let curl: Bool
     let speechActive: Bool
     let speechCover: CGFloat

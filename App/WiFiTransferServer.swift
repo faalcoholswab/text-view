@@ -3,7 +3,7 @@ import Foundation
 @preconcurrency import Network
 import TransferKit
 
-/// Shared across Wi-Fi sessions so a vault move also excludes a newly started listener.
+// A vault move must also exclude listeners started during the move.
 enum WiFiTransferVaultAccess {
     static let downloads = TransferDownloadRegistry()
 
@@ -72,7 +72,6 @@ final class WiFiTransferServer {
             (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
             let listener = try NWListener(using: parameters, on: .any)
             self.listener = listener
-            // Both listener callbacks run on the main queue supplied to start().
             listener.stateUpdateHandler = { @Sendable [weak self] state in
                 MainActor.assumeIsolated { self?.receive(state, generation: current) }
             }
@@ -94,7 +93,6 @@ final class WiFiTransferServer {
         }
     }
 
-    /// Network and auth are stopped before returning; the tasks are returned only for disk cleanup.
     func stop() -> [Task<Void, Never>] {
         generation &+= 1
         auth.endSession()
@@ -171,7 +169,6 @@ final class WiFiTransferServer {
     }
 
     func pinDidChange(_ newPIN: String?) {
-        // Startup sets its own deadline. Renew on pairing or local PIN reissue.
         guard let newPIN, newPIN != initialPIN else { return }
         renewIdleDeadline()
     }
@@ -216,7 +213,6 @@ final class WiFiTransferServer {
         idleTimer?.cancel()
         idleTimer = nil
         let clock = idleClock
-        // Active streams suspend the timer; a completed authenticated download renews its deadline.
         guard deadline > clock.now else {
             report(.idleTimeout)
             return
@@ -237,7 +233,6 @@ final class WiFiTransferServer {
         }
         monitor.start(queue: .main)
 
-        // A DHCP address change can leave the same Network.framework path available.
         addressCheck = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -391,8 +386,7 @@ private final class WiFiTransferConnection: TransferConnection, @unchecked Senda
             if case let .complete(head, bodyPrefix)? = try activityParser?.append(data) {
                 activityParser = nil
                 headerDeadline = nil
-                // A prefix can arrive before authentication. Only a subsequent body read
-                // requested by the router proves it accepted the upload token.
+                // A prefix can arrive before authentication; only a router body read proves token acceptance.
                 if head.method == "POST", head.path == "/api/upload" {
                     uploadBodyBytes = bodyPrefix.count
                 }
@@ -413,7 +407,6 @@ private final class WiFiTransferConnection: TransferConnection, @unchecked Senda
         case let .ipv6(address): (bytes, family) = (address.rawValue, AF_INET6)
         default: return nil
         }
-        // The raw bytes exclude the port and interface scope.
         var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         return bytes.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> String? in
             guard let address = source.baseAddress,
@@ -453,7 +446,6 @@ private final class WiFiTransferConnection: TransferConnection, @unchecked Senda
                     self.deadline = self.headerDeadline.map { min(ioDeadline, $0) } ?? ioDeadline
                     self.timer.schedule(deadline: self.deadline)
                     submit { result in
-                        // Cancel/timeout may have already resumed this operation before Network calls back.
                         guard self.pendingID == id else { return }
                         self.pendingID = nil
                         self.failPending = nil

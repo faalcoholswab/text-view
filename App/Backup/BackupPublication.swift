@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 import ReaderCore
 
-/// Until SwiftData saves, a published file is a second link to the protected staged inode.
-/// This makes rollback safe even after a process exit: never remove an unrelated file at the path.
+// Until SwiftData saves, the staged inode identifies published files safe to roll back after a crash.
 struct BackupPublication: Codable, Sendable {
     let book: Book
     let stagedName: String

@@ -1,12 +1,11 @@
 import Foundation
 
 public protocol TransferConnection: AnyObject, Sendable {
-    /// Returns up to maximumLength bytes; nil when the peer closed. Throws on transport failure/cancel.
+    // Return nil only on peer EOF; throw on transport failure or cancellation.
     func receive(maximumLength: Int) async throws -> Data?
     func send(_ data: Data) async throws
-    /// Close the transport and unblock pending I/O. Safe to call repeatedly and concurrently.
+    // Close must unblock I/O and be safe to call repeatedly or concurrently.
     func cancel()
-    /// Peer IP address string (no port), or nil when unknown.
     var remoteHost: String? { get }
 }
 
@@ -340,7 +339,6 @@ public final class TransferHTTPRouter: Sendable {
         } catch {
             return nil
         }
-        // The native form has one field and the issued token is hex; no escapes are needed.
         let field = "token=".utf8
         guard form.starts(with: field) else { return nil }
         let token = form.dropFirst(field.count)
@@ -371,13 +369,10 @@ public final class TransferHTTPRouter: Sendable {
             }
             return !Task.isCancelled
         } catch {
-            // Headers may already be on the wire. Closing leaves an incomplete Content-Length
-            // rather than appending a second HTTP response to the attachment.
+            // After attachment headers are sent, close on failure rather than appending a second HTTP response.
             return false
         }
     }
-
-    // MARK: - Auth
 
     private func handleAuthRequest(
         head: TransferHTTPRequestHead,
@@ -389,8 +384,7 @@ public final class TransferHTTPRouter: Sendable {
             return
         }
 
-        let contentTypeHeader = head.firstHeaderValue(for: "content-type")
-        guard Self.parseMediaType(contentTypeHeader)?.mediaType == "application/json" else {
+        guard Self.parseMediaType(head.firstHeaderValue(for: "content-type"))?.mediaType == "application/json" else {
             await sendErrorJSON(status: 415, message: "application/json 형식의 요청만 허용됩니다.", on: connection)
             return
         }
@@ -420,12 +414,12 @@ public final class TransferHTTPRouter: Sendable {
             return
         }
 
-        guard let pin = extractPIN(from: body, contentTypeHeader: contentTypeHeader) else {
+        guard let payload = try? JSONDecoder().decode(AuthRequestPayload.self, from: body) else {
             await sendErrorJSON(status: 400, message: "PIN 요청 형식이 올바르지 않습니다.", on: connection)
             return
         }
 
-        switch auth.authenticate(pin: pin, client: connection.remoteHost) {
+        switch auth.authenticate(pin: payload.pin, client: connection.remoteHost) {
         case .granted(let token):
             let payload = AuthSuccessPayload(ok: true, token: token)
             await sendJSON(status: 200, payload: payload, on: connection)
@@ -466,18 +460,6 @@ public final class TransferHTTPRouter: Sendable {
             )
         }
     }
-
-    private func extractPIN(from body: Data, contentTypeHeader: String?) -> String? {
-        guard Self.parseMediaType(contentTypeHeader)?.mediaType == "application/json" else {
-            return nil
-        }
-        guard let decoded = try? JSONDecoder().decode(AuthRequestPayload.self, from: body) else {
-            return nil
-        }
-        return decoded.pin
-    }
-
-    // MARK: - Upload
 
     private func handleUploadRequest(
         head: TransferHTTPRequestHead,
@@ -667,7 +649,6 @@ public final class TransferHTTPRouter: Sendable {
         let crlfDashBoundary = Array("\r\n--\(boundary)".utf8)
         var buffer: [UInt8] = []
 
-        // Helper to read more bytes into buffer. Returns false at end of HTTP body.
         func pullMore() async throws -> Bool {
             while true {
                 if Task.isCancelled { throw BodyReadError.cancelled }
@@ -692,7 +673,6 @@ public final class TransferHTTPRouter: Sendable {
                     }
                     guard buffer[1] == 0x0A else { return false }
 
-                    // Discard the epilogue, but require all of Content-Length before import.
                     buffer.removeAll()
                     while try await reader.nextChunk() != nil {}
                     return true
@@ -702,7 +682,6 @@ public final class TransferHTTPRouter: Sendable {
             }
         }
 
-        // 1. Locate first boundary
         let maxPreamble = max(1024, limits.multipartOverheadBytes)
         var confirmedPreamble = 0
         func discardPreamble(_ count: Int) -> Bool {
@@ -714,7 +693,6 @@ public final class TransferHTTPRouter: Sendable {
 
         do {
             var foundFirst = false
-            // Only the delimiter at byte zero can omit its leading CRLF.
             while buffer.count < dashBoundary.count && dashBoundary.starts(with: buffer) {
                 guard try await pullMore() else { break }
             }
@@ -757,7 +735,6 @@ public final class TransferHTTPRouter: Sendable {
                         return
                     }
                 } else {
-                    // The marker has no other CR, so at most one incomplete candidate can remain.
                     let tail = buffer.suffix(crlfDashBoundary.count - 1)
                     let suffixStart = tail.lastIndex(of: 0x0D).flatMap { start in
                         crlfDashBoundary.starts(with: buffer[start...]) ? start : nil
@@ -778,7 +755,6 @@ public final class TransferHTTPRouter: Sendable {
             return
         }
 
-        // 2. Process parts until closing delimiter
         var uploadedFileURL: URL?
         var uploadedFileName: String?
         var uploadedByteCount: UInt64 = 0
@@ -791,7 +767,6 @@ public final class TransferHTTPRouter: Sendable {
 
         do {
             partLoop: while !sawClosingDelimiter {
-                // Parse part headers
                 var partHeaders: [TransferHTTPHeader] = []
                 var partHeaderBytes = 0
 
@@ -876,7 +851,6 @@ public final class TransferHTTPRouter: Sendable {
                     uploadedFileName = validatedName
                 }
 
-                // Stream part body until `\r\n--boundary` + (`\r\n` | `--`)
                 var currentPartBytes: UInt64 = 0
                 let tailKeep = max(0, crlfDashBoundary.count - 1)
 
@@ -924,7 +898,6 @@ public final class TransferHTTPRouter: Sendable {
                             sawClosingDelimiter = true
                             break bodyScanLoop
                         } else {
-                            // False boundary prefix inside payload: write `\r\n--boundary` and keep scanning
                             if !(try await consumePartSlice(buffer[0..<crlfDashBoundary.count])) {
                                 return
                             }
@@ -988,8 +961,6 @@ public final class TransferHTTPRouter: Sendable {
 
         await sendUploadOutcome(outcome, on: connection)
     }
-
-    // MARK: - Validation & Parsing Helpers
 
     private static func isAllowedOrigin(head: TransferHTTPRequestHead, requireOrigin: Bool = false) -> Bool {
         let fetchSites = head.headerValues(for: "sec-fetch-site")
@@ -1295,8 +1266,6 @@ public final class TransferHTTPRouter: Sendable {
         default: return nil
         }
     }
-
-    // MARK: - Response Helpers
 
     private func sendParseError(_ error: TransferHTTPParseError, on connection: some TransferConnection) async {
         switch error {

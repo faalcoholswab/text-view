@@ -1,8 +1,7 @@
 import OSLog
 import WebKit
 
-/// A second barrier behind CSP: only the app's scheme and inline `data:` URLs are allowed,
-/// and the imported-font host is only allowed for font resource loads.
+// The content rules back up CSP; the imported-font host is allowed only for font loads.
 @MainActor
 enum EPUBContentRules {
     private nonisolated static let identifier = "textview.epub-isolation.v2"

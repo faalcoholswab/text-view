@@ -6,8 +6,6 @@ import RemoteKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// App settings: rows that push one screen per topic, each showing its current value.
-/// The reading screens reuse the same field views as the reader's settings sheet.
 @MainActor
 struct SettingsView: View {
     let library: LibrarySession
@@ -402,7 +400,6 @@ private struct SupportedFormatsView: View {
     }
 }
 
-/// Metadata and full-library backup to Files or a WebDAV NAS.
 @MainActor
 struct LibraryBackupSettingsView: View {
     private enum Kind: String, Hashable { case metadata, archive }
@@ -423,8 +420,6 @@ struct LibraryBackupSettingsView: View {
 
     private struct ArchiveExport: Identifiable {
         let workspace: BackupWorkspace
-        /// `workspace.archive`, or a distinct name when files were skipped so that saving it next
-        /// to a complete backup in Files cannot silently take its name.
         let url: URL
         let skipped: Int
         let includesVault: Bool
@@ -439,7 +434,6 @@ struct LibraryBackupSettingsView: View {
     let library: LibrarySession
     let settings: ViewerSettingsStore
     let remoteServers: RemoteServerStore
-    // Passed in, not read from the environment: no ancestor of the settings tab provides it.
     let readingStats: ReadingStatsStore
     let openRemoteLibrary: () -> Void
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
@@ -465,7 +459,6 @@ struct LibraryBackupSettingsView: View {
     @State private var backupNotice: String?
     @State private var backupNoticeUsesVaultAuthorization = false
     @State private var pendingBackup: RestoreSource?
-    /// The pending NAS archive was chosen without checking the other generation (it failed to load).
     @State private var pendingArchiveAlternateUnchecked = false
     @State private var chooseRestoreScope = false
     @State private var selectedNASServerID: UUID?
@@ -973,7 +966,6 @@ struct LibraryBackupSettingsView: View {
             var result: BackupRestoreSummary
             switch source {
             case .metadata:
-                // Positions need the local file's current bytes: hash the candidates off the writer.
                 workLabel = String(localized: "서재의 책 파일을 확인하는 중…")
                 let sources = try await library.store().restoreContentCheckSources(snapshot, authorization: authorization)
                 let localFiles = try await FullLibraryBackup.verifyLocalCopies(sources, authorization: authorization)
@@ -993,8 +985,6 @@ struct LibraryBackupSettingsView: View {
                 progressCoalescer?.stop()
                 progressCoalescer = nil
                 progress = nil
-                // Hash the local files the restore may match or reuse off the writer; the commit only
-                // rechecks their identity.
                 let sources = try await library.store().restoreContentCheckSources(
                     prepared.snapshot, authorization: authorization
                 )

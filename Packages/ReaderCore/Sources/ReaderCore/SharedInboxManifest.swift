@@ -58,7 +58,6 @@ public struct SharedInboxManifest: Codable, Equatable, Sendable {
     <body><h1>공유한 웹 링크</h1><p><a href="
     """
 
-    /// A local, offline bookmark document that can use the existing HTML importer.
     public func webBookmarkHTML() -> Data? {
         guard kind == .webURL, let url, (try? validate()) != nil else { return nil }
         func escape(_ value: String) -> String {
@@ -69,7 +68,6 @@ public struct SharedInboxManifest: Codable, Equatable, Sendable {
         return Data("\(Self.bookmarkHeader)\(escape(originalName))\(Self.bookmarkLinkPrefix)\(link)\">\(link)</a></p></body></html>".utf8)
     }
 
-    /// Recognizes only the exact bookmark document we write, including v1 deliveries.
     public static func webBookmarkURL(in data: Data) -> URL? {
         let header = Data(bookmarkHeader.utf8)
         guard data.count <= SharedInboxFormat.maximumWebBookmarkBytes, data.starts(with: header) else { return nil }

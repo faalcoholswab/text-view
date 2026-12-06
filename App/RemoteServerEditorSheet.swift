@@ -38,7 +38,6 @@ struct RemoteServerEditorSheet: View {
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
-    /// Free: one WebDAV or OPDS server. An existing server keeps working whatever its kind.
     private func serverDecision(for proposed: RemoteServer.Kind) -> GateDecision {
         let isPro = pro.allows(.unlimitedRemoteServers)
         if let editing {
@@ -794,7 +793,6 @@ struct RemoteServerEditorSheet: View {
             if kind == .smb, (try? SMBPath(url: url)) == nil {
                 return .failure(ValidationMessage(String(localized: "서버 주소 뒤에 공유 폴더 이름을 입력해 주세요. 예: \(kind.addressPlaceholder)")))
             }
-            // Allow an existing server to revoke consent, but require opt-in for a new HTTP destination.
             if requireName, credential != nil, url.scheme?.lowercased() == "http", !server.allowsUnencryptedCredentials,
                editing?.endpoint != url || editing?.kind != kind {
                 return .failure(ValidationMessage(RemoteErrorText.message(for: RemoteLibraryError.plaintextCredentialsNotAllowed)))

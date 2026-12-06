@@ -17,7 +17,6 @@ struct TTSReaderSegment: Sendable {
     var endsChapter = false
 }
 
-/// Ranges refer to the original provider text (before symbol filtering), plus its supplied base offset.
 struct TTSReaderPosition: Equatable, Sendable {
     let sourceID: UInt64?
     let segmentRange: NSRange
@@ -123,7 +122,6 @@ final class TTSReaderController {
     @ObservationIgnored private var playbackID = UUID()
     @ObservationIgnored private var registrations: PlaybackRegistrations?
     @ObservationIgnored private var audioSessionActive = false
-    /// This controller's claim on the shared session; nil once released or superseded.
     @ObservationIgnored private var sessionHold: ReaderAudioSessionCoordinator.Hold?
     @ObservationIgnored private var keepAliveEngine: AVAudioEngine?
     @ObservationIgnored private var restoreRouteDisconnectPreference = false
@@ -140,7 +138,6 @@ final class TTSReaderController {
     private var installedVoices: [AVSpeechSynthesisVoice] = []
     @ObservationIgnored private var availableVoices: [TTSVoiceDescriptor] = []
 
-    /// Installed `.premium` voices only, with Korean voices listed first.
     static func installedPremiumVoices() -> [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.quality == .premium }
@@ -230,9 +227,7 @@ final class TTSReaderController {
 
     func useSettings(_ settings: ViewerSettingsStore) { self.settings = settings }
 
-    /// Call once with the latest reader selection before starting speech.
     func useBook(_ book: Book, library: LibrarySession) {
-        // The same book keeps its in-session voice choice; the reader's selection snapshot can be stale.
         guard !isActive, bookID != book.id else { self.library = library; return }
         self.library = library
         bookID = book.id
@@ -273,7 +268,6 @@ final class TTSReaderController {
             try session.setActive(true)
             didActivateAudioSession()
             if session.prefersInterruptionOnRouteDisconnect {
-                // Handle the route notification ourselves, including when the reader opts out.
                 do {
                     try session.setPrefersInterruptionOnRouteDisconnect(false)
                     restoreRouteDisconnectPreference = true
@@ -311,7 +305,6 @@ final class TTSReaderController {
     private func suspendPlayback() {
         guard isActive, !isPaused else { return }
         isPaused = true
-        // Resume at the last reported word; no paused synthesizer needs to hold the audio session.
         invalidateQueue(at: planner.sentenceIndex)
         stopKeepAlive()
         deactivateAudioSession()
@@ -337,7 +330,6 @@ final class TTSReaderController {
         resumeAfterInterruption = false
         suspendedBySynthesizer = false
         isPaused = false
-        // Covers a resume while the next segment is still loading, when speakIfReady returns early.
         startKeepAliveIfNeeded()
         speakIfReady()
         updateNowPlaying()
@@ -351,8 +343,6 @@ final class TTSReaderController {
         loadNextSegment()
     }
 
-    /// The replacement provider first waits for the manually selected page to settle, then
-    /// supplies its first sentence and continues forward from that page on subsequent calls.
     @discardableResult
     func restartForManualPageTurn(
         using provider: @escaping SegmentProvider, previousSegment: SegmentProvider? = nil
@@ -396,7 +386,6 @@ final class TTSReaderController {
     private func seek(to sentence: Int) {
         invalidateQueue(at: sentence)
         resumeOffset = 0
-        // Keep the provider's snapshot valid for both forward and backward jumps in this segment.
         speakIfReady()
         if isPaused, sentences.indices.contains(sentence) {
             let part = sentences[sentence]
@@ -474,33 +463,25 @@ final class TTSReaderController {
         sessionHold = ReaderAudioSessionCoordinator.shared.claim(keeping: sessionHold)
     }
 
-    /// Every path that held the session ends in exactly one `releaseSessionHold()`, and only
-    /// after the pending retry, so nothing reclaims the session before this controller let go.
     private func deactivateAudioSession() {
         guard Self.audioDeactivationRetry == nil else { return }
         guard ownsAudioSession() else { return }
         guard audioSessionActive else {
-            // The system already took the session (an interruption); nothing is left to deactivate.
             releaseSessionHold()
             return
         }
         guard !tryDeactivateAudioSession() else { return }
-        // Keep the controller alive for the single retry even if stopping also closes the reader.
         Self.audioDeactivationRetry = Task {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             guard !Task.isCancelled else { return }
             Self.audioDeactivationRetry = nil
             guard !isActive || isPaused, ownsAudioSession() else { return }
             if audioSessionActive, tryDeactivateAudioSession() { return }
-            // Giving up: the session stays active but is handed over, so no later stop of this
-            // controller may deactivate it under whoever takes it next.
             audioSessionActive = false
             releaseSessionHold()
         }
     }
 
-    /// Whether the shared session is still this controller's to configure. A superseded hold
-    /// (another reader's read-aloud activated since) forgets the session without touching it.
     private func ownsAudioSession() -> Bool {
         if let sessionHold, ReaderAudioSessionCoordinator.shared.holds(sessionHold) { return true }
         sessionHold = nil
@@ -533,7 +514,6 @@ final class TTSReaderController {
 
     private func loadSegment(using provider: @escaping SegmentProvider, landingAtLastParagraph: Bool) {
         isPreparing = true
-        // Loading the next segment is silent; keep background audio alive across the gap.
         startKeepAliveIfNeeded()
         updateNowPlaying()
         let language = bookLanguage
@@ -679,8 +659,7 @@ final class TTSReaderController {
         speakIfReady()
     }
 
-    /// Runs from the first queued sentence until pause, interruption or stop, including the silent
-    /// gaps while the next segment loads, so iOS keeps the app running in the background.
+    // Silent gaps still need audio output to keep iOS from suspending background speech.
     private func startKeepAliveIfNeeded() {
         guard isActive, !isPaused, audioSessionActive, !interrupted, keepAliveEngine == nil else { return }
         let engine = AVAudioEngine()
@@ -722,7 +701,6 @@ final class TTSReaderController {
             position = next
             positionHandler?(next)
         } else if next == nil {
-            // A provider can already have prepared a view snapshot before the first spoken word.
             positionHandler?(nil)
         }
     }
@@ -849,7 +827,7 @@ final class TTSReaderController {
                     interrupted = true
                     resumeAfterInterruption = !isPaused || suspendedBySynthesizer
                     suspendedBySynthesizer = false
-                    audioSessionActive = false // The system already took the session.
+                    audioSessionActive = false
                     suspendPlayback()
                 case .ended:
                     interrupted = false
@@ -952,8 +930,6 @@ final class TTSReaderController {
             let slice = text[start..<end]
             if let first = slice.firstIndex(where: { !$0.isWhitespace }),
                let last = slice.lastIndex(where: { !$0.isWhitespace }) {
-                // Lines joined inside a sentence are spoken as one; a newline becomes a space, which keeps
-                // every UTF-16 offset (each newline scalar is one unit) so word ranges still line up.
                 let space: Unicode.Scalar = " "
                 let part = String(String.UnicodeScalarView(text[first...last].unicodeScalars.map {
                     CharacterSet.newlines.contains($0) ? space : $0
@@ -1036,7 +1012,7 @@ final class TTSReaderController {
     }
 }
 
-/// Populated only on the main actor. Deinit owns the tokens exclusively and can run off-actor.
+// Deinit can run off-actor but owns the observer tokens exclusively.
 private final class PlaybackRegistrations {
     @MainActor var targets: [(MPRemoteCommand, Any)] {
         get { remoteTargets }
@@ -1073,7 +1049,6 @@ private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
     func forget() { active.withLock { $0.removeAll(keepingCapacity: true) } }
 
     private func emit(_ event: Event, for utterance: AVSpeechUtterance) {
-        // Resolve the token while the callback's utterance is still alive.
         let identity = ObjectIdentifier(utterance)
         let token = active.withLock { tokens in
             switch event {

@@ -40,7 +40,6 @@ enum ReaderRemotePairingKeychain {
             kSecValueData as String: try JSONEncoder().encode(value),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
-        // Update the existing pairing and its protection together without deleting the item.
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         var result = status
         if status == errSecItemNotFound {

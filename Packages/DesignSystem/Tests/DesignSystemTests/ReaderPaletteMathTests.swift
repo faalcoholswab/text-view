@@ -8,7 +8,6 @@ final class ReaderPaletteMathTests: XCTestCase {
         XCTAssertEqual(ReaderPaletteMath.contrastRatio(0x000000, 0xFFFFFF), 21, accuracy: 1e-9)
         XCTAssertEqual(ReaderPaletteMath.contrastRatio(0xFFFFFF, 0x000000), 21, accuracy: 1e-9)
         XCTAssertEqual(ReaderPaletteMath.contrastRatio(0x777777, 0x777777), 1, accuracy: 1e-9)
-        // #767676 on white is the well-known 4.54:1 AA boundary gray.
         XCTAssertEqual(ReaderPaletteMath.contrastRatio(0x767676, 0xFFFFFF), 4.54, accuracy: 0.01)
     }
 
@@ -41,7 +40,6 @@ final class ReaderPaletteMathTests: XCTestCase {
             for muted in [colors.secondary, colors.footerText, colors.accent] {
                 XCTAssertGreaterThanOrEqual(ReaderPaletteMath.contrastRatio(muted, sample.background), 4.5, label)
             }
-            // Muted text is actually quieter than the text unless it had to fall back to the text itself.
             XCTAssertLessThanOrEqual(
                 ReaderPaletteMath.contrastRatio(colors.footerText, sample.background),
                 ReaderPaletteMath.contrastRatio(colors.secondary, sample.background) + 1e-9, label
@@ -57,7 +55,6 @@ final class ReaderPaletteMathTests: XCTestCase {
     }
 
     func testLowContrastChoicesFallBackToTheTextColor() {
-        // Text barely distinguishable from the background: muted colors cannot be quieter than the text.
         let colors = ReaderPaletteMath.derive(background: 0x808080, text: 0x8A8A8A)
         let textContrast = ReaderPaletteMath.contrastRatio(0x8A8A8A, 0x808080)
         XCTAssertLessThan(textContrast, 4.5)

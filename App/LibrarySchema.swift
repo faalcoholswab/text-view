@@ -76,8 +76,7 @@ enum LibrarySchemaV1: VersionedSchema {
     }
 }
 
-/// V1 plus library organization. Every V1 attribute keeps its name, type and default; everything new is
-/// optional or defaulted and the new entities start empty, so V1 stores migrate lightweight.
+// Keep V1 attributes unchanged and additions optional or defaulted for lightweight migration.
 enum LibrarySchemaV2: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(2, 0, 0) }
     static var models: [any PersistentModel.Type] {
@@ -101,20 +100,16 @@ enum LibrarySchemaV2: VersionedSchema {
         var bookmarks: [BookmarkRecord] = []
         var contentSHA256: String?
         var folderID: UUID?
-        /// JSON-encoded `[UUID]`; nil reads as no tags.
         var tagIDsData: Data?
         var seriesTitle: String?
         var seriesIndex: Double?
         var author: String?
         var isSecretVault: Bool = false
-        /// `BookStorageMode` raw value.
         var storageModeRaw: String = "copied"
         var customVoiceID: String?
         @Relationship(deleteRule: .cascade, inverse: \AnnotationRecord.book)
         var annotations: [AnnotationRecord] = []
-        /// The last TXT file replacement (UTF-8 conversion or restore) recorded for this book: saved
-        /// with the new encoding, size and remapped positions, so a journal replay knows whether
-        /// that save happened. Optional, so stores without it migrate lightweight.
+        // Save this marker with replacement offsets so journal replay can detect a committed TXT replacement.
         var lastTextReplacementID: UUID?
 
         init(_ book: Book) {
@@ -246,13 +241,10 @@ enum LibrarySchemaV2: VersionedSchema {
     @Model
     final class AnnotationRecord {
         @Attribute(.unique) var annotationID: UUID
-        /// `BookAnnotation.Kind` raw value.
         var kindRaw: String
-        /// JSON-encoded `AnnotationAnchor`.
         var anchorData: Data
         var selectedText: String
         var noteText: String?
-        /// `HighlightColor` raw value.
         var colorRaw: String
         var createdAt: Date
         var updatedAt: Date
@@ -278,12 +270,10 @@ enum LibrarySchemaV2: VersionedSchema {
             updatedAt = annotation.updatedAt
         }
 
-        // An anchor holds only integers and strings, so encoding cannot fail; empty data would read back as unreadable.
         private static func encodedAnchor(_ anchor: AnnotationAnchor) -> Data {
             (try? JSONEncoder().encode(anchor)) ?? Data()
         }
 
-        /// Nil when the stored anchor or kind is unreadable (written by a newer app version).
         func snapshot(bookID: UUID) -> BookAnnotation? {
             guard let kind = BookAnnotation.Kind(rawValue: kindRaw),
                   let anchor = try? JSONDecoder().decode(AnnotationAnchor.self, from: anchorData) else { return nil }
@@ -508,7 +498,6 @@ enum LibrarySchemaV3: VersionedSchema {
     final class CollectionRecord {
         @Attribute(.unique) var collectionID: UUID
         var name: String
-        /// JSON `[UUID]`; nil represents an empty collection.
         var bookIDsData: Data?
         var sortOrder: Int = 0
         var createdAt: Date
@@ -541,8 +530,7 @@ enum LibrarySchemaV3: VersionedSchema {
         }
     }
 
-    /// Commit marker for `BackupPreferencesJournal`: saved in the same transaction as a restore's
-    /// catalog changes, so a journal without its row belongs to a rolled-back restore.
+    // Commit this row with the restore's catalog changes; a journal without it did not commit.
     @Model
     final class PendingPreferencesRecord {
         @Attribute(.unique) var journalID: UUID
@@ -563,8 +551,7 @@ enum LibrarySchemaV4: VersionedSchema {
          LibrarySchemaV3.PendingPreferencesRecord.self]
     }
 
-    // Book and bookmark must be versioned with annotation to keep both inverse relationships
-    // within the same schema. V3 is left intact for stores already written with it.
+    // Version book, bookmark and annotation together so both inverses stay within one schema.
     @Model
     final class BookRecord {
         @Attribute(.unique) var bookID: UUID
@@ -680,7 +667,6 @@ enum LibrarySchemaV4: VersionedSchema {
         var createdAt: Date
         var updatedAt: Date
         var book: BookRecord?
-        /// Local-only provenance for a backup annotation restored under a fresh UUID.
         var restoreSourceAnnotationID: UUID?
 
         init(_ annotation: BookAnnotation) {
@@ -725,15 +711,11 @@ enum LibrarySchemaV5: VersionedSchema {
         LibrarySchemaV4.models + [ViewerSettingsOverrideRecord.self]
     }
 
-    /// One scope's `ViewerSettingsOverride`, keyed by `ViewerSettingsScope.storageKey`. Kept apart
-    /// from `BookRecord` so a series or folder layer can use the same record.
     @Model
     final class ViewerSettingsOverrideRecord {
         @Attribute(.unique) var scopeKey: String
         var settingsData: Data
         var updatedAt: Date
-        /// JSON `[UUID]` of the books last seen using a series or folder layer, so a series rename
-        /// can carry the layer to the new title (`ViewerSettingsLayerLifecycle`).
         var memberBookIDsData: Data?
 
         init(scopeKey: String, settingsData: Data, updatedAt: Date = Date()) {
@@ -757,7 +739,6 @@ typealias AnnotationRecord = LibrarySchemaV4.AnnotationRecord
 typealias CollectionRecord = LibrarySchemaV3.CollectionRecord
 typealias PendingPreferencesRecord = LibrarySchemaV3.PendingPreferencesRecord
 typealias ViewerSettingsOverrideRecord = LibrarySchemaV5.ViewerSettingsOverrideRecord
-/// The schema the library store opens with.
 typealias LibraryCurrentSchema = LibrarySchemaV5
 
 enum LibraryMigrationPlan: SchemaMigrationPlan {
@@ -769,7 +750,6 @@ enum LibraryMigrationPlan: SchemaMigrationPlan {
             MigrationStage.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
             MigrationStage.lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
             MigrationStage.lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
-            // Adds only the override entity; every existing record is carried over as is.
             MigrationStage.lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchemaV5.self)
         ]
     }

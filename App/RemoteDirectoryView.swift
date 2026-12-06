@@ -36,7 +36,6 @@ struct RemoteDirectoryView: View {
     @State private var searchListingRevision = UUID()
     @State private var isLoading = true
     @State private var isRefreshing = false
-    /// Owns `isRefreshing` while a search refresh runs, so a superseding search or clear can release it.
     @State private var searchRefreshToken: UUID?
     @State private var loadFailure: LoadFailure?
     @State private var reloadToken = 0
@@ -467,7 +466,6 @@ struct RemoteDirectoryView: View {
 
     private func streamButton(_ item: RemoteItem) -> some View {
         Button {
-            // Downloading into the library stays free; opening without a copy is Pro.
             self.pro.run(.remoteZipStreaming) {
                 let transport = self.server.kind == .smb ? RemoteLibraryCapabilities.smbTransport : nil
                 self.openRemoteStream(RemoteStreamRequest(server: self.server, item: item, smbTransport: transport))
@@ -1016,7 +1014,6 @@ struct RemoteDirectoryView: View {
                 ) { progress in
                     throttle.submit(progress)
                 }
-                // The book is already committed, even if the user cancels while refreshing.
                 await Task { @MainActor in
                     await library.refreshInventory()
                     library.refreshCatalog()

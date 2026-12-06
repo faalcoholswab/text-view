@@ -72,7 +72,7 @@ final class TransferSessionAuthTests: XCTestCase {
         auth.endSession()
         XCTAssertNil(auth.pin)
         XCTAssertEqual(auth.authenticate(pin: firstPIN), .inactive)
-        auth.endSession() // Idempotent
+        auth.endSession()
 
         let secondPIN = auth.startSession()
         XCTAssertEqual(secondPIN.count, 6)
@@ -182,15 +182,12 @@ final class TransferSessionAuthTests: XCTestCase {
             XCTAssertEqual(auth.authenticate(pin: wrongPIN, client: client), .rejected(remainingAttempts: 5 - attempt))
         }
 
-        // 5th wrong attempt locks for 30s
         XCTAssertEqual(auth.authenticate(pin: wrongPIN, client: "192.0.2.5"), .locked(retryAfterSeconds: 30))
 
-        // Even the correct PIN is rejected while locked
         clock.advance(by: 10)
         XCTAssertEqual(auth.authenticate(pin: pin, client: "192.0.2.6"), .locked(retryAfterSeconds: 20))
         XCTAssertEqual(auth.pin, pin)
 
-        // Lockout expires after 30s
         clock.advance(by: 20)
         if case .granted(let token) = auth.authenticate(pin: pin) {
             XCTAssertTrue(auth.isValid(token: token))
@@ -198,14 +195,12 @@ final class TransferSessionAuthTests: XCTestCase {
             XCTFail("Expected auth to succeed after lockout expired")
         }
 
-        // Trigger second lockout (60s)
         let nextWrong = auth.pin == "000000" ? "999999" : "000000"
         for remaining in stride(from: 4, through: 1, by: -1) {
             XCTAssertEqual(auth.authenticate(pin: nextWrong), .rejected(remainingAttempts: remaining))
         }
         XCTAssertEqual(auth.authenticate(pin: nextWrong), .locked(retryAfterSeconds: 60))
 
-        // Trigger third lockout (capped at 100s instead of 120s)
         clock.advance(by: 60)
         for remaining in stride(from: 4, through: 1, by: -1) {
             XCTAssertEqual(auth.authenticate(pin: nextWrong), .rejected(remainingAttempts: remaining))
@@ -234,13 +229,11 @@ final class TransferSessionAuthTests: XCTestCase {
             }
         }
 
-        // 20th failure burns the PIN
         XCTAssertEqual(auth.authenticate(pin: wrongPIN), .exhausted)
         XCTAssertNil(auth.pin)
         XCTAssertEqual(auth.authenticate(pin: pin), .exhausted)
         XCTAssertEqual(recorder.values().last, .some(nil))
 
-        // Starting a new session resets everything
         let freshPIN = auth.startSession()
         XCTAssertEqual(auth.pin, freshPIN)
         if case .granted = auth.authenticate(pin: freshPIN) {
@@ -257,7 +250,6 @@ final class TransferSessionAuthTests: XCTestCase {
         }
 
         clock.advance(by: 599)
-        // A token issued without a client can still be used from a known peer.
         XCTAssertTrue(auth.isValid(token: token, client: "192.0.2.1"))
         clock.advance(by: 599)
         XCTAssertTrue(auth.isValid(token: token))
@@ -319,19 +311,16 @@ final class TransferSessionAuthTests: XCTestCase {
         XCTAssertTrue(auth.isValid(token: token1))
         XCTAssertTrue(auth.isValid(token: token2))
 
-        // Issuing a 3rd token evicts token1 (maxActiveTokens == 2)
         clock.advance(by: 30)
         let token3 = issueToken()
         XCTAssertFalse(auth.isValid(token: token1))
         XCTAssertTrue(auth.isValid(token: token2))
         XCTAssertTrue(auth.isValid(token: token3))
 
-        // Advance past token2's 120s lifetime (token2 issued at t=30 -> expires at t=150; token3 issued at t=60 -> expires at t=180)
         clock.advance(by: 90)
         XCTAssertFalse(auth.isValid(token: token2))
         XCTAssertTrue(auth.isValid(token: token3))
 
-        // endSession invalidates all remaining tokens
         auth.endSession()
         XCTAssertFalse(auth.isValid(token: token3))
     }

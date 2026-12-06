@@ -1,8 +1,6 @@
 import Foundation
 
 public enum ArchivePathOrder {
-    /// Orders folders before files at each level. ASCII digit runs are compared
-    /// without integer conversion, then by leading zeros if the component ties.
     public static func areInIncreasingOrder(_ lhs: String, _ rhs: String) -> Bool {
         let left = lhs.utf8.split(separator: 0x2f)
         let right = rhs.utf8.split(separator: 0x2f)
@@ -40,7 +38,6 @@ public enum ArchivePathOrder {
                     zerosOrder = iEnd - i < jEnd - j ? -1 : 1
                 }
             } else {
-                // Swift String ordering treats canonically equivalent spellings as equal.
                 let a = String(decoding: left[i..<iEnd], as: UTF8.self)
                 let b = String(decoding: right[j..<jEnd], as: UTF8.self)
                 if a != b { return a < b ? -1 : 1 }
@@ -64,9 +61,7 @@ public enum ArchivePathOrder {
     }
 }
 
-/// Use Swift's locale-independent mappings, per scalar so context does not
-/// affect collisions. The uppercase round trip catches expansions (ß/SS)
-/// and alternate lowercase forms (ς/σ); dotless i stays distinct.
+// The uppercase round trip catches ß/SS and ς/σ without locale or context.
 func archiveCaseKey(_ value: String) -> String {
     if value.utf8.allSatisfy({ $0 < 0x80 }) { return value.lowercased() }
     var key = ""

@@ -4,8 +4,6 @@ import Observation
 import OSLog
 import ReaderCore
 
-/// The reader-facing registry. Core Text registration, file I/O and manifest writes are serialized
-/// off the main actor; only the resulting value snapshot is published to the UI.
 @MainActor
 @Observable
 final class UserFontManager {
@@ -47,7 +45,6 @@ final class UserFontManager {
         catalog.files[fileName]
     }
 
-    /// Do not resolve a failed or retired import through a different font with the same name.
     func blocksSystemLookup(for name: String) -> Bool {
         catalog.unavailableNames.contains(name)
     }
@@ -86,7 +83,6 @@ final class UserFontManager {
     }
 }
 
-/// A tree-independent allowlist entry. The EPUB handler never builds a disk path from its request.
 struct RegisteredUserFontFile: Sendable {
     let url: URL
     let record: UserFontRecord
@@ -141,7 +137,7 @@ private actor UserFontStorage {
     private static let logger = Logger(subsystem: "com.local.textview", category: "UserFonts")
     private var records: [UserFontRecord] = []
     private var registered: [String: RegisteredUserFontFile] = [:]
-    /// On an in-use unregister failure, Core Text can retain the face until the process exits.
+    // On an in-use unregister failure, Core Text can retain the face until the process exits.
     private var retiredNames: Set<String> = []
     private var pendingRemovals: [PendingFontRemoval] = []
 
@@ -276,9 +272,7 @@ private actor UserFontStorage {
         do {
             try FileManager.default.removeItem(at: url)
         } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            // A missing file still has a removable catalog entry.
         } catch {
-            // If re-registration fails on a rollback, the face is unavailable and can't stay live.
             if wasRegistered, !inUse,
                !CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) {
                 registered[record.fileName] = nil
@@ -395,8 +389,7 @@ private actor UserFontStorage {
     }
 
     private static func copyBytes(from source: URL, to destination: URL, count: Int) throws {
-        // The coordinator protects cooperating file providers. Also bound the copy itself in case
-        // another writer changes the file after preflight.
+        // File coordination protects only cooperating writers; cap the copy itself.
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {

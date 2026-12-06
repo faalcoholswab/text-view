@@ -1,7 +1,5 @@
 import Foundation
 
-/// A piece of a book to translate: one paragraph, or one part of a paragraph too long for a
-/// single request. Parts of a paragraph share `paragraph` and are joined back in `part` order.
 public struct TranslationSegment: Hashable, Codable, Sendable, Identifiable {
     public struct ID: Hashable, Codable, Sendable {
         public let paragraph: Int
@@ -26,7 +24,6 @@ public struct TranslationSegment: Hashable, Codable, Sendable, Identifiable {
     public var id: ID { ID(paragraph: paragraph, part: part) }
 }
 
-/// Segments sent in one request, numbered `[1]`, `[2]`, … in order.
 public struct TranslationBatch: Hashable, Sendable {
     public let segments: [TranslationSegment]
 
@@ -34,14 +31,12 @@ public struct TranslationBatch: Hashable, Sendable {
         self.segments = segments
     }
 
-    /// One line per segment: `[n] text`.
     public var markedText: String {
         segments.enumerated().map { "[\($0.offset + 1)] \($0.element.text)" }.joined(separator: "\n")
     }
 
     public var characterCount: Int { markedText.count }
 
-    /// The batch split in two for a retry; nil for a single segment.
     public func halves() -> (TranslationBatch, TranslationBatch)? {
         guard segments.count > 1 else { return nil }
         let middle = segments.count / 2
@@ -50,9 +45,6 @@ public struct TranslationBatch: Hashable, Sendable {
 }
 
 public enum TranslationBatcher {
-    /// Paragraphs as single-line segments; blank paragraphs are left out (they need no
-    /// translation), and paragraphs longer than `maxCharacters` are cut at sentence ends.
-    /// Bracketed numbers in the text become "(n)" so they cannot pass for segment markers.
     public static func segments(fromParagraphs paragraphs: [String], maxCharacters: Int) -> [TranslationSegment] {
         var result: [TranslationSegment] = []
         for (index, paragraph) in paragraphs.enumerated() {
@@ -65,15 +57,12 @@ public enum TranslationBatcher {
         return result
     }
 
-    /// Consecutive segments packed into batches whose marked text stays within `maxCharacters`
-    /// and `maxSegments`. A segment that alone exceeds the budget still gets a batch of its own.
     public static func batches(for segments: [TranslationSegment], maxCharacters: Int, maxSegments: Int) -> [TranslationBatch] {
         var result: [TranslationBatch] = []
         var current: [TranslationSegment] = []
         var length = 0
         let segmentLimit = max(1, maxSegments)
         for segment in segments {
-            // "[n] " plus the text, and a newline between lines.
             let cost = "[\(current.count + 1)] ".count + segment.text.count + (current.isEmpty ? 0 : 1)
             if !current.isEmpty, length + cost > maxCharacters || current.count >= segmentLimit {
                 result.append(TranslationBatch(segments: current))
@@ -87,13 +76,10 @@ public enum TranslationBatcher {
         return result
     }
 
-    /// Whitespace, including line breaks, collapsed to single spaces; a marker line stays one line.
     public static func singleLine(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 
-    /// Joins translated parts of each paragraph with a space, except next to Chinese or Japanese
-    /// text, which is written without spaces.
     public static func paragraphs(from translations: [TranslationSegment.ID: String]) -> [Int: String] {
         let grouped = Dictionary(grouping: translations, by: { $0.key.paragraph })
         return grouped.mapValues { parts in
@@ -119,7 +105,6 @@ public enum TranslationBatcher {
         }
     }
 
-    /// `line` cut into pieces of at most `limit` characters, at sentence ends where possible.
     private static func pieces(of line: String, limit: Int) -> [String] {
         guard line.count > limit else { return [line] }
         var sentences: [String] = []
@@ -142,7 +127,6 @@ public enum TranslationBatcher {
         for sentence in sentences {
             if current.count + sentence.count > limit { flush() }
             if sentence.count > limit {
-                // One sentence longer than the budget: a hard cut, preferring a space.
                 var rest = Substring(sentence)
                 while rest.count > limit {
                     let window = rest.prefix(limit)

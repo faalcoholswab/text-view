@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 
-/// A translation target the app offers. `englishName` goes into language-model prompts.
 struct AITranslationLanguage: Hashable, Identifiable, Sendable {
     let code: String
     let name: String
@@ -31,7 +30,6 @@ struct AITranslationLanguage: Hashable, Identifiable, Sendable {
     }
 }
 
-/// How a translation is laid out beside the original.
 enum AITranslationLayout: String, Codable, CaseIterable, Identifiable, Sendable {
     case sideBySide, interleaved
 
@@ -64,20 +62,17 @@ struct AIPreferences: Codable, Equatable, Sendable {
     init() {}
 
     init(from decoder: Decoder) throws {
-        // Fields added later fall back to their defaults instead of discarding everything.
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AIPreferences()
         superResolutionEnabled = try container.decodeIfPresent(Bool.self, forKey: .superResolutionEnabled) ?? defaults.superResolutionEnabled
         panelZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .panelZoomEnabled) ?? defaults.panelZoomEnabled
         translationTargetLanguage = try container.decodeIfPresent(String.self, forKey: .translationTargetLanguage)
             ?? defaults.translationTargetLanguage
-        // An unknown layout written by a newer build reads as the default.
         translationLayout = (try? container.decodeIfPresent(AITranslationLayout.self, forKey: .translationLayout))
             ?? defaults.translationLayout
     }
 }
 
-/// The AI feature preferences, kept apart from `ViewerSettings` in their own defaults key.
 @MainActor
 @Observable
 final class AIPreferencesStore {

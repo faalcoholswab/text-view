@@ -1,11 +1,9 @@
 @testable import ArchiveKit
 import XCTest
 
-/// Regressions for the security and robustness review of the EPUB engine.
 final class EPUBHardeningTests: XCTestCase {
     private let chapterItem = "<item id='a' href='a.xhtml' media-type='application/xhtml+xml'/>"
 
-    /// One readable chapter `a` plus the given manifest, spine and files.
     private func book(manifest: String = "", spine: String = "", extra: [EPUBFixture.File] = []) -> [EPUBFixture.File] {
         EPUBFixture.minimalBook(manifest: chapterItem + manifest, spine: "<itemref idref='a'/>" + spine,
                                 extra: [.init("OEBPS/a.xhtml", "<p>A</p>")] + extra)
@@ -26,8 +24,6 @@ final class EPUBHardeningTests: XCTestCase {
         """
     }
 
-    // MARK: M1 shared refusal check
-
     func testRefusedAreasAreNeverChaptersOrResourcesIncludingCombiningMarkComponents() throws {
         let hidden = "META-INF/\u{301}secret.xhtml"
         let package = try openEPUB(book(
@@ -45,8 +41,6 @@ final class EPUBHardeningTests: XCTestCase {
         assertEPUBError(try package.resource(atPath: "Meta-Inf/hidden.xhtml"), .unsafeResourcePath("Meta-Inf/hidden.xhtml"))
         XCTAssertEqual(EPUBPath.normalize("a/\u{301}/../b", relativeToFile: ""), "a/b")
     }
-
-    // MARK: M2 encryption.xml
 
     private func encryption(_ records: String, root: String = "encryption") -> EPUBFixture.File {
         .init("META-INF/encryption.xml", """
@@ -103,15 +97,15 @@ final class EPUBHardeningTests: XCTestCase {
         XCTAssertNoThrow(try openEPUB(base + [encryptionFile(doctype + open + font + "</encryption>")]))
         XCTAssertNoThrow(try openEPUB(base + [encryptionFile(open + font + "</encryption \t\r\n>")]))
         for text in [
-            open + font + "</encryption extra>",                 // junk after the end-tag name
+            open + font + "</encryption extra>",
             open + font + "</encryption/>",
-            open + font,                                        // root never closed
-            open + font + "</encryption",                       // close tag cut off
-            open + font + "</other></encryption>",              // mismatched end tag
-            open + font + "</encryption></encryption>",         // stray end tag
-            open + "<enc:EncryptedData>" + font + "</encryption>", // inner element left open
-            open + font + "</encryption><!-- ",                  // comment cut off
-            open + "<enc:EncryptedData", // start tag cut off
+            open + font,
+            open + font + "</encryption",
+            open + font + "</other></encryption>",
+            open + font + "</encryption></encryption>",
+            open + "<enc:EncryptedData>" + font + "</encryption>",
+            open + font + "</encryption><!-- ",
+            open + "<enc:EncryptedData",
         ] {
             assertEPUBError(try openEPUB(base + [encryptionFile(text)]), .drmProtected)
         }
@@ -131,8 +125,6 @@ final class EPUBHardeningTests: XCTestCase {
         let encrypted = encryption(record("OEBPS/a.xhtml", method: "http://www.w3.org/2001/04/xmlenc#aes128-cbc"))
         assertEPUBError(try openEPUB(book() + [rights, encrypted]), .drmProtected)
     }
-
-    // MARK: M3 budgets and metadata
 
     func testMetadataReadsOnlyDirectChildrenAndCapsAuthors() throws {
         let manifest = "<manifest>\(chapterItem)</manifest><spine><itemref idref='a'/></spine>"
@@ -189,7 +181,6 @@ final class EPUBHardeningTests: XCTestCase {
         let opf = EPUBFixture.File("OEBPS/content.opf", "<package><metadata>\(filler)</metadata>\(manifest)</package>",
                                    stored: true)
         assertEPUBError(try openEPUB(book().map { $0.name == opf.name ? opf : $0 }), .malformedPackageDocument)
-        // An oversized navigation document is skipped in favour of the NCX.
         let files = EPUBFixture.epub3Book()
         let navText = String(decoding: try XCTUnwrap(files.first { $0.name == "OEBPS/nav.xhtml" }).data, as: UTF8.self)
         let bigNav = EPUBFixture.File("OEBPS/nav.xhtml", navText + filler, stored: true)
@@ -232,8 +223,6 @@ final class EPUBHardeningTests: XCTestCase {
         XCTAssertFalse(title.isEmpty)
     }
 
-    // MARK: M4 text extraction
-
     func testDeepSkippedNestingNeverLeaksAndUnmatchedEndTagsStayCheap() throws {
         let depth = 300
         let markup = String(repeating: "<noscript>", count: depth) + "hidden"
@@ -260,8 +249,6 @@ final class EPUBHardeningTests: XCTestCase {
             } catch is CancellationError {}
         }
     }
-
-    // MARK: M5 spine fallbacks and SVG
 
     func testSpineFallbackChainsAndSVGContentDocuments() throws {
         let package = try openEPUB(book(
@@ -327,8 +314,6 @@ final class EPUBHardeningTests: XCTestCase {
         XCTAssertEqual(package.chapterIndex(forPath: "OEBPS/z.xhtml"), 1)
     }
 
-    // MARK: M6 nav labels
-
     func testNavLabelWithoutTextUsesTheLabelsOwnTitle() throws {
         let long = String(repeating: "t", count: 3_000)
         let package = try openEPUB(replacing(EPUBFixture.epub3Book(), "OEBPS/nav.xhtml", with: nav("""
@@ -355,8 +340,6 @@ final class EPUBHardeningTests: XCTestCase {
         XCTAssertEqual(package.toc.map(\.chapterIndex), [0, 1, 0, 0])
     }
 
-    // MARK: L1 cover href
-
     func testCoverMetaHrefMatchesTheWholeNormalizedPath() throws {
         func opf(_ content: String, items: String) -> String {
             """
@@ -374,13 +357,10 @@ final class EPUBHardeningTests: XCTestCase {
         XCTAssertNil(try openEPUB(book(opf: opf("art.jpg", items: cart), extra: images)).coverPath)
         XCTAssertEqual(try openEPUB(book(opf: opf("images/art.jpg", items: cart + art), extra: images)).coverPath,
                        "OEBPS/images/art.jpg")
-        // A non-image cover declaration does not hide an image found later.
         let named = "<item id='c' href='images/cover-art.png' media-type='image/png'/>"
         XCTAssertEqual(try openEPUB(book(opf: opf("a", items: named), extra: images)).coverPath,
                        "OEBPS/images/cover-art.png")
     }
-
-    // MARK: L2 raw text
 
     func testPrefixedRawTextElementsEndAtTheirQualifiedCloseTag() throws {
         XCTAssertEqual(try EPUBTextExtractor.paragraphs(fromMarkup: "<x:style>p { }</x:style><p>after</p>"), ["after"])
@@ -388,16 +368,12 @@ final class EPUBHardeningTests: XCTestCase {
                        ["shown"])
     }
 
-    // MARK: L3 duplicate keys
-
     func testCaseFoldedDuplicatePathsInCustomArchivesAreRejected() throws {
         let files = book() + [.init("OEBPS/Text.xhtml", "<p>1</p>"), .init("OEBPS/text.xhtml", "<p>2</p>")]
         let records = files.map { InMemoryArchive.Record(entry: ArchiveEntry(path: $0.name, kind: .file), bytes: $0.data) }
         assertEPUBError(try EPUBParser.parse(archive: InMemoryArchive(entries: records, limits: .epubBook)),
                         .archive(.duplicatePath("OEBPS/text.xhtml")))
     }
-
-    // MARK: L4 search cancellation
 
     private func assertSearchCancelled(
         chapterTitle: @escaping @Sendable (Int) -> String, chapterText: @escaping @Sendable (Int) -> String,
@@ -417,11 +393,8 @@ final class EPUBHardeningTests: XCTestCase {
 
     func testSearchChecksCancellationAfterLoadDuringMatchingAndBeforeReturning() async {
         let cancel: @Sendable () -> Void = { withUnsafeCurrentTask { $0?.cancel() } }
-        // After loading a chapter with no match.
         await assertSearchCancelled(chapterTitle: { _ in "t" }, chapterText: { _ in cancel(); return "zzz" })
-        // During matching: cancelled while the first match is recorded.
         await assertSearchCancelled(chapterTitle: { _ in cancel(); return "t" }, chapterText: { _ in "a a a" })
-        // Before the early max-results return.
         await assertSearchCancelled(chapterTitle: { _ in cancel(); return "t" }, chapterText: { _ in "a" }, maxResults: 1)
     }
 }

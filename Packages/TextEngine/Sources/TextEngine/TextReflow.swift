@@ -3,7 +3,7 @@ import Foundation
 public enum TextReflow {
     public enum Mode: Sendable { case original, automatic, removeBreaks }
 
-    /// Resolve once per file and encoding; reuse it across display windows.
+    // Reuse one plan across windows so their joins agree.
     public enum Plan: Sendable, Equatable {
         case preserve
         case hardWrapped(width: Int)
@@ -11,11 +11,8 @@ public enum TextReflow {
     }
 
     private static let sampleBytes = 16 * 1024
-    // Narrow clusters are more likely short verse, list items or dialogue than hard wrapping.
     private static let minimumPlausibleWrapWidth = 16
 
-    /// Resolve `.automatic` from bounded, independently decoded front, middle
-    /// and back samples. The other modes do not need to open the file.
     public static func plan(
         for mode: Mode, fileURL: URL, encodingOverride: TextEncodingKind? = nil
     ) async throws -> Plan {
@@ -50,7 +47,6 @@ public enum TextReflow {
 
     private static func sample(from chunk: TextChunk, in content: Range<UInt64>) -> String {
         let units = TextUnits.utf16(chunk.text)
-        // A sample can start/end mid-line; avoid treating fragments as short lines.
         let start = chunk.byteRange.lowerBound == content.lowerBound ? 0 : chunk.lineStarts.dropFirst().first?.utf16Offset
         guard let start else { return "" }
         let end = chunk.byteRange.upperBound == content.upperBound ? units.count
@@ -59,7 +55,6 @@ public enum TextReflow {
         return TextUnits.string(units[start..<end])
     }
 
-    /// Samples are independent spans of complete lines (never joined to one another).
     public static func plan(for mode: Mode, samples: [String]) -> Plan {
         switch mode {
         case .original: return .preserve
@@ -78,8 +73,6 @@ public enum TextReflow {
         }
         guard opportunities >= 4, widths.count >= (opportunities + 1) / 2 else { return .preserve }
         widths.sort()
-        // Estimate width from the densest [80%, 100%] band rather than the
-        // maximum, which may be a single long line. Prefer the higher width on ties.
         var left = 0
         var bestCount = 0
         var bestWidth = 0
@@ -91,8 +84,7 @@ public enum TextReflow {
         return bestCount >= (opportunities + 1) / 2 ? .hardWrapped(width: bestWidth) : .preserve
     }
 
-    /// Preserves the 1:1 display-unit/offset mapping. A space replacing a
-    /// break points to that break's final source unit (LF for CRLF).
+    // A space replacing CRLF maps to the LF byte.
     public static func apply(_ plan: Plan, units: inout [UInt16], byteOffsets: inout [UInt64]) {
         precondition(units.count == byteOffsets.count, "A source byte is required for every UTF-16 unit")
         guard plan != .preserve, !units.isEmpty else { return }

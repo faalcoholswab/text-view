@@ -6,18 +6,11 @@ import Glibc
 import Foundation
 import ReaderCore
 
-/// A transport whose ordinary exchanges can enforce public IP destinations at connection time.
 public protocol OPDSPublicPeerTransport: RemoteHTTPTransport {
-    /// Return true only if every connection for this hostname is restricted to public peer addresses,
-    /// including retries and DNS changes. A DNS lookup before sending cannot provide this guarantee.
+    // Return true only if every connection enforces public peers; preflight DNS cannot prevent rebinding.
     func enforcesPublicPeer(forHost host: String) -> Bool
 }
 
-/// OPDS 1.x (Atom) and OPDS 2 (JSON) catalogs over the shared HTTP core.
-///
-/// Directory, next-page, and file keys are absolute http(s) URLs (catalog links may point at other hosts;
-/// credentials still go only to the endpoint's origin). Search keys are `opensearch:<description URL>` or
-/// `template:<URL template>`.
 public struct OPDSClient: RemoteLibrary {
     static let feedAccept = "application/atom+xml;profile=opds-catalog, application/opds+json, " +
         "application/atom+xml;q=0.9, application/json;q=0.8, */*;q=0.1"
@@ -79,8 +72,6 @@ public struct OPDSClient: RemoteLibrary {
                                 maxBytes: maxBytes, progress: progress, allowsRedirect: allows)
     }
 
-    /// The publication's cover thumbnail bytes, at most `maxBytes`. By default, all requests
-    /// (including redirects) must stay on the configured server's origin.
     public func thumbnail(for item: RemoteItem, on server: RemoteServer, maxBytes: Int,
                           allowsExternalCovers: Bool = false) async throws -> Data {
         try requireKind(server)
@@ -96,8 +87,6 @@ public struct OPDSClient: RemoteLibrary {
         )
         return data
     }
-
-    // MARK: Feeds
 
     private func openSearchDescription(at url: URL, on server: RemoteServer) async throws -> (String, URL) {
         try Task.checkCancellation()
@@ -115,7 +104,6 @@ public struct OPDSClient: RemoteLibrary {
         )
         let template = try OPDSParser.parseOpenSearchDescription(data, baseURL: response.url)
         try Task.checkCancellation()
-        // No redirect-chain or variant cache. Results feeds are always fetched.
         if response.url == url, let lifetime = Self.openSearchFreshness(response) {
             let expires = started.advanced(by: .seconds(min(lifetime, 300)))
             await openSearchCache.save(template, for: server, url: url, expires: expires, requestID: requestID)
@@ -123,8 +111,6 @@ public struct OPDSClient: RemoteLibrary {
         return (template, response.url)
     }
 
-    /// Only explicitly fresh responses are reusable. Unhandled cache directives, variants
-    /// and malformed freshness values fall back to the original network path.
     private static func openSearchFreshness(_ response: RemoteHTTPResponse) -> Int64? {
         guard response[header: "vary"] == nil, response[header: "pragma"] == nil,
               let control = response[header: "cache-control"] else { return nil }
@@ -161,7 +147,6 @@ public struct OPDSClient: RemoteLibrary {
         return Int64(value)
     }
 
-    /// One parsed description per client, held only in memory and scoped to the full server.
     private actor OpenSearchCache {
         enum Lookup {
             case hit(String)
@@ -197,7 +182,6 @@ public struct OPDSClient: RemoteLibrary {
     }
 
     static func listing(from feed: OPDSFeed, serverID: UUID, requiresHTTPS: Bool = false) -> RemoteListing {
-        // Item keys outlive this response. Preserve its downgrade boundary before issuing them.
         func allows(_ absoluteLink: String) -> Bool {
             !requiresHTTPS || absoluteLink.prefix(8).lowercased() == "https://"
         }
@@ -274,7 +258,6 @@ public struct OPDSClient: RemoteLibrary {
         return allows
     }
 
-    /// Only canonical IP literals can bypass a transport's DNS peer checks.
     private static func isPublicIPLiteral(_ host: String) -> Bool? {
         var v4 = in_addr()
         if inet_aton(host, &v4) == 1 {

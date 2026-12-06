@@ -7,39 +7,26 @@ import UIKit
 @Observable
 final class ViewerSettingsStore {
     private static let key = "textview.viewer-settings.v1"
-    /// Steppers and sliders change settings many times a second; the encoded JSON is written once they settle.
     private static let saveDelay: Duration = .milliseconds(400)
 
     private let defaults: UserDefaults
-    /// The app default plus, while a book is open, its own layer.
     @ObservationIgnored private var resolution: ViewerSettingsResolution
-    /// `resolution.effective`, kept because readers read it many times per frame.
     @ObservationIgnored private var effective: ViewerSettings
     @ObservationIgnored private var defaultsDirty = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    /// Told after settings were written, so iCloud sync can compare them with its journal.
     @ObservationIgnored var onPersist: (() -> Void)?
 
-    /// Saved per-scope layers by `ViewerSettingsScope.storageKey`; an empty layer means the book was
-    /// switched to its own settings without changing any yet.
     @ObservationIgnored private var savedLayers: [String: ViewerSettingsOverride] = [:]
-    /// Layers changed since the library store last committed them; also journaled in `defaults`
-    /// (`pendingLayersKey`) so a change survives termination before its write commits.
     @ObservationIgnored private var pendingLayerKeys = Set<String>()
-    /// Bumped on every change, so a write only clears the change it carried.
     @ObservationIgnored private var layerRevisions: [String: UInt64] = [:]
     @ObservationIgnored private var layerWriter: ((String, Data?) async throws -> Void)?
     @ObservationIgnored private var layerWrites: Task<Void, Never>?
     private static let pendingLayersKey = "textview.viewer-settings.pending-layers.v1"
-    /// Per-book settings need the library store; they stay off until it opened.
     private(set) var layersAvailable = false
-    /// The book whose reader is open, if any.
     private(set) var activeBookID: UUID?
-    /// The open book's series, or without one its folder; nil when it has neither.
     private(set) var activeGroupScope: ViewerSettingsScope?
 
-    /// Where edits of look and layout fields land for the open book.
     enum EditLevel: Int, Comparable {
         case allBooks, group, book
 
@@ -54,10 +41,6 @@ final class ViewerSettingsStore {
         }
     }
 
-    /// What readers show: the app default with the open book's series (or folder) layer and its own
-    /// layer applied. Edits of look and layout fields go to the narrowest of those layers (the app
-    /// default when there is none); every other field goes to the app default. Assigning an equal
-    /// value neither notifies nor writes.
     var value: ViewerSettings {
         get {
             access(keyPath: \.value)
@@ -71,7 +54,6 @@ final class ViewerSettingsStore {
         }
     }
 
-    /// The app default, as saved, backed up and synced, whatever book is open.
     var defaultValue: ViewerSettings {
         access(keyPath: \.value)
         return resolution.defaults
@@ -82,14 +64,11 @@ final class ViewerSettingsStore {
         return EditLevel(resolution.editedScope)
     }
 
-    /// The layer edits land in sets at least one field.
     var activeLevelHasChanges: Bool {
         access(keyPath: \.value)
         return resolution.layers.last.map { !$0.override.isEmpty } ?? false
     }
 
-    /// The layers moving to `level` would remove, when that needs the user's choice: one sets
-    /// fields, or it is the series or folder layer, which other books share. Nil otherwise.
     func wideningRemovals(to level: EditLevel) -> WideningRemovals? {
         let removed = resolution.layers.filter { EditLevel($0.scope) > level }
         let removals = WideningRemovals(
@@ -100,10 +79,8 @@ final class ViewerSettingsStore {
         return removals
     }
 
-    /// Which of the open book's layers a widening removes.
     struct WideningRemovals: Equatable {
         let book: Bool
-        /// The series or folder layer, shared with the other books in it.
         let group: Bool
     }
 
@@ -120,8 +97,6 @@ final class ViewerSettingsStore {
         }
         resolution = ViewerSettingsResolution(defaults: stored)
         effective = stored
-        // A pending change is written before the app can be suspended or terminated; a layer write
-        // that failed (store locked or full) is tried again on activation and unlock.
         for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                      UIApplication.willTerminateNotification, UIApplication.didBecomeActiveNotification,
                      UIApplication.protectedDataDidBecomeAvailableNotification] {
@@ -131,25 +106,20 @@ final class ViewerSettingsStore {
         }
     }
 
-    /// Writes a pending change now.
     func flush() {
         _ = flushSaving()
     }
 
-    /// Replaces the app default; the open book's own settings stay.
     func applyRestored(_ restored: ViewerSettings) -> Bool {
         replaceDefaults(with: restored)
         return persist()
     }
 
-    /// Applies settings fetched from iCloud. Written like a restore, but not reported through
-    /// `onPersist`, so an inbound value is never queued back as a local edit.
     func applyCloudValue(_ cloud: ViewerSettings) -> Bool {
         replaceDefaults(with: cloud)
         return persist(notify: false)
     }
 
-    /// A reading preset or a book's own settings can carry a font independently of the current selection.
     func clearRemovedFonts(_ names: Set<String>) -> Bool {
         func cleared(_ settings: ViewerSettings) -> ViewerSettings {
             var updated = settings
@@ -179,11 +149,6 @@ final class ViewerSettingsStore {
         return flushSaving()
     }
 
-    // MARK: Per-book settings
-
-    /// Supplies the saved layers once the library store opened (again after a restore or a
-    /// reconcile that moved or removed layers), and where changes are written. Changes not yet
-    /// committed, journaled or in memory, win over the store, after following `reconciled`.
     func attachLayers(
         _ saved: [String: Data], reconciled: ViewerSettingsLayerReconciliation,
         writer: @escaping (String, Data?) async throws -> Void
@@ -195,7 +160,6 @@ final class ViewerSettingsStore {
         let changes = ViewerSettingsLayerChanges.uncommitted(journal: journal, inMemory: uncommittedLayers)
         for key in changes.keys where !pendingLayerKeys.contains(key) { markLayerPending(key) }
         let uncommitted = ViewerSettingsLayerChanges.merged(committed: [:], uncommitted: changes)
-        // Only the uncommitted part follows the plan; the committed rows already did.
         let followed = ViewerSettingsLayerChanges.following(
             reconciled.plan, liveKeys: reconciled.liveKeys, layers: uncommitted, pending: Set(changes.keys)
         )
@@ -208,8 +172,6 @@ final class ViewerSettingsStore {
         persistLayers()
     }
 
-    /// Applies a reconcile that moved and removed nothing to the uncommitted changes, so one for a
-    /// scope no longer in use stops being retried.
     func follow(_ reconciled: ViewerSettingsLayerReconciliation) {
         let before = pendingLayerKeys
         let followed = ViewerSettingsLayerChanges.following(
@@ -222,8 +184,7 @@ final class ViewerSettingsStore {
         writeLayerJournal()
     }
 
-    /// Pending keys after `followed`: each key that took a change over is marked again, so a write
-    /// already running for the old key cannot clear it.
+    // A write already in flight must not clear edits moved by reconciliation.
     private func applyFollowed(
         _ followed: (layers: [String: ViewerSettingsOverride], pending: Set<String>), from before: Set<String>
     ) {
@@ -231,13 +192,10 @@ final class ViewerSettingsStore {
         for key in followed.pending.subtracting(before) { markLayerPending(key) }
     }
 
-    /// Layer changes the library store has not committed yet; a nil value is a removal. A backup lays
-    /// these over the store's rows.
     var uncommittedLayers: [String: ViewerSettingsOverride?] {
         Dictionary(uniqueKeysWithValues: pendingLayerKeys.map { ($0, savedLayers[$0]) })
     }
 
-    /// Deleted books lose their layers, in memory and (by a removal write) in the store.
     func forgetBooks(_ ids: Set<UUID>) {
         var changed = false
         for id in ids {
@@ -252,14 +210,12 @@ final class ViewerSettingsStore {
         persistLayers()
     }
 
-    /// A reader opened `book`; its series (or folder) layer and its own layer apply from now on.
     func beginReading(book: Book) {
         activeBookID = book.id
         activeGroupScope = ViewerSettingsScope.middle(seriesTitle: book.seriesTitle, folderID: book.folderID)
         rebuildLayers()
     }
 
-    /// The reader of `bookID` closed; the app default applies again.
     func endReading(bookID: UUID) {
         guard activeBookID == bookID else { return }
         flush()
@@ -268,9 +224,6 @@ final class ViewerSettingsStore {
         rebuildLayers()
     }
 
-    /// Makes `level` the one edits land in. Narrowing adds an empty layer; widening removes the
-    /// narrower layers, moving their fields into the new level when `keepingChanges`. A series or
-    /// folder layer is shared by every book in it.
     func setActiveEditLevel(_ level: EditLevel, keepingChanges: Bool) {
         guard layersAvailable, let id = activeBookID, level != activeEditLevel else { return }
         let group = activeGroupScope
@@ -288,7 +241,6 @@ final class ViewerSettingsStore {
         syncLayers(from: previous)
     }
 
-    /// The layer edits land in keeps existing but sets no field, so the layers below show again.
     func resetActiveLevel() {
         guard let last = resolution.layers.indices.last, !resolution.layers[last].override.isEmpty else { return }
         let previous = resolution
@@ -296,7 +248,6 @@ final class ViewerSettingsStore {
         syncLayers(from: previous)
     }
 
-    /// Makes what the open book shows the app default for every book.
     func saveActiveLevelAsDefaults() {
         guard resolution.editedScope != nil else { return }
         let previous = resolution
@@ -309,7 +260,6 @@ final class ViewerSettingsStore {
         layerRevisions[key, default: 0] &+= 1
     }
 
-    /// The open book's layers, broadest first: its series or folder layer, then its own.
     private func rebuildLayers() {
         var layers: [ViewerSettingsResolution.Layer] = []
         if let id = activeBookID, layersAvailable {
@@ -322,8 +272,6 @@ final class ViewerSettingsStore {
         publishEffective()
     }
 
-    /// Records what changed in `resolution` since `previous`: the default, and each added, changed
-    /// or removed layer.
     private func syncLayers(from previous: ViewerSettingsResolution) {
         if resolution.defaults != previous.defaults { defaultsDirty = true }
         let before = Dictionary(previous.layers.map { ($0.scope.storageKey, $0.override) }, uniquingKeysWith: { first, _ in first })
@@ -348,13 +296,10 @@ final class ViewerSettingsStore {
         publishEffective()
     }
 
-    /// Also notifies when only the scope changed, so scope controls refresh.
     private func publishEffective() {
         let shown = resolution.effective
         withMutation(keyPath: \.value) { effective = shown }
     }
-
-    // MARK: Saving
 
     private func flushSaving() -> Bool {
         saveTask?.cancel()
@@ -385,9 +330,6 @@ final class ViewerSettingsStore {
         return false
     }
 
-    /// Journals the pending layers now, then writes them to the library store under a background
-    /// assertion; a missing layer removes the saved record. One drain runs at a time and picks up
-    /// changes made while it runs.
     private func persistLayers() {
         guard layerWriter != nil, !pendingLayerKeys.isEmpty else { return }
         writeLayerJournal()
@@ -400,12 +342,10 @@ final class ViewerSettingsStore {
         }
     }
 
-    /// Stops at the first failed write; what it did not commit stays pending and journaled.
     private func drainLayerWrites() async {
         let encoder = JSONEncoder()
         while let writer = layerWriter, !pendingLayerKeys.isEmpty {
             for key in pendingLayerKeys.sorted() {
-                // A reconcile during an earlier write may have moved or dropped this change.
                 guard pendingLayerKeys.contains(key) else { continue }
                 let revision = layerRevisions[key]
                 var data: Data?
@@ -438,8 +378,6 @@ final class ViewerSettingsStore {
     }
 }
 
-/// Whether the system (not this app's own screen mode or a reader's colors) is in dark mode. Reading
-/// it inside a view body redraws that view when the system switches.
 @MainActor
 @Observable
 final class SystemAppearance {
@@ -459,7 +397,7 @@ final class SystemAppearance {
         refresh()
     }
 
-    /// Scene traits come from the system; window and view overrides (`preferredColorScheme`) don't reach them.
+    // Window and view `preferredColorScheme` overrides do not reach scene traits.
     private func refresh() {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes where observedScenes.insert(ObjectIdentifier(scene)).inserted {

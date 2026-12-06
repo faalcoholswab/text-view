@@ -1,8 +1,6 @@
 import Foundation
 import ReaderCore
 
-/// Live restrictions on HTTP consent for saved servers. An unregistered server uses its own
-/// snapshot; a registered server must also match the current saved endpoint and consent.
 public final class RemoteHTTPConsent: @unchecked Sendable {
     public static let shared = RemoteHTTPConsent()
 
@@ -16,8 +14,7 @@ public final class RemoteHTTPConsent: @unchecked Sendable {
 
     private init() {}
 
-    /// Publish a successful settings write before returning it to callers. Keep deletion markers
-    /// so an active session cannot fall back to the consent on a deleted server's snapshot.
+    // Publish settings before returning; keep deletion markers so active sessions cannot reuse stale HTTP consent.
     public func recordSavedServers(_ servers: [RemoteServer], removing removedIDs: Set<UUID>) {
         lock.lock()
         defer { lock.unlock() }

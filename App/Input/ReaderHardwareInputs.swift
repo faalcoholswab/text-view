@@ -3,8 +3,6 @@ import MonetizationKit
 import Observation
 import ReaderCore
 
-/// Runs the hardware inputs for the reader that currently owns `ReaderCommandCenter`. One shared
-/// instance, so a reader closing after its successor appeared never stops the successor's inputs.
 @MainActor
 final class ReaderHardwareInputs {
     static let shared = ReaderHardwareInputs()
@@ -24,9 +22,6 @@ final class ReaderHardwareInputs {
         run()
     }
 
-    /// Volume keys, game controllers and Back Tap are Pro. Without it none of them starts (so the
-    /// system volume is never moved); the saved preferences stay as they are, and the inputs come
-    /// back on their own when Pro does.
     private func run() {
         guard let configuration, let owner, ReaderCommandCenter.shared.isActive(owner) else { return }
         let allowed = Self.allowsHardwareInputs { [weak self] in self?.run() }
@@ -40,7 +35,6 @@ final class ReaderHardwareInputs {
         )
     }
 
-    /// Reads the entitlement and calls `changed` once when it may have changed.
     private static func allowsHardwareInputs(changed: @escaping @MainActor () -> Void) -> Bool {
         guard let store = ProAccessStore.current else { return ProAccessSnapshot.shared.allowsInOpenReader(.hardwareInputs) }
         return withObservationTracking {

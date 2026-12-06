@@ -33,7 +33,6 @@ struct PDFViewerView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Reading is never gated. Auto-scroll and cropping use the reader session policy; OCR is a new action.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private var marginCropMode: ViewerSettings.PDF.MarginCropMode {
@@ -116,7 +115,6 @@ struct PDFViewerView: View {
         }
     }
 
-    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
     private var commandHandler: ReaderCommandHandler {
         ReaderCommandHandler(
             turn: { step in pageKeysEnabled && !isScrubbing && turnPage(step) },
@@ -151,8 +149,6 @@ struct PDFViewerView: View {
     private func readingSurface(_ palette: ReaderPalette) -> some View {
         let showsBottomChrome = chrome.isVisible && model.canNavigate && !model.autoScroll.isActive
         ZStack {
-            // Lay out the controls first at their intrinsic height so PDFKit's
-            // bounds already exclude the bar when it fits or reveals a result.
             VStack(spacing: 0) {
                 content(palette, showsBottomChrome: showsBottomChrome)
                     .readerKeyCommands(enabled: pageKeysEnabled, focusRevision: keyFocusRevision) { step in
@@ -240,7 +236,6 @@ struct PDFViewerView: View {
                 .accessibilityHint("테마와 넘김, 메뉴 표시를 바꿔요.")
                 ReaderMoreMenu(palette: palette, chrome: chrome, actions: moreMenuActions)
             }
-            // Keep the temporary fit action off the four-slot row so the title never shrinks.
             if hasManualZoom && model.canNavigate {
                 zoomResetPill(palette)
                     .padding(.trailing, ReadingSpacing.item)
@@ -452,8 +447,6 @@ struct PDFViewerView: View {
         }
     }
 
-    /// With the mini footer on, the page stops above it (the bottom safe area plus any extra room
-    /// the footer needs), so the footer never covers document text.
     private func footerInset(safeBottom: CGFloat) -> CGFloat? {
         guard settings.value.reader.showStatusFooter else { return nil }
         return ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
@@ -504,7 +497,6 @@ struct PDFViewerView: View {
             }
         }
         .padding(.bottom, footerInset ?? 0)
-        // Never extend the PDF behind either bottom bar.
         .ignoresSafeArea(.container, edges: keepsBottomSafeArea ? Edge.Set.top : Edge.Set.all)
     }
 
@@ -627,7 +619,6 @@ private struct PDFOutlineList: View {
     }
 }
 
-/// Reports layout passes so a page request can wait until the view has a real size.
 @MainActor
 final class ReaderPDFView: PDFView {
     var onLayout: (@MainActor () -> Void)?
@@ -670,8 +661,6 @@ private struct PDFPageLayout: Equatable {
     }
 }
 
-/// The only bridge to PDFKit. The view model owns all state: this view applies its page
-/// requests and reports pages the reader scrolls to.
 @MainActor
 private struct PDFKitView: UIViewRepresentable {
     let model: PDFViewerViewModel
@@ -705,8 +694,6 @@ private struct PDFKitView: UIViewRepresentable {
         view.displayDirection = .vertical
         view.displaysAsBook = false
         view.displaysPageBreaks = true
-        // The coordinator computes the fit on resize/settings changes, so PDFKit
-        // doesn't refit (and lose the user's pinch scale) on unrelated layouts.
         view.autoScales = false
         view.backgroundColor = background
         context.coordinator.attach(view)
@@ -737,14 +724,7 @@ private struct PDFKitView: UIViewRepresentable {
         coordinator.detach(view)
     }
 
-    /// Applies page requests until they are measured on screen, then reports the position as
-    /// the viewport moves, whatever moved it (touch, trackpad, pointer wheel, or relayout).
-    /// While a request is pending, movement only re-applies it, so programmatic jumps are never
-    /// reported as reading. `PDFView.currentPage` is the page under the viewport's midpoint in
-    /// continuous mode, so positions are measured near the top edge instead, matching where
-    /// `go(to:)` places a page. In a spread, that measurement identifies a physical page.
-    /// That end rule means a page landed at the end measures as the last page on the very next
-    /// layout, so reports start only once the viewport leaves its arrival state (`Baseline`).
+    // PDFKit's `currentPage` uses the midpoint, not the top edge targeted by `go(to:)`.
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, PDFViewDelegate {
         var model: PDFViewerViewModel
@@ -776,17 +756,12 @@ private struct PDFKitView: UIViewRepresentable {
         private var measurementQueued = false
         private var lastPage: PDFPage?
         private var searchSelection: PDFSelection?
-        /// The request being applied; it stays pending through layout until its page is measured.
         private var pending: PDFPageRequest?
         private var attempts = 0
-        /// The request that last landed or was given up on; positions are reported against it.
         private var settled: PDFPageRequest?
-        /// The page last reported, so continuous offset changes report only actual page changes.
         private var reported: Int?
-        /// The viewport when `settled` arrived; nil once it has moved away.
         private var baseline: Baseline?
 
-        /// What the viewport measured on arrival, and where it was scrolled to.
         private struct Baseline {
             let page: Int?
             let offset: CGPoint?
@@ -817,10 +792,7 @@ private struct PDFKitView: UIViewRepresentable {
             self.onChromeTap = onChromeTap
         }
 
-        /// Links to web pages or other apps in an untrusted PDF are never opened, matching the
-        /// EPUB reader; links to pages inside the document are handled by PDFKit as before.
         func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
-            // An external link must not replace a pending reading-position or bookmark error.
             if model.session.notice == nil {
                 model.session.notice = String(localized: "PDF 밖의 주소로 연결되는 링크는 열지 않아요.")
             }
@@ -843,7 +815,6 @@ private struct PDFKitView: UIViewRepresentable {
             let twoFingerTap = makeTap(touches: 2, action: #selector(chromeTapped(_:)))
             view.addGestureRecognizer(tap)
             view.addGestureRecognizer(twoFingerTap)
-            // A two-finger tap must never also trigger a page turn.
             tap.require(toFail: twoFingerTap)
             readerTap = tap
             chromeTap = twoFingerTap
@@ -894,7 +865,6 @@ private struct PDFKitView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            // Two fingers provide a menu route even over a page-sized link or active selection.
             if gestureRecognizer === chromeTap { return true }
             guard let view, view.currentSelection == nil else { return false }
             var target = touch.view
@@ -929,7 +899,6 @@ private struct PDFKitView: UIViewRepresentable {
         private func hitsInteractiveAnnotation(at location: CGPoint, in view: PDFView) -> Bool {
             guard let page = view.page(for: location, nearest: false) else { return false }
             let point = view.convert(location, to: page)
-            // A passive markup annotation can cover an interactive annotation at the same point.
             return page.annotations.contains { annotation in
                 guard annotation.shouldDisplay, annotation.bounds.contains(point) else { return false }
                 switch annotation.type {
@@ -969,7 +938,6 @@ private struct PDFKitView: UIViewRepresentable {
                 || displayDocument(in: view) !== view.document else { return }
             syncedRequest = request
             if documentChanged {
-                // Releasing or replacing the document invalidates any page already applied.
                 pending = nil
                 settled = nil
                 reported = nil
@@ -1030,8 +998,7 @@ private struct PDFKitView: UIViewRepresentable {
             }
         }
 
-        /// PDFKit can report the same movement through KVO, notifications and layout (even
-        /// synchronously inside `go(to:)`). Measure the latest viewport once, off that stack.
+        // PDFKit can report movement synchronously in `go(to:)`; measure off that call stack.
         private func queueMeasurement(in view: ReaderPDFView) {
             guard !measurementQueued else { return }
             measurementQueued = true
@@ -1043,15 +1010,13 @@ private struct PDFKitView: UIViewRepresentable {
             }
         }
 
-        /// PDFKit scrolls an internal scroll view without laying out the PDF view itself, so its
-        /// offset is observed directly; it is looked up again if PDFKit replaces it.
+        // PDFKit can replace its internal scroll view, which scrolls without laying out `PDFView`.
         private func observeScrolling(in view: ReaderPDFView) {
             syncAutoScroll(in: view)
             guard let scrollView = Self.scrollView(in: view), scrollView !== observedScrollView else { return }
             offsetObservation?.invalidate()
             observedScrollView = scrollView
             offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
-                // UIKit changes scroll offsets on the main thread.
                 MainActor.assumeIsolated {
                     guard let self, let view = self.view else { return }
                     self.queueMeasurement(in: view)
@@ -1114,8 +1079,6 @@ private struct PDFKitView: UIViewRepresentable {
             let layoutChanged = fittedLayout != layout
             let viewportChanged = fittedSize != view.bounds.size
             let resetRequested = fittedResetRevision != model.fitResetRevision
-            // On resize, PDFKit may already have moved the viewport. Refit using
-            // the last focused page rather than saving an incidental resize position.
             if !waitingForJump, !layoutChanged, !viewportChanged, !resetRequested {
                 reportPosition(in: view)
             }
@@ -1178,7 +1141,6 @@ private struct PDFKitView: UIViewRepresentable {
             view.layoutIfNeeded()
             observeScrolling(in: view)
             if let scroll = observedScrollView {
-                // A PDFDestination helps PDFKit load the correct spread, but doesn't pin a point on screen.
                 let adjusted = scroll.convert(view.convert(pagePoint, from: replacement), from: view)
                 let desired = scroll.convert(screenPoint, from: view)
                 let inset = scroll.adjustedContentInset
@@ -1303,7 +1265,6 @@ private struct PDFKitView: UIViewRepresentable {
                 return
             }
             guard attempts < Self.maxApplyAttempts else {
-                // Layout keeps moving the page away; stop fighting it and adopt what is shown.
                 finish(request, landed: false, in: view, document: document)
                 return
             }
@@ -1312,7 +1273,6 @@ private struct PDFKitView: UIViewRepresentable {
             if pending == request, lands(on: page, in: view, document: document) {
                 finish(request, landed: true, in: view, document: document)
             } else {
-                // A same-spread jump that did not scroll may not emit a notification.
                 queueMeasurement(in: view)
             }
         }
@@ -1336,7 +1296,6 @@ private struct PDFKitView: UIViewRepresentable {
             reportEndIfVisible(in: view, document: document, after: request)
             guard let index = readingPage(in: view, document: document) else { return }
             if let start = baseline {
-                // Still the arrival viewport: its measurement is not a move by the reader.
                 guard index != start.page, moved(from: start) else { return }
                 baseline = nil
             }
@@ -1345,7 +1304,6 @@ private struct PDFKitView: UIViewRepresentable {
             model.didScroll(to: index, after: request)
         }
 
-        /// Without a known scroll view (or its arrival offset) only the measured page can tell.
         private func moved(from start: Baseline) -> Bool {
             guard let origin = start.offset, let offset = observedScrollView?.contentOffset else { return true }
             return abs(offset.x - origin.x) > 1 || abs(offset.y - origin.y) > 1
@@ -1356,7 +1314,6 @@ private struct PDFKitView: UIViewRepresentable {
             if let selection {
                 view.go(to: selection)
             } else if layout.display.isTwoUp, !pageIsVisible(page, in: view) {
-                // PDFKit can consider the spread current even with the requested half offscreen.
                 let box = page.bounds(for: view.displayBox)
                 view.go(to: CGRect(x: box.midX, y: box.midY, width: 1, height: 1), on: page)
             }
@@ -1395,7 +1352,6 @@ private struct PDFKitView: UIViewRepresentable {
             let bottom = pageFrame(last, in: view).maxY
             let anchor = spreadAnchor(for: lastIndex)
             if anchor != lastIndex, let companion = document.page(at: anchor) {
-                // The shorter page can leave the viewport before the spread ends.
                 return max(bottom, pageFrame(companion, in: view).maxY) <= view.bounds.maxY + 1
                     && (pageIsVisible(last, in: view) || pageIsVisible(companion, in: view))
             }
@@ -1413,8 +1369,6 @@ private struct PDFKitView: UIViewRepresentable {
             model.didShowFinalPage(after: request)
         }
 
-        /// The spread anchor is for layout only. Progress follows the physical
-        /// page under the probe, including the right page when panning a spread.
         private func readingPage(in view: PDFView, document: PDFDocument) -> Int? {
             guard document.pageCount > 0 else { return nil }
             if layout.display.isContinuous || layout.display.isTwoUp, endVisible(in: view, document: document) {

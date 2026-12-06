@@ -17,10 +17,7 @@ public enum RemoteRangeError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// A backend-provided GET for the actual archive (not a page/transcoding endpoint). Redirects
-/// always stay on the initial request's origin and may be further restricted by the provider.
-/// A provider's Bearer authorization is handled by RemoteHTTPClient and limited to the server's
-/// origin. `Accept` is the only caller header forwarded directly; Basic and Digest use the configured credential.
+// Supply the original archive GET, not a transcoding endpoint; redirects stay on its origin.
 public struct RemoteRangeRequest: Sendable {
     public let request: RemoteHTTPRequest
     let allowsRedirect: @Sendable (URL) -> Bool
@@ -31,8 +28,6 @@ public struct RemoteRangeRequest: Sendable {
     }
 }
 
-/// A per-open snapshot for positional reads. Caches aligned blocks, never the whole file;
-/// simultaneous callers share in-flight blocks and cancel a fetch when its last caller leaves.
 public actor RemoteRangeReader {
     public static let blockSize = 256 * 1024
     public static let defaultCacheBlocks = 16
@@ -72,7 +67,6 @@ public actor RemoteRangeReader {
         }
     }
 
-    /// Uses the library's original download endpoint and authenticated request path for every block.
     public static func openHTTP(
         _ item: RemoteItem.ID, on server: RemoteServer, library: any RemoteHTTPDownloadLibrary,
         cacheBlocks: Int = defaultCacheBlocks
@@ -91,8 +85,6 @@ public actor RemoteRangeReader {
         guard request.method.uppercased() == "GET", request.body == nil, request.bodyFileURL == nil else {
             throw RemoteLibraryError.invalidItem(item.key.remoteDiagnosticKey)
         }
-        // Do not trust listing metadata or HEAD. A one-byte GET proves range support and pins
-        // the final URL, size and validator before any ZIP offsets are interpreted.
         let (version, _) = try await RemoteHTTPClient.fetchRange(request, item: item, from: 0, through: 0, send: send)
         return RemoteRangeReader(byteCount: version.byteCount, cacheBlocks: cacheBlocks) { offset, count in
             try await RemoteHTTPClient.fetchRange(request, item: item, from: offset,
@@ -131,7 +123,6 @@ public actor RemoteRangeReader {
         }
         return RemoteRangeReader(byteCount: size, cacheBlocks: cacheBlocks) { offset, count in
             do {
-                // A pathname can be replaced while the transport is reading it.
                 try await validate()
                 let bytes = try await transport.read(path, offset: offset, length: count, credential: credential)
                 try await validate()
@@ -153,14 +144,11 @@ public actor RemoteRangeReader {
         return segments
     }
 
-    /// Calls `handler` once when the snapshot is invalidated (immediately if it already is),
-    /// whichever request found the change, including one whose callers were all cancelled.
-    /// It runs on the reader's actor, so it should only hand the event to its owner.
+    // The invalidation callback runs on the reader actor; hand off work rather than blocking it.
     public func onInvalidation(_ handler: @escaping @Sendable () -> Void) {
         if invalidated { handler() } else { invalidationHandlers.append(handler) }
     }
 
-    /// Returns exactly `count` bytes or throws, including when a snapshot has been invalidated.
     public func read(at offset: UInt64, count: Int) async throws -> Data {
         try Task.checkCancellation()
         guard !invalidated else { throw RemoteRangeError.representationChanged }

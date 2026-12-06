@@ -6,7 +6,6 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// Full-screen view of one book image with pinch and double-tap zoom.
 @MainActor
 struct ZoomableImageSheet: View {
     let item: EPUBZoomItem
@@ -81,7 +80,6 @@ private struct ZoomingImageView: UIViewRepresentable {
     }
 }
 
-/// A scroll view that fits its image, zooms up to 4× the fitted size, and toggles on double tap.
 final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private var fittedBounds: CGSize = .zero
@@ -183,9 +181,6 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     }
 }
 
-/// An SVG in its own web view: script off, the same blocking rules, an empty non-persistent data
-/// store, and a scheme handler that serves only this book, so the drawing's own image references
-/// still load. WebKit's pinch and double-tap zoom do the zooming.
 @MainActor
 private struct EPUBVectorZoomPanel: View {
     let vector: EPUBVectorImage
@@ -265,12 +260,10 @@ private struct EPUBVectorWebView: UIViewRepresentable {
             webView.uiDelegate = self
             webView.allowsLinkPreview = false
             webView.allowsBackForwardNavigationGestures = false
-            // Drawings often assume a white page.
             webView.isOpaque = true
             webView.backgroundColor = .white
             webView.scrollView.backgroundColor = .white
             self.webView = webView
-            // Like the reader, nothing of the book loads without the blocking rules.
             Task { [weak self] in
                 let list = await EPUBContentRules.ruleList()
                 guard let self, let webView = self.webView else { return }
@@ -280,7 +273,6 @@ private struct EPUBVectorWebView: UIViewRepresentable {
                 }
                 contentController.add(list)
                 started = true
-                // Through the scheme handler, so the drawing carries the same policy header as the reader.
                 webView.load(URLRequest(url: vector.url))
             }
             return webView
@@ -295,7 +287,6 @@ private struct EPUBVectorWebView: UIViewRepresentable {
             self.webView = nil
         }
 
-        /// Only the drawing itself loads; every link or other navigation is refused.
         func webView(
             _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences
         ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
@@ -332,9 +323,7 @@ private struct EPUBVectorWebView: UIViewRepresentable {
     }
 }
 
-/// ImageIO downsampling for the zoom view; a full-size bitmap of a huge source is never created.
 enum EPUBImageDecoder {
-    /// Returns nil for bytes ImageIO cannot decode. Call off the main actor.
     static func downsample(_ data: Data, maxPixelSize: Int, scale: CGFloat) -> UIImage? {
         autoreleasepool {
             let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary

@@ -2,9 +2,6 @@ import CoreMotion
 import Foundation
 import ReaderCore
 
-/// Turns a double tap on the back of the device into a reader command. The accelerometer runs
-/// only while `ReaderHardwareInputs` enables it: a reader on screen, the scene active, the
-/// setting on, and no reduced power mode.
 @MainActor
 final class BackTapPageTurner {
     private static let sampleRate = 100.0
@@ -42,7 +39,6 @@ final class BackTapPageTurner {
         self.sensitivity = sensitivity
         generation += 1
         let current = generation
-        // 100 samples a second stay off the main thread; only a detected tap hops to it.
         let processor = BackTapSampleProcessor(sensitivity: sensitivity)
         motion.accelerometerUpdateInterval = 1 / Self.sampleRate
         motion.startAccelerometerUpdates(to: queue) { @Sendable [weak self] data, _ in
@@ -57,7 +53,6 @@ final class BackTapPageTurner {
     }
 }
 
-/// Owned by one accelerometer run and used only on its serial queue.
 private final class BackTapSampleProcessor: @unchecked Sendable {
     private var detector: BackTapDetector
 

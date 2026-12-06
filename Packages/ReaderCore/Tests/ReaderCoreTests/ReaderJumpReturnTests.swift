@@ -15,7 +15,6 @@ final class ReaderJumpReturnTests: XCTestCase {
         XCTAssertEqual(jump.location, 10)
         XCTAssertEqual(jump.direction, .back)
 
-        // The jump landed on 80 and the reader turned to 82.
         XCTAssertEqual(jump.take(current: 82), 10)
         XCTAssertEqual(jump.direction, .forward)
         XCTAssertEqual(jump.location, 82)
@@ -29,7 +28,6 @@ final class ReaderJumpReturnTests: XCTestCase {
         var jump = ReaderJumpReturn<Int>()
         jump.willJump(from: 10, at: 100)
         jump.willJump(from: 50, at: 130)
-        // Each jump restarts the window, so a long run of quick jumps still keeps the first place.
         jump.willJump(from: 70, at: 240)
         XCTAssertEqual(jump.take(current: 90), 10)
     }

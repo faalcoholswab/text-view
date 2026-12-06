@@ -1,12 +1,11 @@
 import Foundation
 import Observation
+// Without ReaderCore, the Watch target must compile WatchCompanionMessage.swift and ReaderRemoteCommand.swift directly.
 #if canImport(ReaderCore)
 import ReaderCore
 #endif
 @preconcurrency import WatchConnectivity
 
-// A future Watch target can reference WatchCompanionMessage.swift and ReaderRemoteCommand.swift
-// in Packages/ReaderCore/Sources/ReaderCore directly, without copying or adding the iOS package.
 @MainActor
 @Observable
 final class WatchReaderClient: NSObject, WCSessionDelegate {

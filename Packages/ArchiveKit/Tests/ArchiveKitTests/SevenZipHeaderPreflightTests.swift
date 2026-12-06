@@ -5,8 +5,7 @@ import XCTest
 
 final class SevenZipHeaderPreflightTests: XCTestCase {
     func testPlainDirectoryCountAfterMainStreamsIsBounded() throws {
-        // One Copy pack stream and folder precede FilesInfo. File counts use the
-        // variable-length 7z integer encoding, not a scan for the 0x05 marker.
+        // One Copy pack stream and folder precede FilesInfo; 0x80 0x80 encodes file count 128.
         let main: [UInt8] = [0x01, 0x04, 0x06, 0, 1, 0x09, 3, 0, 0x07, 0x0b, 1, 0,
                              1, 1, 0, 0x0c, 3, 0, 0, 0x05]
         try validate(make(next: main + [0x80, 0x80, 0, 0], prefix: Data([1, 2, 3])), count: 128)
@@ -95,8 +94,7 @@ final class SevenZipHeaderPreflightTests: XCTestCase {
     }
 
     func testCompressedDirectoryChecksDecodedFileCount() throws {
-        // Two empty files named page-01.png and page-02.png. Both coders use
-        // the same range-coded bytes and a 4 KiB dictionary.
+        // LZMA-coded header for empty page-01.png and page-02.png with a 4 KiB dictionary.
         let chunk: [UInt8] = [
             0x00, 0x00, 0x81, 0x7a, 0x94, 0x9d, 0xf2, 0xbd, 0xa8, 0x65, 0x77, 0x8d,
             0xe0, 0x54, 0xb1, 0xa8, 0x64, 0xe9, 0xe7, 0x5a, 0x71, 0xf0, 0x0b, 0xfe,

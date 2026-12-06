@@ -28,7 +28,6 @@ public struct WatchProgressSnapshot: Equatable, Sendable {
     public var hasActiveReader: Bool { status.hasActiveReader }
     public var title: String? { status.title }
     public var progress: Double? { status.progress }
-    /// True while playback is requested, including when speech is still preparing.
     public var isSpeaking: Bool { status.isSpeaking }
 
     public init(status: ReaderRemoteStatus) {

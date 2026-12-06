@@ -112,6 +112,28 @@ final class AnnotationExporterTests: XCTestCase {
         XCTAssertEqual(AnnotationSearchFilter(sortOrder: .newest).apply(to: input, books: [book]), Array(expected.reversed()))
     }
 
+    func testAnnotationsAtTheSamePositionSortByNewestThenID() throws {
+        let book = book("Novel")
+        let anchor = AnnotationAnchor.textByteRange(start: 1, end: 2)
+        let older = BookAnnotation(
+            id: try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001")),
+            bookID: book.id, kind: .highlight, anchor: anchor, selectedText: "Older", createdAt: date
+        )
+        let newer = date.addingTimeInterval(1)
+        let first = BookAnnotation(
+            id: try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000002")),
+            bookID: book.id, kind: .highlight, anchor: anchor, selectedText: "First", createdAt: newer
+        )
+        let second = BookAnnotation(
+            id: try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000003")),
+            bookID: book.id, kind: .highlight, anchor: anchor, selectedText: "Second", createdAt: newer
+        )
+        for order in [AnnotationSearchFilter.SortOrder.position, .newest] {
+            let sorted = AnnotationSearchFilter(sortOrder: order).apply(to: [older, second, first], books: [book])
+            XCTAssertEqual(sorted.map(\.id), [first.id, second.id, older.id])
+        }
+    }
+
     func testSearchAndBookExportsScopeOutVaultAndUnknownBooks() throws {
         let normal = book("Normal")
         let secret = book("Secret", secret: true)

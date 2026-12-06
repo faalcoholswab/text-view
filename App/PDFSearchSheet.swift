@@ -29,7 +29,6 @@ actor PDFTextSearch {
     @MainActor static let shared: PDFTextSearch = {
         _ = ReaderPowerPolicy.shared
         let search = PDFTextSearch()
-        // The observer shares the singleton's process lifetime.
         _ = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
         ) { [weak search] _ in
@@ -93,15 +92,13 @@ actor PDFTextSearch {
     }
 
     private func cache(_ text: String, for page: Int) {
-        // Account for bridged PDFKit strings (which may use UTF-16) and empty-page entries.
         let cost = max(text.utf8.count, text.utf16.count * 2) + 128
         guard cost <= Self.cacheByteLimit - cachedBytes else { return }
         pageText[page] = text
         cachedBytes += cost
     }
 
-    // PDFKit cannot interrupt an extraction mid-page. Keep its document on this actor
-    // (not the view's PDFDocument) and check cancellation and power between pages.
+    // PDFKit cannot interrupt mid-page; check cancellation and power between pages.
     func search(fileURL: URL, query: String) async throws -> ReaderSearchResults<PDFSearchLocation> {
         try Task.checkCancellation()
         let searchWarning = purgeAfterMemoryWarning()
@@ -130,7 +127,6 @@ actor PDFTextSearch {
         }
         if generation == cacheGeneration, purgeAfterMemoryWarning() == searchWarning { cachedPageCount = totalPages }
         for pageIndex in 0..<totalPages {
-            // Bound the lifetime of PDFKit's own page caches. Fully cached batches never open the file.
             if pageIndex > 0, pageIndex.isMultiple(of: Self.pageBatchSize) { pdf = nil }
             try await Self.waitForPower()
             let truncated = try autoreleasepool {

@@ -7,27 +7,19 @@ public struct ReaderPalette: Sendable {
     public let secondary: Color
     public let accent: Color
     public let isDark: Bool
-    /// Elevated translucent fill for floating top and bottom reader bars.
     public let chromeBackground: Color
-    /// Hairline edge separating floating reader bars from reading content.
     public let chromeBorder: Color
-    /// Subtle tonal fill for pressed HUD buttons and control surfaces.
     public let chromeControlBackground: Color
-    /// Quiet, ≥4.5:1 legible text color for the unbacked bottom mini status footer.
     public let footerText: Color
-    /// False for AMOLED so floating bars preserve true OLED black instead of lifting it with material.
+    // SwiftUI material lifts the blacks of the AMOLED palette.
     public let usesChromeMaterial: Bool
-    /// Opacity of `chromeBackground` over material (or over artwork on AMOLED).
     public let chromeSurfaceOpacity: Double
-    /// Selection, search, and read-aloud highlight tint derived from `accent`.
     public let highlight: Color
-    /// `#RRGGBB` forms for CSS.
     public let backgroundHex: String
     public let textHex: String
     public let secondaryHex: String
     public let accentHex: String
     public let highlightHex: String
-    /// The resolved `0xRRGGBB` values.
     public let colors: ReaderPaletteMath.Colors
 
     public init(_ colors: ReaderPaletteMath.Colors) {
@@ -51,7 +43,6 @@ public struct ReaderPalette: Sendable {
         highlightHex = ReaderPaletteMath.hexString(colors.highlight)
     }
 
-    /// A palette for reader-chosen colors; muted text, accent, and chrome follow luminance and contrast.
     public static func custom(backgroundRGB: UInt32, textRGB: UInt32) -> ReaderPalette {
         ReaderPalette(ReaderPaletteMath.derive(background: backgroundRGB, text: textRGB))
     }
@@ -77,7 +68,7 @@ public struct ReaderPalette: Sendable {
         chromeControlBackground: 0x2B303A, footerText: 0x9C968C,
         isDark: true, usesChromeMaterial: true, chromeSurfaceOpacity: 0.90
     ))
-    /// Pure black for OLED screens, with soft off-white text to avoid glare.
+    // Off-white text reduces glare against true black on OLED.
     public static let amoled = ReaderPalette(ReaderPaletteMath.Colors(
         background: 0x000000, text: 0xDDDDE2,
         secondary: 0x98989F, accent: 0x5AC8FA,

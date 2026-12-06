@@ -136,7 +136,6 @@ extension OPDSParser {
     }
 
     private static func atomHasUnsupportedIndirectAcquisition(_ element: SafeXMLElement) -> Bool {
-        // SafeXML already limits the depth of this chain.
         element.children("indirectAcquisition", namespace: opdsNamespace).contains { child in
             child.attributes["type"].flatMap(fileExtension(forMediaType:)) == nil ||
                 atomHasUnsupportedIndirectAcquisition(child)

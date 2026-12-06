@@ -2,9 +2,6 @@ import Foundation
 import Observation
 import OSLog
 
-/// Whether this device lets other devices control it, kept on this device only: a marker file
-/// excluded from device backups, outside `ViewerSettings` (synced through iCloud and included
-/// in library backups). Off by default and after a restore to another device.
 @MainActor
 @Observable
 final class ReaderRemoteHostPreference {
@@ -14,12 +11,8 @@ final class ReaderRemoteHostPreference {
     private static let directoryName = "DeviceLocalPreferences"
     private static let fileName = "reader-remote-host-enabled"
 
-    /// Whether this device hosts now. Turning it off takes effect at once, even if saving fails.
     private(set) var isEnabled: Bool
-    /// The choice that could not be saved, so Settings can say so and offer `retrySave()`. A
-    /// failed opt-out keeps hosting off for now, but the next launch would read it as on.
     private(set) var unsavedChoice: Bool?
-    /// What the next launch will read.
     @ObservationIgnored private var storedEnabled: Bool
 
     private init() {
@@ -28,7 +21,6 @@ final class ReaderRemoteHostPreference {
         isEnabled = stored
     }
 
-    /// An opt-in that cannot be saved stays off, so hosting never outlives what is on disk.
     func setEnabled(_ enabled: Bool) {
         if !enabled { isEnabled = false }
         guard enabled != storedEnabled else {

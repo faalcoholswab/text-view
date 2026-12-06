@@ -117,7 +117,6 @@ enum OrganizationItem: Identifiable {
 
 struct VaultRequest: Identifiable {
     let id = UUID()
-    /// Nil opens the vault; otherwise authenticate and move these books without showing the vault.
     var bookIDs: Set<UUID>?
 }
 
@@ -328,7 +327,6 @@ extension LibraryView {
                     }
                     .disabled(!library.canWrite)
                 }
-                // Opening the vault stays free: books already in it must stay readable without Pro.
                 if scope == .vaultUnlocked {
                     Button("비밀 서재 잠그기", systemImage: "lock") {
                         library.lockVault()
@@ -556,7 +554,6 @@ extension LibraryView {
         }
     }
 
-    /// Creating past the free allowance needs Pro; existing items stay usable either way.
     private func creation(_ kind: OrganizationItemKind) -> GateDecision {
         let count: Int
         switch kind {

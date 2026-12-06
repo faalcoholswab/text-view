@@ -28,14 +28,13 @@ struct ZipEntryPath {
         } else {
             path = rawPath
             components = rawComponents
-            // Keep unflagged UTF-8 for display and sorting, but check both readings
-            // for collisions when no encoding is definitive. ASCII needs only one key.
+            // Unflagged non-ASCII names can collide under either UTF-8 or CP437.
             needsCP437CollisionKey = flags & 0x0800 == 0 && rawUTF8 != nil && name.contains { $0 >= 0x80 }
         }
         let directory = path.utf8.last == 0x2f || attributes & 0x10 != 0
         let unixType = (host == 3 || host == 19) ? (attributes >> 16) & 0xf000 : 0
         switch unixType {
-        case 0: kind = directory ? .directory : .file  // Some writers set only Unix permissions.
+        case 0: kind = directory ? .directory : .file
         case 0x4000: kind = .directory
         case 0x8000:
             guard !directory else { throw ArchiveOpenError.corruptedArchive }
@@ -58,9 +57,7 @@ struct ZipEntryPath {
     static func unicodeOverride(
         for name: ArraySlice<UInt8>, flags: UInt16, field: ArraySlice<UInt8>?
     ) -> ArraySlice<UInt8>? {
-        // Bit 11 is authoritative. Otherwise honor a valid Unicode Path
-        // override before using the raw name, which some tools write as UTF-8
-        // without setting the flag. Only invalid unflagged UTF-8 falls back to CP437.
+        // Some ZIP writers omit the UTF-8 flag (bit 11).
         guard flags & 0x0800 == 0, let field, field.count >= 5, field.first == 1,
               name.withUnsafeBufferPointer({ zipCRC32(0, $0) }) == field.zipUInt32(at: 1) else {
             return nil

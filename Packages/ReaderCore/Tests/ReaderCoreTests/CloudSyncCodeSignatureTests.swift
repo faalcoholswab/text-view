@@ -8,8 +8,6 @@ final class CloudSyncCodeSignatureTests: XCTestCase {
     private let appID = "ABCDE12345.com.local.textview"
     private let container = "iCloud.com.local.textview"
 
-    // MARK: Builders
-
     private func be32(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (24 - 8 * $0)) } }
     private func le32(_ value: UInt32) -> [UInt8] { be32(value).reversed() }
 
@@ -66,7 +64,6 @@ final class CloudSyncCodeSignatureTests: XCTestCase {
         return be32(0xfade_0cc0) + be32(UInt32(offset)) + be32(UInt32(slots.count)) + index + body
     }
 
-    /// A thin 64-bit Mach-O whose only load command is `LC_CODE_SIGNATURE`.
     private func machO(
         subtype: Int32 = 0, flags: UInt32 = 0, der: [UInt8]?, xml: [UInt8]? = nil, signatureSizeDelta: Int = 0
     ) -> [UInt8] {
@@ -96,8 +93,6 @@ final class CloudSyncCodeSignatureTests: XCTestCase {
     private func read(_ bytes: [UInt8], subtype: Int32 = 0) -> Result<CloudSyncCodeSignature.Entitlements, CloudSyncCodeSignature.Failure> {
         CloudSyncCodeSignature.entitlements(executable: Data(bytes), cpuType: arm64, cpuSubtype: subtype)
     }
-
-    // MARK: Tests
 
     func testReadsDistributionSignedEntitlements() throws {
         let entitlements = try read(machO(der: derEntitlements(), xml: xmlEntitlements())).get()
@@ -141,7 +136,6 @@ final class CloudSyncCodeSignatureTests: XCTestCase {
         let authenticated = machO(subtype: arm64e, der: derEntitlements())
         let universal = fat([(0, plain), (arm64e, authenticated)])
         XCTAssertEqual(try read(universal, subtype: arm64e).get().applicationIdentifier, appID)
-        // Capability bits in the running header's subtype do not change the slice.
         XCTAssertEqual(try read(universal, subtype: Int32(bitPattern: 0x8000_0002)).get().applicationIdentifier, appID)
         XCTAssertEqual(try read(universal, subtype: 0).get().applicationIdentifier, "ABCDE12345.plain")
         XCTAssertEqual(read(universal, subtype: 1), .failure(.noMatchingSlice))

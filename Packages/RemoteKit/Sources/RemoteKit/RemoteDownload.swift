@@ -6,7 +6,6 @@ import Glibc
 import Foundation
 import ReaderCore
 
-/// Module-qualified so it never resolves to a type's own `close()` method.
 private func posixClose(_ fd: Int32) -> Int32 {
     #if canImport(Darwin)
     Darwin.close(fd)
@@ -15,8 +14,6 @@ private func posixClose(_ fd: Int32) -> Int32 {
     #endif
 }
 
-/// The download target shared by every backend: a file this attempt creates (never overwrites), written
-/// through a `FileHandle` with the caller's byte cap enforced on bytes actually written.
 final class RemoteFileSink {
     let url: URL
     let maxBytes: UInt64
@@ -40,7 +37,6 @@ final class RemoteFileSink {
         self.maxBytes = maxBytes
     }
 
-    /// Creates the file, runs `body`, and closes it. On any error or cancellation the file is closed and removed.
     static func write<T>(to url: URL, maxBytes: UInt64, mode: mode_t = 0o600,
                          _ body: (RemoteFileSink) async throws -> T) async throws -> T {
         let sink = try RemoteFileSink(url: url, maxBytes: maxBytes, mode: mode)
@@ -62,7 +58,6 @@ final class RemoteFileSink {
         written += UInt64(data.count)
     }
 
-    /// Truncates to zero bytes so a download can restart from the beginning.
     func reset() throws {
         try handle.truncate(atOffset: 0)
         try handle.seek(toOffset: 0)
@@ -107,7 +102,6 @@ extension RemoteHTTPClient {
         let data: Data
     }
 
-    /// GETs `request` into a new file at `url`, resuming with `Range`/`If-Range` after a dropped connection.
     @discardableResult
     func download(_ request: RemoteHTTPRequest, on server: RemoteServer, notFound: RemoteLibraryError, to url: URL,
                   maxBytes: UInt64, progress: RemoteDownloadProgressHandler?,
@@ -119,9 +113,6 @@ extension RemoteHTTPClient {
         }
     }
 
-    /// What a resume must match: the last full (200) response's final URL after redirects, its strong
-    /// entity tag (nil: resuming is unsafe), and the first length stated for it (the 200's Content-Length,
-    /// else the first accepted 206's Content-Range total).
     private struct ResumeAnchor {
         let url: URL
         let entityTag: String?
@@ -139,8 +130,6 @@ extension RemoteHTTPClient {
         var anchor: ResumeAnchor?
         var fullResponse: RemoteHTTPResponse?
 
-        /// Consumes one retry, or returns false when none are left. Without a strong entity tag a resume
-        /// could splice two versions of the file, so the retry restarts from zero instead.
         func scheduleRetry() throws -> Bool {
             guard retriesLeft > 0 else { return false }
             retriesLeft -= 1
@@ -166,7 +155,6 @@ extension RemoteHTTPClient {
             do {
                 streamed = try await send(request, on: server, bearerToken: bearerToken) { target in
                     guard allowsRedirect(target) else { return false }
-                    // After an HTTP upgrade, keep retries on HTTPS even if this hop fails before headers arrive.
                     if startedOnHTTP, target.scheme?.lowercased() == "https" { retryURL = target }
                     return true
                 }
@@ -175,12 +163,10 @@ extension RemoteHTTPClient {
                 continue
             }
             let response = streamed.response
-            /// The file length this body must bring the file to, when known.
             let end: UInt64?
             do {
                 if response.statusCode == 304, !isRetry, let cached {
                     await streamed.cancelBody()
-                    // A moved resource may have a coincidentally identical tag.
                     if response.url != cached.responseURL {
                         isRetry = true
                         continue
@@ -190,7 +176,6 @@ extension RemoteHTTPClient {
                     return response
                 }
                 if resumeOffset > 0, response.statusCode == 206 {
-                    // Accept only the exact remainder of the same entity from the same resource.
                     guard let resumed = anchor, let range = RemoteContentRange(response[header: "content-range"]),
                           range.first == resumeOffset, let complete = range.complete, range.last + 1 == complete,
                           resumed.total == nil || resumed.total == complete,
@@ -201,7 +186,6 @@ extension RemoteHTTPClient {
                         guard try scheduleRetry() else { throw RemoteLibraryError.invalidResponse }
                         continue
                     }
-                    // The first stated length binds every later range of this entity.
                     anchor = ResumeAnchor(url: resumed.url, entityTag: resumed.entityTag, total: complete)
                     end = complete
                 } else {

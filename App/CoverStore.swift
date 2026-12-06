@@ -8,7 +8,6 @@ import PDFKit
 import ReaderCore
 import UniformTypeIdentifiers
 
-/// Isolated observable revision entry for a single book so updating one cover never invalidates other rows.
 @MainActor
 @Observable
 final class CoverRevisionBox {
@@ -27,7 +26,6 @@ final class CoverRevisionBox {
     }
 }
 
-/// Derived images only. Failures here must not affect a library transaction.
 enum CoverStore {
     static let directoryName = "Covers"
     private static let storedMaxPixels = 300
@@ -52,8 +50,7 @@ enum CoverStore {
         }
     }
 
-    // Persist the identity of the actual book, not just its ID or the row's byte count:
-    // reimport can reuse both. Change time also detects in-place edits with restored mtime.
+    // Reimports can reuse IDs and sizes; change time catches edits with restored mtime.
     private struct SourceStamp: Codable, Equatable, Sendable {
         let size: UInt64
         let device: Int32
@@ -84,7 +81,6 @@ enum CoverStore {
         let jpeg: Data
     }
 
-    // CGImage is immutable. PDFKit and its local UIImage never leave the worker.
     final class Thumbnail: @unchecked Sendable {
         let image: CGImage
         let maxPixels: Int
@@ -112,7 +108,7 @@ enum CoverStore {
         }
     }
 
-    /// Revision checks and cache publication use the same lock; filesystem work never holds it.
+    // Check the revision and publish under one lock; do not hold it across file I/O.
     private final class CoverCacheStore: @unchecked Sendable {
         private struct Revision {
             weak var box: CoverRevisionBox?
@@ -318,7 +314,6 @@ enum CoverStore {
                     if let image, image.maxPixels < waiter.maxPixels { continue }
                     thumbnail = image
                 case .cancelled where isCurrent:
-                    // The last old cell cancelled the worker; a new cell joined before it exited.
                     continue
                 default:
                     thumbnail = nil
@@ -336,10 +331,8 @@ enum CoverStore {
 
     private static let cacheStore = CoverCacheStore()
     private static let decodeQueue = DecodeQueue()
-    // Disk publication and import/deletion are ordered without holding the UI's revision lock.
     private static let diskLock = NSLock()
 
-    /// Rounds the displayed pixel dimension up to a small bucket so re-renders reuse cached bitmaps.
     static func bucketedMaxPixels(for pointSize: CGSize, scale: CGFloat) -> Int {
         let raw = Int(ceil(max(pointSize.width, pointSize.height) * max(scale, 1)))
         let clamped = min(max(raw, minDisplayPixels), storedMaxPixels)
@@ -357,12 +350,10 @@ enum CoverStore {
         cacheStore.releaseRevision(for: id, registration: registration)
     }
 
-    // Unobserved books have no current generation: even a surviving worker cannot publish.
     static func revision(for id: UUID) -> UInt64? {
         cacheStore.revision(for: id)
     }
 
-    /// Drops decoded cover bitmaps from memory without invalidating active loads.
     static func clearMemoryCache() {
         cacheStore.removeAll()
     }
@@ -378,12 +369,10 @@ enum CoverStore {
     static func clearDerivedCache() throws {
         diskLock.lock()
         defer { diskLock.unlock() }
-        // Running loads can still deliver to their row, but must not undo the purge.
         cacheStore.removeAll(invalidateWorkers: true)
         try forEachDerivedFile { file, _ in try FileManager.default.removeItem(at: file) }
     }
 
-    /// Loads a cover off the main actor with bounded concurrency and prompt cancellation.
     static func loadAsync(
         for book: Book, store: LibraryStoreActor? = nil, revision: UInt64, maxPixels: Int
     ) async -> Thumbnail? {
@@ -393,7 +382,6 @@ enum CoverStore {
         return await decodeQueue.load(book, store: store, key: key, maxPixels: pixels)
     }
 
-    /// Runs on the staging/recovery worker, or the background library actor during replay.
     static func makeJPEG(from package: EPUBPackage) -> Data? {
         autoreleasepool {
             guard !Task.isCancelled, let resource = try? package.coverImage(),
@@ -403,8 +391,7 @@ enum CoverStore {
         }
     }
 
-    /// Called by the library actor after saving the row. Nil also clears a previous cover on replacement.
-    /// Returns `false` if removing or replacing a cover file failed on disk.
+    // Publish only after the row commits; rollback would leave the wrong cover on disk.
     @discardableResult
     static func replace(for id: UUID, jpeg: Data?) -> Bool {
         diskLock.lock()
@@ -425,13 +412,11 @@ enum CoverStore {
             let legacyDerivedRemoved = removeCoverFile(derivedURL(for: id, in: folder))
             let file = originalJPEG(for: id, in: folder)
             if let jpeg {
-                // Never replace an unexpected filesystem object, such as a symlink or a directory.
                 guard try !LibraryPaths.itemExists(file) || LibraryPaths.regularSize(file) != nil else { return false }
                 do {
                     try jpeg.write(to: file, options: .atomic)
                     return cachedRemoved && legacyDerivedRemoved
                 } catch {
-                    // If this was a replacement, don't leave the previous book's art on screen.
                     ImportJournal.removeRegularFile(file)
                     return false
                 }
@@ -442,7 +427,6 @@ enum CoverStore {
         } catch let error as NSError where jpeg == nil && LibraryPaths.isMissing(error) {
             return true
         } catch {
-            // A missing or inaccessible Covers directory never blocks the library.
             return false
         }
     }
@@ -534,7 +518,6 @@ enum CoverStore {
             return image
         }
         guard book.format == .epub, let originalFolder else { return nil }
-        // Existing import JPEGs have no source stamp. Don't reuse one older than the source file.
         let original = originalJPEG(for: book.id, in: originalFolder)
         guard let cover = SourceStamp(original),
               (cover.modifiedSeconds, cover.modifiedNanoseconds) >= (stamp.changedSeconds, stamp.changedNanoseconds),
@@ -726,8 +709,6 @@ enum CoverStore {
         for item in book.manifest where item.properties.contains("cover-image") {
             if let cover = follow(item.path) { return cover }
         }
-        // ArchiveKit resolves the standard image metadata. Its package API does not expose the
-        // guide or wrapper images, so read those references on the cache-miss path only.
         if !Task.isCancelled,
            let opf = try? book.resource(atPath: book.packagePath, maxBytes: book.limits.maxMetadataDocumentBytes) {
             let references = EPUBCoverReferences.read(opf.data, mode: .package)

@@ -37,7 +37,7 @@ struct ShareInboxWriter: Sendable {
                 provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { file, _ in
                     continuation.resume(with: Result {
                         guard let file else { throw Failure.unsupported }
-                        // The provider removes its temporary file as soon as this callback returns.
+                        // The provider deletes the temporary file when this callback returns.
                         try stageFile(file, suggested: suggested, preferredSuffix: suffix)
                     })
                 }
@@ -109,8 +109,7 @@ struct ShareInboxWriter: Sendable {
         try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
         guard SharedInboxFormat.isRealDirectory(inbox) else { throw Failure.storage }
 
-        // Serialize writers across extension instances. A killed process releases the lock;
-        // the next writer can remove its incomplete staging directory.
+        // Process exit releases the lock, letting the next writer discard incomplete staging.
         let lock = open(inbox.appendingPathComponent(".writer-lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { throw Failure.storage }
         defer { close(lock) }

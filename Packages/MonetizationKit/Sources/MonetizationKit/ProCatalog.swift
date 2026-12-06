@@ -1,6 +1,6 @@
 import Foundation
 
-/// The two App Store products that unlock Pro. Raw values are the App Store Connect product IDs.
+// These IDs must match App Store Connect.
 public enum ProProductID: String, CaseIterable, Sendable, Hashable, Codable, Identifiable {
     case lifetime = "com.local.textview.pro.lifetime"
     case annual = "com.local.textview.pro.annual"
@@ -24,7 +24,7 @@ public enum ProProductKind: String, Sendable, Hashable, Codable {
     case autoRenewable
 }
 
-/// A price in one currency. `amount` is in major units (₩9,900 → 9900, $6.99 → 6.99).
+// `amount` uses major currency units: ₩9,900 is 9900, and $6.99 is 6.99.
 public struct ReferencePrice: Sendable, Hashable, Codable {
     public var amount: Decimal
     public var currencyCode: String
@@ -38,13 +38,11 @@ public struct ReferencePrice: Sendable, Hashable, Codable {
         ReferencePrice(amount: Decimal(amount), currencyCode: "KRW")
     }
 
-    /// `cents` avoids binary floating point: 699 → 6.99.
     public static func usd(cents: Int) -> ReferencePrice {
         ReferencePrice(amount: Decimal(cents) / 100, currencyCode: "USD")
     }
 }
 
-/// Prices for every reference currency; the App Store price of the user's storefront wins at runtime.
 public struct ReferencePriceList: Sendable, Hashable, Codable {
     public var prices: [ReferencePrice]
 
@@ -57,15 +55,13 @@ public struct ReferencePriceList: Sendable, Hashable, Codable {
         return prices.first { $0.currencyCode == code }
     }
 
-    /// The list price shown before StoreKit answers: KRW for Korea, USD everywhere else.
     public func fallback(regionCode: String?) -> ReferencePrice? {
         let preferred = regionCode?.uppercased() == "KR" ? "KRW" : "USD"
         return price(currencyCode: preferred) ?? prices.first
     }
 }
 
-/// A launch price below the regular lifetime price (an App Store Connect price schedule, not an
-/// introductory offer: non-consumables cannot have one).
+// StoreKit introductory offers are for subscriptions; lifetime discounts use a price schedule.
 public struct EarlyBirdOffer: Sendable, Hashable, Codable {
     public var prices: ReferencePriceList
 
@@ -74,7 +70,6 @@ public struct EarlyBirdOffer: Sendable, Hashable, Codable {
     }
 }
 
-/// An auto-renewable subscription's introductory free trial.
 public struct FreeTrialOffer: Sendable, Hashable, Codable {
     public var days: Int
 
@@ -106,7 +101,6 @@ public struct ProProduct: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
-/// The product line-up from the product plan (section 1.3): lifetime first and recommended.
 public struct ProCatalog: Sendable, Hashable, Codable {
     public var products: [ProProduct]
 

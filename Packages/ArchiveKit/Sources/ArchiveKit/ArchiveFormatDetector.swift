@@ -5,7 +5,6 @@ public enum ArchiveFormat: Sendable, Hashable {
 }
 
 public enum ArchiveFormatError: Error, Equatable, Sendable {
-    /// `nil` means the signature is unknown; otherwise the detected format has no usable codec.
     case unsupportedFormat(ArchiveFormat?)
 }
 
@@ -14,10 +13,10 @@ public enum ArchiveFormatDetector {
         if prefix.starts(with: [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]) { return .rar4 }
         if prefix.starts(with: [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]) { return .rar5 }
         if prefix.starts(with: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) { return .sevenZip }
-        if prefix.starts(with: [0x50, 0x4b, 0x03, 0x04]) || // Local file header
-            prefix.starts(with: [0x50, 0x4b, 0x05, 0x06]) || // Empty ZIP
-            prefix.starts(with: [0x50, 0x4b, 0x06, 0x06]) || // Empty ZIP64
-            prefix.starts(with: [0x50, 0x4b, 0x07, 0x08]) || // Split marker (identified, not necessarily readable)
+        if prefix.starts(with: [0x50, 0x4b, 0x03, 0x04]) ||
+            prefix.starts(with: [0x50, 0x4b, 0x05, 0x06]) ||
+            prefix.starts(with: [0x50, 0x4b, 0x06, 0x06]) ||
+            prefix.starts(with: [0x50, 0x4b, 0x07, 0x08]) ||
             prefix.starts(with: [0x50, 0x4b, 0x30, 0x30]) {
             return .zip
         }
@@ -48,7 +47,6 @@ public enum ArchiveFormatDetector {
         catch { throw ArchiveOpenError.unreadableFile }
     }
 
-    /// Classify an already identified ZIP without opening chapters or comic pages.
     public static func isEPUB(fileURL: URL) throws -> Bool {
         let zip = try ZipArchiveReader(fileURL: fileURL, limits: .comicBook)
         let index = try EPUBArchiveIndex(archive: zip)
@@ -71,16 +69,13 @@ public enum ArchiveFormatDetector {
     }
 }
 
-/// Checks directory counts before a native reader can allocate its index.
 public enum SevenZipHeaderPreflight {
     public struct CapturedRange: Sendable {
         public let offset: UInt64
         public let bytes: [UInt8]
     }
 
-    /// Serves the validated header bytes and reads only the gaps from the original source.
     public struct Capture: RandomAccessByteSource {
-        /// Disjoint ranges in ascending file-offset order.
         public let ranges: [CapturedRange]
         public let byteCount: UInt64
         public let limits: ArchiveOpenLimits
@@ -146,7 +141,6 @@ public enum SevenZipHeaderPreflight {
         let size = start.zipUInt64(at: 20)
         let afterStart = input.byteCount - startSize
         guard offset <= afterStart, size <= afterStart - offset else { throw ArchiveOpenError.corruptedArchive }
-        // Metadata has its own budget, including for archives with no logical file data.
         let absoluteCap: UInt64 = 16 * 1_024 * 1_024
         let overhead = 64 * 1_024 + min(limits.maxEntryCount, absoluteCap / 64) * 64
         let headerCap = min(absoluteCap, overhead + min(absoluteCap, limits.maxIndexNameBytes))
@@ -272,12 +266,11 @@ public enum SevenZipHeaderPreflight {
                 _ = try byte()
                 while try byte() != 0 {
                     try Task.checkCancellation()
-                    // The pinned native parser does not consume ArchiveProperties payloads.
-                    // Reject nonempty properties rather than let the parsers disagree.
+                    // libarchive 3.8.7 cannot consume nonempty ArchiveProperties.
                     guard try number() == 0 else { throw ArchiveOpenError.unsupportedArchive }
                 }
             }
-            if tag == 0x03 { throw ArchiveOpenError.unsupportedArchive } // Not handled by the pinned codec.
+            if tag == 0x03 { throw ArchiveOpenError.unsupportedArchive } // libarchive 3.8.7 does not support AdditionalStreamsInfo.
             if tag == 0x04 {
                 _ = try byte()
                 _ = try streams(packedRegion: packedRegion, entryLimit: limits.maxEntryCount)
@@ -374,7 +367,7 @@ public enum SevenZipHeaderPreflight {
                         let size = try number()
                         if let encodedCaps {
                             try checkSize(size, limit: encodedCaps.unpacked)
-                            unpackedBytes = size // Exactly one encoded-header coder output.
+                            unpackedBytes = size
                         }
                     }
                 }
@@ -463,8 +456,7 @@ public enum SevenZipHeaderPreflight {
     }
 }
 
-// 7z supplies raw LZMA streams and separate coder properties. The directory
-// output doubles as the history window, so no dictionary-sized allocation is needed.
+// Reuse the decoded directory as LZMA history instead of allocating a dictionary.
 private struct LZMAHeaderDecoder {
     let count: Int
     let dictionary: Int
@@ -658,7 +650,6 @@ private struct LZMAModel {
 }
 
 private struct LZMARangeDecoder {
-    // Two choice bits, two 3-bit trees per position state and one 8-bit tree.
     static let lengthModelSize = 2 + 2 * 16 * 8 + 256
     private var input: ArraySlice<UInt8>
     private var range = UInt32.max

@@ -1,15 +1,12 @@
 import Dispatch
 import Foundation
 
-// ZipInput still maps ordinary source failures to unreadableFile. The async bridge explicitly
-// opts into preserving its transport errors so the caller can distinguish retry from reopen.
+// Callers need the original transport error to choose between retry and reopen.
 struct RemoteByteSourceFailure: Error {
     let underlying: Error
 }
 
-/// Wraps a fixed-size async byte reader without making ArchiveKit depend on its transport.
-/// Run ZIP construction and all payload reads through `withBlockingIO`, never directly on
-/// the main thread or a Swift cooperative executor.
+// Blocking reads must stay off the main thread and cooperative executors.
 public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
     typealias ReadStarter = @Sendable (@escaping @Sendable () async -> Void) -> Task<Void, Never>
 
@@ -23,7 +20,6 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
         }
     }
 
-    /// `startRead` schedules the async read; tests use it to control when the read runs.
     init(byteCount: UInt64, read: @escaping @Sendable (UInt64, Int) async throws -> Data,
          startRead: @escaping ReadStarter) {
         self.byteCount = byteCount
@@ -47,7 +43,6 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
                             try operation.checkCancellation()
                             return try work()
                         } catch {
-                            // Once cancelled, no error from the abandoned read reaches the caller.
                             try operation.checkCancellation()
                             throw error
                         }
@@ -70,8 +65,6 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
         }
         guard count > 0 else { return Data() }
         let output = ReadOutput()
-        // Register the one-shot result before the read exists, so cancellation always has a
-        // slot to resolve and wins against any completion that follows it.
         guard operation.begin(output) else { throw CancellationError() }
         defer { operation.clear() }
         let readBytes = self.readBytes
@@ -106,7 +99,6 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
         private var output: ReadOutput?
         private var job: Task<Void, Never>?
 
-        /// False when already cancelled; the read must not start.
         func begin(_ output: ReadOutput) -> Bool {
             lock.withLock {
                 guard !cancelled else { return false }
@@ -121,7 +113,6 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
                 self.job = job
                 return false
             }
-            // The result was already resolved by `cancel`; only the transport work remains.
             if alreadyCancelled { job.cancel() }
         }
 
@@ -141,7 +132,7 @@ public struct RemoteRandomAccessByteSource: RandomAccessByteSource {
                 cancelled = true
                 return (self.output, self.job)
             }
-            // End the synchronous wait independently of cooperation from the async transport.
+            // The async transport may ignore cancellation.
             output?.resolve(.failure(CancellationError()))
             job?.cancel()
         }

@@ -1,19 +1,15 @@
 import Foundation
 
-/// Why Pro is active.
 public struct ProGrant: Sendable, Hashable, Codable {
     public enum Source: String, Sendable, Hashable, Codable {
         case lifetime
         case annual
-        /// The annual subscription's introductory free trial.
         case trial
     }
 
     public enum Billing: Sendable, Hashable, Codable {
         case active
-        /// Renewal failed; the App Store keeps service on until `until` while it retries.
         case gracePeriod(until: Date?)
-        /// Renewal failed and the App Store is retrying billing; Pro stays on (product decision).
         case billingRetry
     }
 
@@ -47,8 +43,7 @@ public struct ProGrant: Sendable, Hashable, Codable {
         case let .gracePeriod(until?):
             deadline = until
         case .gracePeriod(nil), .billingRetry:
-            // Apple retries for at most 60 days after expiration. Anchor to the signed
-            // transaction, not the date of this read (or a later failed read).
+            // StoreKit allows up to 60 days of billing retry after the signed expiration date.
             deadline = expirationDate?.addingTimeInterval(60 * 24 * 60 * 60)
         }
         guard let deadline, deadline.timeIntervalSinceReferenceDate.isFinite else { return nil }
@@ -56,29 +51,22 @@ public struct ProGrant: Sendable, Hashable, Codable {
     }
 }
 
-/// Why the user is on the free plan.
 public enum FreeReason: Sendable, Hashable, Codable {
     case neverPurchased
     case expired(Date?)
-    /// Access withdrawn without a refund to this user, e.g. the family organizer stopped sharing.
+    // StoreKit can revoke Family Sharing access without refunding this user.
     case revoked(Date)
-    /// The purchaser was refunded.
     case refunded(Date)
 }
 
-/// The resolved entitlement for display and gating.
 public enum EntitlementStatus: Sendable, Hashable {
-    /// The runtime mode or the App Store state is not known yet.
     case unknown
     case loading
     case pro(ProGrant)
     case free(FreeReason)
-    /// Not an App Store / TestFlight build: every Pro feature is unlocked unless the user turned
-    /// on the free-mode preview.
     case sideload(previewingFree: Bool)
 }
 
-/// Turns one App Store read into a status. Only verified transactions count.
 public enum EntitlementResolver {
     public static func resolve(_ inputs: EntitlementInputs, now: Date) -> EntitlementStatus {
         resolve(inputs, now: now, subscriptionStatusesAreStale: false)
@@ -93,8 +81,6 @@ public enum EntitlementResolver {
         return .free(freeReason(inputs, subscription: subscription, now: now))
     }
 
-    /// The next instant the resolution can change without new App Store input (a subscription or
-    /// grace period ending), for scheduling a re-evaluation.
     public static func nextReevaluationDate(_ inputs: EntitlementInputs, now: Date) -> Date? {
         var dates: [Date] = []
         for status in inputs.subscriptionStatuses where status.transaction.isVerified {
@@ -107,23 +93,15 @@ public enum EntitlementResolver {
         return dates.filter { $0.timeIntervalSinceReferenceDate.isFinite && $0 > now }.min()
     }
 
-    // MARK: Lifetime
-
     private static func lifetimeGrant(_ inputs: EntitlementInputs) -> ProGrant? {
         let owned = inputs.currentEntitlements.filter {
             $0.isVerified && $0.product == .lifetime && $0.revocationDate == nil && !isRevokedLater($0, in: inputs)
         }
-        // A user's own purchase wins over a family-shared one (it cannot be withdrawn by the organizer).
         guard let best = owned.min(by: { rank($0.ownership) < rank($1.ownership) }) else { return nil }
         return ProGrant(product: .lifetime, source: .lifetime, ownership: best.ownership)
     }
 
-    /// Every verified record of a revoked transaction anywhere in the read: `Transaction.updates`,
-    /// the entitlement snapshot, or a subscription status. A verified status in the `.revoked`
-    /// state is revocation evidence for its transaction even without a revocation date (dated at
-    /// the purchase then).
-    /// The single definition of revocation evidence, shared by the resolver and the
-    /// `ProAccessState` revocation ledger. One record per source; duplicates are harmless.
+    // A verified StoreKit `.revoked` status may arrive without a revocation date.
     public static func revocationEvidence(in inputs: EntitlementInputs) -> [TransactionRecord] {
         verifiedRevocations(inputs)
     }
@@ -139,24 +117,16 @@ public enum EntitlementResolver {
             .filter { $0.isVerified && $0.revocationDate != nil } + revokedStatuses
     }
 
-    /// Verified evidence revoked this very transaction ID, so an earlier snapshot of it (e.g. in
-    /// `currentEntitlements`) never grants. A different transaction (a repurchase or a later
-    /// renewal in the same `originalTransactionID` chain) is not affected.
     private static func isRevokedLater(_ record: TransactionRecord, in inputs: EntitlementInputs) -> Bool {
         verifiedRevocations(inputs).contains {
             $0.transactionID == record.transactionID && $0.productID == record.productID
         }
     }
 
-    /// Products with a verified revocation that no newer verified, unrevoked transaction of the
-    /// same product supersedes. A cached grant for such a product must not be trusted any more.
     public static func revokedProducts(_ inputs: EntitlementInputs) -> Set<ProProductID> {
         Set(reconciledRevocations(verifiedRevocations(inputs), with: inputs).compactMap(\.product))
     }
 
-    /// The revocations still worth keeping after an App Store read: one is dropped once a newer
-    /// verified, unrevoked transaction of the same product is current (a repurchase or a renewal
-    /// after the refund), so an old refund neither lingers as the reason nor affects later grants.
     public static func reconciledRevocations(_ revoked: [TransactionRecord], with inputs: EntitlementInputs) -> [TransactionRecord] {
         let live = inputs.currentEntitlements + inputs.subscriptionStatuses.map(\.transaction)
         var kept: [TransactionRecord] = []
@@ -171,10 +141,6 @@ public enum EntitlementResolver {
         return kept
     }
 
-    /// Whether an auto-renewable subscription this user bought is still renewing, retrying or in
-    /// grace, so "구독 관리" applies even while a lifetime purchase is the winning grant (the
-    /// annual pass would otherwise keep renewing unnoticed). Family-shared passes are managed by
-    /// the purchaser.
     public static func hasManageableSubscription(_ inputs: EntitlementInputs, now: Date) -> Bool {
         let renewing = inputs.subscriptionStatuses.contains { status in
             let transaction = status.transaction
@@ -196,8 +162,6 @@ public enum EntitlementResolver {
     private static func rank(_ ownership: TransactionRecord.Ownership) -> Int {
         ownership == .purchased ? 0 : 1
     }
-
-    // MARK: Annual
 
     private enum SubscriptionResolution {
         case granted(ProGrant)
@@ -258,21 +222,13 @@ public enum EntitlementResolver {
                 revoked = transaction
                 continue
             }
-            let source: ProGrant.Source = transaction.isIntroductoryOffer ? .trial : .annual
             let renews: Bool? = status.renewalInfoVerified ? status.willAutoRenew : nil
-            func grant(_ billing: ProGrant.Billing) -> ProGrant {
-                ProGrant(
-                    product: .annual, source: source, ownership: transaction.ownership, billing: billing,
-                    expirationDate: transaction.expirationDate, willAutoRenew: renews
-                )
-            }
             switch status.state {
             case .subscribed:
                 if let expiration = transaction.expirationDate, expiration <= now {
-                    // A renewal not fetched yet; expired until the next App Store read says otherwise.
                     expire(expiration)
                 } else {
-                    offer(0, grant(.active))
+                    offer(0, annualGrant(transaction, willAutoRenew: renews))
                 }
             case .inGracePeriod:
                 let verifiedDate = status.renewalInfoVerified ? status.gracePeriodExpirationDate : nil
@@ -280,37 +236,37 @@ public enum EntitlementResolver {
                 if let until, until <= now {
                     expire(until)
                 } else {
-                    offerRetry(1, grant(.gracePeriod(until: until)))
+                    offerRetry(1, annualGrant(transaction, billing: .gracePeriod(until: until), willAutoRenew: renews))
                 }
             case .inBillingRetryPeriod:
-                offerRetry(2, grant(.billingRetry))
+                offerRetry(2, annualGrant(transaction, billing: .billingRetry, willAutoRenew: renews))
             case .expired:
                 expire(transaction.expirationDate)
             case .revoked:
                 revoked = transaction
             }
         }
-        func activeEntitlement(_ record: TransactionRecord) -> ProGrant {
-            ProGrant(
-                product: .annual, source: record.isIntroductoryOffer ? .trial : .annual,
-                ownership: record.ownership, expirationDate: record.expirationDate
-            )
-        }
-        // A replacement has active-status priority, but a current status for the renewal still
-        // supplies its verified renewal info when available.
-        for renewal in replacingStatus { offer(0, activeEntitlement(renewal)) }
+        for renewal in replacingStatus { offer(0, annualGrant(renewal)) }
         if let best { return .granted(best.grant) }
-        // No granting status (none fetched, or statuses kept from an earlier read): a verified,
-        // unexpired, unrevoked current entitlement still counts.
         if let fallback = current.min(by: {
             let lhs = rank($0.ownership), rhs = rank($1.ownership)
             return lhs == rhs ? $0.purchaseDate > $1.purchaseDate : lhs < rhs
         }) {
-            return .granted(activeEntitlement(fallback))
+            return .granted(annualGrant(fallback))
         }
         if let revoked { return .revoked(revoked) }
         if sawExpired { return .expired(expiredAt) }
         return .none
+    }
+
+    private static func annualGrant(
+        _ transaction: TransactionRecord, billing: ProGrant.Billing = .active, willAutoRenew: Bool? = nil
+    ) -> ProGrant {
+        ProGrant(
+            product: .annual, source: transaction.isIntroductoryOffer ? .trial : .annual,
+            ownership: transaction.ownership, billing: billing,
+            expirationDate: transaction.expirationDate, willAutoRenew: willAutoRenew
+        )
     }
 
     private static func later(_ lhs: Date?, _ rhs: Date?) -> Date? {
@@ -320,8 +276,6 @@ public enum EntitlementResolver {
         case let (nil, rhs): return rhs
         }
     }
-
-    // MARK: Free
 
     private static func freeReason(
         _ inputs: EntitlementInputs, subscription: SubscriptionResolution, now: Date

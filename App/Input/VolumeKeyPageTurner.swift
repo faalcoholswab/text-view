@@ -6,17 +6,11 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-/// Turns pages with the volume buttons. iOS has no volume-button event, so this watches
-/// `AVAudioSession.outputVolume`, turns a page for each change, and puts the volume back through
-/// a hidden `MPVolumeView` (whose presence also keeps the system volume HUD away). While
-/// read-aloud holds the audio session or speaks, the buttons keep their normal job and nothing
-/// is put back or moved; `ReaderAudioSessionCoordinator` hands the session over once it lets go.
 @MainActor
 final class VolumeKeyPageTurner {
-    /// iOS changes the volume in sixteenths.
+    // iOS changes the volume in sixteenths.
     private static let step: Float = 1 / 16
     private static let tolerance: Float = 0.001
-    /// A put-back that never reports arriving (route change, another app) stops blocking input.
     private static let snapTimeout: TimeInterval = 0.6
     private static let logger = Logger(subsystem: "com.local.textview", category: "volume-keys")
 
@@ -59,7 +53,6 @@ final class VolumeKeyPageTurner {
             // KVO may report on any thread; volume handling and UIKit belong to the main actor.
             Task { @MainActor [weak self] in self?.volumeChanged(to: volume, generation: current) }
         }
-        // A call or alarm deactivates the quiet session; take it back when the interruption ends.
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: nil
         ) { @Sendable [weak self] note in
@@ -88,10 +81,8 @@ final class VolumeKeyPageTurner {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         interruptionObserver = nil
         snapTarget = nil
-        // The session is left as it is: deactivating it could cut read-aloud or another app's audio.
     }
 
-    /// Read-aloud let go of the session (or stayed paused), or an interruption ended.
     private func reclaimSession() {
         guard isRunning, !speechBusy else { return }
         activateAmbientSession()
@@ -100,16 +91,13 @@ final class VolumeKeyPageTurner {
         moveOffLimit()
     }
 
-    /// Read-aloud owns the session or is speaking, checked live rather than from published status.
     private var speechBusy: Bool {
         ReaderAudioSessionCoordinator.shared.speechHoldsSession || ReaderCommandCenter.shared.isSpeakingNow
     }
 
-    /// Without read-aloud the app needs an active session to hear volume changes; `ambient`
-    /// never interrupts music or other apps. Only called while read-aloud does not hold the session.
+    // Receiving volume changes requires an active audio session; use a mixing category.
     private func activateAmbientSession() {
         let session = AVAudioSession.sharedInstance()
-        // Read-aloud leaves its non-mixing `playback` category behind; another mixing category is kept.
         let mixes = { session.category == .ambient || session.categoryOptions.contains(.mixWithOthers) }
         if !mixes() {
             do {
@@ -118,17 +106,14 @@ final class VolumeKeyPageTurner {
                 Self.logger.error("Could not set the volume-key audio category: \(error.localizedDescription)")
             }
         }
-        // Activating a category that does not mix would stop other apps' audio.
         guard mixes() else { return }
         do {
             try session.setActive(true)
         } catch {
-            // Without an active session the buttons simply keep changing the volume.
             Self.logger.error("Could not activate the volume-key audio session: \(error.localizedDescription)")
         }
     }
 
-    /// At full or zero volume one of the buttons would change nothing, so start one step inside.
     private func moveOffLimit() {
         guard isRunning, !speechBusy else { return }
         if baseline >= 1 - Self.tolerance {
@@ -158,7 +143,6 @@ final class VolumeKeyPageTurner {
         let louder = change > 0
         let command: ReaderRemoteCommand = louder != inverted ? .previousPage : .nextPage
         guard ReaderCommandCenter.shared.perform(command, source: .volumeKeys) == .performed else {
-            // Nothing to turn (last page, a sheet over the page): the press stays a volume change.
             baseline = volume
             return
         }
@@ -178,7 +162,6 @@ final class VolumeKeyPageTurner {
         Task { @MainActor [weak self, weak view, weak slider] in
             guard let self, current == self.generation, self.isRunning else { return }
             guard let view, let slider, self.volumeView === view, slider.superview === view, !self.speechBusy else {
-                // The reader, the view or the audio owner changed meanwhile: leave the volume as it is.
                 self.snapTarget = nil
                 self.baseline = AVAudioSession.sharedInstance().outputVolume
                 return
@@ -188,9 +171,7 @@ final class VolumeKeyPageTurner {
     }
 }
 
-/// A volume view that is in the window but not visible; its presence keeps the system volume HUD
-/// from covering the page when the buttons turn it. Only while Pro includes hardware inputs:
-/// without it the buttons are plain volume buttons, HUD included (the saved preference is kept).
+// An invisible `MPVolumeView` must remain in the window to suppress the system volume HUD.
 struct HiddenSystemVolumeView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
 

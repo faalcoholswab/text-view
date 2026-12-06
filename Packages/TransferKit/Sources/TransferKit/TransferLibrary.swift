@@ -24,7 +24,7 @@ public struct TransferBookDownload: Sendable {
     let file: FileHandle
     private let accessLease: (any Sendable)?
 
-    /// Pass a newly opened regular file. Ownership of the handle transfers to the router.
+    // Pass a fresh regular-file handle; ownership transfers to the router.
     public init(book: TransferLibraryBook, filename: String, file: FileHandle, retaining accessLease: (any Sendable)? = nil) {
         self.book = book
         self.filename = filename
@@ -42,8 +42,7 @@ public struct TransferLibraryProvider: Sendable {
     let openBook: @Sendable (UUID) async throws -> TransferBookDownload?
     let backupMetadata: @Sendable () async throws -> Data
 
-    /// Resolve only public books in `openBook`. The router also checks the returned ID and vault flag.
-    /// `backupMetadata` must export only public-library metadata (the router does not interpret it).
+    // Only resolve public books in openBook; backupMetadata must also exclude vault data because it is sent as-is.
     public init(
         listBooks: @escaping @Sendable () async throws -> [TransferLibraryBook],
         openBook: @escaping @Sendable (UUID) async throws -> TransferBookDownload?,

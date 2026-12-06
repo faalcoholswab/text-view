@@ -20,7 +20,6 @@ struct PrivacyLockCountdown<Content: View>: View {
                         try await Task.sleep(for: .seconds(1), clock: .continuous)
                     }
                 } catch {
-                    // The view disappeared or its cooldown finished.
                 }
             }
     }

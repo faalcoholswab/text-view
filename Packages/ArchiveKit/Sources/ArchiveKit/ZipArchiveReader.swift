@@ -1,8 +1,6 @@
 import CZlib
 import Foundation
 
-/// Indexes a single-disk ZIP without loading entry payloads at open time.
-/// Reads share an immutable index and use positional I/O on the original source.
 public final class ZipArchiveReader: ArchiveReading, Sendable {
     private let input: ZipInput
     private let directoryStart: UInt64
@@ -19,8 +17,6 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
         try self.init(source: source, limits: limits, maxCompressedInputBytes: nil)
     }
 
-    /// The default caps only empty DEFLATE members at 64 KiB. An explicit cap
-    /// applies to each member's declared compressed size. Use `.max` for no cap.
     public convenience init(
         fileURL: URL, limits: ArchiveOpenLimits, maxCompressedInputBytes: UInt64? = nil
     ) throws {
@@ -28,8 +24,6 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
                       maxCompressedInputBytes: maxCompressedInputBytes)
     }
 
-    /// The default caps only empty DEFLATE members at 64 KiB. An explicit cap
-    /// applies to each member's declared compressed size. Use `.max` for no cap.
     public convenience init(
         source: any RandomAccessByteSource, limits: ArchiveOpenLimits, maxCompressedInputBytes: UInt64? = nil
     ) throws {
@@ -82,7 +76,6 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
             guard record.method != 0 || record.compressed == record.uncompressed else {
                 throw ArchiveReadError.corruptedEntry
             }
-            // No successful read can fit the caller's cap if the validated size already exceeds it.
             guard record.uncompressed <= maxOutputBytes else {
                 throw ArchiveReadError.outputLimitExceeded(limit: maxOutputBytes)
             }
@@ -113,16 +106,14 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
         }
     }
 
-    /// OCF requires an uncompressed mimetype member. Limit both input and
-    /// output to the exact marker length rather than inflating unknown data.
+    // OCF stores mimetype uncompressed, so classification never inflates unknown data.
     func matchesStoredEntry(id: ArchiveEntry.ID, bytes: Data) throws -> Bool {
         guard let record = records[id], record.method == 0, record.uncompressed == UInt64(bytes.count),
               record.compressed == record.uncompressed else { return false }
         return try readEntry(id: id, maxOutputBytes: UInt64(bytes.count)) == bytes
     }
 
-    /// Validate the same local header/descriptor, output size and CRC even when
-    /// another codec must decode the payload. Never fall back on a validation failure.
+    // External codec output still gets ZIP framing, size and CRC checks; failures never fall back.
     func readWithExternalCodec(
         id: ArchiveEntry.ID, maxOutputBytes: UInt64, decode: (ArchiveEntry, UInt64) throws -> Data
     ) throws -> Data {
@@ -228,7 +219,7 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
                 return bytes.zipUInt32(at: index) == record.crc &&
                     compressed == record.compressed && uncompressed == record.uncompressed
             }
-            // A signature is optional and is also a possible unsigned descriptor CRC.
+            // A data descriptor signature is optional and can equal an unsigned descriptor's CRC.
             return matchesFields(at: 0) ||
                 (length == minimum + 4 && bytes.zipUInt32(at: 0) == 0x08074b50 && matchesFields(at: 4))
         }
@@ -293,7 +284,6 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
                 return false
             }
             if finished { return }
-            // With no input left, the next call drains any pending output or reports truncation.
         }
     }
 }
@@ -319,8 +309,7 @@ private struct ZipOutput {
     mutating func append(_ chunk: UnsafeBufferPointer<UInt8>) throws {
         guard !chunk.isEmpty else { return }
         let count = UInt64(bytes.count) + UInt64(chunk.count)
-        // Other entries' declared sizes were budgeted at open. No successful read can exceed its own slot.
-        // The full compressed span is the denominator; a successful decoder must consume it exactly.
+        // The ratio denominator is the full compressed span, which a decoder must consume exactly.
         try ArchiveEntrySecurity.checkOutputSize(
             count, declared: record.uncompressed, callerLimit: callerLimit, limits: limits,
             compressedBytes: record.compressed

@@ -1,6 +1,5 @@
 enum TextBoundaries {
-    // Invalid widths group exactly the valid prefix of a broken UTF-8 scalar,
-    // matching Swift's replacement semantics. A sample may end on that prefix.
+    // Match Swift's UTF-8 replacement width: consume only the valid prefix of a broken scalar.
     @inline(__always)
     static func utf8<Bytes: RandomAccessCollection>(_ bytes: Bytes, at i: Int) -> (width: Int, invalid: Bool)
     where Bytes.Index == Int, Bytes.Element == UInt8 {
@@ -47,16 +46,13 @@ enum TextBoundaries {
         (0x81...0xFE).contains(lead) && ((0x40...0x7E).contains(trail) || (0xA1...0xFE).contains(trail))
     }
 
-    /// `legacy(.big5, ...).width`.
     static func big5Width<Bytes: RandomAccessCollection>(_ bytes: Bytes, at i: Int) -> Int
     where Bytes.Index == Int, Bytes.Element == UInt8 {
         guard bytes.endIndex - i >= 2 else { return 1 }
         return isBig5Pair(bytes[i], bytes[i + 1]) ? 2 : 1
     }
 
-    /// The same structural units drive decoding, seeking and source-offset mapping.
-    /// An unmapped but well-formed unit consumes its full width; an invalid lead
-    /// consumes one byte, so it cannot swallow the following ASCII.
+    // An unmapped unit keeps its full width; an invalid lead must leave following ASCII intact.
     @inline(__always)
     static func legacy<Bytes: RandomAccessCollection>(
         _ encoding: TextEncodingKind, in bytes: Bytes, at index: Int
@@ -110,7 +106,7 @@ enum TextBoundaries {
         return (1, true, false)
     }
 
-    /// These ASCII bytes cannot occur anywhere inside a multibyte unit.
+    // A seek anchor cannot appear inside a multibyte unit.
     static func isLegacySeekAnchor(_ byte: UInt8, encoding: TextEncodingKind) -> Bool {
         switch encoding {
         case .cp949: return byte < 0x41
@@ -137,7 +133,6 @@ enum TextBoundaries {
         let remaining = bytes.endIndex - index
         switch encoding {
         case .utf8: return utf8(bytes, at: index).width
-        // The same widths as `legacy`, for the two-byte schemes most files use.
         case .cp949: return cp949Width(bytes, at: index)
         case .big5: return big5Width(bytes, at: index)
         case .shiftJIS, .eucJP, .gb18030:

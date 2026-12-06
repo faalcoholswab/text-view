@@ -2,9 +2,7 @@ import Foundation
 
 enum EPUBPath {
     struct Reference {
-        /// Raw (still percent-encoded) path part, without query or fragment.
         let path: Substring
-        /// Raw fragment without `#`, if present.
         let fragment: Substring?
     }
 
@@ -34,8 +32,6 @@ enum EPUBPath {
         }
     }
 
-    /// Percent-decodes bytes; a `%` not followed by two hex digits stays literal.
-    /// Returns nil when the decoded bytes are not valid UTF-8.
     static func percentDecode(_ value: Substring) -> String? {
         guard value.utf8.contains(0x25) else { return String(value) }
         let utf8 = Array(value.utf8)
@@ -56,11 +52,7 @@ enum EPUBPath {
         return decoded.utf8.elementsEqual(bytes) ? decoded : nil
     }
 
-    /// Joins a decoded relative path onto the directory of `base` (a file path, "" = root)
-    /// and folds `.`/`..`. Returns nil for absolute paths, NUL, backslash, colon
-    /// (schemes and drive letters) or anything escaping the archive root.
-    /// Components are split on UTF-8 `/` bytes, as the ZIP index does, so a combining
-    /// mark after a slash cannot merge two components.
+    // A combining mark can hide `/` from Character-based splitting.
     static func normalize(_ decoded: String, relativeToFile base: String) -> String? {
         normalize(decoded, relativeTo: BaseDirectory(filePath: base))
     }
@@ -91,7 +83,6 @@ enum EPUBPath {
         return String(decoding: Array(stack.joined(separator: [0x2F])), as: UTF8.self)
     }
 
-    /// Byte-level path components; empty components are kept.
     static func components(_ path: String) -> [ArraySlice<UInt8>] {
         Array(path.utf8).split(separator: 0x2F, omittingEmptySubsequences: false)
     }
@@ -110,12 +101,9 @@ enum EPUBPath {
     }
 }
 
-/// File entries of an open archive, addressed by archive path.
 struct EPUBArchiveIndex: Sendable {
     let archive: any ArchiveReading
     private let files: [String: ArchiveEntry.ID]
-    /// Case-folded path → real path. The ZIP reader rejects case-only collisions,
-    /// so the fallback is unambiguous for books whose hrefs differ only in case.
     private let folded: [String: String]
 
     init(archive: any ArchiveReading) throws {
@@ -132,8 +120,6 @@ struct EPUBArchiveIndex: Sendable {
         files.reserveCapacity(entries.count)
         folded.reserveCapacity(entries.count)
         for entry in entries where entry.kind == .file {
-            // ZipArchiveReader already rejects these; other ArchiveReading
-            // implementations must not make lookups depend on entry order.
             let key = Self.foldedKey(entry.path)
             guard files[entry.path] == nil, folded[key] == nil else {
                 throw EPUBError.archive(.duplicatePath(entry.path))
@@ -146,7 +132,6 @@ struct EPUBArchiveIndex: Sendable {
         self.folded = folded
     }
 
-    /// The real archive path of a file entry.
     func existingPath(_ path: String) -> String? {
         if files[path] != nil { return path }
         return folded[Self.foldedKey(path)]
@@ -172,9 +157,6 @@ struct EPUBArchiveIndex: Sendable {
         return EPUBPath.components(path).map { archiveCaseKey(String(decoding: $0, as: UTF8.self)) }.joined(separator: "/")
     }
 
-    /// The one read policy for reader-facing bytes (spine chapters, resources, cover):
-    /// OCF metadata under `META-INF/`, the root `mimetype` file and obfuscated fonts are
-    /// never served. Components are compared on UTF-8 `/` bytes, case-folded.
     static func refusesReading(_ path: String, obfuscatedFonts: Set<String>) -> Bool {
         if obfuscatedFonts.contains(path) { return true }
         let utf8 = path.utf8

@@ -6,8 +6,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
     private let decoder = JSONDecoder()
     private let bookID = UUID(uuidString: "7D4C0E52-1B6A-4C1F-9A55-2E0B3F6D8A10")!
 
-    // MARK: Decoding
-
     func testSettingsSavedBeforeThemePolicyAndWordSpacingKeepAFixedThemeAndNoWordSpacing() throws {
         let saved = Data("""
             {"theme":"sepia","readingMode":"scroll","epubRenderMode":"textOnly",
@@ -50,8 +48,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
         text.wordSpacing = .nan
         XCTAssertEqual(text.wordSpacing, 0)
     }
-
-    // MARK: Theme following the system
 
     func testFollowingTheSystemShowsTheLightOrDarkChoice() {
         let settings = ViewerSettings(theme: .sepia, themePolicy: .followSystem, darkTheme: .amoled)
@@ -148,8 +144,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
         XCTAssertEqual(preset.applied(to: ViewerSettings()).text.wordSpacing, 0.3)
         XCTAssertEqual(source.text.withDefaultTypography().wordSpacing, 0)
     }
-
-    // MARK: Book layer
 
     private func bookResolution(_ defaults: ViewerSettings = ViewerSettings()) -> ViewerSettingsResolution {
         ViewerSettingsResolution(defaults: defaults, layers: [.init(scope: .book(bookID), override: .init())])
@@ -262,8 +256,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
         XCTAssertEqual(resolution.editedScope, .book(bookID))
     }
 
-    // MARK: Series layer
-
     func testABookLayerSitsOnItsSeriesLayer() {
         var series = ViewerSettings()
         series.comic.readingDirection = .rightToLeft
@@ -285,8 +277,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
         XCTAssertEqual(resolution.effective.comic.readingDirection, .rightToLeft)
         XCTAssertEqual(resolution.effective.comic.fitMode, .fitWidth)
     }
-
-    // MARK: Storage
 
     func testOverridesRoundTripThroughJSON() throws {
         var edited = ViewerSettings()
@@ -331,8 +321,6 @@ final class ViewerSettingsLayersTests: XCTestCase {
         XCTAssertEqual(kept.title, "Book")
         XCTAssertNil(kept.viewerSettingsOverride)
     }
-
-    // MARK: Uncommitted changes
 
     private func layer(fontSize: Double) -> ViewerSettingsOverride {
         var edited = ViewerSettings()

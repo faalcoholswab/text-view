@@ -4,7 +4,6 @@ import Foundation
 import CoreGraphics
 #endif
 
-/// One screen of a comic: one page, or two facing pages, in visual left → right order.
 public struct ComicSpreadSlot: Equatable, Hashable, Sendable {
     public let pages: [Int]
 
@@ -12,26 +11,18 @@ public struct ComicSpreadSlot: Equatable, Hashable, Sendable {
         self.pages = pages
     }
 
-    /// The page read first in this slot (the lower index, in either reading direction).
     public var anchorPage: Int { pages.min() ?? 0 }
 
     public func contains(_ page: Int) -> Bool { pages.contains(page) }
 }
 
-/// Groups comic pages into screens. Deterministic for the same input.
-///
-/// Rules, in reading order: the cover stands alone when `coverPageAlone`; a wide page (a printed
-/// two-page spread, `width / height > 1.15`) stands alone when `widePageAlone`; other pages pair up.
-/// Pairing restarts after every lone wide page, so a page left without a partner right before a
-/// wide page is shown alone and the page after it opens a new pair. Unknown ratios count as
-/// ordinary (not wide) pages.
 public struct ComicSpreadPlanner: Equatable, Sendable {
     public static let wideAspectRatio = 1.15
 
     public let slots: [ComicSpreadSlot]
     private let slotByPage: [Int]
 
-    /// `aspectRatios[i]` is page `i`'s `width / height`; missing entries and nil are unknown.
+    // Aspect ratios are width / height, indexed by page.
     public init(
         pageCount: Int, aspectRatios: [Double?] = [], spreads: Bool, coverPageAlone: Bool, widePageAlone: Bool,
         direction: ComicReadingDirection
@@ -71,19 +62,16 @@ public struct ComicSpreadPlanner: Equatable, Sendable {
 
     public var pageCount: Int { slotByPage.count }
 
-    /// The slot showing `page`, or nil for a page outside the comic.
     public func slotIndex(forPage page: Int) -> Int? {
         guard slotByPage.indices.contains(page) else { return nil }
         return slotByPage[page]
     }
 
-    /// The navigation anchor of a slot: the page read first.
     public func anchorPage(forSlot slot: Int) -> Int? {
         guard slots.indices.contains(slot) else { return nil }
         return slots[slot].anchorPage
     }
 
-    /// The anchor page of the slot showing `page`.
     public func anchorPage(forPage page: Int) -> Int? {
         slotIndex(forPage: page).flatMap(anchorPage(forSlot:))
     }
@@ -93,12 +81,10 @@ public struct ComicSpreadPlanner: Equatable, Sendable {
         return last
     }
 
-    /// The final page was already read on its own; pairing it changes only the saved anchor.
     public func preservesFinalSpreadCompletion(at anchor: Int, from completedPage: Int?) -> Bool {
         finalSpread?.anchorPage == anchor && completedPage == pageCount - 1
     }
 
-    /// A report for a superseded slot or a bitmap outside the clip cannot finish the comic.
     public func visibleFinalPageAnchor(
         screenPages: [Int], lastPageFrame: CGRect, clip: CGRect
     ) -> Int? {

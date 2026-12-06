@@ -1,21 +1,16 @@
 import Foundation
 
 public enum SRBlendError: Error, Equatable, Sendable {
-    /// The tile lies outside the canvas, or reaches rows already finalized.
     case tileOutOfRange
-    /// The pixel buffer or weights do not match the tile's size.
     case sizeMismatch
 }
 
-/// Blends model output tiles (RGBA8) into one image with separable overlap weights. Tile rows are
-/// added top to bottom; only the rows still being blended are accumulated in floating point, so
-/// a large page needs its 8-bit output plus about two tile rows of accumulator, not a full float copy.
+// Submit RGBA8 tile rows top to bottom to avoid a full-image floating-point accumulator.
 public struct SRBlendCanvas: Sendable {
     public static let channels = 4
     public let width: Int
     public let height: Int
     private var output: [UInt8]
-    /// Rows `bandTop ..< bandTop + bandRows` in progress, `width × channels` floats each.
     private var band: [Float] = []
     private var bandTop = 0
     private var bandRows = 0
@@ -26,8 +21,6 @@ public struct SRBlendCanvas: Sendable {
         output = [UInt8](repeating: 0, count: self.width * self.height * Self.channels)
     }
 
-    /// Adds `pixels` (RGBA8 rows of `bytesPerRow`, at least `rect.width × 4` wide) covering
-    /// `rect`, each pixel weighted by `columnWeights[x] × rowWeights[y]`.
     public mutating func add(
         _ pixels: [UInt8], bytesPerRow: Int, at rect: AIPixelRect, columnWeights: [Float], rowWeights: [Float]
     ) throws {
@@ -65,7 +58,6 @@ public struct SRBlendCanvas: Sendable {
         }
     }
 
-    /// Writes every accumulated row above `row` to the output; later tiles may not reach them.
     public mutating func finalizeRows(before row: Int) {
         let limit = min(max(row, bandTop), height)
         let count = min(limit - bandTop, bandRows)
@@ -85,7 +77,6 @@ public struct SRBlendCanvas: Sendable {
         bandTop = limit
     }
 
-    /// The blended RGBA8 image, `width × 4` bytes per row; finalizes all remaining rows.
     public mutating func finish() -> [UInt8] {
         finalizeRows(before: height)
         return output

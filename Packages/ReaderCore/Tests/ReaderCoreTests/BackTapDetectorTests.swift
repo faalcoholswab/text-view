@@ -5,7 +5,6 @@ import XCTest
 final class BackTapDetectorTests: XCTestCase {
     private static let rate = 100.0
 
-    /// Taps reported for a 100 Hz signal of resting gravity (z = -1) with one-sample knocks at `knocks` seconds.
     private func taps(
         knocks: [TimeInterval], amplitude: Double = 0.8, duration: TimeInterval = 3,
         sensitivity: BackTapSensitivity = .medium, base: (TimeInterval) -> Double = { _ in -1 }
@@ -32,7 +31,6 @@ final class BackTapDetectorTests: XCTestCase {
 
     func testReboundWithinTheMinimumGapIsNotASecondTap() {
         XCTAssertEqual(taps(knocks: [1.0, 1.05]), [])
-        // The rebound does not consume the double tap that follows.
         XCTAssertEqual(taps(knocks: [1.0, 1.05, 1.3]), [1.3])
     }
 
@@ -42,7 +40,6 @@ final class BackTapDetectorTests: XCTestCase {
     }
 
     func testSensitivityThresholds() {
-        // A softer knock: about 0.42 g after the high-pass filter.
         XCTAssertEqual(taps(knocks: [1.0, 1.25], amplitude: 0.5, sensitivity: .high), [1.25])
         XCTAssertEqual(taps(knocks: [1.0, 1.25], amplitude: 0.5, sensitivity: .medium), [1.25])
         XCTAssertEqual(taps(knocks: [1.0, 1.25], amplitude: 0.5, sensitivity: .low), [])
@@ -57,7 +54,6 @@ final class BackTapDetectorTests: XCTestCase {
     }
 
     func testSlowTiltIsFilteredOut() {
-        // Turning the device over in half a second moves gravity from -1 g to +1 g.
         XCTAssertEqual(taps(knocks: [], base: { time in time < 1 ? -1 : (time < 1.5 ? -1 + (time - 1) * 4 : 1) }), [])
     }
 
@@ -65,11 +61,8 @@ final class BackTapDetectorTests: XCTestCase {
         var detector = BackTapDetector(sensitivity: .medium)
         XCTAssertFalse(detector.process(timestamp: 0, z: -1))
         XCTAssertFalse(detector.process(timestamp: 0.01, z: -0.2))
-        // After a pause the first sample only seeds the filter, whatever its value, and the
-        // knock before the pause no longer pairs with a new one.
         XCTAssertFalse(detector.process(timestamp: 1.0, z: 1))
         XCTAssertFalse(detector.process(timestamp: 1.01, z: 1))
-        // Out-of-order and non-finite samples are ignored.
         XCTAssertFalse(detector.process(timestamp: 0.5, z: 5))
         XCTAssertFalse(detector.process(timestamp: 1.02, z: .nan))
     }

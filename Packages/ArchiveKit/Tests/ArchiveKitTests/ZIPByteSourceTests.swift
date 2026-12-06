@@ -99,7 +99,6 @@ final class ZIPByteSourceTests: XCTestCase {
     }
 
     private func localRecordLength(_ entry: ZipFixture.Entry) -> Int {
-        // These fixtures have a fixed local header, name and uncompressed payload, with no extras.
         30 + entry.name.count + entry.plain.count
     }
 }

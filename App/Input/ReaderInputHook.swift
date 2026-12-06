@@ -2,15 +2,12 @@ import ReaderCore
 import SwiftUI
 
 extension View {
-    /// Connects a reader to `ReaderCommandCenter` and the hardware inputs (volume keys, game
-    /// controller, Back Tap) while it is on screen, and draws the remote-controlled dimming.
     @MainActor
     func readerInputs(_ handler: ReaderCommandHandler, settings: ViewerSettingsStore) -> some View {
         modifier(ReaderInputHook(handler: handler, settings: settings))
     }
 }
 
-/// What the hardware inputs need to decide whether they run.
 struct ReaderInputConfiguration: Equatable {
     var hardware: ViewerSettings.HardwareInput
     var sceneActive: Bool
@@ -25,7 +22,6 @@ private struct ReaderInputHook: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
     @Environment(ReadingStatsStore.self) private var readingStats: ReadingStatsStore?
-    /// The reader's combined presentation state, which each reader feeds via `obstructsReading`.
     @Environment(ReaderObstruction.self) private var obstruction: ReaderObstruction?
 
     private var configuration: ReaderInputConfiguration {
@@ -65,15 +61,12 @@ private struct ReaderInputHook: ViewModifier {
     }
 }
 
-/// Observes the reader's status in its own small view, so a moving reading position updates
-/// this relay and not the whole reader body.
 @MainActor
 private struct ReaderCommandRelay: View {
     let registration: ReaderCommandRegistration
     let handler: ReaderCommandHandler
 
     var body: some View {
-        // The reader passes a fresh handler on every update; storing it does not invalidate views.
         let _ = registration.update(handler)
         let inputs = handler.status()
         Color.clear

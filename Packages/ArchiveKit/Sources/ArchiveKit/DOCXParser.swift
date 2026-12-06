@@ -1,15 +1,8 @@
 import Foundation
 
-/// Converts a Word document (OOXML `.docx`) into a `ConvertedBook`, reading the ZIP with
-/// `ZipArchiveReader` under EPUB-like limits: `word/document.xml` (paragraphs, runs with bold /
-/// italic / underline / strike / super- and subscript, hyperlinks, bookmarks, tables, numbered and
-/// bulleted lists, images), `word/_rels/document.xml.rels`, `word/styles.xml` (heading levels and
-/// list styles), `word/numbering.xml` and `docProps/core.xml` (title, author, language). Headings
-/// make the TOC; the document is split into chapters at its main heading level.
 public enum DOCXParser {
     public static let archiveLimits = ArchiveOpenLimits.epubBook
 
-    /// Whether a ZIP holds a Word main document.
     public static func isDOCX(fileURL: URL) throws -> Bool {
         let index = try EPUBArchiveIndex(archive: ZipArchiveReader(fileURL: fileURL, limits: archiveLimits))
         return try mainDocumentPath(index, limits: .standard) != nil
@@ -59,8 +52,7 @@ public enum DOCXParser {
         let index: EPUBArchiveIndex
         do { index = try EPUBArchiveIndex(archive: archive) }
         catch { throw ConvertedBookError.damaged("ZIP 목록") }
-        // Password-protected Word files are an OLE compound file, not a ZIP; a ZIP without the
-        // main document is not Word.
+        // Password-protected Word documents use an OLE compound file, not a ZIP.
         guard let documentPath = try mainDocumentPath(index, limits: limits) else { throw ConvertedBookError.notRecognized }
         return DOCXConverter(index: index, documentPath: documentPath, limits: limits, textOnly: textOnly)
     }
@@ -77,7 +69,6 @@ public enum DOCXParser {
         }
     }
 
-    /// `_rels/.rels` officeDocument target, else `word/document.xml`.
     private static func mainDocumentPath(_ index: EPUBArchiveIndex, limits: ConvertedBookLimits) throws -> String? {
         guard let path = index.existingPath("_rels/.rels") else {
             return index.existingPath("word/document.xml")
@@ -146,7 +137,6 @@ private struct DOCXConverter {
         var numbering: (id: String, level: Int)?
     }
 
-    /// One top-level block of the body.
     private enum Block {
         case paragraph(MarkupElement, Paragraph)
         case table(MarkupElement)
@@ -195,8 +185,23 @@ private struct DOCXConverter {
         let (blocks, levels, ranges) = try prepareChapters()
         try readRelationships()
         let metadata = try readCoreProperties()
+        let toc = indexNavigation(blocks: blocks, levels: levels, ranges: ranges)
 
-        // Anchors (heading ids and bookmarks) by chapter, for links and the TOC.
+        var chapters: [ConvertedBook.Chapter] = []
+        for (chapter, range) in ranges.enumerated() {
+            let fallback = chapter == 0 && !metadata.title.isEmpty ? metadata.title : "\(chapter + 1)장"
+            chapters.append(try renderChapter(blocks[range], fallback: fallback))
+        }
+        let firstHeading = toc.first?.title ?? ""
+        return ConvertedBook(
+            title: metadata.title.isEmpty ? firstHeading : metadata.title, authors: metadata.authors,
+            language: metadata.language, chapters: chapters, toc: toc, resources: resources.resources
+        )
+    }
+
+    private mutating func indexNavigation(
+        blocks: [Block], levels: [Int?], ranges: [Range<Int>]
+    ) -> [ConvertedBook.TOCEntry] {
         var toc: [ConvertedBook.TOCEntry] = []
         let minLevel = levels.compactMap { $0 }.min() ?? 1
         for (chapter, range) in ranges.enumerated() {
@@ -217,16 +222,7 @@ private struct DOCXConverter {
                 }
             }
         }
-        var chapters: [ConvertedBook.Chapter] = []
-        for (chapter, range) in ranges.enumerated() {
-            let fallback = chapter == 0 && !metadata.title.isEmpty ? metadata.title : "\(chapter + 1)장"
-            chapters.append(try renderChapter(blocks[range], fallback: fallback))
-        }
-        let firstHeading = toc.first?.title ?? ""
-        return ConvertedBook(
-            title: metadata.title.isEmpty ? firstHeading : metadata.title, authors: metadata.authors,
-            language: metadata.language, chapters: chapters, toc: toc, resources: resources.resources
-        )
+        return toc
     }
 
     mutating func chapterSource(checkpoint: () async throws -> Void) async throws -> ConvertedChapterSource {
@@ -299,8 +295,6 @@ private struct DOCXConverter {
         return ConvertedBook.Chapter(title: title.flatMap { $0.isEmpty ? nil : $0 } ?? fallback, body: html)
     }
 
-    // MARK: Parts
-
     private mutating func readRelationships() throws {
         guard let rels = try readXML(relatedPath("_rels/{file}.rels")) else { return }
         for relation in rels.descendants("relationship") {
@@ -353,8 +347,6 @@ private struct DOCXConverter {
         return (title, authors, language)
     }
 
-    // MARK: Blocks
-
     private mutating func collectBlocks(_ container: MarkupElement, depth: Int, into blocks: inout [Block]) {
         guard depth < limits.maxDepth else { return }
         for element in container.childElements {
@@ -392,7 +384,6 @@ private struct DOCXConverter {
             } else if let styleID {
                 numbering = styleNumbering(styleID, depth: 0)
             }
-            // numId 0 removes numbering.
             if let numbering, numbering.id != "0" {
                 let itemLevel = min(max(numbering.level, 0), 8)
                 list = (numberingOrdered[numbering.id]?[itemLevel] ?? false, itemLevel)
@@ -441,10 +432,7 @@ private struct DOCXConverter {
         }
     }
 
-    // MARK: Rendering
-
     private struct ListState {
-        /// Open lists, outermost first: ordered flag of each.
         private var open: [Bool] = []
 
         mutating func item(ordered: Bool, level: Int, into html: inout String) {
@@ -457,7 +445,6 @@ private struct DOCXConverter {
                     return
                 }
             }
-            // A deeper list opens inside the current item (skipped levels get an empty item).
             while open.count < level + 1 {
                 open.append(ordered)
                 html += ordered ? "<ol><li>" : "<ul><li>"
@@ -522,7 +509,7 @@ private struct DOCXConverter {
         var vertical: String?
     }
 
-    /// Field codes (between `begin` and `separate`) are hidden; their results show.
+    // Word field codes precede `separate`; only the result after it is visible.
     private struct FieldState { var hidesCode = 0 }
 
     private mutating func renderInline(_ container: MarkupElement, depth: Int, into html: inout String) {
@@ -597,7 +584,6 @@ private struct DOCXConverter {
         flushText()
     }
 
-    /// `<w:t>` keeps its spaces (`xml:space="preserve"`); the tree's text nodes hold them as written.
     private static func rawText(_ element: MarkupElement) -> String {
         element.children.reduce(into: "") { result, node in
             if case let .text(text) = node { result += text }
@@ -644,13 +630,11 @@ private struct DOCXConverter {
         return lower.hasPrefix("http://") || lower.hasPrefix("https://") ? relation.target : nil
     }
 
-    /// An attribute by qualified name (the relationship namespace is conventionally `r:`).
     private func qualifiedAttribute(_ element: MarkupElement, _ name: String) -> String? {
         element.attributes.first { $0.name == name }?.value
             ?? element.attributes.first { $0.localName == name.split(separator: ":").last.map(String.init) && $0.name != "w:id" }?.value
     }
 
-    /// `<img>` tags for the images a drawing or VML picture embeds.
     private mutating func imageTags(_ element: MarkupElement) -> [String] {
         guard !textOnly else { return [] }
         let alt = element.firstDescendant("docpr")?.attribute("descr") ?? ""

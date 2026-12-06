@@ -146,7 +146,7 @@ public final class TransferSessionAuth: @unchecked Sendable {
         return canReissuePINWhileLocked
     }
 
-    /// Call only from the device's local pairing controls.
+    // Only device-local pairing controls may reissue a PIN.
     @discardableResult
     public func reissuePIN() -> String? {
         lock.lock()
@@ -158,7 +158,6 @@ public final class TransferSessionAuth: @unchecked Sendable {
         let newPin = unusedPIN()
         isExhausted = false
         currentPin = newPin
-        // A fresh PIN renews the failure budget while the shared backoff continues.
         totalFailures = 0
         let currentTime = now()
         clientFailures = clientFailures.filter { ($0.value.lockedUntil ?? currentTime) > currentTime }
@@ -210,7 +209,6 @@ public final class TransferSessionAuth: @unchecked Sendable {
             return
         }
 
-        // One caller drains updates in order while callbacks are free to reenter auth.
         isDeliveringPINNotifications = true
         repeat {
             let notifications = pendingPINNotifications
@@ -275,7 +273,6 @@ public final class TransferSessionAuth: @unchecked Sendable {
             ))
 
             if consumedPINs.count == Self.maxConsumedPINs {
-                // Evicting consumed PINs would allow reuse. Require a new session instead.
                 isExhausted = true
                 currentPin = nil
                 callbackPin = .some(nil)
@@ -300,7 +297,6 @@ public final class TransferSessionAuth: @unchecked Sendable {
         }
 
         let lockClient = client != nil && (clientCount >= maxConsecutive || exhausted)
-        // Exhaustion also starts the shared cooldown, so a local PIN reissue cannot skip it.
         let lockSession = consecutiveFailures >= maxConsecutive || exhausted
         if lockClient || lockSession {
             let exponent = Double(min(lockoutCount, 30))

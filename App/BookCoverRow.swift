@@ -3,7 +3,6 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-/// Shared by Library and Recent tabs. Always reserves a consistent 2:3 book cover frame.
 @MainActor
 struct BookCoverRow<Content: View>: View {
     let book: Book
@@ -34,7 +33,6 @@ struct BookCoverRow<Content: View>: View {
     }
 }
 
-/// Reading metadata and the rest of the list don't observe thumbnail loads.
 @MainActor
 struct BookCoverThumbnail: View {
     private struct LoadKey: Equatable, Sendable {
@@ -45,7 +43,6 @@ struct BookCoverThumbnail: View {
 
     let book: Book
     let isMissing: Bool
-    /// Fixed width for list rows; nil fills available grid card width with a 2:3 aspect ratio.
     let width: CGFloat?
     var cornerRadius: CGFloat = 6
     @Environment(\.displayScale) private var displayScale

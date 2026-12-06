@@ -5,7 +5,6 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-/// Lists only downloaded `.premium` voices and guides the reader to iOS Settings when none are installed.
 @MainActor
 struct ReaderSpeechVoiceSection: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -133,7 +132,6 @@ struct ReaderSpeechVoiceSection: View {
     }
 }
 
-/// Playback preferences shown only on the global TTS settings page.
 @MainActor
 struct ReaderSpeechPlaybackSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -142,7 +140,6 @@ struct ReaderSpeechPlaybackSection: View {
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
-    /// Free playback speaks at 1.0× while keeping the saved Pro pitch, so show what is actually heard.
     private var effectivePitch: Double {
         pro.isLocked(.advancedTTS) ? 1 : store.value.speech.pitchMultiplier
     }

@@ -6,8 +6,6 @@ final class TextSpreadLayoutTests: XCTestCase {
     private let decoder = JSONDecoder()
     private let bookID = UUID(uuidString: "3B0F6C1E-7A2D-4E8B-9C11-5D4A2F8E6B70")!
 
-    // MARK: Settings
-
     func testSettingsSavedBeforeSpreadsAndCurlDecodeUnchanged() throws {
         let saved = Data("""
             {"readingMode":"paged","text":{"fontSize":21,"writingDirection":"vertical"},
@@ -35,7 +33,6 @@ final class TextSpreadLayoutTests: XCTestCase {
             {"text":{"pageSpread":"always"},"reader":{"pageTransition":"curl"}}
             """.utf8))
         XCTAssertEqual(odd.text.pageSpread, .off)
-        // Only the old slide default migrates; a curl choice without a revision stays.
         XCTAssertEqual(odd.reader.pageTransition, .curl)
     }
 
@@ -74,8 +71,6 @@ final class TextSpreadLayoutTests: XCTestCase {
         }
     }
 
-    // MARK: Columns
-
     private func columns(_ mode: ViewerSettings.Text.PageSpread, width: Double, landscape: Bool = true,
                          margin: Double = 20, fontSize: Double = 18) -> TextSpreadLayout.Columns {
         TextSpreadLayout.columns(mode, width: width, landscape: landscape, horizontalMargin: margin, fontSize: fontSize)
@@ -102,8 +97,6 @@ final class TextSpreadLayoutTests: XCTestCase {
     }
 
     func testOrientationComesFromTheWholeReaderNotTheTextArea() {
-        // A portrait iPad Pro: the text area between the bars can be wider than it is tall, but
-        // the reader is portrait.
         let landscape = TextSpreadLayout.isLandscape(readerWidth: 1024, readerHeight: 1366)
         XCTAssertFalse(landscape)
         XCTAssertEqual(columns(.automatic, width: 1024, landscape: landscape).count, 1)
@@ -113,7 +106,6 @@ final class TextSpreadLayoutTests: XCTestCase {
     }
 
     func testASpreadNeedsTwoColumnsOfTheMinimumWidth() {
-        // Two 22 em columns of 18 pt plus two 20 pt margins and a 40 pt gutter.
         XCTAssertEqual(TextSpreadLayout.minimumSpreadWidth(horizontalMargin: 20, fontSize: 18), 872)
         let fits = columns(.automatic, width: 872)
         XCTAssertEqual(fits.count, 2)
@@ -125,8 +117,6 @@ final class TextSpreadLayoutTests: XCTestCase {
         XCTAssertEqual(columns(.automatic, width: 1180, margin: 0).gutter, 36)
         XCTAssertEqual(columns(.automatic, width: 2000), .init(count: 2, leadingMargin: 120, columnWidth: 760, gutter: 240))
     }
-
-    // MARK: Turning screens
 
     func testScreensFollowTheWindowsPairing() {
         XCTAssertEqual(SpreadPaging.leadingPage(showing: 9, pagesPerScreen: 2, pairing: 0), 8)
@@ -151,9 +141,6 @@ final class TextSpreadLayoutTests: XCTestCase {
                                          hasFollowing: true, hasPage: pages), .adjacentWindow)
     }
 
-    /// A book of `pages` pages read through windows of at most `windowPages` pages, as the
-    /// reader loads them: forward from the window's first page, backward ending where the
-    /// current one starts, or from the page a turn names. Returns the book pages of each screen.
     private func read(pages: Int, windowPages: Int, forward: Bool, limit: Int = 200) -> [[Int]] {
         struct Window { var start: Int; var count: Int; var pairing = 0; var leading = 0 }
         func window(from start: Int) -> Window {
@@ -201,12 +188,10 @@ final class TextSpreadLayoutTests: XCTestCase {
     }
 
     func testReadingForwardAcrossWindowsShowsEveryPageOnceInWholeSpreads() {
-        // A window holds at least one spread.
         for pages in 1...30 {
             for windowPages in 2...7 {
                 let screens = read(pages: pages, windowPages: windowPages, forward: true)
                 XCTAssertEqual(screens.flatMap { $0 }, Array(0..<pages), "\(pages) pages, windows of \(windowPages)")
-                // Only the book's last page may stand alone.
                 for screen in screens.dropLast() where pages > 1 {
                     XCTAssertEqual(screen.count, 2, "\(pages) pages, windows of \(windowPages): \(screens)")
                 }
@@ -219,12 +204,8 @@ final class TextSpreadLayoutTests: XCTestCase {
             for windowPages in 2...7 {
                 let screens = read(pages: pages, windowPages: windowPages, forward: false)
                 let label = "\(pages) pages, windows of \(windowPages): \(screens)"
-                // Every spread is whole; reading back to the start ends on page 0, which only
-                // stands alone when the book's first window has a single page before the next spread.
                 XCTAssertTrue(screens.dropLast().allSatisfy { $0.count == 2 }, label)
                 XCTAssertTrue(screens.last == [0, 1] || screens.last == [0], label)
-                // Screens move back by a whole spread; only at the book's start can the first
-                // spread restart from page 0 and show page 1 again.
                 for (later, earlier) in zip(screens, screens.dropFirst()) {
                     let step = later[0] - earlier[0]
                     XCTAssertTrue(step == 2 || (step == 1 && earlier.first == 0), label)
@@ -234,8 +215,6 @@ final class TextSpreadLayoutTests: XCTestCase {
         }
     }
 
-    /// Read-aloud speaks every page in order, from a window ending at `startEnd` (as a turn back
-    /// opened it) or from the book's start; windows load as the reader does. Returns the screens.
     private func speak(pages: Int, windowPages: Int, startEnd: Int?) -> [(page: Int, screen: [Int])] {
         struct Window { var start: Int; var count: Int; var pairing = 0 }
         var shown: Window
@@ -248,7 +227,6 @@ final class TextSpreadLayoutTests: XCTestCase {
         }
         var screens: [(page: Int, screen: [Int])] = []
         for page in shown.start..<pages {
-            // A word past the window is the next window's, loaded from where this one ends.
             if page >= shown.start + shown.count {
                 shown = Window(start: shown.start + shown.count, count: min(windowPages, pages - shown.start - shown.count))
             }
@@ -280,7 +258,6 @@ final class TextSpreadLayoutTests: XCTestCase {
                     let label = "\(pages) pages, windows of \(windowPages), from \(String(describing: startEnd))"
                     for (page, screen) in speak(pages: pages, windowPages: windowPages, startEnd: startEnd) {
                         XCTAssertTrue(screen.contains(page), "\(label): page \(page) on \(screen)")
-                        // Only the book's last page may stand alone.
                         if screen.count == 1 { XCTAssertEqual(page, pages - 1, "\(label): page \(page) alone") }
                     }
                 }
@@ -311,9 +288,6 @@ final class TextSpreadLayoutTests: XCTestCase {
         XCTAssertFalse(SpreadPaging.isAligned(firstPage: 40, lastPage: 52, bookPageCount: 100))
     }
 
-    // MARK: Page curl
-
-    /// Each strip's two edges on screen (x, depth), from its pose as the UIKit layer applies it.
     private func edges(_ geometry: PageCurlGeometry, _ poses: [PageCurlGeometry.StripPose], _ index: Int)
         -> (left: (x: Double, z: Double), right: (x: Double, z: Double)) {
         let span = geometry.strip(index)

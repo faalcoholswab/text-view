@@ -8,7 +8,6 @@ extension LibraryStoreActor {
         return selection.book.isSecretVault ? nil : selection
     }
 
-    /// Recheck within the writer without suspension between comparing and setting progress.
     func seedRemoteProgress(_ state: RemoteProgressState, expected: Book, chapterCount: Int?,
                             observedAt: Date, deadline: ContinuousClock.Instant,
                             lastPushed: RemoteProgressEcho? = nil) throws {

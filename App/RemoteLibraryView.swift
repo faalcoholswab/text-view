@@ -42,7 +42,6 @@ extension RemoteServer.Kind {
         }
     }
 
-    /// The pricing family of this kind (the free plan's one server is WebDAV or OPDS).
     var proCategory: RemoteServerCategory {
         switch self {
         case .webDAV: return .webDAV
@@ -85,7 +84,6 @@ struct RemoteLibraryView: View {
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
-    /// Existing servers stay browsable and editable; only adding past the free plan is Pro.
     private var addServerDecision: GateDecision {
         ProPolicy.canBeginAddingServer(
             existing: servers.servers.map(\.kind.proCategory), isPro: pro.allows(.unlimitedRemoteServers)

@@ -3,9 +3,6 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-// MARK: - App appearance
-
-/// Light or dark for the app's own screens (library, settings); reading themes are separate.
 enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     case system, light, dark
 
@@ -40,7 +37,6 @@ private struct AppAppearanceModifier: ViewModifier {
 }
 
 extension View {
-    /// Applies the stored `AppAppearanceMode`; attach once at the scene root.
     @MainActor
     func appAppearance() -> some View {
         modifier(AppAppearanceModifier())
@@ -62,9 +58,6 @@ struct AppAppearancePicker: View {
     }
 }
 
-// MARK: - Settings scope
-
-/// Whether the open book's look and layout are the app default's, its series' (or folder's), or its own.
 @MainActor
 struct ReaderSettingsScopeSection: View {
     let store: ViewerSettingsStore
@@ -139,8 +132,6 @@ struct ReaderSettingsScopeSection: View {
         }
     }
 
-    /// Each choice names the layers it changes; a series or folder layer is only removed by a
-    /// choice that says so.
     @ViewBuilder
     private func wideningButtons(_ widening: Widening) -> some View {
         let target = widening.target
@@ -202,10 +193,7 @@ struct ReaderSettingsScopeSection: View {
     }
 }
 
-// MARK: - Colors
-
 extension Color {
-    /// `0xRRGGBB` in sRGB.
     init(readerRGB rgb: UInt32) {
         self.init(
             red: Double((rgb >> 16) & 0xFF) / 255,
@@ -214,7 +202,6 @@ extension Color {
         )
     }
 
-    /// The sRGB `0xRRGGBB` of the color, clamped to the sRGB gamut.
     var readerRGB: UInt32? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard UIColor(self).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
@@ -249,8 +236,6 @@ extension ReadingPreset {
         return String(localized: "테마: \(theme.koreanName), 글자: \(size) pt, 행 높이: \(lineHeight)배")
     }
 }
-
-// MARK: - Presets
 
 @MainActor
 struct ReadingPresetChip: View {
@@ -296,7 +281,6 @@ struct ReadingPresetChip: View {
     }
 }
 
-/// Apply, rename, reorder, and delete the reader's own presets.
 @MainActor
 struct ReadingPresetManager: View {
     @Bindable var store: ViewerSettingsStore
@@ -386,13 +370,9 @@ struct ReadingPresetManager: View {
     }
 }
 
-// MARK: - Custom theme colors
-
-/// Background and text color editor for the 직접 지정 theme; any edit selects that theme.
 @MainActor
 struct CustomThemeColorEditor: View {
     @Bindable var store: ViewerSettingsStore
-    /// The theme choice whose custom colors this edits.
     var slot: ReaderThemeSlot = .light
     @State private var backgroundDraft = ""
     @State private var textDraft = ""
@@ -554,7 +534,6 @@ struct CustomThemeColorEditor: View {
         update(next)
     }
 
-    /// One write, so the reader redraws once with both the colors and the custom theme.
     private func update(_ colors: CustomThemeColors) {
         var value = store.value
         value.selectCustom(colors, in: slot)
@@ -562,7 +541,6 @@ struct CustomThemeColorEditor: View {
     }
 }
 
-/// Plain SwiftUI sample of text, muted text, accent, and highlight in the custom colors.
 @MainActor
 private struct CustomThemePreview: View {
     let colors: CustomThemeColors
@@ -592,9 +570,6 @@ private struct CustomThemePreview: View {
     }
 }
 
-// MARK: - Tap zones
-
-/// Layout choice with a mini map per layout drawn from the same classifier the readers use.
 @MainActor
 struct ReaderTapZoneSection: View {
     @Bindable var store: ViewerSettingsStore
@@ -678,7 +653,6 @@ private enum TapZoneColors {
     }
 }
 
-/// Samples `TapZoneLayout.action(x:y:reversed:)` so the map can never disagree with the readers.
 @MainActor
 private struct TapZoneMiniMap: View {
     private static let columns = 30
@@ -688,7 +662,6 @@ private struct TapZoneMiniMap: View {
     let reversed: Bool
 
     var body: some View {
-        // Plain values only: the renderer is not main-actor isolated.
         let layout = layout, reversed = reversed, columns = Self.columns, rows = Self.rows
         Canvas { context, size in
             let cellWidth = size.width / CGFloat(columns)

@@ -41,8 +41,6 @@ enum AppGroupContainer {
         return snapshot
     }
 
-    /// The persisted public reading total, read after every queued publication and revocation.
-    /// No book identity is returned, so this cannot expose a book that is entering the vault.
     static func persistedReadingMinutes() async -> (generatedAt: Date, minutes: Int)? {
         guard let url else { return nil }
         viewEpoch &+= 1
@@ -63,8 +61,6 @@ enum AppGroupContainer {
         !blockedBooks.contains(id) && (pendingCover?.id == id || diskView?.coverID == id)
     }
 
-    // The caller builds the matching snapshot immediately after staging the JPEG. Publish both in
-    // the same disk job so the widget never observes a thumbnail written by a separate stale job.
     static func writeThumbnail(_ jpeg: Data, for id: UUID) throws -> Bool {
         guard (1...SharedEcosystemStore.maximumThumbnailBytes).contains(jpeg.count),
               url != nil, !blockedBooks.contains(id) else { return false }
@@ -91,7 +87,6 @@ enum AppGroupContainer {
         }
     }
 
-    /// Remove any previously public art and metadata before the writer commits a vault move.
     static func revokePublications(for ids: Set<UUID>) async throws {
         blockedBooks.formUnion(ids)
         if let cover = pendingCover, ids.contains(cover.id) { pendingCover = nil }
@@ -176,7 +171,6 @@ enum AppGroupContainer {
             if hasThumbnailOnDisk(for: cover.id, in: container) {
                 changedCover = changed ?? false
             } else {
-                // A failed cover only drops the cover; reading time and progress still publish.
                 guard let uncovered = withoutCover(snapshot) else { return readDiskView(in: container) }
                 snapshot = uncovered
             }
@@ -189,7 +183,6 @@ enum AppGroupContainer {
                     options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
                 )
             } catch {
-                // A failed replacement must not leave the former book available after revocation.
                 if previous?.currentBook?.id != snapshot.currentBook?.id {
                     return DiskView(snapshot: nil, coverID: nil, reload: revokeOnDisk(in: container))
                 }
@@ -201,7 +194,6 @@ enum AppGroupContainer {
         return DiskView(snapshot: snapshotChanged ? snapshot : previous, coverID: coverID, reload: snapshotChanged || changedCover)
     }
 
-    /// ReaderCore exposes no initializer for `CurrentBook`, so drop the reference through its Codable form.
     private nonisolated static func withoutCover(_ snapshot: SharedEcosystemSnapshot) -> SharedEcosystemSnapshot? {
         guard let data = try? SharedEcosystemStore.encode(snapshot),
               var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

@@ -1,24 +1,17 @@
 import Foundation
 
-/// Re-serializes a tolerant `MarkupElement` tree of book HTML (MOBI, KF8) as well-formed, inert
-/// XHTML: an allow-list of text elements and attributes; scripts, styles, forms, embedded
-/// objects and event handlers are dropped; unknown elements keep only their content. Image
-/// sources and link targets are rewritten by the caller, and anything else is removed.
+// The serializer trusts its caller to supply safe image and link targets.
 struct ConvertedHTMLSerializer {
-    /// Package-relative image href for an `<img>`, or nil to drop it (its `alt` stays as text).
     var image: (MarkupElement) -> String?
-    /// Safe href for an `<a>`, or nil to keep only its text.
     var link: (MarkupElement) -> String?
     var maxDepth: Int
 
-    /// Elements dropped together with their content.
     static let dropped: Set<String> = [
         "script", "style", "head", "title", "meta", "link", "base", "object", "embed", "iframe", "frame", "frameset",
         "form", "input", "button", "select", "textarea", "option", "noscript", "template", "guide", "applet", "audio",
         "video", "source", "track", "canvas", "svg", "math", "param", "map", "area",
     ]
 
-    /// Kept as is (with the allowed attributes).
     static let kept: Set<String> = [
         "p", "div", "span", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "i", "em", "u", "s",
         "del", "ins", "sub", "sup", "small", "blockquote", "pre", "code", "kbd", "samp", "var", "cite", "q", "abbr",
@@ -27,7 +20,6 @@ struct ConvertedHTMLSerializer {
         "a", "img",
     ]
 
-    /// Renamed elements.
     static let renamed: [String: String] = [
         "strike": "s", "tt": "code", "big": "span", "font": "span", "center": "div", "nav": "div", "main": "div",
         "listing": "pre", "xmp": "pre", "blink": "span",
@@ -58,7 +50,6 @@ struct ConvertedHTMLSerializer {
         let source = element.localName
         guard !Self.dropped.contains(source) else { return }
         guard depth < maxDepth else {
-            // Beyond the nesting budget only the text survives.
             output += XHTMLText.escape(element.textContent)
             return
         }
@@ -109,7 +100,6 @@ struct ConvertedHTMLSerializer {
             if let href = link(element) {
                 attributes += " href=\"\(XHTMLText.escape(href))\""
             } else if attributes.isEmpty {
-                // A link to nowhere keeps only its text.
                 appendChildren(element, depth: depth, into: &output)
                 return
             }
@@ -125,7 +115,6 @@ struct ConvertedHTMLSerializer {
         output += "</\(name)>"
     }
 
-    /// An id usable in XHTML: no whitespace, at most 200 characters.
     static func identifier(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,7 +122,6 @@ struct ConvertedHTMLSerializer {
         return trimmed
     }
 
-    /// Every id (and `<a name>`) in `nodes`, in document order.
     static func identifiers(in nodes: [MarkupElement.Node], maxDepth: Int) -> [String] {
         var result: [String] = []
         func visit(_ element: MarkupElement, depth: Int) {
@@ -147,7 +135,6 @@ struct ConvertedHTMLSerializer {
         return result
     }
 
-    /// Text of the first heading in `nodes` (h1–h4), for a chapter title.
     static func firstHeading(in nodes: [MarkupElement.Node]) -> String? {
         for case let .element(element) in nodes {
             if ["h1", "h2", "h3", "h4"].contains(element.localName) {
@@ -160,7 +147,6 @@ struct ConvertedHTMLSerializer {
         return nil
     }
 
-    /// Whether `nodes` hold visible text or an image.
     static func hasContent(_ nodes: [MarkupElement.Node]) -> Bool {
         for node in nodes {
             switch node {
@@ -174,8 +160,7 @@ struct ConvertedHTMLSerializer {
         return false
     }
 
-    /// The nodes a reader shows: `html`, `body` unwrapped and `head` dropped, at any position
-    /// (KF8 places fragments after the skeleton's closing tags).
+    // KF8 can place visible fragments after the skeleton's closing tags.
     static func contentNodes(_ document: MarkupElement) -> [MarkupElement.Node] {
         var result: [MarkupElement.Node] = []
         func collect(_ nodes: [MarkupElement.Node]) {
@@ -193,7 +178,6 @@ struct ConvertedHTMLSerializer {
         return result
     }
 
-    /// Approximate serialized size of `node`, used to split long chapters.
     static func approximateBytes(_ node: MarkupElement.Node) -> Int {
         switch node {
         case let .text(text): return text.utf8.count

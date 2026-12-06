@@ -20,7 +20,6 @@ final class BackupArchiveGenerationTests: XCTestCase {
         XCTAssertEqual(move[header: "destination"], "https://dav.example.test/books/\(incomplete)")
     }
 
-    /// The test manifests: "complete@<seconds>" or "partial@<seconds>".
     private func summary(of url: URL) throws -> WebDAVClient.ArchiveSummary {
         let parts = String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "@")
         return .init(isComplete: parts[0] == "complete",
@@ -60,7 +59,6 @@ final class BackupArchiveGenerationTests: XCTestCase {
         let checked = try await download([.text(200, "partial@10"), .status(404)], in: directory)
         XCTAssertFalse(checked.alternateUnchecked)
 
-        // Cancellation, and a failure without any usable archive, still end the restore.
         do {
             _ = try await download([.text(200, "partial@10"), .text(200, "partial@20")], in: directory) { url in
                 let summary = try self.summary(of: url)
@@ -100,7 +98,6 @@ final class BackupArchiveGenerationTests: XCTestCase {
 
     func testAnIncompleteArchiveUnderTheCanonicalNameDoesNotMaskTheOtherGeneration() async throws {
         let directory = try makeScratchDirectory()
-        // An older version published a partial archive under the canonical name.
         let newerPartial = try await download([.text(200, "partial@10"), .text(200, "partial@20")], in: directory)
         XCTAssertEqual(newerPartial.requests, [WebDAVClient.archiveFileName, WebDAVClient.incompleteArchiveFileName])
         XCTAssertEqual(newerPartial.name, WebDAVClient.incompleteArchiveFileName)

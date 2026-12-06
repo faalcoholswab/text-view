@@ -1,11 +1,9 @@
 import Foundation
 
-/// A bookmark control commits to the action it offered, even if it runs after a menu closes.
 public enum ReaderBookmarkIntent: Equatable, Sendable {
     case add(position: UInt64)
     case remove(bookmarkID: UUID)
 
-    /// Positions use the book's canonical bookmark offset. Bookmarks are scoped to that book.
     public init(position: UInt64, bookmarks: [Bookmark]) {
         if let bookmark = bookmarks.first(where: { $0.byteOffset == position }) {
             self = .remove(bookmarkID: bookmark.id)
@@ -19,7 +17,6 @@ public enum ReaderBookmarkIntent: Equatable, Sendable {
         return false
     }
 
-    /// An add can only use the same rendered position; a remove names a specific record.
     public func revalidated(currentPosition: UInt64?, bookmarks: [Bookmark]) -> Self? {
         switch self {
         case let .add(position):

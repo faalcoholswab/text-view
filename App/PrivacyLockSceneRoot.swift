@@ -22,7 +22,6 @@ struct PrivacyLockSceneRoot<Content: View>: View {
             )
         }
         .onChange(of: privacyLock.isLocked, initial: true) { _, locked in
-            // Never mount content before the first unlock, but keep presentations intact thereafter.
             if !locked { hasRevealedContent = true }
         }
     }
@@ -156,7 +155,6 @@ private final class PrivacyLockWindowCoordinator: NSObject {
             priorKeyWindow = scene.windows.first(where: \.isKeyWindow) ?? sourceWindow
             priorKeyWindow?.endEditing(true)
             window = UIWindow(windowScene: scene)
-            // A scene window sits above every presentation in the content window, including full-screen readers.
             window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
             window.backgroundColor = .systemBackground
             window.accessibilityViewIsModal = true

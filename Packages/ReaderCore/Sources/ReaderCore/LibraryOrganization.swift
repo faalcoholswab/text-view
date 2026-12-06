@@ -1,23 +1,19 @@
 import Foundation
 
-/// Where a book's file lives: a copy inside the app library, or a reference to a file the user keeps elsewhere.
 public enum BookStorageMode: String, Codable, CaseIterable, Sendable, Hashable, Identifiable {
     case copied, linked
 
     public var id: String { rawValue }
 }
 
-/// A library folder; `parentID` nil places it at the top level.
 public struct BookFolder: Codable, Sendable, Hashable, Identifiable {
     public let id: UUID
     public var name: String
     public var parentID: UUID?
-    /// Order among siblings, ascending.
     public var sortOrder: Int
     public let createdAt: Date
     public var updatedAt: Date
 
-    /// `updatedAt` defaults to `createdAt`.
     public init(
         id: UUID = UUID(), name: String, parentID: UUID? = nil, sortOrder: Int = 0,
         createdAt: Date = Date(), updatedAt: Date? = nil
@@ -34,7 +30,6 @@ public struct BookFolder: Codable, Sendable, Hashable, Identifiable {
 public struct BookTag: Codable, Sendable, Hashable, Identifiable {
     public let id: UUID
     public var name: String
-    /// Uppercase `#RRGGBB`, or nil for the default tag color; invalid input reads as nil.
     public var colorHex: String? {
         didSet { colorHex = colorHex.flatMap(CustomThemeColors.normalizedHex) }
     }
@@ -60,7 +55,6 @@ public struct BookTag: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// A user-ordered list of books; a book can belong to any number of collections.
 public struct BookCollection: Codable, Sendable, Hashable, Identifiable {
     public let id: UUID
     public var name: String
@@ -68,7 +62,6 @@ public struct BookCollection: Codable, Sendable, Hashable, Identifiable {
     public let createdAt: Date
     public var updatedAt: Date
 
-    /// `updatedAt` defaults to `createdAt`.
     public init(
         id: UUID = UUID(), name: String, bookIDs: [UUID] = [], createdAt: Date = Date(), updatedAt: Date? = nil
     ) {
@@ -80,14 +73,10 @@ public struct BookCollection: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// A book's place in a series, as read from its filename by `FilenameSeriesParser`.
 public struct SeriesInfo: Codable, Sendable, Hashable {
     public var seriesTitle: String
-    /// The volume or episode number; for a range (an omnibus such as `1-5권`) its first number.
     public var volumeNumber: Double
-    /// The marker as written in the filename, e.g. `03권`, `Vol.02`, `第3巻`, `1-5권`.
     public var volumeLabel: String
-    /// Last number of a range such as `1-5권`; nil for a single volume.
     public var volumeRangeEnd: Double?
 
     public init(seriesTitle: String, volumeNumber: Double, volumeLabel: String, volumeRangeEnd: Double? = nil) {

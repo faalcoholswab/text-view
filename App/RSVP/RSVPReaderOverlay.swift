@@ -57,7 +57,6 @@ struct RSVPReaderOverlay: View {
         }
         .onChange(of: settings.wordsPerMinute, initial: true) { _, wpm in playback.setWPM(wpm) }
         .onChange(of: reduceMotion) { _, reduced in if reduced { playback.pause() } }
-        // Only a critically hot device stops the words; otherwise the reader's pace is kept.
         .onChange(of: ReaderPowerPolicy.shared.critical, initial: true) { _, critical in
             if critical { playback.pause() }
         }
@@ -207,7 +206,6 @@ private final class RSVPPlayback {
     @ObservationIgnored private var interval = Duration.zero
     @ObservationIgnored private var remaining = 1.0
     @ObservationIgnored private var wpm = ViewerSettings.RSVP.defaultWordsPerMinute
-    /// A baseline pace keeps live WPM changes O(1), with punctuation and length weights intact.
     private nonisolated static let baseWPM = ViewerSettings.RSVP.wordsPerMinuteRange.lowerBound
 
     deinit { task?.cancel() }
@@ -225,8 +223,6 @@ private final class RSVPPlayback {
         let offset = exitOffset ?? initialOffset
         pause()
         isLoading = true
-        // A newer chunk size cancels this scan, which then stops at its next checkpoint rather
-        // than tokenizing the rest of a long chapter alongside the new one.
         let work = Task.detached(priority: .userInitiated) {
             try RSVPWordStream(text: text, wordsPerMinute: Self.baseWPM, wordsPerChunk: chunkSize) {
                 try Task.checkCancellation()
@@ -238,7 +234,6 @@ private final class RSVPPlayback {
         let anchor = min(max(0, offset), textLength)
         stream = next
         index = next.tokenIndex(containingUTF16Offset: anchor) ?? Self.firstToken(after: anchor, in: next)
-        // Changing chunk size must not move the saved source position before playback resumes.
         anchorOverride = anchor
         remaining = 1
         isLoading = false
@@ -325,7 +320,6 @@ private final class RSVPPlayback {
         interval = duration(of: token)
         let next = previousDeadline.advanced(by: interval)
         let now = clock.now
-        // Preserve cadence under normal jitter, but don't skip a word after a long stall.
         let readyAt = next > now ? next : now.advanced(by: interval)
         deadline = readyAt
         return readyAt

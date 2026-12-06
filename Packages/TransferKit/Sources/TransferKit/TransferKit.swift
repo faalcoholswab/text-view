@@ -13,9 +13,7 @@ public struct UploadPolicy: Sendable, Hashable {
         self.maxBytes = maxBytes
     }
 
-    /// Checks the final parsed basename and byte count, not the payload's type
-    /// or contents. The receiver generates its own storage name; the supplied
-    /// basename is display-only and must never be used as a storage path.
+    // This is not content validation; never use the supplied basename as a storage path.
     public func accepts(fileName: String, sizeBytes: UInt64) -> Bool {
         let name = fileName.utf8
         guard sizeBytes <= maxBytes,
@@ -37,10 +35,9 @@ public enum TransferServerState: Sendable, Hashable {
 public protocol WiFiTransferServer: Sendable {
     var state: TransferServerState { get async }
     var uploadPolicy: UploadPolicy { get }
-    /// Repeated start while listening is a no-op; only one start may be pending.
+    // Starting while listening is a no-op; only one start may be pending.
     func start() async throws
-    /// Idempotent. Invalidates pending startup so it cannot publish `.listening`.
-    /// Returns after the listener and all active uploads have been closed.
+    // Stop is idempotent, invalidates pending startup, and waits for the listener and uploads to close.
     func stop() async
 }
 
@@ -50,7 +47,6 @@ public enum TransferServerError: Error, Equatable, Sendable {
     case startInvalidated
 }
 
-/// The public placeholder initializer never opens sockets or reports a listening address.
 public actor UnimplementedWiFiTransferServer: WiFiTransferServer {
     public private(set) var state: TransferServerState = .stopped
     public nonisolated let uploadPolicy: UploadPolicy
@@ -62,7 +58,6 @@ public actor UnimplementedWiFiTransferServer: WiFiTransferServer {
         self.prepareAddress = { throw TransferServerError.notImplemented }
     }
 
-    /// Simulates address readiness without creating a listener or receiving uploads.
     init(uploadPolicy: UploadPolicy, prepareAddress: @escaping @Sendable () async throws -> URL) {
         self.uploadPolicy = uploadPolicy
         self.prepareAddress = prepareAddress

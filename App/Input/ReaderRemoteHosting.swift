@@ -4,10 +4,6 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Runs the Bonjour remote host while this device allows it, Pro includes it, the scene is not in
-    /// the background, and the app lock is open (a locked app must not be controlled or describe the
-    /// open book). Control Center, Notification Center and other brief interruptions only make the
-    /// scene inactive, so they no longer drop the connected remote.
     @MainActor
     func readerRemoteHosting(privacyLock: PrivacyLockManager, proAccess: ProAccessStore) -> some View {
         modifier(ReaderRemoteHosting(privacyLock: privacyLock, proAccess: proAccess))
@@ -23,7 +19,6 @@ private struct ReaderRemoteHosting: ViewModifier {
     @State private var pairingNoticePresenter = PairingNoticePresenter()
 
     func body(content: Content) -> some View {
-        // A host enabled during a Pro period stays configured but stops advertising without Pro.
         let enabled = ReaderRemoteHostPreference.shared.isEnabled && proAccess.allowsInOpenReader(.bonjourRemote)
             && scenePhase != .background && !privacyLock.isLocked
         let pendingNotice = didEnableHost && scenePhase == .active && !privacyLock.isLocked
@@ -31,7 +26,6 @@ private struct ReaderRemoteHosting: ViewModifier {
         content
             .onChange(of: enabled, initial: true) { _, enabled in
                 if enabled { didEnableHost = true }
-                // Avoid touching the host Keychain item on launch when remote hosting is off.
                 guard didEnableHost else { return }
                 ReaderRemoteHost.shared.update(enabled: enabled)
             }
@@ -61,7 +55,6 @@ private final class PairingNoticePresenter {
         guard let device, !waitingForTransition else { return }
         let host = ReaderRemoteHost.shared
         guard host.pairingNotices.first == device else { return }
-        // A full-screen cover can detach the underlying views from the window.
         let window = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }

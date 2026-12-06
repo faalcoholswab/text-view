@@ -80,7 +80,6 @@ final class TextPaginationIndexTests: XCTestCase {
         change("breaks") { $0.lineBreakMode = "removeBreaks" }
         change("doc") { $0.documentID = "other" }
         change("cutter") { $0.typesetting.cutter = "coretext-vertical" }
-        // Page geometry is keyed to the bit: a fraction of a point is another page area.
         change("width") { $0.typesetting.pageWidth = 335.5.nextUp }
         change("height") { $0.typesetting.pageHeight -= 0.25 }
         change("font") { $0.typesetting.fontName = "NanumMyeongjo" }
@@ -98,7 +97,6 @@ final class TextPaginationIndexTests: XCTestCase {
             keys.insert(changed.cacheKey)
         }
         XCTAssertEqual(keys.count, changes.count + 1)
-        // Field boundaries are length-prefixed: moving text between fields changes the key.
         var shifted = base
         shifted.typesetting.cutter = "a;"
         var other = base
@@ -112,7 +110,7 @@ final class TextPaginationIndexTests: XCTestCase {
         index.append(startByteOffset: 3, endByteOffset: 10)
         index.append(startByteOffset: 10, endByteOffset: 25)
         index.append(startByteOffset: 25, endByteOffset: 26)
-        index.append(startByteOffset: 30, endByteOffset: 40) // not contiguous: ignored
+        index.append(startByteOffset: 30, endByteOffset: 40)
         index.append(startByteOffset: 26, endByteOffset: 100)
         XCTAssertEqual(index.pageCount, 4)
         index.markComplete()
@@ -220,7 +218,7 @@ final class TextPaginationIndexTests: XCTestCase {
         let cache = TextPaginationCache(directory: try temporaryDirectory(), sizeLimit: entrySize * 2 + entrySize / 2) { clock.tick() }
         try cache.store(a)
         try cache.store(b)
-        XCTAssertNotNil(cache.load(a.fingerprint)) // A is now more recent than B.
+        XCTAssertNotNil(cache.load(a.fingerprint))
         try cache.store(c)
         XCTAssertLessThanOrEqual(cache.totalSize, cache.sizeLimit)
         XCTAssertNotNil(cache.load(a.fingerprint))
@@ -353,7 +351,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
         )
     }
 
-    /// Greedy cuts of `units` UTF-16 units over the whole decoded text, never inside a surrogate pair.
     private func expectedStarts(_ text: String, prefix: UInt64, units: Int) -> [UInt64] {
         var offsets: [UInt64] = []
         var byte = prefix
@@ -396,7 +393,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
             var expected = expectedStarts(text, prefix: 3, units: 23)
             expected[0] = 3
             XCTAssertEqual(index.pages.map(\.startByteOffset), expected, "chunk \(chunkSize)")
-            // Page text never starts with a lone low surrogate.
             for (seen, _) in fitter.seen.texts {
                 XCTAssertFalse(seen.unicodeScalars.contains("\u{FFFD}"))
             }
@@ -444,8 +440,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
         XCTAssertEqual(byteStarts, index.pages.map(\.startByteOffset))
     }
 
-    /// Mixed text that crosses several 64 KB segments: hard-wrapped paragraphs, blank lines, CRLF,
-    /// a long run with no line break, and surrogate pairs.
     private func segmentedSample() -> String {
         var text = ""
         var paragraph = 0
@@ -530,7 +524,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
                 if plan != .preserve { XCTAssertLessThan(whole.units.count, text.utf16.count, "\(plan) joins lines") }
                 let units = whole.units
                 let offsets = whole.offsets
-                // Unit starts that a page may begin at: a later source byte than the unit before.
                 var samples = stride(from: 1, to: units.count, by: units.count / 23).map { $0 }
                 samples += [units.count - 1]
                 for sample in samples {
@@ -595,12 +588,10 @@ final class TextStreamingPaginatorTests: XCTestCase {
         )
         XCTAssertTrue(index.isComplete)
         XCTAssertLessThanOrEqual(fitter.longest, TextStreamingPaginator.maximumSpanUnits)
-        // A page that fills its span ends at the span limit; the next continues the paragraph.
         let units = Array(text.utf16)
         XCTAssertEqual(index.pageCount, (units.count + TextStreamingPaginator.maximumSpanUnits - 1) / TextStreamingPaginator.maximumSpanUnits)
         XCTAssertEqual(index.pages[1].startByteOffset,
                        UInt64(String(decoding: units[..<TextStreamingPaginator.maximumSpanUnits], as: UTF16.self).utf8.count))
-        // Throttling and cancellation run while the long run is read, not only after pages.
         XCTAssertGreaterThan(paces, index.pageCount * 2)
         var calls = 0
         do {
@@ -615,8 +606,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
         } catch is CancellationError {}
     }
 
-    /// Greedy line layout like a text system's: lines of at most `width` units broken after the
-    /// last space, a line break ends a paragraph, a page holds `lines` lines.
     private struct LineLayoutFitter: TextPageFitting {
         let width: Int
         let lines: Int
@@ -665,8 +654,7 @@ final class TextStreamingPaginatorTests: XCTestCase {
         }
     }
 
-    /// One line per page of at most `width` units, `indent` fewer on a paragraph's first line; any
-    /// line break ends the line, but only LF and U+2029 start a new paragraph (U+2028 does not).
+    // U+2028 ends a line without starting a paragraph.
     private struct IndentedLineFitter: TextPageFitting {
         let width: Int
         let indent: Int
@@ -682,8 +670,7 @@ final class TextStreamingPaginatorTests: XCTestCase {
     }
 
     func testAPageAfterALineSeparatorAtASegmentAnchorReopensInsideItsParagraph() async throws {
-        // A line separator ends the line that crosses the first segment boundary, so the line after
-        // it is the next segment's anchor; it continues the paragraph and has no first-line indent.
+        // The U+2028 at the segment anchor must not add a first-line indent.
         var text = ""
         while text.utf8.count < Int(TextDisplayStream.segmentBytes) - 40 {
             text += String(repeating: "가", count: 20) + "\n"
@@ -703,7 +690,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
             )
             XCTAssertTrue(index.isComplete)
             let anchorPage = try XCTUnwrap(index.pages.first { $0.startByteOffset == anchorByte }, "\(plan)")
-            // Unindented, the anchor's first line holds the full width.
             XCTAssertEqual(anchorPage.endByteOffset - anchorPage.startByteOffset, 40, "\(plan)")
             let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: .utf8, chunkSize: 1024)
             for page in index.pages where page.startByteOffset + 400 >= anchorByte {
@@ -740,7 +726,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
             fitter: FixedFitter(units: 10, seen: .init()), chunkSize: 7
         )
         XCTAssertTrue(index.isComplete)
-        // 27 characters and a line break per line: 840 units in 10-unit pages.
         XCTAssertEqual(index.pageCount, 84)
         var scalarStarts = Set<UInt64>()
         var position = 0
@@ -749,7 +734,6 @@ final class TextStreamingPaginatorTests: XCTestCase {
             position += TextBoundaries.width(.cp949, in: bytes, at: position)
         }
         for page in index.pages { XCTAssertTrue(scalarStarts.contains(page.startByteOffset), "\(page)") }
-        // Every tenth unit: the start of the second page is the 10th character's first byte.
         XCTAssertEqual(index.pages[1].startByteOffset, 17)
     }
 }

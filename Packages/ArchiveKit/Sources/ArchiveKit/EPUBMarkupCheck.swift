@@ -1,24 +1,6 @@
 import Foundation
 
 public enum EPUBMarkupCheck {
-    /// True when the document parses in strict mode (every element closed, no mismatched/stray
-    /// end tags, nothing cut off). DTDs/entities are never expanded. Checks cancellation.
-    ///
-    /// End tags must repeat the start tag's qualified name byte-for-byte, followed only by XML
-    /// whitespace before `>`, and the document needs exactly one root element with only whitespace
-    /// outside it. O(n); a document over the metadata tree budget (including scanned attributes and
-    /// the attribute/DTD entity name bytes these checks hold), or nested deeper than 256 elements,
-    /// is reported as false.
-    ///
-    /// Also false for a duplicate attribute (same qualified name), an unquoted or valueless
-    /// attribute, `<` inside an attribute value, a stray `<`, any declaration other than a single
-    /// `<!DOCTYPE` before the root, and a malformed reference (`&` not starting `&name;`, `&#digits;`
-    /// or `&#xhex;` naming a legal XML character). A named reference other than `amp lt gt quot apos`
-    /// is accepted only when it is one of the 253 XHTML 1.0 entity names (HTML 4 lat1, symbol and
-    /// special plus `apos`) and the DOCTYPE public identifier is an XHTML 1.0 (Strict, Transitional,
-    /// Frameset), XHTML 1.1 (incl. plus MathML 2.0 [plus SVG 1.1]), XHTML Basic 1.0 or XHTML Mobile
-    /// 1.0–1.2 one — WebKit then supplies its built-in XHTML entity set — or when the internal
-    /// subset declares that general entity name. All names are compared byte-for-byte.
     public static func isWellFormedXML(_ data: Data) throws -> Bool {
         let budget = MarkupElement.Budget.metadata
         var tokenizer = MarkupTokenizer(

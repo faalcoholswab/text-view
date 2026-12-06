@@ -5,9 +5,6 @@ import Observation
 import ReaderCore
 import Security
 
-/// Advertises `_textview-rc._tcp` while this device allows remote control and the app is in
-/// front, and runs remote commands through `ReaderCommandCenter`. The session owns admission
-/// and pairing state; this adapter owns the sockets and commits pairing changes to Keychain.
 @MainActor
 @Observable
 final class ReaderRemoteHost {
@@ -15,13 +12,10 @@ final class ReaderRemoteHost {
 
     enum State: Equatable {
         case off, waitingForPairing, starting, advertising
-        /// Not reachable yet; usually the local network permission or Wi-Fi.
         case waiting
         case failed
     }
 
-    /// A peer that has not completed the handshake by then is dropped (a transport failure, not a
-    /// wrong PIN), so a stalled peer cannot hold the one handshake slot.
     private static let handshakeTimeout: Duration = .seconds(10)
     private(set) var state = State.off
     private var displayedPIN = ""
@@ -46,12 +40,9 @@ final class ReaderRemoteHost {
     @ObservationIgnored private var listenerAcceptsPIN = false
     @ObservationIgnored private var enrollmentTimer: Task<Void, Never>?
     @ObservationIgnored private var pairingTimer: Task<Void, Never>?
-    /// Every admitted connection, across `stop()` and restarts, until its transport reports
-    /// `cancelled`; only then is its slot freed, so closing transports still count toward the cap.
     @ObservationIgnored private var connections: [Int: NWConnection] = [:]
     @ObservationIgnored private var pendingPairingReply: PendingPairingReply?
     @ObservationIgnored private var running = false
-    /// Bumped whenever the listener is replaced (stop, or a new PIN and with it a new TLS key).
     @ObservationIgnored private var listenerGeneration = 0
 
     private init() {
@@ -264,15 +255,12 @@ final class ReaderRemoteHost {
         enrollmentTimer = nil
         finishPairingWindow()
         session.closePairingWindow()
-        // A shutdown is not a failed attempt. Each transport keeps its slot until it reports
-        // `cancelled`, so a quick restart cannot admit more than the cap.
         session.drainAll()
         for connection in connections.values { connection.cancel() }
         updateConnectedRemotes()
         state = .off
     }
 
-    /// Tears down but keeps the failure visible; turning the setting off and on retries.
     private func fail() {
         stop()
         state = .failed
@@ -359,14 +347,12 @@ final class ReaderRemoteHost {
                 session.handshakeAbandoned(id)
             }
             refreshListenerPIN()
-            // The slot is freed once the transport reports `cancelled`.
             connection.cancel()
         case .cancelled:
             connections[id] = nil
             session.closeConnection(id)
             if let item = pendingPairingReply, item.id == id {
                 pendingPairingReply = nil
-                // Once submitted, the send completion decides whether delivery failed.
                 if !item.isSending { discardProvisionalPairing(from: id) }
             }
             updateConnectedRemotes()
@@ -397,7 +383,6 @@ final class ReaderRemoteHost {
         }
     }
 
-    /// False when the connection is closing; it keeps its slot until the transport is cancelled.
     private func handle(_ data: Data, from id: Int, on connection: NWConnection) -> Bool {
         let center = ReaderCommandCenter.shared
         let awaitingHello = session.state(of: id) == .awaitingHello

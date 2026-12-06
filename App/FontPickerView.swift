@@ -37,7 +37,6 @@ struct FontPickerView: View {
                             .frame(minHeight: ReadingSpacing.minTouchTarget)
                     }
                     Button {
-                        // Already imported fonts stay selectable below; only adding one is Pro.
                         pro.run(.customFonts) { showsImporter = true }
                     } label: {
                         ProLockedLabel("파일에서 글꼴 가져오기", systemImage: "square.and.arrow.down", locked: pro.isLocked(.customFonts))
@@ -224,7 +223,6 @@ private struct SystemFontPicker: UIViewControllerRepresentable {
 enum ReaderFont {
     static func resolve(_ postScriptName: String?, size: CGFloat = 17) -> UIFont? {
         guard let postScriptName, !UserFontManager.shared.blocksSystemLookup(for: postScriptName) else { return nil }
-        // UIFont also resolves process-registered faces; keep the PostScript name, not the family.
         return UIFont(name: postScriptName, size: size)
     }
 
@@ -237,8 +235,6 @@ enum ReaderFont {
         CTFontCopyDisplayName(font as CTFont) as String
     }
 
-    /// Resolves a reader font with the same custom-font weight matching and system fallback rules
-    /// used by the text viewer.
     static func resolvedUIFont(for settings: ViewerSettings.Text, size: CGFloat) -> UIFont {
         let weight: UIFont.Weight
         let openTypeWeight: Int
@@ -280,7 +276,6 @@ enum ReaderFont {
             return CTFontCreateWithFontDescriptor(descriptor, original.pointSize, nil) as UIFont
         }
 
-        // An imported collection face is an explicit choice; never substitute its static sibling.
         if !matchFamily || weightClass(of: original) == weight { return original }
         let shapeMask: UIFontDescriptor.SymbolicTraits = [.traitItalic, .traitCondensed, .traitExpanded]
         let shape = original.fontDescriptor.symbolicTraits.intersection(shapeMask)

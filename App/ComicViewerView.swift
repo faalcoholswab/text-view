@@ -24,7 +24,6 @@ struct ComicViewerView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Reading is never gated; layout and auto-scroll retain the reader session policy.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
     private var aiProAccess: ProAccessStore? { proAccess ?? ProAccessStore.current }
     private var aiPro: ProGate { ProGate(store: aiProAccess, upgrade: $upgrade) }
@@ -135,10 +134,8 @@ struct ComicViewerView: View {
         }
     }
 
-    /// Volume keys, game controllers, Back Tap and the remote use the same paths as the bar controls.
     private var commandHandler: ReaderCommandHandler {
         ReaderCommandHandler(
-            // Remote next/previous step panels too, like taps: one reading step either way.
             turn: { step in readerInputEnabled && advance(step) },
             toggleAutoScroll: {
                 guard model.layout == .vertical, readerInputEnabled else { return false }
@@ -162,7 +159,6 @@ struct ComicViewerView: View {
                 ReaderCommandStatusInputs(
                     title: model.title,
                     progress: model.pageCount > 0 ? Double(model.currentPage + 1) / Double(model.pageCount) : nil,
-                    // A streamed remote comic has no library entry and is never in the vault.
                     isSecretVault: model.bookmarkBookID.map { library.treatsAsSecretVault(bookID: $0) } ?? false,
                     isSpeaking: false, isSpeechActive: false, isAutoScrolling: model.autoScroll.isActive
                 )
@@ -206,7 +202,6 @@ struct ComicViewerView: View {
                     direction: model.layout ?? comic.readingDirection
                 ) { step in advance(step) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Keep artwork clear of landscape cutouts without resizing when the status bar toggles.
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             chromeLayer(
                 palette, direction: model.layout ?? comic.readingDirection,
@@ -332,8 +327,6 @@ struct ComicViewerView: View {
         withAnimation(slides ? .default : nil) { model.go(to: page) }
     }
 
-    /// One reading step: the next or previous panel while panel zoom steps through the page,
-    /// otherwise (and past the page's first or last panel) a page turn.
     private func advance(_ step: Int) -> Bool {
         if model.stepPanel(forward: step > 0) {
             chrome.noteInteraction()
@@ -388,9 +381,6 @@ struct ComicViewerView: View {
         } else {
             GeometryReader { proxy in
                 ZStack {
-                    // The model switches `layout` together with the jump that positions the new
-                    // scroll view, so each direction gets a fresh pager that is already aimed.
-                    // The same holds for spread layout changes (rotation), which bump the revision.
                     if let layout = model.layout {
                         ComicPager(
                             model: model, viewport: proxy.size, direction: layout, fitMode: comic.fitMode,
@@ -433,7 +423,6 @@ private struct ComicPositionChrome: View {
             .allowsHitTesting(false)
             .overlay(alignment: .bottom) {
                 if visible, model.pageCount > 0, model.slotCount > 0 {
-                    // The slider and buttons step through screens (spreads); saved progress stays a page.
                     PageReaderControls(
                         page: model.currentSlot, pageCount: model.slotCount, enabled: model.canNavigate,
                         rightToLeft: direction == .rightToLeft, palette: palette,
@@ -477,19 +466,15 @@ private struct ComicPager: View {
     let viewport: CGSize
     let direction: ComicReadingDirection
     let fitMode: ComicFitMode
-    /// The model's `pagerRevision` this pager was built for; its frame reports carry it.
     let revision: Int
     let go: (Int) -> Void
     let toggleChrome: () -> Void
     let tapped: (CGPoint, Bool) -> Void
-    /// Anchor pages of zoomed screens.
     @State private var zoomedPages: Set<Int> = []
 
     static let scrollSpace = "comicScroll"
 
     var body: some View {
-        // Requests flow in through `scrollID`; the setter is only echoed. The reading position
-        // comes from the frames each page measures.
         let position = Binding<Int?>(get: { model.scrollID }, set: { model.didReportPosition($0) })
         switch direction {
         case .vertical:
@@ -507,8 +492,6 @@ private struct ComicPager: View {
             .scrollPosition(id: position, anchor: .top)
             .scrollDisabled(model.isPanLocked)
         case .leftToRight, .rightToLeft:
-            // Right-to-left reading lays screens out reversed, so the next one sits on the left.
-            // Each screen is one page or a spread, identified by its anchor page.
             let slots = model.plan.slots
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
@@ -526,8 +509,6 @@ private struct ComicPager: View {
                 .scrollPosition(id: position)
                 .scrollIndicators(.hidden)
                 .scrollDisabled(model.isPanLocked)
-                // Screens regrouped around the current one move it while the binding still names
-                // it; the model then asks for an explicit scroll back to its anchor.
                 .onChange(of: model.scrollRequest) { _, request in
                     guard let request, model.isActive(request) else { return }
                     proxy.scrollTo(request.anchor, anchor: .leading)
@@ -555,7 +536,6 @@ private struct ComicPager: View {
     }
 
     static func taps(doubleTap: @escaping () -> Void, singleTap: @escaping (CGPoint) -> Void) -> some Gesture {
-        // Use viewport coordinates, not page coordinates, for partially visible vertical pages.
         TapGesture(count: 2)
             .exclusively(before: SpatialTapGesture(coordinateSpace: NamedCoordinateSpace.named(scrollSpace)))
             .onEnded { result in
@@ -566,7 +546,6 @@ private struct ComicPager: View {
             }
     }
 
-    /// One screen anchored at `index`, showing `pages` side by side in visual order.
     private func screen(_ index: Int, pages: [Int], paged: Bool) -> some View {
         let finalPage = model.pageCount - 1
         let tracksFinalPage = pages.contains(finalPage)
@@ -603,16 +582,13 @@ private struct ComicPager: View {
     }
 }
 
-/// One page of a screen: what to draw and the source size of the drawn part.
 private struct ComicPageItem {
     let index: Int
     let image: ComicPageImage?
     let pixelSize: CGSize?
 }
 
-/// Reports a page's frame in the scroll view's viewport while it intersects it, and nil once
-/// it leaves. GeometryReader keeps this exact on iOS 17, where lazy-stack appearance callbacks
-/// also fire for pages in the off-screen overscan.
+// iOS 17 lazy-stack appearance callbacks also fire for off-screen overscan.
 @MainActor
 private struct PageFrameProbe: View {
     let index: Int
@@ -624,7 +600,6 @@ private struct PageFrameProbe: View {
             let frame = proxy.frame(in: .named(ComicPager.scrollSpace))
             let visible = frame.maxX > 0.5 && frame.minX < viewport.width - 0.5
                 && frame.maxY > 0.5 && frame.minY < viewport.height - 0.5
-            // Whole points: sub-point scrolling noise does not change what is on screen.
             let measured: CGRect? = visible
                 ? CGRect(x: frame.minX.rounded(), y: frame.minY.rounded(),
                          width: frame.width.rounded(), height: frame.height.rounded())
@@ -637,14 +612,9 @@ private struct PageFrameProbe: View {
     }
 }
 
-/// One screen (a page, or a two-page spread zoomed as one picture) with pinch zoom. While it is
-/// larger than its frame, a drag pans it and the pager is disabled; dragging past a horizontal
-/// edge turns the page instead.
 @MainActor
 private struct ComicPageView: View {
-    /// The screen's anchor page.
     let index: Int
-    /// Pages in visual left → right order, drawn at a common height.
     let items: [ComicPageItem]
     let viewport: CGSize
     let fitMode: ComicFitMode
@@ -657,14 +627,12 @@ private struct ComicPageView: View {
     let edgeSwipe: (Bool) -> Void
     let toggleChrome: () -> Void
     let tapped: (CGPoint, Bool) -> Void
-    /// The panel the screen is zoomed to while reading panel by panel (normalized to the image).
     let panelZoom: AIRect?
     let clearPanelFocus: () -> Void
     let zoomChanged: (Bool) -> Void
     @Environment(\.displayScale) private var displayScale
     @State private var zoom: CGFloat = 1
     @State private var zoomBase: CGFloat = 1
-    /// nil places the page at its reading start (top, and the leading edge for its direction).
     @State private var offset: CGSize?
     @State private var dragStart: CGSize?
 
@@ -698,7 +666,6 @@ private struct ComicPageView: View {
                 }
             }
             .frame(width: content.width, height: content.height)
-            // A lone placeholder stays centred; a screen with a drawn page starts at its reading edge.
             .offset(ready ? resolvedOffset(content: content, frame: frame) : .zero)
         }
         .frame(width: frame.width, height: frame.height)
@@ -733,13 +700,11 @@ private struct ComicPageView: View {
             }
         }
         .onChange(of: base) { _, _ in resetZoom() }
-        // Panel zoom works on the unzoomed page; a pinch zoom would compound it.
         .onChange(of: panelZoom) { _, panel in
             if panel != nil { resetZoom() }
         }
     }
 
-    /// Where the drawn page sits inside the screen frame.
     private func panelImageFrame(content: CGSize, frame: CGSize) -> CGRect {
         let offset = resolvedOffset(content: content, frame: frame)
         return CGRect(
@@ -753,7 +718,6 @@ private struct ComicPageView: View {
             doubleTap: { if isReady { toggleZoom(base: base, frame: frame) } },
             singleTap: { tapped($0, !isZoomed) }
         )
-        // A recognized pinch wins over taps; a double tap wins over a single tap.
         return magnify(base: base, frame: frame).exclusively(before: taps)
     }
 
@@ -786,8 +750,6 @@ private struct ComicPageView: View {
         }
     }
 
-    /// At least one page is drawn, so zoom and pan work; a failed or loading spread partner keeps
-    /// its own placeholder in its half of the screen.
     private var isReady: Bool {
         items.contains { item in
             if case .ready? = item.image { return true }
@@ -795,7 +757,6 @@ private struct ComicPageView: View {
         }
     }
 
-    /// Each page's width ÷ height; a page whose size is not known yet borrows its partner's shape.
     private var aspects: [CGFloat]? {
         let known = items.map { item -> CGFloat? in
             guard let size = item.pixelSize, size.width > 0, size.height > 0 else { return nil }
@@ -815,7 +776,6 @@ private struct ComicPageView: View {
         return aspects.map { total * $0 / sum }
     }
 
-    /// The screen's source size in points: its pages side by side at the tallest page's height.
     private var nativeSize: CGSize? {
         guard let aspects else { return nil }
         let heights = items.compactMap { item -> CGFloat? in
@@ -906,7 +866,6 @@ private struct ComicPageView: View {
         }
     }
 
-    /// Scales the current offset with the zoom so the point under the viewport centre stays put.
     private func rescale(to next: CGFloat, base: CGSize, frame: CGSize) {
         let content = CGSize(width: base.width * zoom, height: base.height * zoom)
         let current = resolvedOffset(content: content, frame: frame)

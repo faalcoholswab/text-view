@@ -1,13 +1,5 @@
 import Foundation
 
-/// Decides which local book a backup entry restores into, and whether its positional data
-/// (progress, bookmarks, annotations, text offsets) may be applied there.
-///
-/// Positions are only meaningful in the exact file they were recorded in, so they are applied
-/// only when the backup's stored digest equals the digest of the local file's current bytes
-/// (hashed by the caller, see `contentCheckCandidates`; a recorded digest can be stale). A same-ID or
-/// unambiguous same-title match without that proof still receives fill-only metadata (tags,
-/// folder, series, author). A match on size and format alone is never made.
 public enum BackupRestoreMatching {
     public struct Candidate: Hashable, Sendable {
         public var id: UUID
@@ -36,29 +28,23 @@ public enum BackupRestoreMatching {
     }
 
     public enum Outcome: Hashable, Sendable {
-        /// `contentVerified`: the stored digests prove the same file, so positional data applies.
         case matched(localID: UUID, contentVerified: Bool)
-        /// The entry's ID belongs to a vault book but the entry is public.
         case vaultConflict
         case unmatched
     }
 
-    /// Lowercase 64-digit hex, or nil for anything that cannot identify content.
     public static func normalizedDigest(_ digest: String?) -> String? {
         guard let value = digest?.lowercased(), value.utf8.count == 64,
               value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         return value
     }
 
-    /// Both sides carry the same stored digest for a file of the same size and format.
     public static func isSameContent(_ entry: Candidate, _ local: Candidate) -> Bool {
         guard let digest = entry.digest, digest == local.digest else { return false }
         return entry.format == local.format && entry.fileSizeBytes == local.fileSizeBytes
     }
 
-    /// Local books whose file has to be hashed before matching: only a file of the same format and
-    /// size as an entry with a digest can be proved to hold that entry's content. The caller hashes
-    /// their bytes (a recorded digest can be stale) and passes the result as their `contentSHA256`.
+    // Hash each candidate's current bytes before matching; its recorded digest may be stale.
     public static func contentCheckCandidates(entries: [Candidate], locals: [Candidate]) -> Set<UUID> {
         struct SizeKey: Hashable {
             let format: BookFormat
@@ -68,7 +54,6 @@ public enum BackupRestoreMatching {
         return Set(locals.lazy.filter { keys.contains(SizeKey(format: $0.format, size: $0.fileSizeBytes)) }.map(\.id))
     }
 
-    /// One side of a content-based reuse decision: a book and the verified digest of its file.
     public struct ContentRef: Hashable, Sendable {
         public var id: UUID
         public var format: BookFormat
@@ -81,9 +66,6 @@ public enum BackupRestoreMatching {
         }
     }
 
-    /// Entry ID → local ID for archived files that may reuse an existing local copy instead of being
-    /// installed again. Only a match unique on both sides counts: two entries or two local copies
-    /// with the same content leave every one of them to be installed separately, whatever their order.
     public static func uniqueContentMatches(entries: [ContentRef], locals: [ContentRef]) -> [UUID: UUID] {
         struct Key: Hashable {
             let format: BookFormat
@@ -107,10 +89,7 @@ public enum BackupRestoreMatching {
         return result
     }
 
-    /// Outcomes keyed by entry ID. `locals` are the books this restore may touch. Every
-    /// tier requires a match that is unambiguous on both sides, so the result never depends on
-    /// backup order, and a local book is claimed at most once. Entries sharing one ID cannot be
-    /// told apart by their key, so every one of them stays unmatched and their ID is claimed.
+    // Pass only books the restore may modify, with fresh digests before restoring positions.
     public static func match(entries allEntries: [Candidate], locals: [Candidate]) -> [UUID: Outcome] {
         struct ContentKey: Hashable {
             let digest: String
@@ -136,7 +115,6 @@ public enum BackupRestoreMatching {
         }
         let entries = duplicatedIDs.isEmpty ? allEntries : allEntries.filter { !duplicatedIDs.contains($0.id) }
 
-        // 1. Same ID: the same record, but its file may have been replaced since the backup.
         var fallback: [Candidate] = []
         for entry in entries {
             guard let local = byID[entry.id] else {
@@ -153,7 +131,6 @@ public enum BackupRestoreMatching {
             }
         }
 
-        // 2. Same stored content under another ID (e.g. the book was imported again on this device).
         var localsByContent: [ContentKey: [Candidate]] = [:]
         for local in locals {
             guard let digest = local.digest else { continue }
@@ -178,7 +155,6 @@ public enum BackupRestoreMatching {
             afterContent.append(entry)
         }
 
-        // 3. Unambiguous title, size and format: metadata always, positions only with equal digests.
         var localsByTitle: [TitleKey: [Candidate]] = [:]
         for local in locals {
             localsByTitle[TitleKey(title: local.title, size: local.fileSizeBytes, format: local.format,

@@ -12,7 +12,6 @@ struct ImportJournal: Codable, Equatable, Sendable {
     // Older pending journals lack a digest and cannot prove ownership.
     let sha256: Data?
     let addedAt: Date
-    /// Optional for journals written before document formats were introduced.
     let effectiveFormat: BookFormat?
 
     init(
@@ -76,7 +75,7 @@ struct ImportJournal: Codable, Equatable, Sendable {
         return try LibraryPaths.itemExists(privatePart) ? privatePart : part(in: incoming)
     }
 
-    // Used off the writer. The result is only safe to act on after rechecking it under coordination.
+    // Recheck this off-writer result under coordination before acting on it.
     func verifiedIdentity(at file: URL) throws -> FileIdentity {
         guard let before = try FileIdentity(of: file), try matches(file),
               try FileIdentity(of: file) == before else { throw FileImportError.recoveryConflict(bookID) }

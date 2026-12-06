@@ -1,12 +1,11 @@
 import Foundation
 
-/// External codecs must enforce `ArchiveOpenLimits` and the `ArchiveOpening` contract.
-/// 7z providers receive the validated byte source, or can prepare a local file via `SevenZipFileSourceProvider`.
+// External codecs must enforce `ArchiveOpenLimits` and the `ArchiveOpening` contract.
 public protocol ArchiveCodecProvider: Sendable {
     var formats: Set<ArchiveFormat> { get }
     func open(fileURL: URL, format: ArchiveFormat, limits: ArchiveOpenLimits) throws -> any ArchiveReading
     func open(source: any RandomAccessByteSource, format: ArchiveFormat, limits: ArchiveOpenLimits) throws -> any ArchiveReading
-    /// When false, neither opening nor the returned reader may use a shared disk cache.
+    // A false cache policy applies to both opening and subsequent reads.
     func open(
         fileURL: URL, format: ArchiveFormat, limits: ArchiveOpenLimits, allowsDiskCache: Bool
     ) throws -> any ArchiveReading
@@ -15,13 +14,11 @@ public protocol ArchiveCodecProvider: Sendable {
     ) throws -> any ArchiveReading
 }
 
-/// A file-backed 7z codec can bind its native handle and cache policy before preflight.
-/// The prepared file must open its reader on the same handle used for positional reads.
+// Open the codec on the same handle used for preflight; reopening the path can switch files.
 public protocol SevenZipFileSourceProvider: ArchiveCodecProvider {
     func prepareSevenZipFile(fileURL: URL, allowsDiskCache: Bool) throws -> any SevenZipFileOpening
 }
 
-/// The reader must use the supplied capture for both indexing and entry reads.
 public protocol SevenZipFileOpening: RandomAccessByteSource {
     func open(validatedHeader: SevenZipHeaderPreflight.Capture) throws -> any ArchiveReading
 }
@@ -33,7 +30,6 @@ extension ArchiveCodecProvider {
         throw ArchiveFormatError.unsupportedFormat(format)
     }
 
-    // Legacy providers did not promise a cache policy. Only use them for cache-eligible opens.
     public func open(
         fileURL: URL, format: ArchiveFormat, limits: ArchiveOpenLimits, allowsDiskCache: Bool
     ) throws -> any ArchiveReading {
@@ -57,7 +53,6 @@ public final class ArchiveCodecRegistry: @unchecked Sendable {
 
     public init() {}
 
-    /// Later registrations replace earlier ones for the declared formats.
     public func register(_ provider: any ArchiveCodecProvider) {
         let formats = provider.formats
         lock.withLock {
@@ -70,7 +65,6 @@ public final class ArchiveCodecRegistry: @unchecked Sendable {
     }
 }
 
-/// Opens by signature; the filename never overrides the bytes.
 public struct ArchiveOpener: ArchiveOpening {
     private enum Input: Sendable {
         case file(URL)
@@ -152,8 +146,6 @@ public struct ArchiveOpener: ArchiveOpening {
     }
 }
 
-/// The pure reader owns the index, public IDs and integrity checks. A codec is
-/// consulted only for BZip2 or LZMA payloads, never to recover a rejected ZIP.
 private final class ZIPCodecFallback: ArchiveReading, @unchecked Sendable {
     private struct Index {
         let reader: any ArchiveReading

@@ -6,26 +6,20 @@ import StoreKit
 import SwiftUI
 import UIKit
 
-/// The current Pro access for code that is not on the main actor (the import pipeline). It mirrors
-/// `ProAccessStore.state` and starts out undetermined with no cached decision.
 final class ProAccessSnapshot: Sendable {
     static let shared = ProAccessSnapshot()
 
     private struct Access: Sendable {
         var state = ProAccessState()
-        /// `ProAccessStore.holdsProForOpenReader`.
         var held = false
     }
 
     private let access = OSAllocatedUnfairLock(initialState: Access())
 
-    /// The resolved entitlement; for every new action (e.g. importing a Pro-only format).
     func allows(_ feature: ProFeature) -> Bool {
         access.withLock { $0.state.allows(feature) }
     }
 
-    /// For the open reader's own behavior only (`ProFeature.readerSessionFeatures`), which keeps
-    /// working until the reader closes when Pro is lost mid-reading.
     func allowsInOpenReader(_ feature: ProFeature) -> Bool {
         access.withLock { $0.state.allows(feature) || ($0.held && ProFeature.readerSessionFeatures.contains(feature)) }
     }
@@ -39,9 +33,6 @@ final class ProAccessSnapshot: Sendable {
     }
 }
 
-/// Pro entitlement for the UI. Create once (in `TextViewApp`), call `start()` at launch and inject
-/// with `.environment(_:)`. StoreKit is used only when `ProRuntimeProbe` reports an App Store /
-/// TestFlight build; only signature-level sideloads get an unconditional unlock.
 @MainActor
 @Observable
 final class ProAccessStore {
@@ -55,7 +46,6 @@ final class ProAccessStore {
         case idle, loading, loaded, failed
     }
 
-    /// A one-time message after a purchase or restore.
     enum Notice: Identifiable, Equatable {
         case purchased
         case pending
@@ -84,7 +74,6 @@ final class ProAccessStore {
         }
     }
 
-    /// The store created by the app, for views hosted outside the injected environment.
     private(set) static weak var current: ProAccessStore?
 
     private(set) var state: ProAccessState
@@ -120,37 +109,23 @@ final class ProAccessStore {
         Self.current = self
     }
 
-    // MARK: Public API
-
-    /// The resolved entitlement.
     var isProActive: Bool { state.isProActive }
 
-    /// The resolved entitlement, for every new action: imports, servers, folders/tags,
-    /// annotations, exports, enabling settings, sync, AI requests.
     func allows(_ feature: ProFeature) -> Bool { state.allows(feature) }
 
-    /// For the open reader's own behavior (`ProFeature.readerSessionFeatures`: layout, rendering,
-    /// auto-scroll/RSVP, read-aloud controls, hardware inputs, Bonjour remote). These keep
-    /// working until the reader closes when Pro is lost mid-reading; anything else is `allows`.
     func allowsInOpenReader(_ feature: ProFeature) -> Bool {
         state.allows(feature) || (holdsProForOpenReader && ProFeature.readerSessionFeatures.contains(feature))
     }
 
-    /// Pro was lost (refund, expiry, an enforced re-probe) while a reader was open, so that
-    /// reader's session features are not rebuilt or stopped mid-reading. `status` always shows
-    /// the real entitlement, and Free → Pro applies at once.
     private(set) var holdsProForOpenReader = false
 
     var status: EntitlementStatus { state.status }
     var runtime: RuntimeMode { state.runtime }
-    /// StoreKit decides (App Store / TestFlight build).
     var isEnforced: Bool { state.runtime.isEnforced }
     var isStoreUnconfirmed: Bool { state.runtime.isStoreUnconfirmed }
     var isVerifyingStoreInstall: Bool { refreshingStoreInstall || establishing }
-    /// Unsigned, ad-hoc, development-signed, hosted (LiveContainer) or simulator install.
     var isSideload: Bool { state.runtime.isSideload }
     var canPreviewFreeMode: Bool { Self.canPreviewFreeMode(in: runtime) }
-    /// The unsigned-build-only "무료 모드 미리보기" switch, as it currently acts.
     var isFreePreviewEnabled: Bool { canPreviewFreeMode && state.isPreviewingFree }
     var showsProUI: Bool { runtime.showsProUI(isFreePreviewEnabled: isFreePreviewEnabled) }
 
@@ -160,23 +135,16 @@ final class ProAccessStore {
         PaywallPresenter.cards(live: liveProducts, regionCode: Locale.current.region?.identifier)
     }
 
-    /// The user's own annual pass is renewing, in grace or retrying billing, so "구독 관리" applies,
-    /// whichever grant wins (a lifetime purchase does not stop an annual pass from renewing).
     var hasManageableSubscription: Bool { state.hasManageableSubscription }
 
-    /// The app lock, so notices that finish asynchronously (purchase, restore) wait until it opens.
     func attach(privacyLock: PrivacyLockManager) {
         self.privacyLock = privacyLock
     }
 
-    /// Whether a monetization presentation (notice, paywall) may show now: never over the app lock.
     var canPresent: Bool { !(privacyLock?.isLocked ?? false) }
 
-    /// `notice`, held back while the app lock is closed.
     var presentableNotice: Notice? { canPresent ? notice : nil }
 
-    /// Starts the runtime probe and, in enforced mode, the `Transaction.updates` listener, product
-    /// and entitlement loading. Safe to call more than once; only the first call does anything.
     func start() {
         guard !started else { return }
         started = true
@@ -184,18 +152,15 @@ final class ProAccessStore {
         Task { await bootstrap() }
     }
 
-    /// Other runtimes neither show the switch nor apply its saved value.
     func setFreePreviewEnabled(_ enabled: Bool) {
         guard canPreviewFreeMode else { return }
         defaults.set(enabled, forKey: Keys.freePreview)
         send(.freePreviewChanged(enabled))
     }
 
-    /// Re-reads the App Store state, e.g. when the app returns to the foreground.
     func refresh() {
         send(.clockAdvanced(Date()))
         if isStoreUnconfirmed {
-            // The previous probe did not confirm the App Store install; ask again.
             Task { await bootstrap() }
             return
         }
@@ -265,14 +230,11 @@ final class ProAccessStore {
         }
     }
 
-    // MARK: Lifecycle
-
     private func bootstrap() async {
         guard !probing, !isEnforced, !isVerifyingStoreInstall else { return }
         probing = true
         defer { probing = false }
         let mode = await ProRuntimeProbe.detect()
-        // An explicit check may have started while the passive App Store probe was suspended.
         guard !isEnforced, !isVerifyingStoreInstall else { return }
         guard mode.isEnforced else {
             send(.runtimeResolved(mode))
@@ -283,22 +245,14 @@ final class ProAccessStore {
     }
 
     private func establishEnforcement() async {
-        // Enforcement is published only together with its first App Store decision; until then
-        // the previous runtime's access rules stay in effect.
         establishing = true
-        // One listener for the app's lifetime: purchases made elsewhere, renewals, Ask to Buy
-        // approvals, refunds and Family Sharing changes all arrive here.
         updatesListener = ListenerTask(ProStoreKitClient.observeUpdates { [weak self] result in
             await self?.receive(update: result)
         })
-        // Renewal-state changes (grace, billing retry, auto-renew off) are observed separately:
-        // they are not always delivered as a transaction.
         statusListener = ListenerTask(ProStoreKitClient.observeSubscriptionStatus { [weak self] in
             await self?.refreshEntitlements()
         })
         await refreshProducts()
-        // Revocations received meanwhile are already in `state.revocations`; the reducer merges
-        // this read into them, never the other way round.
         let inputs = await ProStoreKitClient.readEntitlements(annual: products[.annual])
         send(.enforcementEstablished(inputs, at: Date()))
         establishing = false
@@ -315,8 +269,6 @@ final class ProAccessStore {
 
     private func receive(update delivery: ProStoreKitClient.Delivery) async {
         guard isEnforced else {
-            // Void any cached grant immediately; replayUnfinished will deliver and acknowledge
-            // this transaction once enforcement has been established.
             if delivery.record.revocationDate != nil { send(.transactionRevoked(delivery.record)) }
             return
         }
@@ -326,7 +278,6 @@ final class ProAccessStore {
 
     private func deliver(_ delivery: ProStoreKitClient.Delivery) async -> Bool {
         guard isEnforced, delivery.record.product != nil else { return false }
-        // A read started before delivery cannot replace the newly applied transaction.
         refreshGeneration += 1
         let expected = send(.transactionDelivered(delivery.record, at: Date()))
         scheduleReevaluation()
@@ -359,14 +310,11 @@ final class ProAccessStore {
         let generation = refreshGeneration
         send(.loadingStarted)
         let inputs = await ProStoreKitClient.readEntitlements(annual: products[.annual])
-        // A newer refresh started while this one was reading; its answer wins.
         guard generation == refreshGeneration else { return }
-        // Merged into the live revocations by the reducer (union, then superseded ones dropped).
         send(.entitlementsLoaded(inputs, at: Date()))
         scheduleReevaluation()
     }
 
-    /// Re-resolves when a subscription period or grace period ends, then asks the App Store again.
     private func scheduleReevaluation() {
         reevaluation?.cancel()
         guard let date = state.nextReevaluationDate else { return }
@@ -381,7 +329,6 @@ final class ProAccessStore {
 
     @discardableResult
     private func send(_ event: ProAccessEvent) -> CachedAccess? {
-        // The reader saw Pro if the entitlement was active or already held for it.
         let wasActive = state.isProActive || holdsProForOpenReader
         var updated = state
         updated.apply(event)
@@ -402,7 +349,6 @@ final class ProAccessStore {
         }
         state = updated
         if case .freePreviewChanged = event {
-            // The user's own switch applies at once.
             holdsProForOpenReader = false
         } else if state.isProActive {
             holdsProForOpenReader = false
@@ -422,10 +368,8 @@ final class ProAccessStore {
         defaults.data(forKey: Keys.cachedAccess).flatMap { try? JSONDecoder().decode(CachedAccess.self, from: $0) }
     }
 
-    /// A reader is open (every reader registers with the command center while it is shown).
     private static var readerIsOpen: Bool { ReaderCommandCenter.shared.status.hasActiveReader }
 
-    /// Ends `holdsProForOpenReader` once no reader is open any more.
     private func releaseHoldWhenReaderCloses() {
         guard holdsProForOpenReader else { return }
         let open = withObservationTracking {
@@ -445,7 +389,6 @@ final class ProAccessStore {
     }
 }
 
-/// Cancels the wrapped listener when the owner goes away.
 private final class ListenerTask {
     let task: Task<Void, Never>
 

@@ -85,7 +85,6 @@ final class ProPolicyTests: XCTestCase {
             XCTAssertEqual(ProPolicy.creationDecision(kind, existingCount: limit - 1, isPro: false), .allowed)
             XCTAssertEqual(ProPolicy.creationDecision(kind, existingCount: limit, isPro: false),
                            .requiresPro(.unlimitedOrganization))
-            // Items kept from an earlier Pro period exceed the limit but never block anything but creation.
             XCTAssertEqual(ProPolicy.creationDecision(kind, existingCount: limit + 10, isPro: false),
                            .requiresPro(.unlimitedOrganization))
             XCTAssertEqual(ProPolicy.creationDecision(kind, existingCount: 1_000, isPro: true), .allowed)
@@ -109,7 +108,6 @@ final class ProPolicyTests: XCTestCase {
     }
 
     func testEditingKeepsExistingServersUsable() {
-        // An SMB server kept from a Pro period can still be edited without changing its kind.
         XCTAssertEqual(ProPolicy.editServerDecision(from: .smb, to: .smb, isPro: false), .allowed)
         // Switching between free kinds, or away from a Pro kind, never adds anything.
         XCTAssertEqual(ProPolicy.editServerDecision(from: .webDAV, to: .opds, isPro: false), .allowed)
@@ -148,7 +146,6 @@ final class ProPolicyTests: XCTestCase {
         XCTAssertEqual(Set(FreeCapability.allCases), free)
         XCTAssertTrue(FreeCapability.allCases.allSatisfy { $0.tier == .free })
         XCTAssertEqual(FreeCapability.cjkEncodingCount, 11)
-        // No free capability shares an identifier with a Pro gate.
         XCTAssertTrue(Set(FreeCapability.allCases.map(\.rawValue)).isDisjoint(with: ProFeature.allCases.map(\.rawValue)))
     }
 }

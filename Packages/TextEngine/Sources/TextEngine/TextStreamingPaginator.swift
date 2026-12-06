@@ -1,30 +1,15 @@
 import Foundation
 
-/// Measures one page. The app implements this with Core Text; tests use a fixed-size stand-in.
 public protocol TextPageFitting {
-    /// How many UTF-16 units from the start of `text` fit on one page that starts there. `text`
-    /// ends at a paragraph boundary or the document end; `beginsParagraph` is false when it starts
-    /// inside a paragraph (so its first line has no first-line indent). Return the whole length
-    /// when everything fits; the paginator then offers a longer span unless this is the end.
+    // Return the full UTF-16 length when all text fits so a longer span can be offered.
     func pageLength(of text: String, beginsParagraph: Bool) throws -> Int
 }
 
-/// Cuts a whole file into pages in one forward pass, holding only a bounded window of display
-/// text read through `TextDisplayStream`, the same text the reader's exact windows show.
-///
-/// A page is measured on a span of text from its start: up to a paragraph end, doubled until the
-/// page is shorter than the span, and never longer than `maximumSpanUnits`. Text without a
-/// paragraph end for that long (such as a file without line breaks) is measured on exactly
-/// `maximumSpanUnits` units; a page that fills such a span ends there and the next page
-/// continues inside the paragraph.
 public enum TextStreamingPaginator {
     public static let maximumSpanUnits = 32 * 1024
     private static let dropConsumedAboveUnits = 256 * 1024
     private static let initialPageEstimate = 1024
 
-    /// - Parameter pace: Called after every page and every read of the file with the pages cut so
-    ///   far; throttle, yield or throw for cancellation there.
-    /// - Parameter checkpoint: Called with a resumable prefix after each non-final page.
     public static func paginate<Fitter: TextPageFitting>(
         fileURL: URL, encoding: TextEncodingKind, reflow: TextReflow.Plan,
         fingerprint: TextPaginationFingerprint, fitter: Fitter,
@@ -101,14 +86,12 @@ public enum TextStreamingPaginator {
                 span = min(span * 2, maximumSpanUnits)
             }
             var next = cursor + length
-            // Never split a surrogate pair, and always move to a later source byte.
             while next < stream.units.count,
                   stream.offsets[next] <= stream.offsets[next - 1] || TextBoundaries.isLowSurrogate(stream.units[next]) {
                 next += 1
             }
             let pageEnd = next < stream.units.count ? stream.offsets[next] : fileSize
             if next >= stream.units.count && !stream.isAtEnd {
-                // Only a run of units sharing one source byte reached the buffer end; read on.
                 try await refill()
                 continue
             }
@@ -134,9 +117,6 @@ public enum TextStreamingPaginator {
         return index
     }
 
-    /// One page of in-memory text that ends where `units` ends, such as a loaded reader window,
-    /// measured the same way as a page of the whole file: spans end at paragraph boundaries and
-    /// grow until the page is shorter than the span. Never ends inside a surrogate pair.
     public static func pageLength<Fitter: TextPageFitting>(
         in units: [UInt16], from start: Int, beginsParagraph: Bool, estimate: Int = 1024, fitter: Fitter
     ) throws -> Int {
@@ -156,7 +136,6 @@ public enum TextStreamingPaginator {
     }
 
     private struct ParagraphScan {
-        // Reusable across appends, but not a buffer drop. An unresolved trailing CR stays outside.
         private var breakFree = 0..<0
 
         mutating func end(in units: [UInt16], atOrAfter position: Int, limit: Int) -> Int? {
@@ -188,9 +167,6 @@ public enum TextStreamingPaginator {
         }
     }
 
-    /// The text a page view lays out to show the page `pageStart..<pageEnd` of `units` exactly as
-    /// it was measured: through the paragraph end after the page (whose lines are laid out the same
-    /// whatever follows that paragraph), never past `maximumSpanUnits` from the page start.
     public static func layoutEnd(in units: [UInt16], pageStart: Int, pageEnd: Int) -> Int {
         guard pageEnd < units.count else { return units.count }
         if pageEnd > pageStart, beginsParagraph(after: pageEnd, in: units) { return pageEnd }
@@ -199,7 +175,6 @@ public enum TextStreamingPaginator {
         return paragraphs.end(in: units, atOrAfter: pageEnd, limit: limit) ?? max(pageEnd, limit)
     }
 
-    /// Whether a page starting at `position` starts a paragraph: after a line break or at the start.
     public static func beginsParagraph(after position: Int, in units: [UInt16]) -> Bool {
         guard position > 0 else { return true }
         switch units[position - 1] {
@@ -209,8 +184,6 @@ public enum TextStreamingPaginator {
         }
     }
 
-    /// The index right after the first line break at or after `position`. A CR directly followed
-    /// by LF ends after the LF; a CR in the final unit is not used, since an LF may follow it.
     public static func paragraphEnd(in units: [UInt16], atOrAfter position: Int) -> Int? {
         var paragraphs = ParagraphScan()
         return paragraphs.end(in: units, atOrAfter: position, limit: units.count)

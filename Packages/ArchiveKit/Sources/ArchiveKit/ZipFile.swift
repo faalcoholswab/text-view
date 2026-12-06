@@ -11,7 +11,6 @@ enum ZipFileError: Error {
     case unsupportedExtraField(UInt16)
 }
 
-/// Keeps the original file open, without a shared seek position.
 final class ZipFile: RandomAccessByteSource {
     let byteCount: UInt64
     private let descriptor: CInt
@@ -134,8 +133,7 @@ struct ZipExtraFields {
                 guard unicodePath == nil else { throw ZipFileError.shortRead }
                 unicodePath = extra[index..<(index + length)]
             case 0x756e:
-                // ASi Unix supplies a second file type and can declare a symlink
-                // or special file that contradicts the central attributes.
+                // ASi Unix can declare a link or special file that contradicts central attributes.
                 if rejectUnsupported { throw ZipFileError.unsupportedExtraField(tag) }
                 unsupportedTag = tag
             default: break
@@ -148,7 +146,7 @@ struct ZipExtraFields {
     }
 }
 
-/// Central ZIP64 extra data contains only the values whose fixed fields are saturated, in field order.
+// Central Zip64 extras contain only saturated fields, in field order.
 struct Zip64Values {
     var extra: ArraySlice<UInt8>
 
@@ -162,7 +160,7 @@ struct Zip64Values {
         guard uncompressed == .max || compressed == .max else {
             return (UInt64(uncompressed), UInt64(compressed))
         }
-        // The local layout reserves both size slots, even if only one fixed field is saturated.
+        // Local Zip64 extras reserve both size slots even when only one field is saturated.
         guard let extra, extra.count >= 16 else { throw ZipFileError.shortRead }
         return (
             uncompressed == .max ? extra.zipUInt64(at: 0) : UInt64(uncompressed),

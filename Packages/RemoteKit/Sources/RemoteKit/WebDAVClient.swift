@@ -6,20 +6,15 @@ import Glibc
 import Foundation
 import ReaderCore
 
-/// Owns a finalized regular file in private storage. Its path and bytes must not change during upload.
+// Keep the finalized archive's regular file at an immutable private path until upload completes.
 @_spi(FullLibraryBackup) public protocol FinalizedWebDAVArchive: Sendable {
     var archiveFileURL: URL { get }
 }
 
-/// WebDAV directory listing (PROPFIND, Depth 1), file downloads, and the library backup file.
-///
-/// Item keys are canonical percent-encoded absolute paths on the server endpoint's origin
-/// (see `RemotePath`); directory keys end with "/".
 public struct WebDAVClient: RemoteHTTPDownloadLibrary {
     public static let backupFileName = "text-view-backup.json"
-    /// The latest complete full backup. Older app versions read and write only this name.
+    // Older clients read and write only the canonical backup name.
     public static let archiveFileName = "text-view-backup.tvbackup"
-    /// A full backup that lacks some book files; it never replaces the complete one.
     public static let incompleteArchiveFileName = "text-view-backup-incomplete.tvbackup"
     public static let maxBackupBytes = 32 * 1024 * 1024
     static let maxListingBytes = 32 * 1024 * 1024
@@ -110,13 +105,11 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
                                                            endpoint: server.endpoint, serverID: server.id)
         let listing = RemoteListing(title: segments.count > root.count ? segments.last : nil,
                                     items: items, isTruncated: truncated)
-        // Only a validator on the whole PROPFIND representation protects the listing of children.
         let tag = RemoteHTTPClient.entityTag(response[header: "etag"])
         await cache.storeListing(tag.map { CachedListing(tag: $0, url: response.url, listing: listing) }, key: cacheKey)
         return listing
     }
 
-    /// WebDAV has no search entry points (`RemoteListing.search` is always nil).
     public func search(_ query: String, using search: RemoteItem.ID, on server: RemoteServer) async throws -> RemoteListing {
         _ = try rootSegments(of: server)
         try search.requireServer(server)
@@ -166,9 +159,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
                                    allowsRedirect: { Self.isInside($0, root: root, endpoint: server.endpoint) })
     }
 
-    /// Writes the backup to `text-view-backup.json` in the endpoint directory, replacing any earlier one.
-    /// Only same-origin 307/308 redirects inside the endpoint root are followed, so success always comes
-    /// from the server that received the PUT and its body.
     public func uploadBackup(_ data: Data, on server: RemoteServer) async throws {
         let root = try rootSegments(of: server)
         guard data.count <= Self.maxBackupBytes else {
@@ -184,8 +174,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
                                    notFound: .directoryNotFound(RemotePath.key(root, isDirectory: true)))
     }
 
-    /// Reads `text-view-backup.json` from the endpoint directory. A missing backup is
-    /// `.itemNotFound("text-view-backup.json")`.
     public func downloadBackup(on server: RemoteServer, maxBytes: Int) async throws -> Data {
         let root = try rootSegments(of: server)
         let key = RemotePath.key(root + [Self.backupFileName], isDirectory: false)
@@ -198,8 +186,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         return data
     }
 
-    /// Streams an archive to a hidden staging file in the endpoint directory, then publishes it with MOVE.
-    /// Authentication retries replay a private snapshot of the source file.
     public func uploadArchive(
         from fileURL: URL, named fileName: String = WebDAVClient.archiveFileName,
         on server: RemoteServer, progress: RemoteUploadProgressHandler? = nil
@@ -270,7 +256,7 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
             // A lost MOVE response leaves the staging URL's ownership uncertain.
             if case .connectionFailed = error { throw error }
             if RemoteHTTPClient.entityTag(putResponse[header: "etag"]) != nil {
-                // If-Match compares strongly (RFC 9110 §13.1.1), so a weak tag never matches; the staging name is this upload's own.
+                // If-Match needs a strong tag (RFC 9110 §13.1.1); weak tags leave cleanup relying on the unique staging name.
                 try? await removeStagedUpload(at: pendingURL, on: server, matching: RemoteHTTPClient.strongETag(putResponse))
             }
             throw error
@@ -317,13 +303,10 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         }
     }
 
-    /// Where a full backup is published: one missing any book file goes beside the latest complete
-    /// backup instead of over it.
     public static func archiveFileName(isComplete: Bool) -> String {
         isComplete ? archiveFileName : incompleteArchiveFileName
     }
 
-    /// What a downloaded archive's manifest says, as far as choosing between generations goes.
     public struct ArchiveSummary: Sendable, Equatable {
         public var isComplete: Bool
         public var exportedAt: Date
@@ -334,9 +317,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         }
     }
 
-    /// The archive to restore: a complete one first (the newest if both are), else the newer partial.
-    /// Nil only when there is none. Older versions published incomplete archives under the canonical
-    /// name, so the canonical file alone does not prove completeness.
     public static func preferredArchive(_ candidates: [(name: String, summary: ArchiveSummary)]) -> String? {
         candidates.max { lhs, rhs in
             if lhs.summary.isComplete != rhs.summary.isComplete { return !lhs.summary.isComplete }
@@ -344,13 +324,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         }?.name
     }
 
-    /// Downloads the archive to restore and returns its name and file. The canonical backup comes
-    /// first (single-file backups from older versions included). Only when it is missing or its
-    /// manifest (`inspect`) says it is incomplete is the incomplete generation fetched as well,
-    /// into `alternateFileURL`, and the two compared with `preferredArchive`. If the alternate
-    /// cannot be downloaded or inspected while a valid canonical archive is already in hand, that
-    /// archive is kept and `alternateUnchecked` is set so the caller can warn; cancellation and any
-    /// failure without a usable archive still throw.
     public func downloadLatestArchive(
         on server: RemoteServer, to temporaryFileURL: URL, alternateFileURL: URL, maxBytes: UInt64,
         progress: RemoteDownloadProgressHandler? = nil,
@@ -378,7 +351,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         return (name, chosen.url, alternateUnchecked)
     }
 
-    /// Streams `text-view-backup.tvbackup` from the endpoint directory to a new caller-owned temporary file.
     public func downloadArchive(
         named fileName: String = WebDAVClient.archiveFileName, on server: RemoteServer,
         to temporaryFileURL: URL, maxBytes: UInt64, progress: RemoteDownloadProgressHandler? = nil
@@ -394,7 +366,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         )
     }
 
-    /// Whether a redirect target stays on the endpoint's origin and inside its root folder.
     static func isInside(_ url: URL, root: [String], endpoint: URL) -> Bool {
         guard RemoteOrigin(url) == RemoteOrigin(endpoint),
               let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
@@ -402,8 +373,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         else { return false }
         return RemotePath.hasPrefix(segments, root)
     }
-
-    // MARK: Keys
 
     private func rootSegments(of server: RemoteServer) throws -> [String] {
         guard server.kind == .webDAV else { throw RemoteLibraryError.unsupportedBackend(server.kind) }
@@ -414,7 +383,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         return segments
     }
 
-    /// Decoded segments of a canonical key inside the endpoint root.
     private func resolve(_ key: String, root: [String]) throws -> [String] {
         guard key.hasPrefix("/"), let segments = RemotePath.segments(percentEncodedPath: key),
               RemotePath.key(segments, isDirectory: key.hasSuffix("/")) == key, RemotePath.hasPrefix(segments, root)
@@ -431,16 +399,12 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         return url
     }
 
-    // MARK: PROPFIND
-
     static let propfindBody = Data("""
     <?xml version="1.0" encoding="utf-8"?>
     <D:propfind xmlns:D="DAV:"><D:prop><D:displayname/><D:resourcetype/><D:getcontentlength/>\
     <D:getlastmodified/><D:getcontenttype/><D:getetag/></D:prop></D:propfind>
     """.utf8)
 
-    /// Direct children of `directory` from a 207 multistatus body. Entries on another origin, outside the
-    /// directory, with undecodable or unsafe names, dot-files, and the directory itself are skipped.
     static func parseMultistatus(_ data: Data, directory: [String], responseURL: URL, endpoint: URL,
                                  serverID: UUID) throws -> ([RemoteItem], Bool) {
         let limits = SafeXML.Limits(maxBytes: maxListingBytes, maxElements: 600_000, maxDepth: 32)
@@ -482,15 +446,13 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
         return (Array(RemotePath.sorted(items).prefix(maxListingEntries)), items.count > maxListingEntries)
     }
 
-    /// `HTTP/1.1 200 OK`.
     private static func isSuccess(_ status: String?) -> Bool {
         guard let status else { return false }
         let parts = status.split(separator: " ")
         return parts.count >= 2 && parts[1] == "200"
     }
 
-    /// Resolves an href against the response URL. Raw non-ASCII bytes and spaces some servers send
-    /// unescaped are percent-encoded first so they parse.
+    // Some WebDAV servers send unescaped spaces or non-ASCII in hrefs; encode them before resolving.
     static func resolveHref(_ href: String, relativeTo base: URL) -> URL? {
         let hex = Array("0123456789ABCDEF".utf8)
         var escaped: [UInt8] = []
@@ -505,7 +467,6 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
     }
 }
 
-/// RFC 9110 §5.6.7 IMF-fixdate (`getlastmodified`). One formatter per listing; `DateFormatter` is not Sendable.
 struct HTTPDateParser {
     private let formatter: DateFormatter
 
@@ -518,7 +479,7 @@ struct HTTPDateParser {
 
     func date(from string: String) -> Date? { formatter.date(from: string) }
 
-    /// A range validator needs a valid IMF-fixdate. DateFormatter can normalize malformed fields.
+    // Range validators need exact IMF-fixdate (RFC 9110 §5.6.7); DateFormatter can normalize malformed fields.
     func strictDate(from string: String) -> Date? {
         guard string.utf8.count == 29, string.hasSuffix(" GMT"), let date = formatter.date(from: string),
               formatter.string(from: date) == string else { return nil }

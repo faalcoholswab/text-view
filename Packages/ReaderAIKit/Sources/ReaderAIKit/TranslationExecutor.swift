@@ -1,7 +1,5 @@
 import Foundation
 
-/// Thrown by a translate closure to stop the whole run (engine unavailable, unsupported
-/// language) instead of retrying and splitting.
 public struct TranslationAbort: Error, Equatable, Sendable {
     public let reason: String
 
@@ -12,7 +10,6 @@ public struct TranslationAbort: Error, Equatable, Sendable {
 
 public struct TranslationBatchResult: Equatable, Sendable {
     public var translations: [TranslationSegment.ID: String] = [:]
-    /// Segments that failed even when sent alone.
     public var failed: [TranslationSegment] = []
 
     public init(translations: [TranslationSegment.ID: String] = [:], failed: [TranslationSegment] = []) {
@@ -21,9 +18,6 @@ public struct TranslationBatchResult: Equatable, Sendable {
     }
 }
 
-/// Sends a batch through a model and enforces the `[n]` schema: a response that fails
-/// validation (or a request that throws) is retried, then the batch is split in halves and
-/// each half tried the same way, down to single segments.
 public struct TranslationBatchExecutor: Sendable {
     public let attemptsPerBatch: Int
 
@@ -31,8 +25,6 @@ public struct TranslationBatchExecutor: Sendable {
         self.attemptsPerBatch = max(1, attemptsPerBatch)
     }
 
-    /// `translate` gets a batch and returns the raw model response for its `markedText`.
-    /// Cancellation and `TranslationAbort` propagate; other errors count as failed attempts.
     public func run(
         _ batch: TranslationBatch, translate: @Sendable (TranslationBatch) async throws -> String
     ) async throws -> TranslationBatchResult {
@@ -43,7 +35,6 @@ public struct TranslationBatchExecutor: Sendable {
             if let translations = try await attempt(next, translate: translate) {
                 for (segment, text) in zip(next.segments, translations) { result.translations[segment.id] = text }
             } else if let (first, second) = next.halves() {
-                // Popped last first: keep document order.
                 pending.append(second)
                 pending.append(first)
             } else {

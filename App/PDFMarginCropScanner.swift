@@ -76,8 +76,7 @@ enum PDFMarginCropScanner {
 
     private static func waitForPower(_ changes: inout AsyncStream<Void>.Iterator) async throws {
         try Task.checkCancellation()
-        // Read the system state, not the policy snapshot: observer order is unspecified, so the
-        // snapshot may not have refreshed yet when this wakes.
+        // Observer order is unspecified; the policy snapshot may still be stale.
         while ReaderPowerPolicy.read().reduced {
             _ = await changes.next()
             try Task.checkCancellation()
@@ -114,7 +113,6 @@ enum PDFMarginCropScanner {
             )
         }
 
-        // Link and annotation hit areas, plus searchable text (including OCR), can extend past their visible ink.
         var protected = page.annotations.reduce(CGRect.null) { $0.union($1.bounds) }
         let characters = page.numberOfCharacters
         if characters > 0 {

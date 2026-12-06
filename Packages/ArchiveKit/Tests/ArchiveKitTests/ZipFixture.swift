@@ -68,7 +68,7 @@ enum ZipFixture {
             archive.le16(version)
             archive.le16(entry.localFlags ?? flags)
             archive.le16(entry.localMethod ?? entry.method)
-            archive.le32(0) // DOS date/time
+            archive.le32(0)
             archive.le32(entry.localCRC ?? (descriptor ? 0 : crc))
             archive.le32(entry.zip64 ? .max : descriptor ? 0 : UInt32(compressedSize))
             archive.le32(entry.localSize ?? (entry.zip64 ? .max : descriptor ? 0 : UInt32(size)))
@@ -100,9 +100,9 @@ enum ZipFixture {
             central.le32(entry.zip64 ? .max : UInt32(size))
             central.le16(UInt16(entry.name.count))
             central.le16(UInt16(centralExtra.count))
-            central.le16(0) // comment length
+            central.le16(0)
             central.le16(entry.disk)
-            central.le16(0) // internal attributes
+            central.le16(0)
             central.le32(entry.attributes)
             central.le32(entry.zip64 ? .max : UInt32(offset))
             central.append(contentsOf: entry.name)
@@ -150,9 +150,9 @@ enum ZipFixture {
     static func asiUnix(mode: UInt16) -> Data {
         var body = Data()
         body.le16(mode)
-        body.le32(0) // SizDev
-        body.le16(0) // UID
-        body.le16(0) // GID
+        body.le32(0)
+        body.le16(0)
+        body.le16(0)
         var field = Data()
         field.le32(checksum(body))
         field.append(body)

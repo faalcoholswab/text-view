@@ -200,7 +200,6 @@ struct PDFOCRReflowSheet: View {
     private func output(for work: Work) -> Output? {
         guard let result, result.work.page == work.page, result.work.language == work.language,
               result.work.retry == work.retry else { return nil }
-        // A change in power state should not erase text that the user is already reading.
         if case let .text(text) = result.output, !text.isEmpty { return result.output }
         return result.work == work ? result.output : nil
     }

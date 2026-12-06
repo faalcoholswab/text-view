@@ -1,7 +1,6 @@
 import Foundation
 
 enum TransferUploadHTML {
-    // The page test checks this digest against the script bytes actually sent.
     static let contentSecurityPolicy =
         "default-src 'none'; script-src 'sha256-s0o/Dp9uOqcWwbdOBgJLCJO1EMgDf0rmuvVL4D4O44I='; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 

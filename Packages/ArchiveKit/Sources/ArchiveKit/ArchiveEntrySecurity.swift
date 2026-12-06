@@ -1,5 +1,3 @@
-/// Metadata budgets for an archive index. Charge every member, even entries the
-/// reader won't expose. Decoders must also validate the bytes they actually emit.
 public struct ArchiveEntrySecurity: Sendable {
     public private(set) var entryCount: UInt64 = 0
     private let limits: ArchiveOpenLimits
@@ -21,7 +19,7 @@ public struct ArchiveEntrySecurity: Sendable {
         try chargeUncompressedBytes(uncompressedBytes)
     }
 
-    /// For formats without independent compressed entry lengths (e.g. solid archives).
+    // Solid formats can lack independent compressed entry lengths.
     public func checkArchiveRatio(compressedBytes: UInt64) throws {
         if Self.ratioExceeded(limits.maxTotalUncompressedBytes - remainingBytes, compressedBytes, limits: limits) {
             throw ArchiveOpenError.compressionRatioExceeded(limit: limits.maxCompressionRatio)
@@ -97,7 +95,6 @@ public struct ArchiveEntrySecurity: Sendable {
         return !overflow && output > budget
     }
 
-    /// A decoder cannot consume another entry's share of the archive-wide budget.
     public static func checkOutputSize(
         _ bytes: UInt64, declared: UInt64, callerLimit: UInt64, limits: ArchiveOpenLimits,
         compressedBytes: UInt64? = nil

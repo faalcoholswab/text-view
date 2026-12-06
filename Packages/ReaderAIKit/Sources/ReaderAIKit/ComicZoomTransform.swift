@@ -1,7 +1,6 @@
 import Foundation
 
-/// A zoom of the page layer: a point `p` of the unzoomed viewport is drawn at `p × scale + translation`.
-/// In SwiftUI this is `.scaleEffect(scale, anchor: .topLeading)` followed by `.offset(translation)`.
+// SwiftUI must scale around `.topLeading` before applying the offset in viewport points.
 public struct ComicZoomTransform: Hashable, Sendable {
     public var scale: Double
     public var translation: AIPoint
@@ -21,15 +20,7 @@ public struct ComicZoomTransform: Hashable, Sendable {
         AIRect(origin: apply(rect.origin), size: AISize(width: rect.width * scale, height: rect.height * scale))
     }
 
-    /// The zoom that shows `panel` (normalized to the drawn image) as large as fits inside the
-    /// viewport less `padding` on every side, centred, with its aspect ratio kept.
-    ///
-    /// - Parameters:
-    ///   - imageFrame: Where the image is drawn in the unzoomed viewport, in points.
-    ///   - maxScale: Small panels are not magnified past this.
-    ///   - clampsToImage: Keeps the zoomed image covering the viewport on an axis where it is
-    ///     larger than the viewport, and inside the viewport where it is smaller, so no empty
-    ///     area shows beside a panel at the page edge.
+    // `panel` is normalized to the unzoomed `imageFrame`, whose units are viewport points.
     public static func focusing(
         on panel: AIRect, imageFrame: AIRect, viewport: AISize, padding: Double = 12,
         maxScale: Double = 4, clampsToImage: Bool = true
@@ -52,8 +43,6 @@ public struct ComicZoomTransform: Hashable, Sendable {
     }
 
     private static func clamp(_ value: Double, imageMin: Double, imageMax: Double, scale: Double, extent: Double) -> Double {
-        // Covering needs imageMin·s + t ≤ 0 and imageMax·s + t ≥ extent; staying inside the
-        // reverse. Both are the interval between these two bounds.
         let first = -imageMin * scale
         let second = extent - imageMax * scale
         return min(max(value, min(first, second)), max(first, second))

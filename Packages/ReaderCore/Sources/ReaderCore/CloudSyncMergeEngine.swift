@@ -1,23 +1,13 @@
 import Foundation
 
-// MARK: Conflict resolution
-
 public enum CloudSyncMergeDecision: Sendable, Hashable {
-    /// Both sides already hold the same record.
     case unchanged
-    /// The remote record wins and must be applied locally.
     case acceptRemote(CloudSyncEnvelope)
-    /// The local record wins; it is uploaded again so the server converges.
     case keepLocal(CloudSyncEnvelope)
-    /// A combination of both (progress, reading statistics): applied locally and uploaded.
     case merged(CloudSyncEnvelope)
-    /// The record belongs to a book this device withdrew from sync; it is deleted on the server.
     case revoked
 }
 
-/// Deterministic merge rules: `preferred(a, b) == preferred(b, a)` for every pair, and the
-/// combining kinds (progress, statistics) join commutatively and idempotently, so every device
-/// picks the same winner whatever order records arrive in.
 public enum CloudSyncConflictResolver {
     public static func resolve(local: CloudSyncEnvelope?, remote: CloudSyncEnvelope) -> CloudSyncMergeDecision {
         guard let local else { return .acceptRemote(remote) }
@@ -35,12 +25,10 @@ public enum CloudSyncConflictResolver {
         return lastWriterWins(local, remote) == local ? .keepLocal(local) : .acceptRemote(remote)
     }
 
-    /// The winner of two versions of one record.
     public static func preferred(_ a: CloudSyncEnvelope, _ b: CloudSyncEnvelope) -> CloudSyncEnvelope {
         joinedStats(a, b) ?? mergedProgress(a, b) ?? lastWriterWins(a, b)
     }
 
-    /// Latest `updatedAt`; on a tie a tombstone, then the larger device ID, then the larger payload.
     public static func lastWriterWins(_ a: CloudSyncEnvelope, _ b: CloudSyncEnvelope) -> CloudSyncEnvelope {
         if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt ? a : b }
         if a.isDeleted != b.isDeleted { return a.isDeleted ? a : b }
@@ -54,7 +42,6 @@ public enum CloudSyncConflictResolver {
         return aKey >= bKey ? a : b
     }
 
-    /// Two live versions of a combining record, joined; nil for other kinds or a tombstone.
     public static func combined(_ a: CloudSyncEnvelope, _ b: CloudSyncEnvelope) -> CloudSyncEnvelope? {
         mergedProgress(a, b) ?? mergedStats(a, b)
     }
@@ -67,7 +54,6 @@ public enum CloudSyncConflictResolver {
         return try? CloudReadingProgressMerge.envelope(recordID: a.recordID, state: joined)
     }
 
-    /// Two live copies of one device's statistics, combined with the last writer's metadata.
     public static func mergedStats(_ a: CloudSyncEnvelope, _ b: CloudSyncEnvelope) -> CloudSyncEnvelope? {
         guard !a.isDeleted, !b.isDeleted else { return nil }
         return joinedStats(a, b)
@@ -77,8 +63,7 @@ public enum CloudSyncConflictResolver {
         guard let first = CloudReadingStatsContribution(envelope: a),
               let second = CloudReadingStatsContribution(envelope: b) else { return nil }
         if a == b { return a }
-        // The envelope follows the newest evidenced write or deletion. A relay's clock cannot
-        // move values across that boundary. Envelope metadata only breaks ties between witnesses.
+        // A relay's clock cannot move a value across a deletion boundary.
         let winner: CloudSyncEnvelope
         if first.latestEventTime != second.latestEventTime {
             winner = first.latestEventTime > second.latestEventTime ? a : b
@@ -96,13 +81,9 @@ public enum CloudSyncConflictResolver {
     }
 }
 
-// MARK: Capture scope
-
-/// Which local records a capture covers, so a known record missing from it reads as deleted.
+// A missing record counts as deleted only inside the captured scope.
 public enum CloudSyncCaptureScope: Sendable, Hashable {
-    /// Every local record of these kinds.
     case complete(Set<CloudSyncRecordKind>)
-    /// Every record of these books, and these record names.
     case partial(bookKeys: Set<String>, recordIDs: Set<String>)
 
     public func covers(_ envelope: CloudSyncEnvelope) -> Bool {
@@ -119,15 +100,12 @@ public enum CloudSyncCaptureScope: Sendable, Hashable {
 }
 
 public struct CloudSyncCaptureResult: Sendable, Hashable {
-    /// Records queued for saving.
     public var queued: [String] = []
-    /// Records queued for deletion on the server (books moved into the secret vault).
     public var deletes: [String] = []
 
     public init() {}
 }
 
-/// Changes whose backoff ended, to hand to the sync engine again.
 public struct CloudSyncDueChanges: Sendable, Hashable {
     public var saves: [String] = []
     public var deletes: [String] = []
@@ -137,15 +115,10 @@ public struct CloudSyncDueChanges: Sendable, Hashable {
     public var isEmpty: Bool { saves.isEmpty && deletes.isEmpty }
 }
 
-// MARK: Journal
-
-/// Local sync state: the outbound queue, the last known version of every record (tombstones
-/// included), withdrawn books and the opaque `CKSyncEngine` state serialization.
 public struct CloudSyncJournal: Codable, Sendable, Hashable {
     public struct PendingUpload: Codable, Sendable, Hashable {
         public var envelope: CloudSyncEnvelope
         public var attempts: Int
-        /// Earliest next send after a failure; consumed when the change is handed to the engine again.
         public var notBefore: Date?
         public var generation: UInt64
         fileprivate var awaitsHandoff: Bool?
@@ -194,16 +167,11 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
     }
 
     public struct MirrorEntry: Codable, Sendable, Hashable {
-        /// The winning version as far as this device knows.
         public var envelope: CloudSyncEnvelope
-        /// Digest of the local record when it was last captured or applied; nil when it does not
-        /// exist locally.
+        // Last captured/applied digest; not necessarily the pending envelope's digest.
         public var localDigest: String?
-        /// The envelope differs from local data and still has to be applied.
         public var needsApply: Bool
-        /// Opaque server metadata (CloudKit system fields) for the next save.
         public var serverSystemFields: Data?
-        /// What the last apply could not resolve here.
         public var unresolved: CloudSyncUnresolvedReferences?
         var republishedDuringDeletionCheck: Bool?
     }
@@ -223,19 +191,13 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
     public private(set) var pendingDeletionChecks: [String: UInt64] = [:]
     private var locallyWithdrawnRecordIDs: Set<String> = []
     public private(set) var mirror: [String: MirrorEntry] = [:]
-    /// Books this device keeps out of sync (secret vault); their records are withdrawn.
     public private(set) var hiddenBookKeys: Set<String> = []
-    /// Books another device withdrew (server deletion): not synced from here until re-published.
     public private(set) var stoppedBookKeys: Set<String> = []
     private var deferredBookRecords: [String: [DeferredBookRecord]] = [:]
-    /// Books this device withdrew, until it publishes them again: the server deletions of their
-    /// records are this device's own and never stop them here.
     public private(set) var withdrawnBookKeys: Set<String> = []
-    /// iCloud Drive files of withdrawn books still to remove.
     public private(set) var pendingAssetRemovals: Set<String> = []
-    /// Monotonic counter tagging outbound saves and deletes so stale acknowledgements cannot clear newer operations.
     public private(set) var operationGeneration: UInt64 = 0
-    /// `CKSyncEngine.State.Serialization`, encoded by the app.
+    // Opaque CKSyncEngine.State.Serialization, encoded by the app.
     public var engineState: Data?
 
     private enum CodingKeys: String, CodingKey {
@@ -278,10 +240,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return hiddenBookKeys.contains(key) || stoppedBookKeys.contains(key)
     }
 
-    // MARK: Outbound
-
-    /// Queues `envelope` for upload, replacing any queued older version of the same record. A
-    /// running backoff carries over: a newer version does not jump the retry deadline.
     public mutating func enqueue(_ envelope: CloudSyncEnvelope, localDigest: String?) {
         guard !isBlockedFromUpload(envelope) else { return }
         if let key = envelope.bookKey, withdrawnBookKeys.contains(key) {
@@ -311,7 +269,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         pending[envelope.recordID] = upload
     }
 
-    /// The version to send now: the queued one, only while its backoff is not running.
     public func batchEnvelope(for recordID: String, now: Date) -> CloudSyncEnvelope? {
         guard let upload = pending[recordID], !isBlockedFromUpload(upload.envelope),
               upload.notBefore.map({ $0 <= now }) ?? true else { return nil }
@@ -331,8 +288,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return delete.notBefore.map { $0 <= now } ?? true
     }
 
-    /// Replayed saves awaiting handoff, changes whose backoff ended and, with `includingFresh`,
-    /// other fresh changes, in apply order. Consumes their deadlines and handoff markers.
     public mutating func promoteDue(now: Date, includingFresh: Bool = true) -> CloudSyncDueChanges {
         var due = CloudSyncDueChanges()
         for (id, upload) in pending where !isBlockedFromUpload(upload.envelope)
@@ -350,8 +305,7 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return due
     }
 
-    /// The server saved `saved`. Returns true when a newer version was queued meanwhile and
-    /// must be handed to the engine again.
+    // On true, hand a newer save to the engine.
     @discardableResult
     public mutating func acknowledge(_ saved: CloudSyncEnvelope, serverSystemFields: Data?, generation: UInt64? = nil) -> Bool {
         let id = saved.recordID
@@ -392,8 +346,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         pendingDeletes[recordID] = nil
     }
 
-    /// Records a failed send and returns when it may be retried: exponential and capped, but
-    /// never sooner than the server asked for.
     @discardableResult
     public mutating func recordFailure(recordID: String, now: Date, retryAfter: TimeInterval? = nil) -> Date? {
         if var upload = pending[recordID] {
@@ -413,10 +365,7 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return nil
     }
 
-    /// A save failed because the server no longer has the record or its zone; the caller cleared
-    /// the server metadata so the next attempt is a fresh save. Returns true when it may be resent
-    /// at once (the first recovery); a repeated one backs off like any failure, so a zone that
-    /// cannot be recreated never turns into a resend loop.
+    // Resend immediately only on true.
     @discardableResult
     public mutating func recordRecovery(recordID: String, now: Date, retryAfter: TimeInterval? = nil) -> Bool {
         guard var upload = pending[recordID] else { return false }
@@ -429,9 +378,7 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return true
     }
 
-    /// The server holds a record of another schema version under this name. An older one is
-    /// replaced: its server metadata is adopted and the queued version is resent at once (true).
-    /// A newer or unknown one is never overwritten; the upload backs off instead.
+    // Only on true may a resend use the older server record's system fields.
     @discardableResult
     public mutating func resolveForeignVersion(
         recordID: String, serverVersion: Int?, serverSystemFields: Data, now: Date, retryAfter: TimeInterval? = nil
@@ -460,17 +407,14 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return max(retryDelay(afterAttempts: attempts), server)
     }
 
-    /// The earliest backoff deadline still running.
     public var nextRetryDate: Date? {
         (pending.values.compactMap(\.notBefore) + pendingDeletes.values.compactMap(\.notBefore)).min()
     }
 
-    /// Forgets the server metadata of one record (zone or record missing on the server).
     public mutating func clearServerSystemFields(recordID: String) {
         mirror[recordID]?.serverSystemFields = nil
     }
 
-    /// Queues every known record again, e.g. after the server zone had to be recreated.
     public mutating func requeueAll(afterZoneReset: Bool = false) {
         if afterZoneReset {
             while let (id, generation) = pendingDeletionChecks.first {
@@ -488,7 +432,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         }
     }
 
-    /// Drops everything, e.g. when the iCloud account changed.
     public mutating func reset() {
         self = CloudSyncJournal()
     }
@@ -497,12 +440,8 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         pendingAssetRemovals.remove(name)
     }
 
-    // MARK: Inbound
-
-    /// Merges a record fetched from the server into the journal.
     @discardableResult
     public mutating func receive(_ remote: CloudSyncEnvelope, serverSystemFields: Data? = nil) -> CloudSyncMergeDecision {
-        // Another schema version is neither applied nor merged into what this device exports.
         guard remote.version == CloudSyncEnvelope.currentVersion else { return .unchanged }
         let id = remote.recordID
         refreshDeletionCheck(after: remote, serverSystemFields: serverSystemFields)
@@ -511,8 +450,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         if kind.isBookScoped || kind == .bookMeta, let key = remote.bookKey {
             if hiddenBookKeys.contains(key) {
                 locallyWithdrawnRecordIDs.insert(id)
-                // Another device has not seen the withdrawal yet; delete its copy again, and its
-                // iCloud Drive file with it.
                 if kind == .bookMeta, !remote.isDeleted,
                    let name = (try? remote.decodePayload(CloudBookMetaPayload.self))?.assetFileName {
                     pendingAssetRemovals.insert(name)
@@ -634,23 +571,18 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         }
     }
 
-    /// A record was deleted on the server. This app deletes only records of books withdrawn into
-    /// the secret vault, so a deleted book stops syncing here; nothing is deleted locally.
+    // Hard deletes signify vault withdrawal; library deletions use tombstones.
     public mutating func receiveServerDeletion(recordID: String) {
         let repeatNotice = pendingDeletionChecks[recordID] != nil && mirror[recordID]?.republishedDuringDeletionCheck != true
         pendingDeletionChecks[recordID] = nil
-        // A book record's name names the book, so a book never fetched here is known as well.
         let prefix = CloudSyncRecordKind.bookMeta.recordName(key: "")
         let metaKey = recordID.hasPrefix(prefix) ? String(recordID.dropFirst(prefix.count)) : nil
         if let key = pending[recordID]?.envelope.bookKey ?? mirror[recordID]?.envelope.bookKey ?? metaKey,
            hiddenBookKeys.contains(key) || withdrawnBookKeys.contains(key) {
-            // This device's own withdrawal coming back: what it queued since stays queued, now as
-            // a new server record.
             mirror[recordID]?.serverSystemFields = nil
             return
         }
         if locallyWithdrawnRecordIDs.contains(recordID), mirror[recordID]?.envelope.isDeleted == false {
-            // A repeat needs a current lookup, but children fetched since the first notice still follow it.
             if !repeatNotice, let key = metaKey, var children = deferredBookRecords[key] {
                 for index in children.indices { children[index].predatesDeletionNotice = true }
                 deferredBookRecords[key] = children
@@ -663,7 +595,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         pending[recordID] = nil
         pendingDeletes[recordID] = nil
         mirror[recordID] = nil
-        // A stopped book is never published again by a later capture, fetched here or not.
         guard let key = metaKey, !key.isEmpty else {
             for (key, records) in deferredBookRecords {
                 let remaining = records.filter { $0.envelope.recordID != recordID }
@@ -754,8 +685,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return queued.sorted()
     }
 
-    /// Records that local data now reflects `outcome.appliedEnvelope`. Ignored (and left to apply
-    /// again) when a newer version replaced it in the meantime.
     @discardableResult
     public mutating func markApplied(_ outcome: CloudSyncApplyOutcome) -> Bool {
         let id = outcome.recordID
@@ -767,8 +696,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return true
     }
 
-    /// Records to apply, in apply order. Book records wait until their book is available; records
-    /// with unresolved references are offered again once one of them can be resolved.
     public func applyRequests(availableBookKeys: Set<String>) -> [CloudSyncApplyRequest] {
         let entries = mirror.values.filter { entry in
             let envelope = entry.envelope
@@ -786,22 +713,12 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         }
     }
 
-    /// Live (not deleted) winning records of one kind.
     public func liveEnvelopes(of kind: CloudSyncRecordKind) -> [CloudSyncEnvelope] {
         mirror.values.map(\.envelope).filter { $0.recordKind == kind && !$0.isDeleted }
             .sorted { $0.recordID < $1.recordID }
     }
 
-    // MARK: Local capture
-
-    /// Compares local records with the journal and queues what changed. Runs before fetched
-    /// records are applied, so an unapplied local edit is resolved against them rather than lost.
-    ///
-    /// - Parameters:
-    ///   - records: The local records `scope` covers.
-    ///   - availableBookKeys: Every book available locally; records of other books are parked.
-    ///   - hiddenBookKeys: Every book kept out of sync here (only in the secret vault). Their
-    ///     records are withdrawn: queued versions dropped, server copies deleted.
+    // Capture before applying fetched records so local edits participate in conflict resolution.
     @discardableResult
     public mutating func captureLocalChanges(
         _ records: [CloudSyncLocalRecord], scope: CloudSyncCaptureScope, availableBookKeys: Set<String>,
@@ -811,8 +728,7 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
                             deviceID: deviceID, now: now, statisticsAreSnapshots: false)
     }
 
-    /// A prepared statistics snapshot carries its own deletion cutoff and value provenance.
-    /// An unavailable snapshot (for example during App startup) says nothing about deletion.
+    // Missing statistics at startup are not a deletion.
     @discardableResult
     public mutating func captureLocalChanges(
         _ records: [CloudSyncLocalRecord], scope: CloudSyncCaptureScope, availableBookKeys: Set<String>,
@@ -836,7 +752,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         }
         for (id, entry) in missingEntries(in: scope, seen: seen, statisticsAreSnapshots: statisticsAreSnapshots) {
             if entry.envelope.recordKind.isBookScoped, !(entry.envelope.bookKey.map(availableBookKeys.contains) ?? true) {
-                // The book is gone here; its records stay in the cloud for other devices.
                 mirror[id]?.localDigest = nil
                 mirror[id]?.needsApply = true
                 continue
@@ -870,13 +785,11 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         return missing
     }
 
-    /// Withdraws every record of books that became hidden here, and resumes books that left it.
     private mutating func withdraw(_ hidden: Set<String>, into result: inout CloudSyncCaptureResult) {
         let newlyHidden = hidden.subtracting(hiddenBookKeys)
         stoppedBookKeys.subtract(hiddenBookKeys.subtracting(hidden))
         stoppedBookKeys.subtract(hidden)
         hiddenBookKeys = hidden
-        // Records of an already hidden book never re-enter the mirror (capture and receive skip them).
         guard !newlyHidden.isEmpty else { return }
         withdrawnBookKeys.formUnion(newlyHidden)
         result.queued += scrubReadingStats()
@@ -933,7 +846,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         for (id, upload) in pending where upload.envelope.bookKey.map(newlyHidden.contains) == true { pending[id] = nil }
     }
 
-    /// Returns whether the record was queued.
     private mutating func capture(_ record: CloudSyncLocalRecord, deviceID: String, now: Date) -> Bool {
         let id = record.recordID
         let digest = record.digest
@@ -949,8 +861,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
             mirror[id]?.needsApply = false
             return false
         }
-        // First sighting of a record the cloud already knows (e.g. a book downloaded from
-        // iCloud Drive): without its own timestamp, the cloud version wins.
         if let entry, entry.needsApply, entry.localDigest == nil, record.modifiedAt == nil {
             mirror[id]?.localDigest = digest
             return false
@@ -1013,14 +923,11 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
     }
 
     private static func localTimestamp(_ stamp: Date, after entry: MirrorEntry?) -> Date {
-        // A change to an applied live record follows that version even when the local clock lags.
         guard let entry, !entry.needsApply, entry.localDigest != nil, !entry.envelope.isDeleted else { return stamp }
         let previous = CloudReadingStatsContribution(envelope: entry.envelope)?.latestWrite ?? entry.envelope.updatedAt
         return stamp <= previous ? previous.addingTimeInterval(0.001) : stamp
     }
 
-    /// Adds this device's position to the record's merge state. The local position is applied
-    /// over when another device's position wins. Nil when the record is not a readable position.
     private mutating func captureProgress(_ record: CloudSyncLocalRecord, digest: String, deviceID: String) -> Bool? {
         guard let position = try? CloudSyncCoding.decode(CloudReadingProgressPayload.self, from: record.payload),
               let time = record.modifiedAt ?? position.updatedAt else { return nil }
@@ -1040,15 +947,12 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
             return false
         }
         guard let envelope = try? CloudReadingProgressMerge.envelope(recordID: id, state: joined) else { return nil }
-        // No live state to join (first position, or a tombstone): resolved like any other record.
         guard base != nil else { return commitLocal(envelope, digest: digest) }
         enqueue(envelope, localDigest: digest)
         mirror[id]?.needsApply = !localWins
         return true
     }
 
-    /// A local collection or book keeps the references its last applied cloud version could not
-    /// resolve here, so editing it does not drop members, folders or tags that have not arrived.
     private static func patched(
         _ record: CloudSyncLocalRecord, unresolved: CloudSyncUnresolvedReferences?, excluding excludedBookKeys: Set<String>
     ) -> Data? {
@@ -1071,7 +975,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         }
     }
 
-    /// Resolves local changes against tombstones and remote changes still waiting to be applied.
     private mutating func commitLocal(_ local: CloudSyncEnvelope, digest: String?) -> Bool {
         let id = local.recordID
         guard let entry = mirror[id], entry.needsApply || entry.envelope.isDeleted || local.recordKind == .readingStats else {
@@ -1090,7 +993,6 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
             mirror[id]?.localDigest = digest
             return false
         case .acceptRemote, .revoked:
-            // The fetched version still wins; it is applied over this local state.
             mirror[id]?.localDigest = digest
             mirror[id]?.needsApply = true
             return false

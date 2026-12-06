@@ -5,7 +5,6 @@ import XCTest
 final class TextUTF8ConverterTests: XCTestCase {
     private static func hex(_ text: String) -> [UInt8] { text.split(separator: " ").map { UInt8($0, radix: 16)! } }
 
-    /// Known legacy encodings of a sentence and its text (as in TextLegacyEncodingTests).
     private static let samples: [(TextEncodingKind, String, [UInt8])] = [
         (.cp949, "한글 소설을 읽고 있습니다. 제1장 새로운 이야기",
          hex("c7 d1 b1 db 20 bc d2 bc b3 c0 bb 20 c0 d0 b0 ed 20 c0 d6 bd c0 b4 cf b4 d9 2e 20 c1 a6 31 c0 e5 20 bb f5 b7 ce bf ee 20 c0 cc be df b1 e2")),
@@ -26,7 +25,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         return url
     }
 
-    /// Source and UTF-8 offsets of every scalar boundary, walked independently of the converter.
     private func boundaries(_ bytes: [UInt8], text: String, encoding: TextEncodingKind) -> [(UInt64, UInt64)] {
         var pairs: [(UInt64, UInt64)] = []
         var source = 0
@@ -45,7 +43,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         for (encoding, line, sample) in Self.samples {
             var bytes: [UInt8] = []
             var text = ""
-            // Over 3 KB, so the map has several checkpoints; CRLF lines keep the breaks verbatim.
             for copy in 0..<50 {
                 bytes += sample + Array("\(copy)\r\n".utf8)
                 text += line + "\(copy)\r\n"
@@ -72,7 +69,6 @@ final class TextUTF8ConverterTests: XCTestCase {
                 if let firstMap { XCTAssertEqual(result.offsetMap, firstMap, "\(encoding) chunk \(chunkSize)") }
                 firstMap = firstMap ?? result.offsetMap
 
-                // Every scalar boundary once per encoding; the map does not depend on the chunk size.
                 guard chunkSize == 7 else { continue }
                 let remapper = TextOffsetRemapper(map: result.offsetMap, sourceFileURL: source, encoding: encoding)
                 let pairs = boundaries(bytes, text: text, encoding: encoding)
@@ -156,7 +152,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         XCTAssertEqual(info.sourceSHA256, TextSHA256.hexDigest(of: original))
         XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.convertedFileURL.path), "the converted copy was renamed")
 
-        // A position from the original file, remapped forward and back through the stored map.
         let lineBytes = UInt64(sample.count + 1)
         let lineUTF8 = UInt64(line.utf8.count + 1)
         let remapper = try store.remapper(bookID: "BOOK")
@@ -256,7 +251,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         for bad in ["../B.txt", "C.txt", "B.", "B", "B.txt/x", "B.a.txt", ".B.txt"] {
             XCTAssertNil(journal.replacing(fileNamed: bad).destinationURL(in: library), bad)
         }
-        // The destination survives the journal's round trip.
         let store = TextUTF8BackupStore(directory: try temporaryDirectory())
         try store.writeJournal(destined)
         XCTAssertEqual(store.journal(bookID: "B")?.destinationFileName, "B.txt")
@@ -351,7 +345,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         let prepared = try await TextUTF8Converter.prepareConversion(
             of: file, bookID: "E", encoding: encoding, originalPreferredEncodingID: nil, store: store
         )
-        // A same-size edit after the conversion was read.
         var edited = sample
         edited[0] ^= 0x01
         try Data(edited).write(to: file)
@@ -362,7 +355,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data(edited))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: books.path), ["book.txt"], "a refused commit leaves no staging")
 
-        // A staging file a crash left behind carries its transaction's name, so recovery removes it.
         let staging = TextUTF8Converter.stagingURL(for: file, transactionID: transaction)
         XCTAssertEqual(staging.deletingLastPathComponent().path, books.path)
         XCTAssertTrue(staging.lastPathComponent.hasPrefix("."))
@@ -396,7 +388,6 @@ final class TextUTF8ConverterTests: XCTestCase {
         }
         XCTAssertNoThrow(try store.verifiedRemapper(for: journal(.convert)))
         XCTAssertNoThrow(try store.verifiedRemapper(for: journal(.restore)))
-        // A backup of another conversion (other source bytes) never moves this journal's positions.
         XCTAssertThrowsError(try store.verifiedRemapper(for: journal(.convert, fromSHA256: String(repeating: "0", count: 64)))) {
             XCTAssertEqual($0 as? TextUTF8ConversionError, .backupDamaged)
         }

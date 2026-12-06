@@ -1,6 +1,6 @@
 import Foundation
 
-/// Original sample stories, not localized UI. Filenames and bytes stay stable across app languages.
+// Keep sample filenames and bytes stable across app languages.
 public enum BuiltInSampleBooks {
     public struct File: Sendable, Equatable {
         public let filename: String
@@ -156,7 +156,7 @@ public enum BuiltInSampleBooks {
     ]
 }
 
-/// A stored ZIP for fixed, tiny, ASCII-named resources; no data descriptors, extras or ZIP64.
+// Only for fixed, tiny ASCII-named resources; no ZIP64.
 private struct SampleZIP {
     private var local = Data()
     private var central = Data()
@@ -176,16 +176,16 @@ private struct SampleZIP {
         } ^ UInt32.max
 
         var header = Data()
-        header.le(UInt16(20))   // extraction version 2.0
-        header.le(UInt16(0))    // flags
-        header.le(UInt16(0))    // stored
-        header.le(UInt16(0))    // midnight
+        header.le(UInt16(20))
+        header.le(UInt16(0))
+        header.le(UInt16(0))
+        header.le(UInt16(0))
         header.le(UInt16(0x5A21)) // 2025-01-01 in MS-DOS date format
         header.le(crc)
         header.le(size)
         header.le(size)
         header.le(UInt16(name.count))
-        header.le(UInt16(0))    // no extra field
+        header.le(UInt16(0))
 
         local.le(UInt32(0x04034B50))
         local.append(header)
@@ -193,12 +193,12 @@ private struct SampleZIP {
         local.append(contents)
 
         central.le(UInt32(0x02014B50))
-        central.le(UInt16(20)) // MS-DOS, version 2.0
+        central.le(UInt16(20))
         central.append(header)
-        central.le(UInt16(0))  // no comment
-        central.le(UInt16(0))  // single disk
-        central.le(UInt16(0))  // internal attributes
-        central.le(UInt32(0))  // external attributes
+        central.le(UInt16(0))
+        central.le(UInt16(0))
+        central.le(UInt16(0))
+        central.le(UInt32(0))
         central.le(offset)
         central.append(name)
         count += 1

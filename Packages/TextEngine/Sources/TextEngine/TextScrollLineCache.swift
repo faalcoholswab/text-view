@@ -18,7 +18,7 @@ public struct TextScrollLineCache<Layout: Equatable> {
             last = nil
             return 0
         }
-        // In a paragraph gap TextKit can return a nearby line rather than one containing the probe.
+        // In paragraph gaps TextKit may return a nearby line that does not contain the probe.
         last = line.rect.minY < y && y < line.rect.maxY ? (layout, line.rect, line.character) : nil
         return line.character
     }

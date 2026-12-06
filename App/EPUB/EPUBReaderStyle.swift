@@ -3,22 +3,15 @@ import Foundation
 import ReaderCore
 import UIKit
 
-/// How the app script lays out and turns pages; passed to it as JSON.
 struct EPUBPageLayout: Equatable {
-    /// Discrete pages instead of continuous scrolling along the text's block axis.
     let paged: Bool
     let verticalWriting: Bool
-    /// Page turns slide (eased) rather than jump.
     let animated: Bool
-    /// Tap-zone scrolling in scroll mode eases unless Reduce Motion is on.
     let smooth: Bool
-    /// Swaps the previous and next tap zones (left/right, or top/bottom).
     let reversed: Bool
-    /// Which screen areas turn back and forward, as `ReaderTapZone.classify` reads them.
     let tapLayout: ViewerSettings.ReaderBehavior.TapZoneLayout
     let horizontalMargin: Double
     let verticalMargin: Double
-    /// What opens a picture in the zoom view: `longPress`, `tap`, or `off`.
     let imageZoom: ViewerSettings.ReaderBehavior.ImageZoomTrigger
     let allowManualPageTurn: Bool
 
@@ -33,8 +26,6 @@ struct EPUBPageLayout: Equatable {
     }
 }
 
-/// The theme's colors as CSS custom properties. They are applied apart from the layout CSS, so a
-/// theme or custom-color change repaints the chapter without reloading or re-paginating it.
 struct EPUBReaderColors: Equatable {
     let background: String
     let text: String
@@ -60,15 +51,12 @@ struct EPUBReaderColors: Equatable {
     }
 }
 
-/// App styling for EPUB/HTML documents, built from the shared text settings and theme.
 struct EPUBReaderStyle: Equatable {
-    /// Everything but the colors, which it reads from `colors`' custom properties.
     let css: String
     let customFontFamily: String?
     let layout: EPUBPageLayout
     let colors: EPUBReaderColors
 
-    /// Whether `other` differs from this style in its colors alone.
     func differsOnlyInColors(from other: EPUBReaderStyle) -> Bool {
         css == other.css && customFontFamily == other.customFontFamily && layout == other.layout
     }
@@ -79,12 +67,9 @@ struct EPUBReaderStyle: Equatable {
         let reduceMotion: Bool
         let reducedPower: Bool
         let importedFontID: UUID?
-        /// The colors shown, which change with the system appearance when the theme follows it.
         let colors: EPUBReaderColors
     }
 
-    /// The viewer rebuilds its body on every position and page report; the style it passes along
-    /// only changes with the settings, so the last one is reused instead of rebuilt each time.
     @MainActor private static var last: (inputs: Inputs, style: EPUBReaderStyle)?
 
     @MainActor
@@ -121,28 +106,20 @@ struct EPUBReaderStyle: Equatable {
         let justified = text.alignment == .justified
             ? "body, body p { text-align: justify; } body.tv-text p { text-align: justify !important; }"
             : ""
-        // At their defaults the book's own spacing, indents and weights stay; text-only pages
-        // have none, so there these settings read exactly as in the text viewer.
         let indent = Self.em(text.firstLineIndent)
         let tracking = text.letterSpacing == 0 ? ""
             : "body, body * { letter-spacing: \(Self.em(text.letterSpacing)) !important; }"
         let wordGap = text.wordSpacing == 0 ? ""
             : "body, body * { word-spacing: \(Self.em(text.wordSpacing)) !important; }"
         let indented = text.firstLineIndent == 0 ? "" : "body p { text-indent: \(indent) !important; }"
-        // Body text and its neutral wrappers take the weight, over the book's own declarations
-        // (inline ones too); headings and strong emphasis stay bolder than the text around them.
         let weight = text.fontWeight == .regular ? ""
             : "body { font-weight: \(Self.cssWeight(text.fontWeight)) !important; } "
             + "body :is(p, div, span, font, a, em, i, cite, dfn, small, sub, sup, u, s, mark, q, abbr, time, "
             + "ruby, rb, rt, label, li, dd, dt, td, blockquote, figcaption, section, article, aside, header, "
             + "footer, main, nav) { font-weight: inherit !important; } "
             + "body :is(b, strong, h1, h2, h3, h4, h5, h6, th) { font-weight: bolder !important; }"
-        // A standalone SVG chapter is one page: it fits the viewport instead of scrolling.
         let svgPage = paged ? ":root:not(html) { height: 100vh !important; }" : ""
-        // WebKit hyphenates only text whose `lang` it has a dictionary for, so the document's own
-        // language attribute stays in charge.
         let hyphens = text.hyphenation ? "body { hyphens: auto; -webkit-hyphens: auto; }" : ""
-        // The app script defines these from `colors`, and redefines them alone on a theme change.
         let background = "var(--tv-bg)"
         let foreground = "var(--tv-text)"
         let secondary = "var(--tv-secondary)"
@@ -154,8 +131,6 @@ struct EPUBReaderStyle: Equatable {
             let faceIndex = imported.postScriptNames.firstIndex(of: face) ?? 0
             let alias = Self.cssFontName("tv-user-font-\(imported.id.uuidString)-\(faceIndex)")
             customFontFamily = alias + ", " + fallback
-            // Use the existing bridge's targeted font-family override, which leaves book icons,
-            // drawings, and code alone in rich mode and also handles the text-only document.
             fontFace = "@font-face { font-family: \(alias); src: url(\(Self.cssFontName(url.absoluteString))); font-display: swap; }"
         } else if let customFont = ReaderFont.resolve(text.customFontName) {
             let names = customFont.fontName == customFont.familyName
@@ -167,7 +142,6 @@ struct EPUBReaderStyle: Equatable {
             customFontFamily = nil
             fontFace = ""
         }
-        // Active custom faces are applied inline to text by the client world, not to every descendant.
         let families = customFontFamily != nil ? "" : (text.fontStyle == .system
             ? "body.tv-text * { font-family: inherit !important; }"
             : "body *:not(pre):not(code):not(kbd):not(samp) { font-family: inherit !important; }")
@@ -212,7 +186,6 @@ struct EPUBReaderStyle: Equatable {
         String(format: "%.2f", value)
     }
 
-    /// Three decimals: letter spacing spans only a quarter of an em.
     private static func em(_ value: Double) -> String {
         String(format: "%.3fem", value)
     }

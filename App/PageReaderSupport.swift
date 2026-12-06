@@ -10,7 +10,6 @@ enum PageReaderError: Error {
     case fileUnavailable
 }
 
-/// Locates a page-based library file before a viewer opens it; call off the main actor.
 enum PageReaderFile {
     static func locate(_ selection: ReadingSelection) throws -> (url: URL, size: UInt64) {
         let file: URL
@@ -28,7 +27,6 @@ final class ReaderProgressDebounce {
     private var task: Task<Void, Never>?
 
     func schedule(_ flush: @escaping @MainActor (Bool) -> Void) {
-        // Layout and WebKit reports can arrive after the lifecycle flush.
         guard UIApplication.shared.applicationState == .active else {
             flush(true)
             return
@@ -58,8 +56,6 @@ final class ReaderProgressDebounce {
     }
 }
 
-/// Library bookkeeping shared by the comic, PDF, and EPUB/HTML viewers: the current record, the
-/// "recently opened" stamp, debounced page progress or chapter locations, and bookmarks.
 @MainActor
 @Observable
 final class PageReaderSession {
@@ -75,11 +71,8 @@ final class PageReaderSession {
     @ObservationIgnored private var seededProgress = false
     @ObservationIgnored private var shownLocation: EPUBLocation?
     @ObservationIgnored private var shownPageIsComplete = false
-    /// Bumped by every scheduled chapter save; a failed write is requeued only while it is the latest.
     @ObservationIgnored private var chapterWriteGeneration = 0
-    /// The generation of `pendingProgress` when it is a chapter save; nil for page saves.
     @ObservationIgnored private var pendingChapterWrite: Int?
-    /// The newest chapter location scheduled in this session, written or not; the closing write repeats it.
     @ObservationIgnored private var latestChapterProgress: ReadingProgress?
     @ObservationIgnored private(set) var isActive = true
 
@@ -95,7 +88,6 @@ final class PageReaderSession {
         if isActive { library.readerDidShowEnd(for: bookID) }
     }
 
-    /// Rereads the record once per viewer so a position flushed by the previous viewer wins.
     func latestSelection() async throws -> ReadingSelection {
         if !hasCurrentSnapshot {
             let latest = try await library.readerSelection(selection.id, using: selection.fileAccess)
@@ -106,7 +98,6 @@ final class PageReaderSession {
         return selection
     }
 
-    /// The stored page clamped to the opened document; restoring does not count as a change.
     func restoredPage(pageCount: Int) -> Int {
         guard pageCount > 0 else { return 0 }
         let page = min(max(selection.progress?.pageIndex ?? 0, 0), pageCount - 1)
@@ -129,8 +120,6 @@ final class PageReaderSession {
         }
     }
 
-    /// The first page is on screen. A book without saved progress records it now, so a
-    /// one-page document, where no page change ever happens, still reads as finished.
     func didConfirmDisplay(page: Int, pageCount: Int) {
         guard isActive, !seededProgress, selection.progress == nil, pendingProgress == nil,
               page == shownPage else { return }
@@ -138,9 +127,7 @@ final class PageReaderSession {
         scheduleSave(page: page, pageCount: pageCount, showsFinalPage: false)
     }
 
-    /// Call only for a page measured on screen, never for a requested one that may not arrive.
     func pageDidChange(_ page: Int, pageCount: Int, showsFinalPage: Bool = false) {
-        // A restored anchor may already be on screen, but not yet recorded as finished.
         guard isActive, pageCount > 0,
               page != shownPage || (showsFinalPage && !shownPageIsComplete) else { return }
         shownPage = page
@@ -169,7 +156,6 @@ final class PageReaderSession {
             library.enqueueReaderProgress(progress) { [weak self] in
                 guard let self else { return }
                 if let chapterWrite {
-                    // Requeued only while no newer chapter save exists and the reader is still there.
                     if isActive, chapterWrite == chapterWriteGeneration, pendingProgress == nil,
                        shownLocation?.packed == progress.epubLocation.packed {
                         pendingProgress = progress
@@ -196,7 +182,6 @@ final class PageReaderSession {
         }
     }
 
-    /// The add button gives no visual change, so VoiceOver hears the result instead.
     private static func announceBookmarkAdded() {
         UIAccessibility.post(notification: .announcement, argument: String(localized: "책갈피를 추가했어요."))
     }
@@ -215,9 +200,6 @@ final class PageReaderSession {
         isActive = false
     }
 
-    // MARK: Chapter locations (EPUB and HTML)
-
-    /// The stored chapter location clamped to the opened document; restoring does not count as a change.
     func restoredLocation(chapterCount: Int) -> EPUBLocation {
         let stored = selection.progress?.epubLocation ?? EPUBLocation(chapterIndex: 0, chapterProgress: 0)
         let location = stored.clamped(chapterCount: chapterCount)
@@ -225,8 +207,6 @@ final class PageReaderSession {
         return location
     }
 
-    /// The restored location is on screen. A book without saved progress records it now, so a
-    /// short document that is never scrolled still shows as opened in the library.
     func didConfirmDisplay(location: EPUBLocation, chapterCount: Int) {
         guard isActive, !seededProgress, selection.progress == nil, pendingProgress == nil,
               location.packed == shownLocation?.packed else { return }
@@ -243,10 +223,7 @@ final class PageReaderSession {
         scheduleSave(ReadingProgress(bookID: selection.id, location: location, chapterCount: chapterCount))
     }
 
-    /// Closes a chapter reader. Its last write takes a reserved place in the book's write queue
-    /// right away, so a reopen of the book waits for it; the place is filled with the outgoing
-    /// document's sampled location (when it moved) or the newest known one, and retried twice.
-    /// A write that already failed after an earlier save is covered by repeating the newest one.
+    // Reserve the final write before sampling so a reopen cannot overtake it.
     func closeChapterReader(finalLocation: Task<EPUBLocation?, Never>?, chapterCount: Int) {
         guard isActive else { return }
         isActive = false
@@ -302,7 +279,6 @@ final class PageReaderSession {
         }
     }
 
-    /// Korean copy for a failed open; a missing file also refreshes the library's file check.
     func openFailureMessage(for error: Error) async -> String {
         switch error {
         case PageReaderError.fileUnavailable:
@@ -316,30 +292,22 @@ final class PageReaderSession {
     }
 }
 
-/// The pages one position of `PageReaderControls` shows (0-based, `first...last`) out of `pageCount`.
 struct PageReaderSpan: Equatable {
     let first: Int
     let last: Int
     let pageCount: Int
 }
 
-/// Page slider with an "n / N" label and previous/next buttons for page-based viewers. It draws no
-/// background; the floating bar around it supplies one (`readerHUDSurface`).
 @MainActor
 struct PageReaderControls: View {
     let page: Int
     let pageCount: Int
     let enabled: Bool
-    /// Right-to-left comics advance toward the left, so the slider and buttons mirror.
     let rightToLeft: Bool
     let palette: ReaderPalette
     let go: (Int) -> Void
-    /// Reports slider drags so the floating bars stay up while the reader scrubs.
     var scrubbingChanged: (Bool) -> Void = { _ in }
-    /// For viewers whose positions are screens of one or two pages (comic spreads): `page` and
-    /// `pageCount` then count screens, and this names the pages a screen shows. nil: one page each.
     var span: ((Int) -> PageReaderSpan)? = nil
-    /// A thumbnail strip can supply scrubbing instead, leaving one row for buttons and position.
     var showsSlider = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubbing = false
@@ -349,14 +317,12 @@ struct PageReaderControls: View {
         span?(position) ?? PageReaderSpan(first: position, last: position, pageCount: pageCount)
     }
 
-    /// "n" or "n–m" (1-based) and the total page count.
     private func positionText(_ position: Int) -> String {
         let covered = pages(at: position)
         let range = covered.first == covered.last ? "\(covered.first + 1)" : "\(covered.first + 1)–\(covered.last + 1)"
         return "\(range) / \(covered.pageCount)"
     }
 
-    /// The pages (1-based, "n" or "n–m") of the position the previous / next button goes to.
     private var previousTargetPages: String { targetPages(page > 0 ? page - 1 : 0) }
     private var nextTargetPages: String { targetPages(min(page + 1, max(pageCount - 1, 0))) }
 
@@ -366,7 +332,6 @@ struct PageReaderControls: View {
         return "\(covered.first + 1)–\(covered.last + 1)"
     }
 
-    /// Positions are screens (one page or a spread) when `span` is set.
     private var sliderHint: Text {
         span == nil ? Text("위아래로 쓸어 한 쪽씩 이동해요.") : Text("위아래로 쓸어 한 화면씩 이동해요.")
     }
@@ -415,7 +380,6 @@ struct PageReaderControls: View {
                 if rightToLeft { previousIconButton } else { nextIconButton }
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
-            // The slider already speaks the position; a single-page document has only this.
             positionSummary(shown: shown, percent: percent)
                 .accessibilityHidden(pageCount > 1)
         }
@@ -534,7 +498,6 @@ struct PageReaderControls: View {
     }
 }
 
-/// Bookmarks of one book, newest first; text and page viewers decide how a bookmark jumps.
 @MainActor
 struct BookmarkList: View {
     let library: LibrarySession
@@ -591,7 +554,6 @@ struct BookmarkList: View {
 }
 
 extension View {
-    /// Publishes the book's saved bookmarks (newest first) whenever they change, for lists and quick navigation.
     @MainActor
     func readerBookmarks(
         library: LibrarySession, bookID: UUID, publish: @escaping ([Bookmark]) -> Void
@@ -629,10 +591,7 @@ private struct BookmarkQueryReader: View {
 }
 
 extension View {
-    /// Sheet chrome shared by the page viewers: a navigation stack with a bottom "완료" bar.
     func readerSheetChrome(done: @escaping () -> Void) -> some View {
-        // Stacked below rather than a safe-area inset: an inset on a NavigationStack does not
-        // reach the lists inside it, so their last rows came to rest under the bar.
         VStack(spacing: 0) {
             NavigationStack { self }
             VStack(spacing: 0) {

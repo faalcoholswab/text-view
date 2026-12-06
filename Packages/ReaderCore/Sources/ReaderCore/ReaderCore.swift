@@ -1,9 +1,6 @@
 import Foundation
 
 public enum BookFormat: String, Codable, CaseIterable, Sendable, Hashable {
-    /// `html` was added in Stage 3 and `markdown`, `fb2`, `docx`, `mobi` in Phase 3; earlier raw
-    /// values are unchanged, so stored records and backups keep decoding. Markdown files imported
-    /// before Phase 3 stay `plainText` records and keep opening in the text viewer.
     case plainText, pdf, epub, comicArchive, html
     case markdown, fb2, docx, mobi
 
@@ -35,7 +32,6 @@ public enum BookFormat: String, Codable, CaseIterable, Sendable, Hashable {
         }
     }
 
-    /// Page formats store a 0-based page index in the byte-offset fields of progress and bookmarks.
     public var isPageBased: Bool {
         switch self {
         case .pdf, .comicArchive: return true
@@ -43,8 +39,6 @@ public enum BookFormat: String, Codable, CaseIterable, Sendable, Hashable {
         }
     }
 
-    /// Chapter formats store a packed `EPUBLocation` in the byte-offset fields of progress and bookmarks.
-    /// Markdown, FB2, DOCX and MOBI are converted to an EPUB-compatible package and open in the EPUB viewer.
     public var usesChapterLocation: Bool {
         switch self {
         case .epub, .html, .markdown, .fb2, .docx, .mobi: return true
@@ -70,12 +64,10 @@ public struct Book: Codable, Sendable, Hashable, Identifiable {
     public var preferredEncodingID: String?
     public var addedAt: Date
     public var lastOpenedAt: Date?
-    /// Lowercase hex SHA-256 of the file content, when known.
     public var contentSHA256: String?
     public var folderID: UUID?
     public var tagIDs: [UUID]
     public var seriesTitle: String?
-    /// Position within the series; fractional for in-between volumes such as 12.5.
     public var seriesIndex: Double?
     public var author: String?
     public var isSecretVault: Bool
@@ -115,7 +107,6 @@ public struct Book: Codable, Sendable, Hashable, Identifiable {
         case customVoiceID
     }
 
-    /// Books encoded before the library-organization fields existed decode with their defaults.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -153,7 +144,6 @@ public struct ReadingProgress: Codable, Sendable, Hashable {
         self.updatedAt = updatedAt
     }
 
-    /// Same book and position, ignoring `updatedAt`; `==` keeps comparing the timestamp too.
     public func hasSameReadingPosition(as other: ReadingProgress) -> Bool {
         bookID == other.bookID && byteOffset == other.byteOffset && fraction == other.fraction
     }
@@ -208,10 +198,9 @@ public struct Bookmark: Codable, Sendable, Hashable, Identifiable {
 
 public struct RemoteServer: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable, Hashable {
-        /// `komga` and `kavita` were added in Phase 3; earlier raw values are unchanged.
+        // Raw values are persisted in server configurations.
         case webDAV, opds, smb, komga, kavita
 
-        /// HTTP(S)-based backends; `smb` is the only non-HTTP kind.
         public var usesHTTP: Bool {
             switch self {
             case .webDAV, .opds, .komga, .kavita: return true
@@ -232,10 +221,8 @@ public struct RemoteServer: Codable, Sendable, Hashable, Identifiable {
     public let kind: Kind
     public let endpoint: URL
     public let credentialID: UUID?
-    /// Permission to send credentials to this server's plaintext HTTP endpoint.
     public let allowsUnencryptedCredentials: Bool
 
-    /// A server base URL, not a resource URL. Credentials are resolved separately by ID.
     public init(
         id: UUID = UUID(), name: String, kind: Kind, endpoint: URL, credentialID: UUID? = nil,
         allowsUnencryptedCredentials: Bool = false
@@ -267,8 +254,6 @@ public struct RemoteServer: Codable, Sendable, Hashable, Identifiable {
         self.allowsUnencryptedCredentials = allowsUnencryptedCredentials
     }
 
-    /// True for plain `http` to a host that is not loopback, link-local, private IPv4/IPv6 or `.local`:
-    /// credentials and content would cross an untrusted network unencrypted, so the UI warns.
     public var usesInsecureTransport: Bool {
         guard kind.usesHTTP, endpoint.scheme?.lowercased() == "http", let host = endpoint.host?.lowercased() else {
             return false
@@ -296,7 +281,6 @@ public struct RemoteServer: Codable, Sendable, Hashable, Identifiable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let endpoint = try values.decode(URL.self, forKey: .endpoint)
-        // Preserve the behavior of HTTP servers saved before the consent setting existed.
         let consent = values.contains(.allowsUnencryptedCredentials)
             ? try values.decode(Bool.self, forKey: .allowsUnencryptedCredentials)
             : endpoint.scheme?.lowercased() == "http"
@@ -312,26 +296,20 @@ public struct RemoteServer: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct ViewerSettings: Codable, Sendable, Hashable {
-    /// `custom` draws with `ViewerSettings.customColors`; older app versions read it as `light`.
+    // Older app versions decode `custom` as `light`.
     public enum Theme: String, Codable, CaseIterable, Sendable { case light, sepia, dark, amoled, custom }
     public enum ReadingMode: String, Codable, CaseIterable, Sendable { case paged, scroll }
-    /// `followSystem` shows `theme` while the system is light and `darkTheme` while it is dark.
     public enum ThemePolicy: String, Codable, CaseIterable, Sendable { case fixed, followSystem }
 
     public struct Text: Codable, Sendable, Hashable {
         public enum FontStyle: String, Codable, CaseIterable, Sendable { case system, serif, rounded, monospaced }
         public enum Alignment: String, Codable, CaseIterable, Sendable { case leading, justified }
         public enum FontWeight: String, Codable, CaseIterable, Sendable { case light, regular, medium, semibold, bold }
-        /// How hard line breaks inside paragraphs of plain-text files are shown.
         public enum LineBreakMode: String, Codable, CaseIterable, Sendable {
-            /// The file's line breaks as written.
             case original
-            /// The engine samples the file and joins lines it detects as hard-wrapped.
             case automatic
-            /// Every single line break inside a paragraph is joined; blank lines still separate paragraphs.
             case removeBreaks
         }
-        /// Text flow: horizontal lines, or CJK vertical columns read right to left.
         public enum WritingDirection: String, Codable, CaseIterable, Sendable {
             case horizontal, vertical
 
@@ -342,13 +320,10 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
                 }
             }
 
-            /// Vertical text pages turn right to left, so forward taps, swipes, and keys flip.
             public var turnsPagesRightToLeft: Bool { self == .vertical }
         }
-        /// Two pages side by side while paging TXT and EPUB; see `TextSpreadLayout`.
         public enum PageSpread: String, Codable, CaseIterable, Sendable {
             case off
-            /// Only on a landscape screen where two comfortable columns fit at the text size.
             case automatic
         }
 
@@ -368,14 +343,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         private static let marginRange: ClosedRange<Double> = 0...64
         private static let paragraphSpacingRange: ClosedRange<Double> = 0...32
 
-        /// Clamps to 8...72 points; non-finite values use the default.
         public var fontSize: Double {
             didSet {
                 fontSize = Self.validated(fontSize, in: Self.fontSizeRange, defaultValue: Self.defaultFontSize)
             }
         }
 
-        /// Clamps to 1...3; non-finite values use the default.
         public var lineHeightMultiple: Double {
             didSet {
                 lineHeightMultiple = Self.validated(
@@ -392,7 +365,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
-        /// Space after each paragraph in points; clamps to 0...32, non-finite values use the default.
         public var paragraphSpacing: Double {
             didSet {
                 paragraphSpacing = Self.validated(
@@ -401,7 +373,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
-        /// Top and bottom page inset in points; clamps to 0...64, non-finite values use the default.
         public var verticalMargin: Double {
             didSet {
                 verticalMargin = Self.validated(
@@ -418,7 +389,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             didSet { customFontName = Self.normalizedFontName(customFontName) }
         }
 
-        /// Extra space between characters as a fraction of the font size (em); clamps to -0.05...0.2.
         public var letterSpacing: Double {
             didSet {
                 letterSpacing = Self.validated(
@@ -427,7 +397,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
-        /// Indent of each paragraph's first line in em; clamps to 0...4.
         public var firstLineIndent: Double {
             didSet {
                 firstLineIndent = Self.validated(
@@ -436,8 +405,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
-        /// Extra space added to each space character, in em on top of `letterSpacing`; clamps to -0.1...0.5.
-        /// The text itself is never changed, so TXT byte offsets map exactly as without it.
         public var wordSpacing: Double {
             didSet {
                 wordSpacing = Self.validated(wordSpacing, in: Self.wordSpacingRange, defaultValue: Self.defaultWordSpacing)
@@ -446,23 +413,16 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
 
         public var fontWeight: FontWeight
         public var lineBreakMode: LineBreakMode
-        /// Whether TXT files are scanned for chapter headings to build a table of contents.
         public var autoDetectTextChapters: Bool
-        /// Raw user text with extra TXT chapter rules: comma or newline separated, `re:` entries are regexes.
-        /// Capped at `maxChapterKeywordsLength` UTF-16 units; control characters other than `\n` are dropped.
         public var chapterKeywords: String {
             didSet { chapterKeywords = Self.normalizedChapterKeywords(chapterKeywords) }
         }
-        /// Breaks long words at line ends with a hyphen (mostly affects Latin text).
         public var hyphenation: Bool
-        /// Horizontal or vertical (CJK) text flow for TXT and EPUB; not part of reading presets.
         public var writingDirection: WritingDirection
-        /// Two-page spreads while paging TXT and EPUB; not part of reading presets.
         public var pageSpread: PageSpread
 
         public static let maxChapterKeywordsLength = 2000
 
-        /// Settings saved before `lineBreakMode` stored this flag; `true` maps to `.automatic`.
         public var unwrapHardLineBreaks: Bool {
             get { lineBreakMode != .original }
             set { lineBreakMode = newValue ? .automatic : .original }
@@ -538,7 +498,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             var result = ""
             var length = 0
             for character in value {
-                // CRLF and other line separators become a plain `\n`.
                 let kept = character.isNewline ? "\n" : String(character.unicodeScalars.filter {
                     $0.properties.generalCategory != .control
                 })
@@ -609,78 +568,52 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         }
     }
 
-    /// Reader chrome and page-turn behavior shared by every viewer.
     public struct ReaderBehavior: Codable, Sendable, Hashable {
         public enum PageTransition: String, Codable, CaseIterable, Sendable {
             case slide, instant
-            /// The page peels away like paper (TXT and EPUB; other readers turn instantly).
             case curl
 
-            /// The transition a turn shows: `instant` under Reduce Motion or reduced power.
             public func resolved(reduceMotion: Bool, reducedPower: Bool) -> PageTransition {
                 reduceMotion || reducedPower ? .instant : self
             }
         }
-        /// How a picture in an EPUB chapter opens in the zoom view.
         public enum ImageZoomTrigger: String, Codable, CaseIterable, Sendable { case longPress, tap, off }
-        /// Which parts of the reading area turn pages; see `action(x:y:reversed:)`.
         public enum TapZoneLayout: String, Codable, CaseIterable, Sendable {
-            /// Left third previous, right third next, bottom strip next, center menu.
             case leftRight
-            /// Upper half previous, lower half next, center box menu.
             case topBottom
-            /// Everything except the center box turns forward.
             case allNext
         }
-        /// How strongly the reading guide dims the text outside its clear band.
         public enum ReadingGuideDimming: String, Codable, CaseIterable, Sendable { case low, medium, high }
 
         public static let defaultAutoPageTurnInterval: Double = 0
         public static let autoPageTurnIntervalRange: ClosedRange<Double> = 3...60
-        /// Written with every encode. Settings without it predate the `.instant` default, and their
-        /// `.slide` (the old default) is read once as `.instant`.
         public static let pageTransitionRevision = 1
 
-        /// Hides the top and bottom bars a few seconds after they appear.
         public var autoHideChrome: Bool
-        /// A thin single-line position footer while the bars are hidden.
         public var showStatusFooter: Bool
         public var pageTransition: PageTransition
-        /// Swaps previous and next taps (`leftRight` and `topBottom` layouts) for left-handed reading.
         public var reverseTapZones: Bool
         public var tapZoneLayout: TapZoneLayout
-        /// Dims the reading area while read-aloud (TTS) speaks.
         public var speechDimScreen: Bool
-        /// Pauses read-aloud when headphones are unplugged or disconnected.
         public var speechPauseOnHeadphoneDisconnect: Bool
-        /// Keeps the screen on while read-aloud speaks. Off by default: speech continues with the screen off.
         public var speechKeepsScreenAwake: Bool
-        /// Position and percent text in the status footer; clock and battery follow their own switches.
         public var showFooterProgress: Bool
-        /// A draggable clear band over a few lines with the rest of the reading surface dimmed.
         public var readingGuideEnabled: Bool
         public var readingGuideDimming: ReadingGuideDimming
         public var keepScreenAwake: Bool
-        /// A long press by default, so a tap on a picture still turns the page.
         public var imageZoomTrigger: ImageZoomTrigger
-        /// Compact previous/next buttons beside the bottom slider that jump between chapters and bookmarks.
         public var showQuickNavigationButtons: Bool
-        /// Retired automatic page-turn interval. Kept in the wire format for older settings,
-        /// backups and sync payloads; current readers never act on it.
+        // Unused by readers; retained in settings, backups and sync payloads for compatibility.
         public var autoPageTurnInterval: Double {
             didSet {
                 autoPageTurnInterval = Self.validatedAutoPageTurnInterval(autoPageTurnInterval)
             }
         }
-        /// Skips decorative symbol runs and divider lines during read-aloud (TTS).
         public var speechSkipSymbols: Bool
-        /// Symbols read-aloud never speaks while `speechSkipSymbols` is on; divider runs are skipped regardless.
         public var speechSkippedCharacters: String {
             didSet { speechSkippedCharacters = Self.normalizedSkippedCharacters(speechSkippedCharacters) }
         }
-        /// Current time in the reading status footer.
         public var showClock: Bool
-        /// Battery level in the reading status footer.
         public var showBattery: Bool
 
         public static let defaultSpeechSkippedCharacters = "★☆◆◇■□▲△▼▽●○◎◈※♡♥♤♠♧♣♩♪♫♬†‡§"
@@ -726,7 +659,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             return min(max(value.rounded(), autoPageTurnIntervalRange.lowerBound), autoPageTurnIntervalRange.upperBound)
         }
 
-        /// Drops whitespace, control characters, and repeats, keeping the first `maxSpeechSkippedCharacters` scalars.
         private static func normalizedSkippedCharacters(_ value: String) -> String {
             var seen = Set<Unicode.Scalar>()
             var result = String.UnicodeScalarView()
@@ -816,15 +748,10 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     public struct Comic: Codable, Sendable, Hashable {
         public var readingDirection: ComicReadingDirection
         public var fitMode: ComicFitMode
-        /// Two-page spreads: never, in landscape / wide layouts only, or always.
         public var spreadMode: ComicSpreadMode
-        /// The first page (the cover) is shown on its own in a spread.
         public var coverPageAlone: Bool
-        /// A page wider than tall (a printed spread) is shown on its own in a spread.
         public var widePageAlone: Bool
-        /// Trims blank page margins detected from the pixels.
         public var marginCropMode: ComicMarginCropMode
-        /// Neighbouring pages use a common crop so page size does not jump while turning.
         public var matchAdjacentCropScale: Bool
         public var imageCorrection: ComicImageCorrectionPreset
 
@@ -844,7 +771,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             self.imageCorrection = imageCorrection
         }
 
-        // `pageFit` is the Stage 1 key ("fitPage" / "fitWidth"); it is only read, never written.
         private enum CodingKeys: String, CodingKey {
             case readingDirection, fitMode, pageFit
             case spreadMode, coverPageAlone, widePageAlone, marginCropMode, matchAdjacentCropScale
@@ -881,9 +807,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         }
     }
 
-    /// PDF layout; zoom itself is per session and not stored.
     public struct PDF: Codable, Sendable, Hashable {
-        /// Nested so the name never clashes with PDFKit's `PDFDisplayMode` in the app.
+        // Nested so the name never clashes with PDFKit's `PDFDisplayMode` in the app.
         public enum DisplayMode: String, Codable, CaseIterable, Sendable {
             case singleContinuous, singlePage, twoUpContinuous, twoUp
 
@@ -917,7 +842,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
 
         public var displayMode: DisplayMode
         public var fitMode: FitMode
-        /// The thumbnail scrubber bar under the page while the chrome is shown.
         public var showsThumbnails: Bool
         public var marginCropMode: MarginCropMode
 
@@ -944,15 +868,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         }
     }
 
-    /// Non-touch reader inputs: volume keys, a game controller, and Back Tap. Everything is off
-    /// by default, also for settings saved before this existed.
     public struct HardwareInput: Codable, Sendable, Hashable {
         public enum GamepadButton: String, Codable, CaseIterable, Sendable {
             case dpadUp, dpadDown, dpadLeft, dpadRight
             case leftShoulder, rightShoulder, leftTrigger, rightTrigger
             case buttonA, buttonB, buttonX, buttonY
 
-            /// D-pad left/right follow the reading direction like the arrow keys do.
             public var isHorizontalDirection: Bool { self == .dpadLeft || self == .dpadRight }
         }
 
@@ -963,18 +884,13 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             .buttonA: .nextPage, .buttonB: .previousPage, .buttonX: .addBookmark, .buttonY: .toggleTTS,
         ]
 
-        /// Volume up turns back and volume down turns forward unless `volumeKeysInverted`.
         public var volumeKeysTurnPages: Bool
         public var volumeKeysInverted: Bool
         public var gamepadEnabled: Bool
-        /// A button without an entry does nothing.
         public var gamepadMapping: [GamepadButton: ReaderRemoteCommand]
         public var backTapEnabled: Bool
         public var backTapSensitivity: BackTapSensitivity
-        /// What a double tap on the back of the device does.
         public var backTapCommand: ReaderRemoteCommand
-        // Allowing remote control is a per-device choice kept outside these synced settings; an
-        // older `bonjourRemoteEnabled` key in synced or restored JSON is ignored.
 
         public init(
             volumeKeysTurnPages: Bool = false, volumeKeysInverted: Bool = false, gamepadEnabled: Bool = false,
@@ -991,7 +907,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             self.backTapCommand = backTapCommand
         }
 
-        /// The command for a pressed button; left/right swap when pages turn right to left.
         public func command(for button: GamepadButton, rightToLeft: Bool) -> ReaderRemoteCommand? {
             guard let command = gamepadMapping[button] else { return nil }
             guard rightToLeft, button.isHorizontalDirection else { return command }
@@ -1002,7 +917,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             }
         }
 
-        /// The page turn for one volume key press.
         public func volumeCommand(louder: Bool) -> ReaderRemoteCommand {
             louder != volumeKeysInverted ? .previousPage : .nextPage
         }
@@ -1014,7 +928,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            // Stored as a string map so the JSON stays an object; unknown buttons or commands are dropped.
+            // String keys keep the persisted JSON an object.
             let mapping = ((try? values.decodeIfPresent([String: LenientElement<String>].self, forKey: .gamepadMapping))
                 ?? nil).map { raw in
                     Dictionary(uniqueKeysWithValues: raw.compactMap { key, value -> (GamepadButton, ReaderRemoteCommand)? in
@@ -1054,28 +968,21 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     public var text: Text
     public var comic: Comic
     public var pdf: PDF
-    /// EPUB and HTML documents; font size, line height, margin, and theme come from `text` and `theme`.
     public var epubRenderMode: EPUBRenderMode
     public var reader: ReaderBehavior
-    /// Colors of the `custom` theme; kept while another theme is chosen.
     public var customColors: CustomThemeColors
-    /// Reader-saved presets, at most `maxUserPresets`, ids unique.
     public var userPresets: [ReadingPreset] {
         didSet { userPresets = Self.normalizedPresets(userPresets) }
     }
     public var speech: Speech
     public var autoScroll: AutoScroll
     public var rsvp: RSVP
-    /// Saved color pairs; keeps the first record per ID, up to `CustomThemePreset.maxPresets`.
     public var customThemePresets: [CustomThemePreset] {
         didSet { customThemePresets = CustomThemePreset.normalized(customThemePresets) }
     }
     public var hardwareInput: HardwareInput
-    /// `fixed` (the default) always shows `theme`; see `displayedTheme(systemIsDark:)`.
     public var themePolicy: ThemePolicy
-    /// The theme shown while the system is dark under `followSystem`.
     public var darkTheme: Theme
-    /// Colors of `darkTheme` when it is `custom`, apart from the light choice's `customColors`.
     public var darkCustomColors: CustomThemeColors
 
     public static let maxUserPresets = 12
@@ -1117,32 +1024,26 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         case speech, autoScroll, rsvp, customThemePresets, hardwareInput, themePolicy, darkTheme, darkCustomColors
     }
 
-    /// Top-level keys of the look and layout a book (or later a series) can set apart from the app
-    /// default; reader behavior, speech, presets, and input settings are always shared.
     static let layeredKeyNames: Set<String> = Set([
         CodingKeys.theme, .themePolicy, .darkTheme, .customColors, .darkCustomColors, .readingMode, .text,
         .epubRenderMode, .comic, .pdf,
     ].map(\.stringValue))
 
-    /// Whether the dark choice is the one shown while the system appearance is (or is not) dark.
     public func showsDarkChoice(systemIsDark: Bool) -> Bool {
         themePolicy == .followSystem && systemIsDark
     }
 
-    /// The theme to draw while the system appearance is (or is not) dark.
     public func displayedTheme(systemIsDark: Bool) -> Theme {
         showsDarkChoice(systemIsDark: systemIsDark) ? darkTheme : theme
     }
 
-    /// The custom colors that go with `displayedTheme(systemIsDark:)`.
     public func displayedCustomColors(systemIsDark: Bool) -> CustomThemeColors {
         showsDarkChoice(systemIsDark: systemIsDark) ? darkCustomColors : customColors
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        // Settings saved before `reader` existed carry the old `scroll` default, which never applied
-        // to EPUB; they move to page turning, the new default. Newer settings keep their choice.
+        // The legacy `.scroll` default did not apply to EPUB; settings without `reader` migrate to `.paged`.
         let isLegacy = !values.contains(.reader)
         let storedMode: ReadingMode = try values.enumValue(forKey: .readingMode, default: .paged)
         let customColors = (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .customColors)) ?? .default
@@ -1154,7 +1055,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             epubRenderMode: try values.enumValue(forKey: .epubRenderMode, default: .richWithImages),
             reader: (try? values.decodeIfPresent(ReaderBehavior.self, forKey: .reader)) ?? ReaderBehavior(),
             customColors: customColors,
-            // One unreadable preset never costs the others.
             userPresets: ((try? values.decodeIfPresent([LenientElement<ReadingPreset>].self, forKey: .userPresets))
                 ?? nil)?.compactMap(\.value) ?? [],
             pdf: (try? values.decodeIfPresent(PDF.self, forKey: .pdf)) ?? PDF(),
@@ -1166,17 +1066,14 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             hardwareInput: (try? values.decodeIfPresent(HardwareInput.self, forKey: .hardwareInput)) ?? HardwareInput(),
             themePolicy: try values.enumValue(forKey: .themePolicy, default: .fixed),
             darkTheme: try values.enumValue(forKey: .darkTheme, default: .dark),
-            // Settings from before the dark choice had its own colors start with the light ones.
             darkCustomColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .darkCustomColors)) ?? nil
         )
     }
 
-    /// The settings with the preset's theme, colors, and typography; see `ReadingPreset.applied(to:)`.
     public func applying(_ preset: ReadingPreset) -> ViewerSettings { preset.applied(to: self) }
 }
 
 extension ViewerSettings.Theme {
-    /// Dark and AMOLED are dark; `custom` is dark when its background is darker than its text.
     public func isDark(custom colors: CustomThemeColors) -> Bool {
         switch self {
         case .light, .sepia: return false
@@ -1194,7 +1091,6 @@ extension ViewerSettings.Theme {
     }
 }
 
-/// Colors of the custom theme as uppercase `#RRGGBB`; invalid input falls back to the default color.
 public struct CustomThemeColors: Codable, Sendable, Hashable {
     public static let defaultBackgroundHex = "#FBFAF7"
     public static let defaultTextHex = "#26221F"
@@ -1217,12 +1113,9 @@ public struct CustomThemeColors: Codable, Sendable, Hashable {
         self.init(backgroundHex: Self.hex(backgroundRGB), textHex: Self.hex(textRGB))
     }
 
-    /// `0xRRGGBB` of `backgroundHex`.
     public var backgroundRGB: UInt32 { Self.rgb(fromHex: backgroundHex) ?? 0 }
-    /// `0xRRGGBB` of `textHex`.
     public var textRGB: UInt32 { Self.rgb(fromHex: textHex) ?? 0 }
 
-    /// Accepts `RGB` or `RRGGBB` with an optional `#` and surrounding whitespace; nil when invalid.
     public static func normalizedHex(_ value: String) -> String? {
         rgb(fromHex: value).map(hex)
     }
@@ -1253,7 +1146,6 @@ public struct CustomThemeColors: Codable, Sendable, Hashable {
     }
 }
 
-/// A named look: theme, custom colors, and typography. Built-ins have fixed ids.
 public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
     public static let maxNameLength = 24
 
@@ -1263,18 +1155,13 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
             if name != oldValue { name = Self.normalizedName(name) }
         }
     }
-    /// The light or (when the theme follows the system) dark theme choice.
     public enum ThemeSlot: String, Codable, Sendable { case light, dark }
 
     public var theme: ViewerSettings.Theme
     public var customColors: CustomThemeColors
     public var text: ViewerSettings.Text
-    /// The choice a saved preset was captured from; nil for built-ins and presets saved before it
-    /// was recorded, which target a choice by the theme's brightness.
     public var capturedSlot: ThemeSlot?
 
-    /// Captures the theme and colors shown while the system is (or is not) dark, the choice they
-    /// came from, and the typography.
     public init(id: UUID = UUID(), name: String, capturing settings: ViewerSettings, systemIsDark: Bool = false) {
         self.init(id: id, name: Self.normalizedName(name), theme: settings.displayedTheme(systemIsDark: systemIsDark),
                   customColors: settings.displayedCustomColors(systemIsDark: systemIsDark), text: settings.text,
@@ -1291,9 +1178,6 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
         self.capturedSlot = capturedSlot
     }
 
-    /// Copies theme, custom colors, and typography; line-break cleanup and TXT chapter rules stay as they were.
-    /// When the theme follows the system, the theme and its colors fill the captured choice (without
-    /// one, the dark choice for a dark theme and the light one otherwise); the other choice stays.
     public func applied(to settings: ViewerSettings) -> ViewerSettings {
         var result = settings
         let slot = capturedSlot ?? (theme.isDark(custom: customColors) ? .dark : .light)
@@ -1320,7 +1204,6 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
         return result
     }
 
-    /// Whether applying the preset would change nothing.
     public func matches(_ settings: ViewerSettings) -> Bool { applied(to: settings) == settings }
 
     public static let builtIns: [ReadingPreset] = [
@@ -1352,7 +1235,6 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
         UUID(uuidString: "5E7A0000-0000-4000-8000-00000000000\(number)")!
     }
 
-    /// Control characters dropped, trimmed, at most `maxNameLength` characters; empty becomes "내 설정".
     public static func normalizedName(_ value: String) -> String {
         normalizedName(value, limit: maxNameLength)
     }
@@ -1385,7 +1267,6 @@ public struct ReadingPreset: Codable, Sendable, Hashable, Identifiable {
 }
 
 extension ViewerSettings.Text {
-    /// The preset typography fields back at their defaults; line-break cleanup and TXT chapter rules stay.
     public func withDefaultTypography() -> ViewerSettings.Text {
         var settings = ViewerSettings()
         settings.text = self
@@ -1396,7 +1277,6 @@ extension ViewerSettings.Text {
     public var hasDefaultTypography: Bool { withDefaultTypography() == self }
 }
 
-/// What a tap on the reading area does.
 public enum ReaderTapAction: Sendable, Equatable {
     case previous, next, toggleChrome
 }
@@ -1405,18 +1285,14 @@ extension ViewerSettings.ReaderBehavior.TapZoneLayout {
     public static let bottomStrip = 0.78
     public static let leftStrip = 0.33
     public static let rightStrip = 0.67
-    /// The center menu box of `topBottom` and `allNext` (exclusive bounds).
     public static let centerBoxX = 0.33...0.67
     public static let centerBoxY = 0.30...0.70
 
-    /// `x` and `y` are normalized to the reading area (0...1, clamped; non-finite reads as 0.5).
-    /// `reversed` swaps previous and next for `leftRight` and `topBottom`.
     public func action(x: Double, y: Double, reversed: Bool) -> ReaderTapAction {
         let x = x.isFinite ? min(max(x, 0), 1) : 0.5
         let y = y.isFinite ? min(max(y, 0), 1) : 0.5
         switch self {
         case .leftRight:
-            // The bottom strip always turns forward; `reversed` swaps only the left and right strips.
             if y >= Self.bottomStrip { return .next }
             if x >= Self.rightStrip { return reversed ? .previous : .next }
             if x <= Self.leftStrip { return reversed ? .next : .previous }
@@ -1435,7 +1311,6 @@ extension ViewerSettings.ReaderBehavior.TapZoneLayout {
     }
 }
 
-/// Decodes to nil instead of failing, so one bad array element is dropped on its own.
 private struct LenientElement<Wrapped: Decodable>: Decodable {
     let value: Wrapped?
 
@@ -1444,20 +1319,16 @@ private struct LenientElement<Wrapped: Decodable>: Decodable {
     }
 }
 
-/// How the EPUB viewer shows a chapter: the book's own markup with its images, or extracted text only.
 public enum EPUBRenderMode: String, Codable, CaseIterable, Sendable, Hashable {
     case richWithImages, textOnly
 }
 
-/// A position in a chapter-based document (EPUB spine item or a single HTML document).
-/// Stored packed in the existing `byteOffset` fields, so the SwiftData schema stays V1.
+// Packs chapter positions into `byteOffset` so the SwiftData schema stays V1.
 public struct EPUBLocation: Sendable, Hashable {
-    /// Positions within a chapter are kept in millionths.
     public static let progressScale: UInt64 = 1_000_000
     public static let maxChapterIndex = 999_999
 
     public let chapterIndex: Int
-    /// Scroll position within the chapter, 0...1.
     public let chapterProgress: Double
 
     public init(chapterIndex: Int, chapterProgress: Double) {
@@ -1478,14 +1349,12 @@ public struct EPUBLocation: Sendable, Hashable {
         UInt64(chapterIndex) * Self.progressScale + Self.units(for: chapterProgress)
     }
 
-    /// The location clamped to an opened document's chapter count.
     public func clamped(chapterCount: Int) -> EPUBLocation {
         guard chapterCount > 0 else { return EPUBLocation(chapterIndex: 0, chapterProgress: 0) }
         guard chapterIndex < chapterCount else { return EPUBLocation(chapterIndex: chapterCount - 1, chapterProgress: 1) }
         return self
     }
 
-    /// Whole-book fraction for library progress labels.
     public func bookFraction(chapterCount: Int) -> Double {
         guard chapterCount > 0 else { return 0 }
         let location = clamped(chapterCount: chapterCount)
@@ -1494,7 +1363,6 @@ public struct EPUBLocation: Sendable, Hashable {
 
     private static func units(for progress: Double) -> UInt64 {
         guard progress.isFinite else { return 0 }
-        // Rounding keeps `init(packed:)` → `packed` exact; the top unit stays inside the chapter.
         return min(UInt64((min(max(progress, 0), 1) * Double(progressScale)).rounded()), progressScale - 1)
     }
 }
@@ -1503,13 +1371,9 @@ public enum ComicReadingDirection: String, Codable, CaseIterable, Sendable, Hash
     case leftToRight, rightToLeft, vertical
 }
 
-/// When comic pages are shown two at a time.
 public enum ComicSpreadMode: String, Codable, CaseIterable, Sendable, Hashable {
-    /// Always one page.
     case single
-    /// Two pages when the view is wider than tall (landscape iPhone, iPad).
     case automatic
-    /// Always two pages.
     case twoPage
 
     public var koreanName: String {
@@ -1520,7 +1384,6 @@ public enum ComicSpreadMode: String, Codable, CaseIterable, Sendable, Hashable {
         }
     }
 
-    /// Whether spreads apply for a view of the given size; vertical (webtoon) reading never spreads.
     public func showsSpreads(viewWidth: Double, viewHeight: Double, direction: ComicReadingDirection) -> Bool {
         guard direction != .vertical else { return false }
         switch self {
@@ -1531,7 +1394,6 @@ public enum ComicSpreadMode: String, Codable, CaseIterable, Sendable, Hashable {
     }
 }
 
-/// How blank comic page margins are trimmed.
 public enum ComicMarginCropMode: String, Codable, CaseIterable, Sendable, Hashable {
     case off, automatic, aggressive
 
@@ -1557,7 +1419,6 @@ public enum ComicFitMode: String, Codable, CaseIterable, Sendable, Hashable {
 }
 
 extension ReadingProgress {
-    /// `byteOffset` keeps the clamped page index even if its screen also shows the final page.
     public init(
         bookID: UUID, pageIndex: Int, pageCount: Int, showsFinalPage: Bool = false, updatedAt: Date = Date()
     ) {
@@ -1587,11 +1448,8 @@ extension ReadingProgress {
         }
     }
 
-    /// Text positions are byte offsets; page positions keep their index and fraction because
-    /// the page count is only known once the document is open (a page needs at least one byte).
     public func validated(format: BookFormat, fileSize: UInt64) -> ReadingProgress {
         if format.usesChapterLocation {
-            // A packed chapter location is unrelated to the file size; only its fields are normalized.
             return ReadingProgress(
                 bookID: bookID, byteOffset: EPUBLocation(packed: byteOffset).packed,
                 fraction: fraction, updatedAt: updatedAt
@@ -1603,7 +1461,6 @@ extension ReadingProgress {
         )
     }
 
-    /// `byteOffset` carries the packed location; `fraction` is the whole-book position.
     public init(bookID: UUID, location: EPUBLocation, chapterCount: Int, updatedAt: Date = Date()) {
         let clamped = location.clamped(chapterCount: chapterCount)
         self.init(
@@ -1642,7 +1499,6 @@ private extension KeyedDecodingContainer {
         return E(rawValue: raw) ?? fallback
     }
 
-    /// A value of the wrong JSON type is treated like an unrecognized one, not as a decode failure.
     func lenientString(forKey key: Key) -> String? {
         (try? decodeIfPresent(String.self, forKey: key)) ?? nil
     }

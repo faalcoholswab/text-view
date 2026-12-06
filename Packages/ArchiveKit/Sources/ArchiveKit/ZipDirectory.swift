@@ -83,10 +83,9 @@ struct ZipDirectory {
                 localOffset = try zip64.sizeOrOffset(header.zipUInt32(at: 42))
                 disk = try zip64.disk(header.zipUInt16(at: 34))
             } catch ZipFileError.shortRead {
-                // These parsers only inspect bytes that the source already returned.
                 throw InvalidDirectoryStructure()
             }
-            // An entry error is terminal only after the whole candidate frames correctly.
+            // Opaque comments can frame a false directory, so entry errors wait for full framing.
             guard entryError == nil else { continue }
             do {
                 try security.countEntry()
@@ -109,8 +108,6 @@ struct ZipDirectory {
                     throw ArchiveOpenError.duplicatePath(path.value)
                 }
                 if path.needsCP437CollisionKey {
-                    // Both decoders use the same bounded input and slash separators.
-                    // Charge again before allocating the alternate component key.
                     try security.chargeNameBytes(UInt64(nameCount))
                     let alternate = try ZipEntryPath.cp437CollisionKey(for: name)
                     if alternate != path.collisionKey, paths.updateValue(path, forKey: alternate) != nil {
@@ -127,7 +124,7 @@ struct ZipDirectory {
                 let usesZip64Sizes = compressed32 == .max || uncompressed32 == .max
                 let descriptorLength = flags & 0x0008 == 0 ? 0 : (usesZip64Sizes ? 20 : 12)
                 let overhead = UInt64(ZipRecord.localHeaderLength + nameCount + descriptorLength)
-                // The central record gives a lower bound because local extras can differ.
+                // Local extras can differ, so the central record gives only a lower bound.
                 let overheadEnd = localOffset + min(overhead, UInt64.max - localOffset)
                 let minimumEnd = overheadEnd + min(compressed, UInt64.max - overheadEnd)
                 let entry: ArchiveEntry? = path.isIgnored ? nil : ArchiveEntry(path: path.value, kind: path.kind)
@@ -146,10 +143,7 @@ struct ZipDirectory {
         }
         try Task.checkCancellation()
         if let entryError { throw entryError }
-        // Keep a count mismatch terminal after budgeting the fully framed directory.
         guard security.entryCount == location.count else { throw ArchiveOpenError.corruptedArchive }
-        // The immediate lexicographic successor is enough to detect an implicit
-        // directory below a file, including canonically equivalent Unicode spellings.
         let ordered = try paths.sorted { lhs, rhs in
             try Task.checkCancellation()
             return lhs.key.lexicographicallyPrecedes(rhs.key)
@@ -181,7 +175,6 @@ struct ZipDirectory {
         self.records = records
     }
 
-    // Only framing failures make the scanner try an earlier end record.
     private struct InvalidDirectoryStructure: Error {}
 
     private struct Location {
@@ -226,8 +219,6 @@ struct ZipDirectory {
             try Task.checkCancellation()
             let step: Int
             if preciseReads > 0 {
-                // Limit speculative I/O for short comments: preceding local data
-                // may be inaccessible on a positional/lazy byte source.
                 preciseReads -= 1
                 let maxStep = Int(min(start - lowerBound, UInt64(length - 1)))
                 let commentLength = Int(end - start - UInt64(length))
@@ -242,7 +233,6 @@ struct ZipDirectory {
             }
             let next = start - UInt64(step)
             let prefix = try input.readBytes(at: next, count: step, before: start)
-            // Retain the 21 bytes needed by an end record straddling two blocks.
             window = prefix + window.prefix(length - 1)
             start = next
         }
@@ -301,7 +291,7 @@ struct ZipDirectory {
                     }
                     return try ZipDirectory(input: input, location: location, limits: limits)
                 } catch is InvalidDirectoryStructure where classicFits {
-                    // The maximum field value can also be a literal in a classic record.
+                    // A saturated classic field can be a literal value, not a Zip64 sentinel.
                 }
             }
         }

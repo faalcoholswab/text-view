@@ -2,7 +2,6 @@ import Foundation
 import GameController
 import ReaderCore
 
-/// Sends game controller presses to the open reader through the button mapping in settings.
 @MainActor
 final class GamepadPageTurner {
     private typealias Button = ViewerSettings.HardwareInput.GamepadButton
@@ -18,7 +17,6 @@ final class GamepadPageTurner {
         guard enabled else { stop(); return }
         guard !isRunning else { return }
         let center = NotificationCenter.default
-        // Both notifications re-read the connected list, so no controller object crosses threads.
         for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { @Sendable [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshControllers() }

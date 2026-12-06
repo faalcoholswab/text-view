@@ -34,7 +34,6 @@ struct RootTabView: View {
     @State private var presentedBookID: UUID?
     @State private var remoteReaderPresented = false
     @State private var visibleReaderID: UUID?
-    /// A book to open once the current reader has closed and its writes are saved.
     @State private var queuedBook: (book: Book, annotation: BookAnnotation?, publicOnly: Bool)?
     @State private var savingReaderSwitch = false
     @State private var openingFresh = false
@@ -46,7 +45,6 @@ struct RootTabView: View {
     private let ecosystemPublisher = EcosystemSnapshotPublisher.shared
     private let readerLaunch = ReaderLaunchCoordinator.shared
     private let launchRestore = ReaderLaunchRestore()
-    /// The last open book is reopened at most once per launch, in the first scene that can.
     @MainActor private static var launchRestoreHandled = false
     @State private var shortcutTTS: ShortcutTTS?
     @State private var webBookmark: WebBookmark?
@@ -54,9 +52,6 @@ struct RootTabView: View {
 
     private enum OnboardingFilesIntent { case dismissingGuide, ready }
 
-    /// The upgrade sheet offered by an import notice, owned by this scene. Set only by the notice's
-    /// button; it becomes visible once that alert has gone away, on the same host (`readerID`:
-    /// the reader cover that showed it, nil for the library), and clears when the sheet is gone.
     private struct ImportUpgrade {
         let feature: ProFeature
         let readerID: UUID?
@@ -274,9 +269,6 @@ struct RootTabView: View {
             .onChange(of: privacyLock.isEnabled) { _, enabled in if !enabled { relockVault() } }
             .onChange(of: privacyLock.isLocked) { _, locked in if locked { relockVault() } }
             .onChange(of: readerCanAccrueTime) { _, _ in updateReadingActivity() }
-            // Open In URLs are received and staged at the scene root (TextViewApp), which stays mounted
-            // while the privacy lock hides this view; queued deliveries are imported once it appears and
-            // the library is writable, so a delivery that arrived while it was not stays queued.
             .onChange(of: incoming.revision, initial: true) { _, _ in importIncoming() }
             .onChange(of: library.canWrite) { _, writable in
                 if writable {
@@ -382,8 +374,6 @@ struct RootTabView: View {
         openBook(book, publicOnly: true)
     }
 
-    /// Reopening the book that was open when the app last went away follows the Spotlight rules:
-    /// library books only, never with the app lock on, and never over another reader or opening.
     private var canRestoreLaunchBook: Bool {
         !Self.launchRestoreHandled && canOpenSpotlightBook && !hasPresentedReader
     }
@@ -391,8 +381,6 @@ struct RootTabView: View {
     private func withLaunchRestore<Content: View>(_ content: Content) -> some View {
         content.task(id: canRestoreLaunchBook) {
             guard canRestoreLaunchBook else { return }
-            // A file, link, shortcut or search result that launched the app arrives just after the
-            // library opens; it comes first.
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled, canRestoreLaunchBook else { return }
             restoreLaunchBook()
@@ -458,9 +446,7 @@ struct RootTabView: View {
         scenePhase == .active && !privacyLock.isLocked && canStartFilesImport && hasFreePresentationSlot
     }
 
-    /// The import dialog would be dropped while another alert, dialog, picker or reader is up, or
-    /// race a reader that is opening or whose cover is still dismissing (`hasPresentedReader`
-    /// stays set until `readerDidDismiss` finishes), or an import upgrade sheet queued or shown.
+    // SwiftUI can drop a dialog if the previous cover is still dismissing.
     private var hasFreePresentationSlot: Bool {
         notice == nil && reading == nil && !choosesImportMode && !importPicker.isActive && !relinkPicker.isActive
             && unavailableOriginalID == nil && !confirmsDiscardPausedShares && accessibleWebBookmark == nil
@@ -475,7 +461,6 @@ struct RootTabView: View {
                       let empty = try? await store.isEmptyForFirstLaunch(),
                       !Task.isCancelled, shouldCheckFirstLaunch, !FirstLaunchOnboarding.isResolved else { return }
                 if !empty {
-                    // Existing installations shouldn't see the guide after later deleting all books.
                     FirstLaunchOnboarding.markResolved()
                 } else {
                     presentOnboarding()
@@ -525,9 +510,6 @@ struct RootTabView: View {
 
     private func withPresentations<Content: View>(_ content: Content) -> some View {
         content
-            // `.item` (not a list of book types) so files with unusual or dynamic types stay selectable;
-            // the extension and content are validated per file during import. Every pick is imported,
-            // including one answering a request that already timed out: this picker has no target.
             .documentPickerSheet(importPicker, contentTypes: [.item], allowsMultipleSelection: true, onDeliver: { _, files in
                 importPicked(files)
             })
@@ -646,7 +628,6 @@ struct RootTabView: View {
         choosesImportMode = true
     }
 
-    /// The notice's upgrade button: queued, not shown, while its alert is still up.
     private func queueImportUpgrade(_ feature: ProFeature, readerID: UUID?) {
         importUpgrade = ImportUpgrade(feature: feature, readerID: readerID)
         // SwiftUI may close the alert before running the button's action.
@@ -658,12 +639,8 @@ struct RootTabView: View {
         showQueuedImportUpgrade(readerID: readerID)
     }
 
-    /// Shows the queued sheet on the host whose alert offered it, if that host is still up and the
-    /// app is not locked; otherwise the offer is dropped.
     private func showQueuedImportUpgrade(readerID: UUID?) {
         guard var upgrade = importUpgrade, !upgrade.isVisible, upgrade.readerID == readerID else { return }
-        // A root offer also yields to a reader that is opening or whose cover is still dismissing,
-        // and to the first-launch guide, which share the root presentation slot.
         let rootSlotFree = readerID != nil
             || (!hasPresentedReader && !openingFresh && openingLinkedID == nil && !showsOnboarding)
         guard readerID == reading?.id, rootSlotFree, !privacyLock.isLocked, scenePhase == .active else {
@@ -680,7 +657,6 @@ struct RootTabView: View {
                 guard let importUpgrade, importUpgrade.isVisible, importUpgrade.readerID == readerID else { return nil }
                 return importUpgrade.feature
             },
-            // Hidden now, but the slot stays reserved until the sheet has fully gone (`onDismiss`).
             set: { if $0 == nil, importUpgrade?.readerID == readerID { importUpgrade?.isVisible = false } }
         )
     }
@@ -712,7 +688,6 @@ struct RootTabView: View {
         }
     }
 
-    /// Imports picked files, already secured in the picker callback, reporting a result per file.
     private func importPicked(_ files: [DeliveredFile]) {
         guard !files.isEmpty else { return }
         tab = .library
@@ -731,7 +706,6 @@ struct RootTabView: View {
             }
             await library.openIfNeeded()
             guard library.canWrite, let store = try? await library.store() else {
-                // Kept, not dropped: imported with the Open In queue once the library is writable.
                 incoming.adopt(files)
                 notice = String(localized: "서재를 열 수 없어 아직 파일을 추가하지 못했어요. 받은 파일은 보관해 두었다가 서재가 열리면 가져와요. 서재 탭에서 다시 열어 보세요.")
                 return
@@ -746,8 +720,6 @@ struct RootTabView: View {
         }
     }
 
-    /// Imports queued Open In deliveries once the library is writable. A delivery stays queued while
-    /// the library cannot be opened, and leaves the queue only after its import finished.
     private func importIncoming() {
         if showsOnboarding, incoming.hasQueuedInteractive { showsOnboarding = false }
         guard incoming.hasQueued, !incoming.isImporting else { return }
@@ -789,11 +761,9 @@ struct RootTabView: View {
         var added: [Book] = []
         var reused = 0
         var errors: [String] = []
-        /// A new book refused for Pro, kept apart from the (truncated) error messages.
         var proFeature: ProFeature?
     }
 
-    /// Imports each file in order; `finished` gets each file's index and outcome once it is done.
     private func importFiles(
         _ files: [DeliveredFile], into store: LibraryStoreActor, showsProgress: Bool,
         finished: (Int, Error?) async -> String?
@@ -830,7 +800,6 @@ struct RootTabView: View {
         }
     }
 
-    /// Resolve a new position only after the previous reader has saved its work.
     private func openBook(_ book: Book, at annotation: BookAnnotation? = nil, publicOnly: Bool = false) {
         guard library.canPresent(book), !publicOnly || !book.isSecretVault else {
             cancelShortcutSpeech(for: book.id)
@@ -868,7 +837,6 @@ struct RootTabView: View {
                 case .failed: break save
                 case .saved: break
                 }
-                // The current reader can report another position while an earlier one is saved.
                 if presentation.model.flushProgressForBookSwitch() { continue }
                 queueBookAfterDismissingReader(book, at: annotation, publicOnly: publicOnly, positionSaved: true)
                 return
@@ -892,7 +860,6 @@ struct RootTabView: View {
         defer { openingFresh = false }
         do {
             let selection = try await library.readerSelection(id, syncRemoteProgress: true)
-            // Another book opened meanwhile; do not close it for this one.
             guard !hasPresentedReader, !publicOnly || !selection.book.isSecretVault else {
                 cancelShortcutSpeech(for: id)
                 return
@@ -991,8 +958,6 @@ struct RootTabView: View {
                 annotation: annotation, bookNavigation: navigation
             )
             reading = presentation
-            // Remembered for the next launch only once it has stayed open, so a book that closes the
-            // app while opening is not reopened every launch.
             let bookID = selection.id
             Task {
                 try? await Task.sleep(for: ReaderLaunchRestore.recordDelay)
@@ -1103,7 +1068,6 @@ struct RootTabView: View {
         let closed = presentedBookID
         if let closed { settings.endReading(bookID: closed) }
         if let closed, shortcutTTS?.bookID == closed, queuedBook?.book.id != closed { shortcutTTS = nil }
-        // A sheet inside the closed cover went with it, possibly without its own `onDismiss`.
         if importUpgrade?.readerID != nil { importUpgrade = nil }
         endReadingActivity()
         Task {
@@ -1144,7 +1108,6 @@ struct RootTabView: View {
     }
 
     private func updateReadingActivity() {
-        // Secret vault reading counts here but never leaves the device through iCloud.
         readingStats.setReadingActive(readerCanAccrueTime, isPrivate: reading?.isSecretVault == true)
     }
 
@@ -1161,22 +1124,15 @@ final class ReaderObstruction {
     var isPresented = false
 }
 
-/// Open In deliveries, staged synchronously when the URL arrives and imported by RootTabView.
-/// A delivery is owned here from arrival until its import finished (`finish`), so one that cannot
-/// be imported yet (library not writable) stays queued instead of being dropped.
 @MainActor
 @Observable
 final class IncomingDocuments {
     struct Item {
         let id = UUID()
-        /// The delivered path for duplicate suppression; nil for deliveries adopted from the picker.
         let key: String?
         let signature: String?
         let file: DeliveredFile
-        /// Told once whether the import succeeded, after the delivery was released.
         var completion: (@MainActor (Bool) -> Void)? = nil
-        /// False for background deliveries (iCloud Drive downloads) that must not switch tabs or
-        /// replace the book being read.
         var opensAfterImport = true
         var sharedDelivery: AppGroupContainer.Delivery? = nil
     }
@@ -1188,7 +1144,6 @@ final class IncomingDocuments {
 
     private(set) var revision = 0
     private(set) var hasPausedSharedImports = false
-    /// Set while RootTabView drains the queue, so two drains never run at once.
     @ObservationIgnored var isImporting = false
     @ObservationIgnored private var queue: [Item] = []
     @ObservationIgnored private var recent: [String: (item: UUID, signature: String?, phase: Phase)] = [:]
@@ -1203,14 +1158,7 @@ final class IncomingDocuments {
     var hasQueued: Bool { !queue.isEmpty }
     var hasQueuedInteractive: Bool { queue.contains { $0.opensAfterImport } }
 
-    /// Call from `onOpenURL`. Non-file URLs are ignored: the app declares no URL scheme, and a host
-    /// such as LiveContainer may forward its own launch URLs. The same file delivered again while
-    /// its first delivery is queued or importing, or within 30 seconds after it succeeded (a
-    /// duplicate scene/host delivery), is dropped instead of racing the first import, whose Inbox
-    /// cleanup would otherwise make the second one fail. After a failure it is accepted again.
-    ///
-    /// `completion`, if given, is called exactly once: with the import's outcome from `finish`, or
-    /// with false right away when the delivery is not queued (not a file, a duplicate, not staged).
+    // Duplicate scene or LiveContainer deliveries can race the first import's Inbox cleanup.
     func receive(_ url: URL, opensAfterImport: Bool = true,
                  completion: (@MainActor (Bool) -> Void)? = nil) {
         guard url.isFileURL else {
@@ -1239,7 +1187,6 @@ final class IncomingDocuments {
         revision &+= 1
     }
 
-    /// Queues picked files that could not be imported yet; they are not duplicate-suppressed.
     func adopt(_ files: [DeliveredFile]) {
         guard !files.isEmpty else { return }
         queue.append(contentsOf: files.map { Item(key: nil, signature: nil, file: $0) })
@@ -1281,7 +1228,6 @@ final class IncomingDocuments {
                 sharedAttempted.insert(delivery.manifest.id)
                 queue.append(Item(key: nil, signature: nil, file: file, opensAfterImport: false, sharedDelivery: delivery))
             }
-            // A discard that finished meanwhile reported a newer paused set.
             if epoch == pausedSharesEpoch { updatePausedShares(scan.paused) }
             if !scan.staged.isEmpty { revision &+= 1 }
         }
@@ -1302,7 +1248,6 @@ final class IncomingDocuments {
         if hasPausedSharedImports != paused { hasPausedSharedImports = paused }
     }
 
-    /// Hands the queued deliveries to the importer; each must come back through `finish`.
     func take() -> [Item] {
         let items = queue
         queue = []
@@ -1310,8 +1255,6 @@ final class IncomingDocuments {
         return items
     }
 
-    /// Releases a delivery whose import finished. A failure clears its suppression so sharing the
-    /// same file again retries it.
     func finish(_ item: Item, error: Error?) async -> String? {
         let succeeded = error == nil
         if item.sharedDelivery == nil { FileImportService.discardDelivery(item.file) }
@@ -1371,7 +1314,6 @@ private struct ReaderObstructionModifier: ViewModifier {
 }
 
 extension View {
-    /// One combined presentation state per viewer, scoped to that reader's cover.
     @MainActor
     func obstructsReading(when isPresented: Bool) -> some View {
         modifier(ReaderObstructionModifier(isPresented: isPresented))

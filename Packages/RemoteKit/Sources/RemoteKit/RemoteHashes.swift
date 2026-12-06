@@ -1,9 +1,7 @@
 import Foundation
 
-/// Pure-Swift digests for HTTP Digest authentication (RFC 7616). Not for anything security-critical
-/// beyond that protocol; MD5 exists only because many servers still offer it.
+// Legacy MD5 is for HTTP Digest interoperability only (RFC 7616).
 enum RemoteHash {
-    /// RFC 1321.
     static func md5(_ message: [UInt8]) -> [UInt8] {
         var a0: UInt32 = 0x6745_2301
         var b0: UInt32 = 0xEFCD_AB89
@@ -60,7 +58,6 @@ enum RemoteHash {
         return digest
     }
 
-    /// FIPS 180-4 SHA-256.
     static func sha256(_ message: [UInt8]) -> [UInt8] {
         var hash: [UInt32] = [
             0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A, 0x510E_527F, 0x9B05_688C, 0x1F83_D9AB, 0x5BE0_CD19,
@@ -139,7 +136,7 @@ enum RemoteHash {
         6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ]
 
-    /// floor(abs(sin(i + 1)) * 2^32), RFC 1321 §3.4, written out so no libm rounding can change it.
+    // RFC 1321 §3.4 constants are literal to avoid libm rounding differences.
     private static let md5K: [UInt32] = [
         0xD76A_A478, 0xE8C7_B756, 0x2420_70DB, 0xC1BD_CEEE, 0xF57C_0FAF, 0x4787_C62A, 0xA830_4613, 0xFD46_9501,
         0x6980_98D8, 0x8B44_F7AF, 0xFFFF_5BB1, 0x895C_D7BE, 0x6B90_1122, 0xFD98_7193, 0xA679_438E, 0x49B4_0821,

@@ -36,7 +36,6 @@ struct PDFOCRPage: Equatable, Sendable {
     }
 }
 
-/// Serializes rasterization and Vision without touching the PDFKit document owned by the viewer.
 actor PDFOCRReflowService {
     static let shared = PDFOCRReflowService()
 
@@ -149,7 +148,6 @@ actor PDFOCRReflowService {
         let identifiers = language.identifiers
         let languages = identifiers.filter(supported.contains)
         let isDefaultGroup = language == .koreanEnglishJapanese
-        // An explicit Chinese choice must not silently degrade to English-only recognition.
         guard !languages.isEmpty, isDefaultGroup || languages.first == identifiers.first else {
             throw RecognitionError.unsupportedLanguages
         }
@@ -207,7 +205,6 @@ actor PDFOCRReflowService {
         return image
     }
 
-    /// Invalidate on replacement or in-place edits without hashing an entire scan for each page.
     private static func fileIdentity(_ url: URL) throws -> String {
         var info = stat()
         guard url.isFileURL, Darwin.lstat(url.path, &info) == 0,
@@ -246,7 +243,6 @@ actor PDFOCRReflowService {
     }
 
     func clearCache() throws {
-        // Fence suspended requests even when there are no disk entries (or deletion fails).
         evictionGeneration &+= 1
         memory.removeAllObjects()
         var failure: Error?
@@ -256,7 +252,6 @@ actor PDFOCRReflowService {
     }
 
     private func clearLegacyCache() {
-        // Retry on later use if file protection temporarily made the directory unavailable.
         if !legacyCacheCleared { try? removeLegacyCache() }
     }
 
@@ -313,7 +308,6 @@ actor PDFOCRReflowService {
             }
             try data.write(to: diskURL, options: [.atomic, .completeFileProtection])
         } catch {
-            // Low storage or file protection must not prevent reading the recognized text.
         }
     }
 }
@@ -326,7 +320,6 @@ private enum PDFOCRLayout {
 
     static func reflow(_ fragments: [Fragment], aspectRatio: CGFloat) -> String {
         guard !fragments.isEmpty else { return "" }
-        // Best effort when Vision recognizes upright vertical runs; do not rotate/re-OCR the page.
         let tall = fragments.filter { $0.box.height > $0.box.width * aspectRatio * 1.5 }
         if tall.count > fragments.count / 2 {
             let cellWidth = median(tall.map(\.box.width))
@@ -338,7 +331,6 @@ private enum PDFOCRLayout {
         return horizontalColumns(fragments).map { paragraphs(in: $0) }.joined(separator: "\n\n")
     }
 
-    /// A clear central gutter lets two columns read top-to-bottom instead of alternating rows.
     private static func horizontalColumns(_ fragments: [Fragment]) -> [[Fragment]] {
         let ordered = fragments.sorted { $0.box.minX < $1.box.minX }
         guard let first = ordered.first else { return [] }
@@ -409,7 +401,6 @@ private enum PDFOCRLayout {
     }
 
     private static func append(_ text: String, to result: inout String) {
-        // Han and kana runs do not need a space at a soft line wrap; Korean and Latin generally do.
         if !isHanOrKana(result.unicodeScalars.last) || !isHanOrKana(text.unicodeScalars.first) {
             result.append(" ")
         }

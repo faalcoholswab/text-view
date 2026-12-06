@@ -8,7 +8,6 @@ extension UTType {
     static let textViewBackup = UTType(exportedAs: "com.local.textview.backup", conformingTo: .archive)
 }
 
-/// Exporting a URL lets Files copy the archive without constructing a FileWrapper from its bytes.
 @MainActor
 struct BackupFilesExporter: UIViewControllerRepresentable {
     let url: URL

@@ -13,22 +13,16 @@ import UIKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-/// An immutable bitmap handed between the main actor, workers and the disk cache.
 struct SRImage: @unchecked Sendable {
     let image: CGImage
 }
 
-/// One page to enhance: the decoded bitmap and the size the screen needs.
 struct ComicSRRequest: Sendable {
     let source: SRImage
-    /// Identifies the page bitmap (book, page, decode target); hashed before touching disk.
     let key: String
-    /// The library book; nil for streamed comics, whose results stay in memory.
     let bookID: UUID?
-    /// False for secret vault books: results stay in memory.
     let persistent: Bool
 
-    /// The book whose disk cache may hold this page, checked again before every write.
     var diskBook: UUID? {
         guard persistent, let bookID, AIPersistenceGuard.allowsDisk(for: bookID) else { return nil }
         return bookID
@@ -37,12 +31,9 @@ struct ComicSRRequest: Sendable {
     let outputHeight: Int
 }
 
-/// How one enhancement request ended.
 enum ComicSROutcome: Sendable {
     case enhanced(SRImage)
-    /// The work gate (heat, Low Power Mode, memory warning) stopped it; worth retrying later.
     case paused
-    /// Disabled, cancelled or failed: the decoded page stays.
     case failed
 }
 
@@ -50,7 +41,6 @@ private struct SRPaused: Error {}
 
 enum ComicSRStatus: Equatable {
     case off
-    /// No model is installed: pages are upscaled and sharpened with Core Image instead.
     case sharpenOnly
     case ready
     case working
@@ -72,17 +62,11 @@ enum ComicSRStatus: Equatable {
     }
 }
 
-/// Super-resolution for low-resolution comic pages. Runs the user's model tile by tile with
-/// overlap feathering (`ReaderAIKit`), one page per lane (1–2 lanes by RAM), pauses while the
-/// device is hot, in Low Power Mode or after a memory warning, and falls back to a Core Image
-/// upscale-and-sharpen when no model is installed. Library pages are kept in a 512 MB LRU disk
-/// cache; secret vault pages only in memory.
 @MainActor
 @Observable
 final class ComicSuperResolutionService {
     static let shared = ComicSuperResolutionService()
 
-    /// Bounds the blended canvas (4 bytes per pixel) of one page.
     nonisolated static let maxCanvasPixels = 16_000_000.0
     private static let memoryEntries = 4
     private static let memoryCooldown: Duration = .seconds(30)
@@ -96,7 +80,6 @@ final class ComicSuperResolutionService {
     @ObservationIgnored private let limiter = AILaneLimiter(
         lanes: SRLanePolicy.lanes(physicalMemory: ProcessInfo.processInfo.physicalMemory)
     )
-    /// Read by tile loops off the main actor between tiles.
     private nonisolated static let pressureFlag = OSAllocatedUnfairLock(initialState: false)
 
     private init() {
@@ -111,7 +94,6 @@ final class ComicSuperResolutionService {
     var hasModel: Bool { OnDemandMLModelStore.shared.hasModel(.superResolution) }
     var gate: SRWorkGate.Decision { Self.gate(for: ReaderPowerPolicy.shared.assessment, memoryPressure: memoryPressure) }
 
-    /// Observed by readers: when work may run again, pages skipped while paused are retried.
     var isRunnable: Bool {
         if case .run = gate { return true }
         return false
@@ -139,8 +121,6 @@ final class ComicSuperResolutionService {
         }
     }
 
-    /// The enhanced page; otherwise the caller keeps the decoded page. `.paused` means the gate
-    /// stopped the job, so the caller should retry once work may run again.
     func enhance(_ request: ComicSRRequest) async -> ComicSROutcome {
         guard isEnabled, request.outputWidth > 0, request.outputHeight > 0 else { return .failed }
         guard case let .run(lanes) = gate else { return .paused }
@@ -154,7 +134,6 @@ final class ComicSuperResolutionService {
             "sr.v1", request.key, loaded?.info.id.uuidString ?? "sharpen", "\(request.outputWidth)x\(request.outputHeight)",
         ])
         if let cached = cachedImage(key) { return .enhanced(cached) }
-        // Only model output is worth disk space; the sharpen fallback is cheap to redo.
         let usesDisk = loaded != nil
         if usesDisk, let book = request.diskBook, let stored = await ComicSRDiskCache.shared.image(for: key, book: book) {
             remember(stored, for: key)
@@ -193,7 +172,6 @@ final class ComicSuperResolutionService {
         return outcome
     }
 
-    /// Settings → clear: both cache tiers.
     func clearCaches() async throws {
         clearMemory()
         try await ComicSRDiskCache.shared.clear()
@@ -212,7 +190,6 @@ final class ComicSuperResolutionService {
     }
 
     private func remember(_ image: SRImage, for key: String) {
-        // An awaited disk read or worker may have finished after the cache was cleared.
         guard !memoryPressure else { return }
         if memory.updateValue(image, forKey: key) == nil { memoryOrder.append(key) }
         while memoryOrder.count > Self.memoryEntries { memory[memoryOrder.removeFirst()] = nil }
@@ -236,9 +213,6 @@ final class ComicSuperResolutionService {
         }
     }
 
-    // MARK: Workers (off the main actor)
-
-    /// Checks the work gate between tiles so the caller can distinguish a pause from a failed tile.
     private nonisolated static func superResolve(_ request: ComicSRRequest, with loaded: LoadedMLModel) throws -> SRImage? {
         let info = loaded.info
         guard let inputName = info.inputName, let outputName = info.outputName,
@@ -279,8 +253,6 @@ final class ComicSuperResolutionService {
         return resized(blended, width: request.outputWidth, height: request.outputHeight).map(SRImage.init)
     }
 
-    /// One model call: the tile (padded with white paper when the page is smaller than the
-    /// model input), returned as RGBA8 rows of the valid `input × scale` region.
     private nonisolated static func runTile(
         _ tile: SRTile, of source: CGImage, model: LoadedMLModel, input: String, output: String,
         constraint: MLImageConstraint, tileWidth: Int, tileHeight: Int, scale: Int
@@ -292,7 +264,6 @@ final class ComicSuperResolutionService {
             guard let context = rgbaContext(width: tileWidth, height: tileHeight, data: nil) else { return nil }
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: tileWidth, height: tileHeight))
-            // Bitmap contexts have a bottom-left origin; the crop goes to the top-left corner.
             context.draw(crop, in: CGRect(x: 0, y: tileHeight - area.height, width: area.width, height: area.height))
             guard let padded = context.makeImage() else { return nil }
             modelInput = padded
@@ -345,7 +316,6 @@ final class ComicSuperResolutionService {
 
     private nonisolated static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
-    /// The fallback without a model: Lanczos upscale plus luminance sharpening.
     nonisolated static func sharpen(_ image: CGImage, width: Int, height: Int) -> CGImage? {
         guard image.width > 0, image.height > 0, width > 0, height > 0 else { return nil }
         let scale = CIFilter.lanczosScaleTransform()
@@ -361,7 +331,6 @@ final class ComicSuperResolutionService {
     }
 }
 
-/// The 512 MB least-recently-used disk cache of enhanced library pages (never vault pages).
 actor ComicSRDiskCache {
     static let shared = ComicSRDiskCache()
 
@@ -379,7 +348,6 @@ actor ComicSRDiskCache {
             .appendingPathComponent("ComicSuperResolution", isDirectory: true)
     }
 
-    /// Once per launch, before first use: pages cached without a book prefix go.
     private nonisolated static let legacyCleanup: Void = {
         if let directory = cacheURL() { try? AIPersistenceGuard.removeLegacyFiles(in: directory) }
     }()
@@ -389,13 +357,10 @@ actor ComicSRDiskCache {
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         else { return nil }
-        // The modification date is the recency the eviction plan sorts by.
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return SRImage(image: image)
     }
 
-    /// Writes only while the book may still use disk (it may have entered the vault since the
-    /// page was enhanced); the final check and the write are one step of `AIPersistenceGuard`.
     func store(_ image: SRImage, for key: String, book: UUID) {
         guard AIPersistenceGuard.allowsDisk(for: book), let directory = Self.directory() else { return }
         let data = NSMutableData()
@@ -416,7 +381,6 @@ actor ComicSRDiskCache {
         try AIPersistenceGuard.removeIfPresent(directory)
     }
 
-    /// Books entering the vault: their enhanced pages go.
     func removeFiles(bookIDs: Set<UUID>) throws {
         guard let directory = Self.cacheURL() else { throw CocoaError(.fileReadUnknown) }
         try AIPersistenceGuard.removeFiles(in: directory, bookIDs: bookIDs)

@@ -1,9 +1,5 @@
-/// Conversions between `String` and UTF-16 code units that read and write the String's UTF-8
-/// storage directly. The generic standard-library paths for non-UTF-8 code units transcode one
-/// scalar at a time through protocol witnesses, which dominated whole-file passes.
+// Generic stdlib UTF-16 paths transcode one scalar at a time and dominated whole-file passes.
 enum TextUnits {
-    /// The same string as `String(decoding: units, as: UTF16.self)`: each unpaired surrogate
-    /// becomes U+FFFD.
     static func string(_ units: ArraySlice<UInt16>) -> String {
         units.withUnsafeBufferPointer { string($0) }
     }
@@ -42,7 +38,6 @@ enum TextUnits {
         }
     }
 
-    /// The same units as `Array(text.utf16)`.
     static func utf16(_ text: String) -> [UInt16] {
         let fast = text.utf8.withContiguousStorageIfAvailable { bytes -> [UInt16] in
             let count = utf16Count(bytes)
@@ -51,29 +46,17 @@ enum TextUnits {
                 var o = 0
                 let n = bytes.count
                 while i < n {
-                    let lead = bytes[i]
-                    if lead < 0x80 {
-                        out[o] = UInt16(lead)
-                        i += 1
-                        o += 1
-                    } else if lead < 0xE0 {
-                        out[o] = UInt16(lead & 0x1F) << 6 | UInt16(bytes[i + 1] & 0x3F)
-                        i += 2
-                        o += 1
-                    } else if lead < 0xF0 {
-                        out[o] = UInt16(lead & 0x0F) << 12 | UInt16(bytes[i + 1] & 0x3F) << 6
-                            | UInt16(bytes[i + 2] & 0x3F)
-                        i += 3
+                    let (width, scalar) = UTF8Input.scalar(in: bytes, at: i)
+                    if width < 4 {
+                        out[o] = UInt16(truncatingIfNeeded: scalar)
                         o += 1
                     } else {
-                        let scalar = UInt32(lead & 0x07) << 18 | UInt32(bytes[i + 1] & 0x3F) << 12
-                            | UInt32(bytes[i + 2] & 0x3F) << 6 | UInt32(bytes[i + 3] & 0x3F)
                         let value = scalar - 0x10000
                         out[o] = UInt16(truncatingIfNeeded: 0xD800 + (value >> 10))
                         out[o + 1] = UInt16(truncatingIfNeeded: 0xDC00 + (value & 0x3FF))
-                        i += 4
                         o += 2
                     }
+                    i += width
                 }
                 initialized = o
             }
@@ -81,14 +64,10 @@ enum TextUnits {
         return fast ?? Array(text.utf16)
     }
 
-    /// `text.utf16.count`, without the breadcrumbs the standard library builds for longer text.
     static func utf16Count(_ text: String) -> Int {
         text.utf8.withContiguousStorageIfAvailable { utf16Count($0) } ?? text.utf16.count
     }
 
-    /// The number of Characters in `units` when that is simply their number: every unit is one
-    /// that never joins a neighbor into a grapheme cluster (no marks, joiners, jamo, surrogates
-    /// or line breaks). Nil when grapheme rules must decide.
     static func simpleCharacterCount(_ units: ArraySlice<UInt16>) -> Int? {
         for unit in units {
             switch unit {
@@ -101,19 +80,35 @@ enum TextUnits {
         return units.count
     }
 
-    /// UTF-16 length of valid UTF-8 (a String's storage).
     static func utf16Count(_ bytes: UnsafeBufferPointer<UInt8>) -> Int {
         var count = 0
         for byte in bytes {
-            // Every scalar has exactly one non-continuation byte; four-byte scalars need a pair.
             if byte & 0xC0 != 0x80 { count += byte >= 0xF0 ? 2 : 1 }
         }
         return count
     }
 }
 
+enum UTF8Input {
+    @inline(__always)
+    static func scalar(in bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> (width: Int, value: UInt32) {
+        let lead = bytes[index]
+        if lead < 0x80 {
+            return (1, UInt32(lead))
+        }
+        if lead < 0xE0 {
+            return (2, UInt32(lead & 0x1F) << 6 | UInt32(bytes[index + 1] & 0x3F))
+        }
+        if lead < 0xF0 {
+            return (3, UInt32(lead & 0x0F) << 12 | UInt32(bytes[index + 1] & 0x3F) << 6
+                | UInt32(bytes[index + 2] & 0x3F))
+        }
+        return (4, UInt32(lead & 0x07) << 18 | UInt32(bytes[index + 1] & 0x3F) << 12
+            | UInt32(bytes[index + 2] & 0x3F) << 6 | UInt32(bytes[index + 3] & 0x3F))
+    }
+}
+
 enum UTF8Output {
-    /// Writes the UTF-8 form of a valid scalar value and returns its length.
     @inline(__always)
     static func write(_ value: UInt32, to out: UnsafeMutableBufferPointer<UInt8>, at o: Int) -> Int {
         if value < 0x80 {

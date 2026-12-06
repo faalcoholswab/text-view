@@ -1,14 +1,12 @@
 import Foundation
 import ReaderCore
 
-/// Kavita's native API: library → series → volume → chapter.
 public struct KavitaClient: RemoteHTTPDownloadLibrary {
     public struct ReadProgress: Codable, Hashable, Sendable {
         public var libraryId: Int
         public var seriesId: Int
         public var volumeId: Int
         public var chapterId: Int
-        /// Kavita's native page value (0-based; page count signifies completion).
         public var pageNum: Int
         public var bookScrollId: String?
 
@@ -159,8 +157,6 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
         _ = try await fetch(request, on: server, missing: .itemNotFound(item.key), maxBytes: 4096, accept: [200, 204])
     }
 
-    /// Saves progress for a chapter even when the user hasn't read it before. The reader endpoint
-    /// supplies the library/series/volume context required by Kavita's progress write.
     public func updateReadProgress(page: Int, bookScrollID: String? = nil, for item: RemoteItem.ID,
                                    on server: RemoteServer) async throws {
         guard page >= 0 else { throw RemoteLibraryError.invalidItem(item.key.remoteDiagnosticKey) }
@@ -215,7 +211,6 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
                                       query: [.init(name: "chapterId", value: String(id))]))
     }
 
-    /// Send this GET through `sendDownloadRequest` to authenticate within the bound Kavita mount.
     public func downloadRequest(for item: RemoteItem.ID, on server: RemoteServer) async throws -> RemoteHTTPRequest {
         let request = try fileRequest(for: item, on: server)
         try binding.require(server, credential: credential)
@@ -283,7 +278,6 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
         guard let credential, !credential.password.isEmpty else { throw RemoteLibraryError.authenticationRequired }
         var request: RemoteHTTPRequest
         if credential.username.isEmpty {
-            // The plugin token exchange takes the key in its query. Never follow a login redirect.
             let url = try api.url(["Plugin", "authenticate"], on: server, query: [
                 .init(name: "apiKey", value: credential.password), .init(name: "pluginName", value: "Text View"),
             ])
@@ -305,7 +299,7 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
         } catch RemoteLibraryError.unexpectedStatus(400) {
             throw RemoteLibraryError.authenticationFailed
         } catch let error as RemoteLibraryError {
-            // A transport diagnostic for this exchange may carry the complete login URL.
+            // The plugin key is in the login URL; transport errors can expose it.
             switch error {
             case .invalidItem, .directoryNotFound, .itemNotFound, .itemIsDirectory:
                 throw RemoteLibraryError.invalidResponse
@@ -368,16 +362,16 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
     }
     private struct SeriesFilter: Encodable {
         struct Statement: Encodable {
-            let comparison = 0 // Equal
-            let field = 19 // Libraries
+            let comparison = 0 // Kavita filter enums: Equal = 0, Libraries = 19, SortName = 1, And = 1.
+            let field = 19
             let value: String
         }
         struct Sort: Encodable {
-            let sortField = 1 // SortName
+            let sortField = 1
             let isAscending = true
         }
         let statements: [Statement]
-        let combination = 1 // And
+        let combination = 1
         let sortOptions = Sort()
     }
     private struct Volume: Decodable {

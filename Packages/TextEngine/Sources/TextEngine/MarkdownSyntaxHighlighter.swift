@@ -1,8 +1,5 @@
 import Foundation
 
-/// Token colouring for fenced code: a single-pass lexer per language (comments, strings,
-/// numbers, keywords, literals, types, function calls, variables / attributes). Output is
-/// escaped XHTML with `<span class="tok-…">` around tokens; the text itself is unchanged.
 public enum SyntaxHighlighter {
     public struct Language: Sendable, Hashable {
         public let name: String
@@ -12,29 +9,20 @@ public enum SyntaxHighlighter {
         let lineComments: [String]
         let blockComment: (open: String, close: String)?
         let quotes: Set<Unicode.Scalar>
-        /// `"""` / `'''` strings.
         let tripleQuotes: Bool
-        /// Backtick strings may span lines (JavaScript templates).
         let multilineBackticks: Bool
         let caseInsensitive: Bool
-        /// Identifiers starting with an uppercase letter are types.
         let capitalizedTypes: Bool
-        /// `$name` / `${…}` variables.
         let dollarVariables: Bool
-        /// `@name` attributes / decorators.
         let atAttributes: Bool
-        /// `#` comments only at a word start (shells).
         let hashCommentsAtWordStart: Bool
-        /// Strings followed by `:` are object keys (JSON).
         let keyStrings: Bool
-        /// `'a` lifetimes rather than strings unless closed right away (Rust).
         let lifetimes: Bool
 
         public static func == (lhs: Language, rhs: Language) -> Bool { lhs.name == rhs.name }
         public func hash(into hasher: inout Hasher) { hasher.combine(name) }
     }
 
-    /// The language a fence info string names (`swift`, `py`, `ts`, `sh`, …), or nil.
     public static func language(named name: String) -> Language? {
         switch name.lowercased() {
         case "swift": return swift
@@ -88,7 +76,6 @@ public enum SyntaxHighlighter {
         while index < s.count {
             guard !html.exceeded else { return }
             let c = s[index]
-            // Comments.
             if let comment = language.lineComments.first(where: { starts($0, at: index) }),
                !language.hashCommentsAtWordStart || index == 0 || isSpace(s[index - 1]) {
                 _ = comment
@@ -105,7 +92,6 @@ public enum SyntaxHighlighter {
                 index = end
                 continue
             }
-            // Strings.
             if language.quotes.contains(c) {
                 if language.lifetimes, c == "'", !isCharLiteral(s, at: index) {
                     let end = identifierEnd(s, from: index + 1)
@@ -124,7 +110,6 @@ public enum SyntaxHighlighter {
                 index = end
                 continue
             }
-            // Numbers.
             if isDigit(c) || (c == "." && index + 1 < s.count && isDigit(s[index + 1])),
                index == 0 || !isIdentifierPart(s[index - 1]) {
                 var end = index + 1
@@ -142,7 +127,6 @@ public enum SyntaxHighlighter {
                 index = end
                 continue
             }
-            // Variables and attributes.
             if language.dollarVariables, c == "$", index + 1 < s.count {
                 var end = index + 1
                 if s[end] == "{" {
@@ -165,7 +149,6 @@ public enum SyntaxHighlighter {
                 index = end
                 continue
             }
-            // Words.
             if isIdentifierStart(c), index == 0 || !isIdentifierPart(s[index - 1]) {
                 let end = identifierEnd(s, from: index)
                 let word = String(String.UnicodeScalarView(s[index..<end]))
@@ -195,8 +178,6 @@ public enum SyntaxHighlighter {
         flushPlain()
     }
 
-    // MARK: Lexing helpers
-
     private static func isSpace(_ c: Unicode.Scalar) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
     private static func isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."9").contains(c) }
 
@@ -212,7 +193,6 @@ public enum SyntaxHighlighter {
         return end
     }
 
-    /// `'a'`, `'\n'`, `'\u{1F600}'`: a Rust char literal rather than a lifetime.
     private static func isCharLiteral(_ s: [Unicode.Scalar], at index: Int) -> Bool {
         guard index + 2 < s.count else { return false }
         if s[index + 1] == "\\" {
@@ -223,7 +203,6 @@ public enum SyntaxHighlighter {
         return s[index + 2] == "'"
     }
 
-    /// The index after the string starting at `index`; an unterminated string ends at the line end.
     private static func stringEnd(_ s: [Unicode.Scalar], at index: Int, language: Language) -> Int {
         let quote = s[index]
         if language.tripleQuotes, index + 2 < s.count, s[index + 1] == quote, s[index + 2] == quote {
@@ -247,8 +226,6 @@ public enum SyntaxHighlighter {
         }
         return s.count
     }
-
-    // MARK: Languages
 
     private static func words(_ text: String) -> Set<String> {
         Set(text.split(separator: " ").map(String.init))

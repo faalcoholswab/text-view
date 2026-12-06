@@ -1,9 +1,6 @@
 import Foundation
 
 public enum EPUBTextExtractor {
-    /// Tolerant HTML/XHTML → text: drops script/style/head/template/noscript…, decodes named and
-    /// numeric entities, block elements and <br> become paragraph breaks ("\n"), whitespace collapsed.
-    /// Checks Task cancellation; stops at maxCharacters.
     public static func plainText(fromMarkup data: Data, maxCharacters: Int = 4_000_000) throws -> String {
         var tokenizer = MarkupTokenizer(data: data, rawTextElements: rawTextElements)
         return try extract(&tokenizer, maxCharacters: maxCharacters).joined(separator: "\n")
@@ -43,7 +40,6 @@ public enum EPUBTextExtractor {
         var paragraphs: [String] = []
         var current = ""
         var pendingSpace = false
-        /// Characters emitted so far, counting one separator between paragraphs.
         var count = 0
         var steps = 0
         var isFull: Bool { count >= maxCharacters }
@@ -75,9 +71,6 @@ public enum EPUBTextExtractor {
             }
         }
 
-        /// `append` for text whose every scalar is a `Character` of its own (a CR LF pair, both
-        /// collapsible, acts the same either way), without grapheme segmentation; kept runs are
-        /// copied whole. Their bounds sit at spaces, so they are `Character` boundaries.
         private mutating func appendIsolatedScalars(_ text: String, preformatted: Bool) throws {
             let scalars = text.unicodeScalars
             var run: String.Index?
@@ -120,9 +113,7 @@ public enum EPUBTextExtractor {
         }
     }
 
-    /// Open skipped elements. The stack is bounded; deeper skipped starts only raise
-    /// `overflow`, which their end tags consume, so hidden content never leaks early.
-    /// Per-name counts make an end tag that closes nothing O(1).
+    // Dropping overflow without tracking it can expose deeply nested hidden text.
     private struct SkipStack {
         static let maxDepth = 256
         private var names: [String] = []
@@ -140,7 +131,6 @@ public enum EPUBTextExtractor {
             open[name, default: 0] += 1
         }
 
-        /// Closes `name` and everything opened inside it; false when nothing was closed.
         mutating func close(_ name: String) -> Bool {
             if overflow > 0, skippedElements.contains(name) {
                 overflow -= 1
@@ -168,7 +158,7 @@ public enum EPUBTextExtractor {
             switch token {
             case .startTag(let tag):
                 let name = tag.localName
-                if name == "body" { _ = skipped.close("head") }  // tolerate an unclosed <head>
+                if name == "body" { _ = skipped.close("head") }
                 if skippedElements.contains(name) || tag.attributes.contains(where: { $0.localName == "data-tv-image-alt" }) {
                     if !tag.selfClosing, !MarkupElement.htmlVoidElements.contains(name) { skipped.push(name) }
                     continue

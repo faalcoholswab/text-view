@@ -4,7 +4,6 @@ import OSLog
 import ReaderCore
 import SwiftData
 
-/// A reserved place in a book's reader write queue; filled once or released (the first call wins).
 @MainActor
 final class ReaderWriteSlot {
     struct Content {
@@ -43,7 +42,6 @@ final class LibrarySession {
     private(set) var status = LibraryStorageStatus.opening
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var writer: LibraryStoreActor?
-    /// Full-catalog reads, off the writer that saves reading progress.
     @ObservationIgnored private var catalogReader: LibraryCatalogReader?
     @ObservationIgnored private var opening: Task<Void, Never>?
     @ObservationIgnored private var catalogRefreshTask: (id: UUID, task: Task<Void, Never>)?
@@ -85,7 +83,6 @@ final class LibrarySession {
     @ObservationIgnored private(set) var lastInventoryScan: ContinuousClock.Instant?
     private(set) var backupPublicationRecoveryPending = false
     private(set) var backupPublicationRecoveryError: String?
-    /// Restored settings or reading stats whose journal is committed but not yet applied.
     private(set) var backupPreferencesPending = false
     @ObservationIgnored private weak var attachedSettings: ViewerSettingsStore?
     @ObservationIgnored private var layerSync: Task<Void, Never>?
@@ -107,8 +104,6 @@ final class LibrarySession {
         let onReachEnd: @MainActor () -> Void
         var reported = false
         var reachedEnd = false
-        /// Paged chapters finish when their settled last page shows (`readerDidDisplayEntireFinalChapter`),
-        /// never from a saved position near the end.
         var completesAtShownEnd = false
     }
 
@@ -139,7 +134,6 @@ final class LibrarySession {
                     let configuration = ModelConfiguration(
                         "TextViewLibrary", schema: schema, groupContainer: .none, cloudKitDatabase: .none
                     )
-                    // Check before the container can create the store, including on an open that fails.
                     let defaults = UserDefaults.standard
                     let onboardingKey = "onboarding.wasExistingInstallation"
                     let existed: Bool
@@ -156,7 +150,6 @@ final class LibrarySession {
                 }.value
                 self.wasExistingInstallation = wasExistingInstallation
                 let (initialInventory, publicationReady) = try await writer.prepareOpening()
-                // A replay failure (no space, locked device) must not keep the library closed.
                 do {
                     try await applyPendingBackupPreferences(using: writer)
                 } catch {
@@ -198,13 +191,10 @@ final class LibrarySession {
         return writer
     }
 
-    /// Hands the books' own viewer settings to the settings store, which writes changes back here.
     private func attachViewerSettingsLayers(using writer: LibraryStoreActor) async {
         await serializedLayerSync { await self.attachLayersNow(using: writer) }
     }
 
-    /// Runs one reconcile-and-apply at a time, in call order: an overlapping one could apply a later
-    /// reconcile that found nothing to move before an earlier one's moves, dropping the edits they carry.
     private func serializedLayerSync(_ body: @escaping @MainActor () async -> Void) async {
         let previous = layerSync
         let task = Task { @MainActor in
@@ -223,7 +213,6 @@ final class LibrarySession {
             let layers: [String: Data]
             let reconciled: ViewerSettingsLayerReconciliation
             if let reconcile {
-                // Reconciling again would find nothing to move and drop the edits this one moved.
                 (layers, reconciled) = (try await writer.viewerSettingsOverrideRows(), reconcile)
             } else {
                 (layers, reconciled) = try await writer.viewerSettingsOverrides()
@@ -241,8 +230,6 @@ final class LibrarySession {
         }
     }
 
-    /// Uncommitted changes in the settings store follow every reconcile, even one that moved nothing:
-    /// a change to a series or folder no book uses any more is dropped there.
     private func reconcileViewerSettingsLayers(using writer: LibraryStoreActor) async {
         await serializedLayerSync { await self.reconcileLayersNow(using: writer) }
     }
@@ -261,16 +248,13 @@ final class LibrarySession {
         }
     }
 
-    /// `using` supplies the writer while the library is still opening.
     func applyPendingBackupPreferences(using openingWriter: LibraryStoreActor? = nil) async throws {
         guard let writer = openingWriter ?? self.writer else { throw LibraryStoreError.unavailable }
-        // A committed restore may have brought books' own settings; the open path loads them itself.
         if openingWriter == nil { await attachViewerSettingsLayers(using: writer) }
         guard let journal = try await writer.committedBackupPreferences() else {
             backupPreferencesPending = false
             return
         }
-        // Stays set if either store fails below, so activation and unlock retry the replay.
         backupPreferencesPending = true
         if let settings = journal.viewerSettings {
             guard let store = attachedSettings, store.applyRestored(settings) else {
@@ -284,7 +268,7 @@ final class LibrarySession {
             do {
                 _ = try await statsStore.applyRestoredBackup(
                     stats, provenance: journal.readingStatsProvenance,
-                    // Decided under the restore's authorization; a relock during replay must not change it.
+                    // Replay uses the restore's authorization, not the current lock state.
                     preservePrivate: journal.preservePrivateReadingStats == true
                 )
             } catch {
@@ -295,7 +279,6 @@ final class LibrarySession {
         backupPreferencesPending = false
     }
 
-    /// Retries a preferences replay that failed while opening (for example, no space or a locked device).
     func retryPendingBackupPreferences() async {
         guard backupPreferencesPending, canWrite else { return }
         do {
@@ -338,7 +321,6 @@ final class LibrarySession {
 
     func canPresent(_ book: Book) -> Bool {
         guard !transferringToVault.contains(book.id), !book.isSecretVault || isVaultUnlocked else { return false }
-        // An old swipe/search result must not still open a row after a vault transfer.
         if let current = catalogRowsByID[book.id] {
             return current.book.isSecretVault == book.isSecretVault
         }
@@ -352,9 +334,6 @@ final class LibrarySession {
         }
     }
 
-    /// Queues a write behind the book's earlier reader writes. A failed write is tried again up to
-    /// `retries` times with a short backoff, but only while no newer write for the book is queued,
-    /// so a superseded position is never written over a newer one.
     func enqueueReaderWrite(
         for id: UUID,
         retries: Int = 0,
@@ -386,9 +365,6 @@ final class LibrarySession {
         readerWrites[id] = PendingReaderWrite(token: token, task: task)
     }
 
-    /// Takes the book's next place in the reader write queue for a write whose content is not known
-    /// yet (a closing viewer's last scroll position). `readerSelection` and `readerDidClose` wait
-    /// for the slot until it is filled and written, released, or `timeout` passes.
     func reserveReaderWrite(for id: UUID, retries: Int = 0, timeout: Duration = .seconds(2)) -> ReaderWriteSlot {
         let slot = ReaderWriteSlot()
         guard canWrite else {
@@ -480,8 +456,6 @@ final class LibrarySession {
         readerCompletion?.completesAtShownEnd = value
     }
 
-    /// A final EPUB/HTML chapter can be read in full without moving its saved scroll position, and a
-    /// paged one ends on its settled last page.
     func readerDidDisplayEntireFinalChapter(for id: UUID) {
         readerDidShowEnd(for: id)
         reportReaderCompletion(for: id, at: Date())
@@ -524,7 +498,6 @@ final class LibrarySession {
     ) async throws -> T {
         let actor = try await store()
         let result = try await operation(actor)
-        // A move, rename, deletion or restore can leave series and folder layers unused or renamed.
         if refresh != .bookmarks { await reconcileViewerSettingsLayers(using: actor) }
         switch refresh {
         case .catalog:
@@ -612,7 +585,6 @@ final class LibrarySession {
             let full = needsFullCatalog || bookIDs.isEmpty
             needsFullCatalog = false
             pendingCatalogBooks.removeAll()
-            // An interrupted pass hands its work back so the next refresh still performs it.
             func rearm() {
                 if full { needsFullCatalog = true }
                 pendingCatalogBooks.formUnion(bookIDs)
@@ -751,8 +723,6 @@ final class LibrarySession {
             : [])
     }
 
-    /// Includes vault books even while locked, so synced and pre-classification finishes can
-    /// be hidden without exposing vault-only catalog rows to Recent.
     var vaultBookIDsForReadingStats: Set<UUID> {
         _ = catalogVersion
         return transferringToVault.union(orderedCatalog.lazy.filter { $0.book.isSecretVault }.map(\.id))
@@ -773,7 +743,7 @@ final class LibrarySession {
 
     private func freshReadContext() -> ModelContext? {
         guard let container else { return nil }
-        // Registered models in an older read context may not reflect an iOS 17 actor save.
+        // SwiftData on iOS 17 can retain stale models after an actor save.
         let context = ModelContext(container)
         context.autosaveEnabled = false
         return context
@@ -909,7 +879,6 @@ extension LibrarySession {
                 try await AppGroupContainer.revokePublications(for: ids)
                 try authorization.check()
                 try Task.checkCancellation()
-                // Evict public derivatives before committing; a failed purge stops the move.
                 aiEntry = try await AIVaultTransition.prepareVaultEntry(ids)
                 try await Task.detached(priority: .utility) {
                     try ConvertedBookStore.removePublicCopies(for: entering)
@@ -920,8 +889,7 @@ extension LibrarySession {
                 }.value
                 try await PDFOCRReflowService.shared.evictThrowing(bookIDs: ids)
                 let withdrawnKeys = Set(enteringCopied.map { CloudSyncBookKey.make(contentSHA256: $0.contentSHA256, bookID: $0.id) })
-                // Saved before the catalog commit so a vault book's statistics are never public;
-                // a move that does not commit undoes it below (and launch reconciles a crash).
+                // Withdraw before commit so vault finishes are never public.
                 statsWithdrawn = true
                 try await persistVaultFinishedBooks(Set(enteringCopied.map(\.id)), withdrawnBookKeys: withdrawnKeys)
                 try authorization.check()
@@ -941,7 +909,6 @@ extension LibrarySession {
             if !unmoved.isEmpty { await sync.cancelVaultOriginRemoval(unmoved) }
             reconcileReadingStatsWithdrawals(only: unmoved)
             if let aiEntry { AIVaultTransition.cancelVaultEntry(aiEntry, for: unmoved) }
-            // The committed vault flag keeps blocking Wi-Fi downloads once the temporary revocation lifts.
             await WiFiTransferVaultAccess.liftDownloadRevocation(revocation)
             await sync.enteringVault(moved)
             await AIVaultTransition.didEnterVault(moved)
@@ -953,7 +920,6 @@ extension LibrarySession {
             if !textIDs.isEmpty { TextPaginationDiskCache.shared.leaveVault(documentIDs: textIDs) }
             await AIVaultTransition.didLeaveVault(Set(changed.map(\.id)))
         }
-        // Keep the preemptive hide in effect until any older in-flight snapshot has finished.
         await refreshCatalogNow()
         if catalogRefreshFailed {
             for book in changed {
@@ -964,7 +930,6 @@ extension LibrarySession {
             orderedRecents = orderedRecents.compactMap { catalogRowsByID[$0.id] }
             publishCatalogScopes()
             catalogVersion += 1
-            // A refreshed catalog reconciles in `applyCatalog`; books that left the vault do it here.
             if !intoVault { reconcileReadingStatsWithdrawals(only: Set(changed.map(\.id))) }
         }
     }
@@ -1036,7 +1001,6 @@ extension LibrarySession {
             if !deleted.isEmpty {
                 attachedSettings?.forgetBooks(deleted)
                 TextChapterBookRules.shared.forgetBooks(deleted)
-                // Converted EPUB copies go with the managed files through the writer's deletion journal.
                 try? await PDFOCRReflowService.shared.evictThrowing(bookIDs: deleted)
                 await AIVaultTransition.didDeleteBooks(deleted)
             }
@@ -1044,11 +1008,7 @@ extension LibrarySession {
         return summary
     }
 
-    /// Undoes reading-statistics withdrawals the catalog no longer backs (see
-    /// `ReadingStatsStore.reconcileVaultWithdrawals`). Without `only`, every public row counts, so a
-    /// withdrawal saved by a move that never committed (failure, relock, crash) or a book that left
-    /// the vault is restored; rows still being moved into the vault are treated as vault books.
-    /// `only` limits restoration to those books, which are not moving any more.
+    // A crash can persist the withdrawal without committing the vault move.
     private func reconcileReadingStatsWithdrawals(only released: Set<UUID>? = nil) {
         guard let attachedReadingStats, attachedReadingStats.mayHaveVaultWithdrawals else { return }
         if let released, released.isEmpty { return }

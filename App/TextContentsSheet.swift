@@ -4,13 +4,10 @@ import TextEngine
 
 @MainActor
 struct TextContentsSheet: View {
-    /// The open book: rules edited here are its own (`TextChapterBookRules`), not the default rules.
     let bookID: UUID
     let contents: TextViewerViewModel.Contents
     let byteOffset: UInt64
-    /// `re:` rules the detector dropped for being too slow.
     var slowRules: [String] = []
-    /// The listed contents are from the previous rules while edited rules are scanned.
     var refreshing = false
     let jump: (UInt64) -> Void
     @Environment(ViewerSettingsStore.self) private var settings
@@ -60,7 +57,6 @@ struct TextContentsSheet: View {
         }
     }
 
-    /// Applying here gives this book rules of its own; the default rules in 보기 설정 stay as they are.
     private var rulesEditor: some View {
         let bookRules = TextChapterBookRules.shared
         let id = bookID
@@ -174,7 +170,6 @@ struct TextContentsSheet: View {
     }
 }
 
-/// Edits a draft of the TXT chapter rules; contents are rescanned only when the draft is applied.
 @MainActor
 struct TextChapterKeywordsEditor: View {
     @Binding private var keywords: String
@@ -212,7 +207,6 @@ struct TextChapterKeywordsEditor: View {
             applyBar
         }
         .onChange(of: keywords) { old, new in
-            // Rules applied elsewhere replace a draft that has no edits of its own.
             if draft == old { draft = new }
         }
     }
@@ -330,11 +324,9 @@ struct TextChapterKeywordsEditor: View {
             }
             return
         }
-        // Some headings end in a period, so only "모든 줄" finds them all; the filtered variant would hide that.
         if rules.contains(TextChapterRulePreset.numberDot.rule) {
             rules.removeAll { $0 == TextChapterRulePreset.numberDotExceptPeriodEnd.rule }
         }
-        // A numbered preset replaces the other numbered ones, as choosing it in the menu does.
         let numbered = Self.numberedVariants.map(\.rule)
         let replaced = rules.contains { numbered.contains($0) } ? numbered.filter { !rules.contains($0) } : []
         draft = TextChapterRules.editing(draft, adding: rules, removing: replaced)

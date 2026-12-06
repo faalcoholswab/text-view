@@ -21,7 +21,6 @@ final class ComicZoomTransformTests: XCTestCase {
         let panel = AIRect(x: 0.25, y: 0.25, width: 0.5, height: 0.25)
         let transform = ComicZoomTransform.focusing(on: panel, imageFrame: imageFrame, viewport: viewport, padding: 20, clampsToImage: false)
         let shown = transform.apply(panel.denormalized(in: imageFrame))
-        // Width-limited: 360 / 200 = 1.8.
         XCTAssertEqual(transform.scale, 1.8, accuracy: 1e-9)
         XCTAssertEqual(shown.width, 360, accuracy: 1e-9)
         XCTAssertEqual(shown.midX, 200, accuracy: 1e-9)
@@ -36,7 +35,6 @@ final class ComicZoomTransformTests: XCTestCase {
         let transform = ComicZoomTransform.focusing(on: panel, imageFrame: imageFrame, viewport: viewport, padding: 12)
         let image = transform.apply(imageFrame)
         let shown = transform.apply(panel.denormalized(in: imageFrame))
-        // Zoomed image is wider than the viewport: it must cover it horizontally.
         XCTAssertGreaterThan(image.width, viewport.width)
         XCTAssertLessThanOrEqual(image.minX, 1e-9)
         XCTAssertGreaterThanOrEqual(image.maxX, viewport.width - 1e-9)

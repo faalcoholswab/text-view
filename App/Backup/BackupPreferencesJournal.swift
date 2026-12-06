@@ -15,8 +15,7 @@ enum BackupPreferencesError: LocalizedError {
     }
 }
 
-/// Durable write-ahead journal for restored settings and reading stats. Written before the
-/// SwiftData commit and cleared only after both stores acknowledge disk persistence.
+// Written before the SwiftData commit; cleared after both stores acknowledge persistence.
 struct BackupPreferencesJournal: Codable, Sendable {
     let id: UUID
     let viewerSettings: ViewerSettings?
@@ -68,7 +67,6 @@ struct BackupPreferencesJournal: Codable, Sendable {
         return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 
-    /// Removes the journal regardless of its contents.
     static func discard() throws {
         let url = try fileURL(create: false)
         guard try LibraryPaths.itemExists(url) else { return }

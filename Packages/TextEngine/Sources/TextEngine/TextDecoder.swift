@@ -48,7 +48,6 @@ enum TextDecoder {
         default: break
         }
         return bytes.withUnsafeBufferPointer { source in
-            // A unit of one to four bytes decodes to at most three UTF-8 bytes per source byte.
             String(unsafeUninitializedCapacity: source.count * 3) { out in
                 var o = 0
                 var index = 0
@@ -70,8 +69,6 @@ enum TextDecoder {
         }
     }
 
-    /// Builds a String from the scalar values `next` reads, each with its source width, writing
-    /// UTF-8 directly instead of appending one scalar at a time.
     private static func utf8String(
         _ bytes: ArraySlice<UInt8>, maximumUTF8PerByte: Int,
         _ next: (UnsafeBufferPointer<UInt8>, Int, Int) -> (value: UInt32, width: Int)

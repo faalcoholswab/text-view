@@ -45,7 +45,6 @@ final class RemoteByteSourceTests: XCTestCase {
             _ = try await opening.value
             XCTFail("Completed a cancelled ZIP read")
         } catch is CancellationError {
-            // The response was never supplied; cancellation had to reach the suspended read.
         }
     }
 
@@ -80,18 +79,15 @@ final class RemoteByteSourceTests: XCTestCase {
             _ = try await opening.value
             XCTFail("Accepted a late result after cancellation")
         } catch is CancellationError {
-            // The bridge must give the caller cancellation, not the late bytes.
         }
     }
 
     func testCancellationBeforeImmediateCallbackFailureWins() async throws {
         let opening = OpeningTask()
         let source = RemoteRandomAccessByteSource(byteCount: 22, read: { _, _ in
-            // Cancel as soon as the async read starts, then fail without suspending or checking.
             opening.cancel()
             throw TransportError.fileChanged
         }, startRead: { body in
-            // Finish the whole read before the bridge gets control back from starting it.
             let finished = DispatchSemaphore(value: 0)
             let job = Task.detached {
                 await body()
@@ -116,7 +112,6 @@ final class RemoteByteSourceTests: XCTestCase {
     }
 }
 
-/// Lets the callback cancel the very task whose blocking worker is waiting for it.
 private final class OpeningTask: @unchecked Sendable {
     private let lock = NSLock()
     private let installed = DispatchSemaphore(value: 0)

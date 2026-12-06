@@ -6,7 +6,6 @@ import UIKit
 @MainActor
 struct WiFiTransferView: View {
     let model: WiFiTransferViewModel
-    /// Onboarding passes false: the first-launch guide never leads into an upgrade sheet.
     var offersProUpsell = true
 
     @Environment(\.dismiss) private var dismiss
@@ -16,7 +15,6 @@ struct WiFiTransferView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Uploading (address + PIN) is free; the QR connection is part of Pro's Wi-Fi download.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private var rowSpacing: CGFloat {
@@ -132,7 +130,7 @@ struct WiFiTransferView: View {
                         .resizable()
                         .scaledToFit()
                         .frame(width: 140, height: 140)
-                        .padding(24) // Keep the white quiet zone in both appearances.
+                        .padding(24)
                         .background(.white)
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("연결 주소 QR 코드")

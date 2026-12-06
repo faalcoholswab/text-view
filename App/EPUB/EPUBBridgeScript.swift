@@ -2,24 +2,14 @@ import CoreGraphics
 import Foundation
 import ReaderCore
 
-/// The app script, injected per document into `WKContentWorld.defaultClient`. Book markup cannot
-/// run script (`allowsContentJavaScript` is off) and cannot see this world's functions or its
-/// message handler; the script only reads the shared DOM, applies the app style, restores and
-/// reports the scroll position, and forwards image taps and chapter-turn keys.
-/// The spread and curl part of the script's layout, beside `EPUBPageLayout`.
 struct EPUBPageTurn: Equatable {
-    /// The narrowest landscape viewport (CSS px) that shows two pages side by side; 0 never.
     let spreadMinimumWidth: Double
-    /// A spread's outer margin and half its gutter (`TextSpreadLayout.spreadSide`).
     let spreadSide: Double
-    /// Turns curl the page away (drawn by the app over the web view) instead of sliding.
     let curl: Bool
 
-    /// `allowsSpread` is the Pro entitlement; spreads apply to paged horizontal text only.
     @MainActor
     init(settings: ViewerSettings, textScale: Double, allowsSpread: Bool, reduceMotion: Bool) {
         let text = settings.text
-        // The same text size as the style's CSS.
         let fontSize = max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1))
         let spreads = allowsSpread && text.pageSpread == .automatic && settings.readingMode == .paged
             && !text.writingDirection.turnsPagesRightToLeft
@@ -31,13 +21,10 @@ struct EPUBPageTurn: Equatable {
         ) == .curl
     }
 
-    /// Whether a viewport of `size` shows spreads, as the app script decides for any reflowable
-    /// chapter (a fixed-layout or SVG chapter alone stays single).
     func showsSpread(in size: CGSize) -> Bool {
         spreadMinimumWidth > 0 && size.width > size.height && Double(size.width) >= spreadMinimumWidth
     }
 
-    /// `style`'s layout object with these keys added.
     func layoutObject(_ style: EPUBReaderStyle) -> [String: Any] {
         style.layout.object.merging([
             "spreadMinimumWidth": spreadMinimumWidth, "spreadSide": spreadSide, "curl": curl
@@ -45,6 +32,7 @@ struct EPUBPageTurn: Equatable {
     }
 }
 
+// Book markup cannot see the app script or handler in `WKContentWorld.defaultClient`.
 enum EPUBBridgeScript {
     static func source(
         token: Int, style: EPUBReaderStyle, pageTurn: EPUBPageTurn, target: EPUBScrollTarget, pageKeys: [String: Bool],

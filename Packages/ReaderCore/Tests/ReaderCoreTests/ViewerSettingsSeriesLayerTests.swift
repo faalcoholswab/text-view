@@ -14,8 +14,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         return ViewerSettingsOverride(capturing: edited, over: ViewerSettings())
     }
 
-    // MARK: Which layers a book has
-
     func testABooksSeriesComesBeforeItsFolderAndBothBeforeTheBook() {
         XCTAssertEqual(
             ViewerSettingsScope.layers(bookID: bookID, seriesTitle: "One  Piece", folderID: folderID),
@@ -33,8 +31,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         XCTAssertEqual(ViewerSettingsScope.book(bookID).storageKey, "book:" + bookID.uuidString)
         XCTAssertNil(ViewerSettingsScope(storageKey: "folder:not-a-uuid"))
     }
-
-    // MARK: Resolution order
 
     func testTheBookWinsOverItsSeriesWhichWinsOverTheDefault() {
         var defaults = ViewerSettings()
@@ -98,8 +94,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         XCTAssertEqual(resolution.defaults.text.fontSize, 20)
         XCTAssertTrue(resolution.layers[0].override.isEmpty)
     }
-
-    // MARK: Lifecycle
 
     private let onePiece = ViewerSettingsScope.series("onepiece").storageKey
 
@@ -169,8 +163,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         XCTAssertEqual(plan.members[onePiece], [bookID])
     }
 
-    // MARK: Uncommitted changes across a reconcile
-
     func testAPendingSeriesEditFollowsTheSeriesRename() {
         let books = [Placement(bookID: bookID, seriesTitle: "One Piece (Color)", folderID: nil)]
         let plan = ViewerSettingsLayerLifecycle.plan(layers: [onePiece: [bookID]], books: books)
@@ -211,8 +203,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         XCTAssertNil(followed.layers[folder])
     }
 
-    // MARK: Restore
-
     func testARestoreOnlyBringsGroupLayersItsPermittedBooksUse() {
         let vaultOnly = ViewerSettingsScope.series("diary").storageKey
         let folder = ViewerSettingsScope.folder(folderID).storageKey
@@ -222,8 +212,6 @@ final class ViewerSettingsSeriesLayerTests: XCTestCase {
         XCTAssertEqual(Set(ViewerSettingsLayerLifecycle.restorableGroups(groups, usedBy: permitted).keys), [onePiece])
         XCTAssertTrue(ViewerSettingsLayerLifecycle.restorableGroups(groups, usedBy: []).isEmpty)
     }
-
-    // MARK: Backups
 
     func testBackupsCarrySeriesAndFolderLayersAndOlderBackupsHaveNone() throws {
         var snapshot = LibraryBackupSnapshot(books: [], viewerSettings: ViewerSettings())

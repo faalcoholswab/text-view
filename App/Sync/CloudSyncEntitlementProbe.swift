@@ -4,28 +4,19 @@ import Foundation
 import MachO
 import ReaderCore
 
-/// What the running build may do with iCloud, for the verified account.
 struct CloudSyncCapabilities: Equatable, Sendable {
     let containerIdentifier: String
-    /// `CKCurrentUserDefaultName` record name: the account persisted sync state belongs to.
     let accountRecordName: String
-    /// The archived `ubiquityIdentityToken` when iCloud Drive (the ubiquity container) is usable;
-    /// book-file work is bound to it.
     let ubiquityToken: Data?
 
     var supportsDrive: Bool { ubiquityToken != nil }
 }
 
-/// Result of `CloudSyncEntitlementProbe`; only `.available` allows creating the sync engine.
 enum CloudSyncAvailability: Equatable, Sendable {
     case checking
-    /// No usable distribution signature (CI build, ad-hoc or self-signed sideload, simulator).
     case unsignedBuild
-    /// Running inside another app's process (LiveContainer and similar hosts).
     case hostedContainer
-    /// Signed, but without the iCloud (CloudKit) capability for this app's container.
     case missingEntitlement
-    /// Signed with CloudKit but without push notifications, which `CKSyncEngine` requires.
     case missingPushEntitlement
     case notSignedIn
     case restricted
@@ -83,16 +74,7 @@ enum CloudSyncAvailability: Equatable, Sendable {
     }
 }
 
-/// Decides whether CloudKit may be touched. `CKContainer(identifier:)` raises an Objective-C
-/// exception (an uncatchable crash) in a process without the iCloud entitlement, which is the
-/// normal case for the unsigned CI build and inside LiveContainer. So, in order:
-///
-/// 1. Plain file and process inspection: the running image must be this bundle's executable,
-///    distribution-signed (not ad-hoc) with DER entitlements granting CloudKit for the container
-///    and `aps-environment`; an embedded provisioning profile, when present, must agree.
-/// 2. Only then a `CKContainer` and `accountStatus()`, the supported signed-in preflight.
-/// 3. Only for `.available`: the account's user record (binds persisted state) and, off the main
-///    thread, the iCloud Drive token and ubiquity container.
+// `CKContainer(identifier:)` raises an Objective-C exception without the iCloud entitlement.
 enum CloudSyncEntitlementProbe {
     static let containerIdentifier = "iCloud.com.local.textview"
 
@@ -103,7 +85,6 @@ enum CloudSyncEntitlementProbe {
         case let .failed(status): return status
         case let .passed(drive): driveEntitled = drive
         }
-        // Safe only now: the process is signed with the CloudKit entitlement for this container.
         let container = CKContainer(identifier: containerIdentifier)
         let status: CKAccountStatus
         do { status = try await container.accountStatus() } catch { return .couldNotDetermine }
@@ -127,28 +108,22 @@ enum CloudSyncEntitlementProbe {
         ))
     }
 
-    /// The archived iCloud Drive identity of the signed-in account; nil when iCloud Drive is off.
     static func currentUbiquityToken() -> Data? {
         guard let token = FileManager.default.ubiquityIdentityToken else { return nil }
         return try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: false)
     }
 
     private enum LocalResult: Sendable {
-        /// Signed for CloudKit; the associated value says whether iCloud Drive is entitled too.
         case passed(Bool)
         case failed(CloudSyncAvailability)
     }
 
-    /// Blocking I/O (executable, profile): never on the main thread.
     private static func localChecks() -> LocalResult {
         #if targetEnvironment(simulator)
-        // Simulator builds are not distribution-signed; treat as unsigned.
         return .failed(.unsignedBuild)
         #else
         guard let executable = Bundle.main.executableURL, let bundleID = Bundle.main.bundleIdentifier,
               let running = RunningImage.main() else { return .failed(.unsignedBuild) }
-        // A host such as LiveContainer loads this app's binary into its own process, whose
-        // entitlements are the host's.
         guard let bundlePath = canonicalPath(executable.path), bundlePath == canonicalPath(running.path) else {
             return .failed(.hostedContainer)
         }
@@ -163,9 +138,7 @@ enum CloudSyncEntitlementProbe {
               ProvisioningProfile.matchesApplicationIdentifier(applicationID, bundleID: bundleID) else {
             return .failed(.unsignedBuild)
         }
-        // Development, Ad-Hoc and Enterprise builds carry embedded.mobileprovision; App Store and
-        // TestFlight builds do not (Apple strips it when re-signing). When present it must be valid
-        // and authorize what the signature claims.
+        // Apple strips the embedded profile when re-signing for App Store or TestFlight.
         let profile: ProvisioningProfile?
         if Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") != nil {
             guard let loaded = ProvisioningProfile.load(bundleID: bundleID) else { return .failed(.unsignedBuild) }
@@ -194,14 +167,12 @@ enum CloudSyncEntitlementProbe {
     }
 }
 
-/// The process's main image as dyld loaded it: path and the CPU type of the running slice.
 private struct RunningImage {
     let path: String
     let cpuType: Int32
     let cpuSubtype: Int32
 
     static func main() -> RunningImage? {
-        // dyld's image 0 is the main executable.
         guard _dyld_image_count() > 0, let header = _dyld_get_image_header(0), let name = _dyld_get_image_name(0) else {
             return nil
         }
@@ -209,9 +180,6 @@ private struct RunningImage {
     }
 }
 
-// MARK: Provisioning profile
-
-/// `embedded.mobileprovision`: a CMS envelope around an XML plist. Absent in unsigned builds.
 private struct ProvisioningProfile {
     let entitlements: [String: Any]
 

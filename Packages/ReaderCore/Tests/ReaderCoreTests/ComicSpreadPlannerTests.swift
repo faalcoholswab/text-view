@@ -30,7 +30,6 @@ final class ComicSpreadPlannerTests: XCTestCase {
     }
 
     func testWideMiddlePageStandsAloneAndPairingRealigns() {
-        // Page 3 is a printed spread: page 2 has no partner before it, page 4 opens a new pair.
         let ratios: [Double?] = [0.7, 0.7, 0.7, 1.4, 0.7, 0.7, 0.7]
         XCTAssertEqual(pages(plan(7, ratios: ratios)), [[0], [1, 2], [3], [4, 5], [6]])
         let afterOdd: [Double?] = [0.7, 0.7, 1.4, 0.7, 0.7]

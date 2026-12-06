@@ -5,11 +5,9 @@ public enum ReadingStatsBackupProvenance: String, Codable, Hashable, Sendable {
 }
 
 public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
-    /// Organization, reading stats, theme presets and archive member paths are additive
-    /// keys: older app versions can still read the V1 JSON and skip keys they don't recognize.
+    // Add only optional keys: older app versions still read this V1 JSON.
     public static let currentVersion = 1
 
-    /// On restore, match by bookID first, then by (title, fileSizeBytes).
     public struct BookEntry: Codable, Hashable, Sendable {
         public var bookID: UUID
         public var title: String
@@ -17,10 +15,7 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
         public var preferredEncodingID: String?
         public var progress: ReadingProgress?
         public var bookmarks: [Bookmark]
-        /// Absent in Stage 1 backups, which only contained text; positions are only
-        /// meaningful for a book of the same format (byte offset vs. page index).
         public var format: BookFormat
-        // Absent in backups written before library organization; they decode with the `Book` defaults.
         public var contentSHA256: String?
         public var folderID: UUID?
         public var tagIDs: [UUID]
@@ -30,11 +25,8 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
         public var isSecretVault: Bool
         public var storageMode: BookStorageMode
         public var customVoiceID: String?
-        /// Relative ZIP member path in a full `.tvbackup` archive; nil for a JSON-only backup.
-        /// Archive readers must validate this untrusted path before extracting any files.
+        // Untrusted archive path: validate before extracting.
         public var archiveFilePath: String?
-        /// The book's own viewer settings (`ViewerSettingsScope.book`); nil when it uses the app
-        /// default, and absent in backups written before per-book settings.
         public var viewerSettingsOverride: ViewerSettingsOverride?
 
         public init(
@@ -88,26 +80,20 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
                 seriesIndex: try values.decodeIfPresent(Double.self, forKey: .seriesIndex),
                 author: try values.decodeIfPresent(String.self, forKey: .author),
                 isSecretVault: try values.decodeIfPresent(Bool.self, forKey: .isSecretVault) ?? false,
-                // A storage mode from a newer app version reads as the default, like `Book`.
                 storageMode: ((try? values.decodeIfPresent(BookStorageMode.self, forKey: .storageMode)) ?? nil) ?? .copied,
                 customVoiceID: try values.decodeIfPresent(String.self, forKey: .customVoiceID),
                 archiveFilePath: try values.decodeIfPresent(String.self, forKey: .archiveFilePath),
-                // Unreadable book settings never cost the rest of the backup.
                 viewerSettingsOverride: (try? values.decodeIfPresent(ViewerSettingsOverride.self, forKey: .viewerSettingsOverride)) ?? nil
             )
         }
     }
 
-    /// A book a full archive lists without its file, and why the export could not include it.
     public struct MissingBookFile: Codable, Hashable, Sendable {
         public enum Reason: String, Codable, Hashable, Sendable {
-            /// The original could not be opened or read (e.g. a linked file that is gone or not downloaded).
             case unavailable
-            /// The file no longer matched its recorded size or digest while it was copied.
             case changed
 
             public init(from decoder: Decoder) throws {
-                // A reason from a newer app version still reads as a missing file.
                 self = Reason(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
             }
         }
@@ -130,29 +116,18 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
     public var folders: [BookFolder]
     public var tags: [BookTag]
     public var collections: [BookCollection]
-    /// `bookID` refers to `BookEntry.bookID`, which may differ from the matched book's ID on restore.
+    // Backup entry ID; it may differ from the matched local book ID.
     public var annotations: [BookAnnotation]
-    /// Nil when the backup did not include reading history.
     public var readingStats: ReadingStats?
-    /// Absent for mixed-vault snapshots and older backups whose daily counters have no provenance.
     public var readingStatsProvenance: ReadingStatsBackupProvenance?
-    /// Optional standalone preset payload. Nil leaves `viewerSettings.customThemePresets` as the
-    /// only preset source; an explicit empty list is preserved separately from an absent key.
     public var customThemePresets: [CustomThemePreset]?
-    /// Full archives only: books listed without a file. Absent in JSON backups and in archives
-    /// written before it was recorded; `archiveMissingBookIDs` covers those too.
     public var missingBookFiles: [MissingBookFile]?
-    /// Series and folder viewer settings layers by `ViewerSettingsScope.storageKey`, only those
-    /// the backup's books use; book layers travel in `BookEntry.viewerSettingsOverride`. Empty in
-    /// older backups.
     public var groupViewerSettings: [String: ViewerSettingsOverride] = [:]
 
-    /// Books in a full archive that carry no file (every archived book records its member path).
     public var archiveMissingBookIDs: [UUID] {
         books.lazy.filter { $0.archiveFilePath == nil }.map(\.bookID)
     }
 
-    /// A full archive that contains the file of every book it lists.
     public var isCompleteArchive: Bool { books.allSatisfy { $0.archiveFilePath != nil } }
 
     public init(
@@ -199,7 +174,6 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
         customThemePresets = try values.decodeIfPresent([CustomThemePreset].self, forKey: .customThemePresets)
         // Informational only; a malformed list must not make the backup unrestorable.
         missingBookFiles = (try? values.decodeIfPresent([MissingBookFile].self, forKey: .missingBookFiles)) ?? nil
-        // Unreadable layers never cost the rest of the backup.
         groupViewerSettings = ((try? values.decodeIfPresent(
             [String: ViewerSettingsOverride].self, forKey: .groupViewerSettings
         )) ?? nil) ?? [:]

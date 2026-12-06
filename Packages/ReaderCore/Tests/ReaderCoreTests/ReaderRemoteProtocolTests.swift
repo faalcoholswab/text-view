@@ -10,7 +10,6 @@ private final class TestClock: @unchecked Sendable {
     func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
 }
 
-/// Returns the queued values in order, then repeats the last one.
 private final class TestRandom: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Int]
@@ -25,8 +24,6 @@ private final class TestRandom: @unchecked Sendable {
     }
 }
 
-/// Distinct, predictable bytes: each call continues counting where the last one stopped.
-/// `failing` makes every call return too few bytes, like a failed secure random source.
 final class TestBytes: @unchecked Sendable {
     private let lock = NSLock()
     private var next: UInt8 = 1
@@ -74,7 +71,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         return id
     }
 
-    /// An admitted connection whose TLS handshake and `resume` hello completed with the known pairing.
     private func authenticated(_ session: inout ReaderRemoteHostSession) throws -> Int {
         let id = try admit(&session)
         XCTAssertTrue(session.handshakeSucceeded(id))
@@ -83,7 +79,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         return id
     }
 
-    /// A connection whose key TLS rejected (a wrong PIN), then closed. Returns whether the PIN changed.
     @discardableResult
     private func failHandshake(_ session: inout ReaderRemoteHostSession) throws -> Bool {
         let id = try admit(&session)
@@ -92,7 +87,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         return rotated
     }
 
-    /// A handshake that ended without a verdict on the PIN (network failure, timeout), then closed.
     private func abandonHandshake(_ session: inout ReaderRemoteHostSession) throws {
         let id = try admit(&session)
         session.handshakeAbandoned(id)
@@ -126,8 +120,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
             status: { current }
         )
     }
-
-    // MARK: Framing
 
     func testFrameRoundTripsEveryClientMessage() throws {
         let messages: [ReaderRemoteClientMessage] = [
@@ -184,10 +176,8 @@ final class ReaderRemoteProtocolTests: XCTestCase {
     }
 
     func testMalformedPayloadsDoNotDecode() {
-        // Includes the PIN message of the plaintext draft, which no longer exists.
         let payloads = [
             "{}", "not json", #"{"type":"command","command":"launchMissiles"}"#, #"{"type":"authenticate","pin":"1234"}"#,
-            // A pairing key or PIN proof must be exactly 32 bytes.
             #"{"type":"resume","pairing":"\#(knownPairingID)","proof":"AAEC"}"#,
             #"{"type":"pair"}"#, #"{"type":"pair","name":"iPad"}"#, #"{"type":"pair","name":"iPad","proof":"AAEC"}"#,
             #"{"type":"pairV2","name":"iPad"}"#,
@@ -217,8 +207,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         }
     }
 
-    // MARK: Session
-
     func testPINIsFourDigitsWithLeadingZeros() {
         var (session, _) = makeSession(pins: [7])
         XCTAssertEqual(session.pin, "")
@@ -236,7 +224,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
 
         XCTAssertTrue(session.handshakeSucceeded(id))
         XCTAssertEqual(session.state(of: id), .awaitingHello)
-        // Without the hello naming its key, a TLS peer gets nothing done.
         let beforeHello = try send(.command(.nextPage), to: &session, from: id) { performed.append($0) }
         XCTAssertEqual(beforeHello, .init(replies: [.error(.malformedMessage)], closesConnection: true))
         XCTAssertEqual(session.state(of: id), .closing)
@@ -249,12 +236,9 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         let response = try send(.command(.nextPage), to: &session, from: paired) { performed.append($0) }
         XCTAssertEqual(response.replies, [.ack(command: .nextPage, outcome: .performed, status: readerStatus)])
         XCTAssertEqual(performed, [.nextPage])
-        // A second hello on an authenticated connection is a protocol error.
         let again = try send(.resume(pairingID: knownPairingID, proof: knownSecret), to: &session, from: paired)
         XCTAssertEqual(again, .init(replies: [.error(.malformedMessage)], closesConnection: true))
     }
-
-    // MARK: Pairing
 
     func testPINKeyIsAcceptedOnlyWhileThePairingWindowIsOpen() {
         var (session, clock) = makeSession()
@@ -305,7 +289,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         ))
         XCTAssertNotEqual(keys.secret, knownSecret)
 
-        // Provisional until the remote's first verified resume: accepted for TLS, not yet paired.
         XCTAssertNil(session.pairings.pairing(id: issued))
         let pairing = try XCTUnwrap(session.acceptedKeys.pairings.first { $0.id == issued })
         XCTAssertEqual(pairing.name, "Kim's iPhone")
@@ -314,12 +297,10 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.state(of: id), .closing)
         let refused = try send(.requestStatus, to: &session, from: id)
         XCTAssertEqual(refused, .init(replies: [], closesConnection: true))
-        // One PIN entry pairs one remote, and the new key is accepted from now on.
         XCTAssertNil(session.pairingWindowRemaining)
         XCTAssertNil(session.acceptedKeys.pin)
         XCTAssertEqual(session.acceptedKeys.pairings.map(\.id), [knownPairingID, issued])
 
-        // The remote's next connection resumes with the issued key.
         session.closeConnection(id)
         let next = try admit(&session)
         session.handshakeSucceeded(next)
@@ -339,7 +320,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.consecutiveFailures, 0)
         session.closeConnection(id)
 
-        // An expired window is refused even before the host has closed it.
         session.openPairingWindow()
         clock.advance(ReaderRemoteHostSession.pairingWindowDuration + 1)
         id = try admit(&session)
@@ -348,7 +328,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(response.replies, [.error(.pairingUnavailable)])
         session.closeConnection(id)
 
-        // A failed random source issues nothing.
         bytes.failing = true
         session.openPairingWindow()
         id = try admit(&session)
@@ -364,7 +343,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         session.openPairingWindow()
         let attacker = try admit(&session)
         XCTAssertTrue(session.handshakeSucceeded(attacker))
-        // Holds a valid pairing secret (so TLS could succeed), not the 4-digit PIN.
         let response = try send(enrollment("Shadow", proof: knownSecret), to: &session, from: attacker)
         XCTAssertEqual(response, .init(replies: [.error(.pairingRejected)], closesConnection: true))
         XCTAssertNil(response.issuedPairingID)
@@ -388,13 +366,11 @@ final class ReaderRemoteProtocolTests: XCTestCase {
             clock.advance(try XCTUnwrap(session.lockoutRemaining))
         }
         XCTAssertEqual(session.pin, "5678")
-        // An unknown pairing ID fails the same way.
         let id = try admit(&session)
         session.handshakeSucceeded(id)
         let unknown = try send(.resume(pairingID: String(repeating: "cd", count: 16), proof: knownSecret), to: &session, from: id)
         XCTAssertEqual(unknown.replies, [.error(.pairingRejected)])
         XCTAssertEqual(session.consecutiveFailures, 6)
-        // The pairings themselves stay.
         XCTAssertEqual(session.pairings.pairings, [knownPairing])
     }
 
@@ -427,14 +403,12 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertNil(session.pairings.pairing(id: knownPairingID))
         XCTAssertFalse(session.handshakeSucceeded(pending))
         XCTAssertEqual(session.revokePairing(knownPairingID), [])
-        // The revoked remote cannot come back with its old key.
         for id in [known, pending] { session.closeConnection(id) }
         let retry = try admit(&session)
         session.handshakeSucceeded(retry)
         let refused = try send(.resume(pairingID: knownPairingID, proof: knownSecret), to: &session, from: retry)
         XCTAssertEqual(refused.replies, [.error(.pairingRejected)])
         session.closeConnection(retry)
-        // A new PIN does not unpair anyone.
         session.openPairingWindow()
         XCTAssertNotNil(session.pairings.pairing(id: issued))
         XCTAssertEqual(session.state(of: newcomer), .authenticated)
@@ -503,7 +477,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
             PairingV2Fixture.grant(hostID: "bad", pairingID: knownPairingID), secret: knownSecret, hostName: "x", at: Date()
         ))
 
-        // Re-pairing replaces the stored key; a late rejection of the old one keeps the new one.
         let newID = String(repeating: "cd", count: 16)
         pairings.accept(
             PairingV2Fixture.grant(hostID: testHostID, pairingID: newID),
@@ -556,7 +529,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
             XCTAssertFalse(text.contains("65, 66, 67"), text)
         }
 
-        // A resumed connection's status says nothing about pairings.
         var (session, _) = makeSession()
         let id = try authenticated(&session)
         let response = try send(.requestStatus, to: &session, from: id)
@@ -573,12 +545,10 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertFalse(ReaderRemotePairing.constantTimeEquals(a, Data([9, 2, 3, 4])))
         XCTAssertFalse(ReaderRemotePairing.constantTimeEquals(a, Data([1, 2, 3])))
         XCTAssertTrue(ReaderRemotePairing.constantTimeEquals(Data(), Data()))
-        // Slices with non-zero start indices compare by content.
         XCTAssertTrue(ReaderRemotePairing.constantTimeEquals(Data([0, 1, 2, 3, 4]).dropFirst(), a))
     }
 
     func testPeerSuppliedNamesAreSanitized() {
-        // Control and format characters (escape codes, bidi overrides) are dropped.
         XCTAssertEqual(ReaderRemotePairing.sanitizedName("\u{0000}\u{001B}[31m  Pad\u{202E}\t\n "), "[31m  Pad")
         XCTAssertEqual(ReaderRemotePairing.sanitizedName(String(repeating: "가", count: 200)).count, ReaderRemotePairing.maxNameLength)
         XCTAssertEqual(ReaderRemotePairing.pskIdentity(for: knownPairingID), "textview-rc/pair/" + knownPairingID)
@@ -599,7 +569,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         var (session, _) = makeSession()
         let first = try admit(&session)
         XCTAssertEqual(session.admit(), .handshakeInProgress)
-        // Waiting for the hello still counts as handshaking.
         session.handshakeSucceeded(first)
         XCTAssertEqual(session.admit(), .handshakeInProgress)
         _ = try send(.resume(pairingID: knownPairingID, proof: knownSecret), to: &session, from: first)
@@ -613,7 +582,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.consecutiveFailures, 1)
         XCTAssertEqual(session.admit(), .lockedOut(retryAfter: 1))
         clock.advance(0.5)
-        // A rejected peer is not counted as another attempt.
         XCTAssertEqual(session.admit(), .lockedOut(retryAfter: 0.5))
         XCTAssertEqual(session.consecutiveFailures, 1)
 
@@ -650,7 +618,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.consecutiveFailures, 5)
         XCTAssertEqual(session.pin, "5678")
 
-        // The count keeps going, so the wait stays long and the next rotation comes after five more.
         clock.advance(try XCTUnwrap(session.lockoutRemaining))
         try failHandshake(&session)
         XCTAssertEqual(session.retryAfter, 32)
@@ -675,7 +642,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.transportFailures, 0)
         XCTAssertNil(session.retryAfter)
         XCTAssertEqual(session.connectionCount, 0)
-        // Closing an unknown or already closed connection does nothing.
         session.closeConnection(id)
         XCTAssertEqual(session.transportFailures, 0)
     }
@@ -688,7 +654,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.connectionCount, 8)
         XCTAssertEqual(session.admit(), .tooManyConnections)
         XCTAssertTrue((ids + [pending]).allSatisfy { session.state(of: $0) == .closing })
-        // A handshake that completes during the shutdown gains nothing.
         XCTAssertFalse(session.handshakeSucceeded(pending))
 
         for id in ids + [pending] { session.closeConnection(id) }
@@ -709,7 +674,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.state(of: pending), .closing)
         XCTAssertEqual(session.state(of: remote), .authenticated)
 
-        // Finishing under the old key grants nothing, and a late rejection is not a wrong PIN.
         XCTAssertFalse(session.handshakeSucceeded(pending))
         XCTAssertFalse(session.handshakeRejected(pending))
         var performed: [ReaderRemoteCommand] = []
@@ -720,7 +684,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.consecutiveFailures, 0)
         XCTAssertEqual(session.transportFailures, 0)
 
-        // Remotes already connected keep working, and new handshakes run under the new PIN.
         _ = try send(.command(.nextPage), to: &session, from: remote) { performed.append($0) }
         XCTAssertEqual(performed, [.nextPage])
         let next = try admit(&session)
@@ -734,7 +697,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.admit(), .throttled(retryAfter: 0.5))
         XCTAssertEqual(session.consecutiveFailures, 0)
         clock.advance(0.5)
-        // A connection that closes mid-handshake without any report counts the same way.
         session.closeConnection(try admit(&session))
         XCTAssertEqual(session.transportFailures, 2)
         XCTAssertEqual(session.admit(), .throttled(retryAfter: 1))
@@ -805,7 +767,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.admit(), .tooManyConnections)
         XCTAssertEqual(session.connectionCount, 8)
 
-        // A connection asked to close keeps its slot until its transport reports closing.
         let garbage = Data([0, 0, 0, 3]) + Data("abc".utf8)
         let response = session.receive(garbage, from: ids[3], perform: { _ in .performed }, status: { .idle })
         XCTAssertTrue(response.closesConnection)
@@ -827,7 +788,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         let other = try authenticated(&session)
         response = session.receive(Data([0xFF, 0xFF, 0xFF, 0xFF]), from: other, perform: { _ in .performed }, status: { .idle })
         XCTAssertEqual(response, .init(replies: [.error(.frameTooLarge)], closesConnection: true))
-        // The connection is closing: bytes arriving before the transport closes are not handled.
         XCTAssertEqual(session.state(of: other), .closing)
         response = try send(.requestStatus, to: &session, from: other)
         XCTAssertEqual(response, .init(replies: [], closesConnection: true))
@@ -868,7 +828,6 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertNil(status.progress)
         XCTAssertTrue(status.isSpeaking)
 
-        // A forged peer message cannot carry vault data past the redaction either.
         let forged = #"{"type":"status","status":{"hasActiveReader":true,"isRedacted":true,"title":"비밀","progress":0.7}}"#
         guard case let .status(decoded) = try ReaderRemoteFraming.decode(ReaderRemoteHostMessage.self, from: Data(forged.utf8))
         else { return XCTFail() }

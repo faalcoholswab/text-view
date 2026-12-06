@@ -6,8 +6,7 @@ enum PrivacyLockClock {
         PrivacyLockClockReading(uptime: clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), bootID: bootID)
     }
 
-    // kern.boottime shifts with wall-clock edits. The session UUID does not, but
-    // iOS 18 and later no longer expose it to apps.
+    // Wall-clock edits shift `kern.boottime`; iOS 18+ hides the stable boot session UUID.
     private static let bootID: UUID? = {
         var text = [CChar](repeating: 0, count: 37)
         var size = text.count

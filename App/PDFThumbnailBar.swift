@@ -119,7 +119,6 @@ struct PDFThumbnailBar: View {
     }
 }
 
-/// Synchronous viewport updates can cancel stale work even while PDFKit is drawing.
 @MainActor @Observable
 final class PDFThumbnailLoader {
     private(set) var images: [Int: PDFThumbnailRenderer.Thumbnail] = [:]
@@ -129,7 +128,6 @@ final class PDFThumbnailLoader {
     @ObservationIgnored private var work: (index: Int, task: Task<Void, Never>)?
     @ObservationIgnored private var recency: [Int] = []
     @ObservationIgnored private var bytes = 0
-    // Visible images and cached images share this bound. At 3× a square thumbnail uses ~0.84 MiB.
     private static let byteLimit = 24 * 1_024 * 1_024
     private static let countLimit = 64
 
@@ -200,7 +198,7 @@ final class PDFThumbnailLoader {
     }
 }
 
-/// The shared actor is the process-wide render limit (one). Its PDFKit objects never leave it.
+// One shared actor owns PDFKit objects and serializes renders process-wide.
 actor PDFThumbnailRenderer {
     static let shared = PDFThumbnailRenderer()
 
@@ -210,7 +208,6 @@ actor PDFThumbnailRenderer {
         let fileAccess: BookFileAccess.Lease?
     }
 
-    // CGImage is immutable; no PDFKit or mutable UIKit state crosses to the UI.
     final class Thumbnail: @unchecked Sendable {
         let image: CGImage
         var cost: Int { image.bytesPerRow * image.height }
@@ -244,7 +241,6 @@ actor PDFThumbnailRenderer {
             guard longest <= 50_000, !Task.isCancelled, !ReaderPowerPolicy.current.critical else { return nil }
             let target = CGSize(width: max(1, size.width / longest * 156),
                                 height: max(1, size.height / longest * 156))
-            // PDFKit cannot interrupt this synchronous call; a cancelled result is never retained.
             guard let image = page.thumbnail(of: target, for: .cropBox).cgImage, !Task.isCancelled,
                   image.width <= 512, image.height <= 512 else { return nil }
             return Thumbnail(image)

@@ -1,16 +1,10 @@
 import Foundation
 
 public struct EPUBSearchResult: Sendable, Hashable, Identifiable {
-    /// Running order across the whole search.
     public let id: Int
     public let chapterIndex: Int
-    /// `chapter.title ?? "\(index + 1)장"`.
     public let chapterTitle: String
-    /// About 40 characters each side of the match, taken from the NFC-normalized chapter text,
-    /// on one line; "…" marks a cut.
     public let snippet: String
-    /// 0-based occurrence within its chapter: counts non-overlapping scalar-lowercased matches of the
-    /// NFC-normalized query in the NFC-normalized `EPUBTextExtractor` text of the chapter.
     public let occurrenceIndex: Int
 
     public init(id: Int, chapterIndex: Int, chapterTitle: String, snippet: String, occurrenceIndex: Int) {
@@ -26,8 +20,6 @@ public enum EPUBSearchEngine {
     public static let defaultMaxResults = 500
     static let snippetContext = 40
 
-    /// Case-insensitive; one chapter's text in memory at a time; checks cancellation before and
-    /// after loading each chapter, at every match and before returning.
     public static func search(
         _ query: String, in package: EPUBPackage, maxResults: Int = defaultMaxResults
     ) throws -> [EPUBSearchResult] {
@@ -39,7 +31,6 @@ public enum EPUBSearchEngine {
         )
     }
 
-    /// Like the synchronous search, with a suspension point before each chapter is loaded.
     public static func search(
         _ query: String, in package: EPUBPackage, maxResults: Int = defaultMaxResults,
         beforeChapter: (Int) async throws -> Void
@@ -52,8 +43,6 @@ public enum EPUBSearchEngine {
         )
     }
 
-    /// Whitespace around `query` is ignored; an empty query finds nothing. Matches do not overlap.
-    /// Uses the reader locator's length-preserving scalar lowercase, then compares literal UTF-16.
     public static func search(
         _ query: String, chapterCount: Int, chapterTitle: (Int) -> String,
         chapterText: (Int) throws -> String, maxResults: Int = defaultMaxResults
@@ -153,7 +142,7 @@ public enum EPUBSearchEngine {
         try cancellablyNormalized(query.trimmingCharacters(in: locatorWhitespace))
     }
 
-    // Keep this in step with the bridge's scalar-by-scalar fold (not Unicode case folding).
+    // Must match `EPUBBridgeScript`'s length-preserving scalar lowercase, not Unicode case folding.
     private static func folded(_ text: String) throws -> String {
         var result = String()
         let scalars = text.unicodeScalars
@@ -184,13 +173,10 @@ public enum EPUBSearchEngine {
         return result
     }
 
-    /// The NFC form the search compares and snippets are cut from. Text made only of scalars that
-    /// never compose (`MarkupText.isIsolatedScalar`) is already NFC and is returned as is.
     public static func normalized(_ text: String) -> String {
         normalized(text, checkpoint: {})
     }
 
-    /// `normalized`, throwing `CancellationError` from inside the scan of a long chapter.
     static func cancellablyNormalized(_ text: String) throws -> String {
         try normalized(text, checkpoint: { try Task.checkCancellation() })
     }

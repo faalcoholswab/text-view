@@ -2,8 +2,6 @@ import XCTest
 @testable import ReaderAIKit
 
 final class SuperResolutionTests: XCTestCase {
-    // MARK: Tile planning
-
     func testAxisStartsCoverTheImageWithTheRequestedOverlap() {
         for (length, tile, overlap) in [(1_000, 256, 32), (257, 256, 16), (513, 128, 24), (4_000, 512, 64), (300, 64, 8)] {
             let starts = SRTilePlanner.axisStarts(length: length, tile: tile, overlap: overlap)
@@ -13,7 +11,6 @@ final class SuperResolutionTests: XCTestCase {
                 XCTAssertGreaterThan(right, left)
                 XCTAssertGreaterThanOrEqual(left + tile - right, overlap, "\(length) \(tile) \(overlap)")
             }
-            // One tile fewer could not span the image with that overlap.
             XCTAssertLessThan((starts.count - 2) * (tile - overlap) + tile, length)
         }
         XCTAssertEqual(SRTilePlanner.axisStarts(length: 200, tile: 256, overlap: 32), [0])
@@ -34,12 +31,10 @@ final class SuperResolutionTests: XCTestCase {
         XCTAssertEqual(small.tiles.first?.input, AIPixelRect(x: 0, y: 0, width: 100, height: 256))
         XCTAssertEqual(small.tiles.last?.input, AIPixelRect(x: 0, y: 44, width: 100, height: 256))
         XCTAssertNil(SRTilePlanner.plan(imageWidth: 0, imageHeight: 10, tileWidth: 256, tileHeight: 256, overlap: 0))
-        // Overlap is capped below half a tile.
         XCTAssertEqual(SRTilePlanner.plan(imageWidth: 900, imageHeight: 900, tileWidth: 64, tileHeight: 64, overlap: 60)?.overlap, 31)
     }
 
     func testWeightsSumToOneAtEveryOutputPixel() throws {
-        // The last case packs three tiles over the same pixels.
         for (width, height, tile, overlap, scale) in [(700, 300, 256, 32, 1), (300, 220, 64, 8, 2), (456, 456, 256, 100, 1)] {
             let plan = try XCTUnwrap(SRTilePlanner.plan(imageWidth: width, imageHeight: height, tileWidth: tile, tileHeight: tile, overlap: overlap))
             let columns = plan.columnWeights(scale: scale)
@@ -62,15 +57,11 @@ final class SuperResolutionTests: XCTestCase {
         let starts = SRTilePlanner.axisStarts(length: 1_000, tile: 256, overlap: 32)
         let weights = SRFeathering.axisWeights(starts: starts, tileLength: 256, totalLength: 1_000)
         XCTAssertEqual(weights.count, starts.count)
-        // The image borders keep full weight.
         XCTAssertEqual(weights[0][0], 1)
         XCTAssertEqual(weights[weights.count - 1][255], 1)
-        // Inside the second tile, away from both neighbours, it alone draws the pixel.
         let shared = starts[0] + 256 - starts[1]
         XCTAssertGreaterThanOrEqual(shared, 32)
         XCTAssertEqual(weights[1][shared + 10], 1, accuracy: 1e-6)
-        // Across the whole first overlap the incoming tile's weight rises monotonically from
-        // near 0 to near 1 while the outgoing one falls by the same amount.
         let rising = (0..<shared).map { weights[1][$0] }
         XCTAssertLessThan(rising[0], 0.05)
         XCTAssertGreaterThan(rising[shared - 1], 0.95)
@@ -80,14 +71,11 @@ final class SuperResolutionTests: XCTestCase {
         }
     }
 
-    // MARK: Blending
-
     private func image(width: Int, height: Int) -> [UInt8] {
         var generator = SplitMix(seed: 7)
         return (0..<(width * height * 4)).map { _ in UInt8(truncatingIfNeeded: generator.next()) }
     }
 
-    /// Stand-in model: nearest-neighbour upscale of one tile, plus a constant `bias`.
     private func upscale(_ source: [UInt8], width: Int, rect: AIPixelRect, scale: Int, bias: Int = 0) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: rect.width * scale * rect.height * scale * 4)
         for y in 0..<(rect.height * scale) {
@@ -129,7 +117,6 @@ final class SuperResolutionTests: XCTestCase {
     }
 
     func testInconsistentTilesFadeAcrossSeamsInsteadOfStepping() throws {
-        // A flat grey page; alternate tiles come back 40 levels brighter, as a model's tone drifts.
         let width = 200, height = 120, scale = 2, bias = 40
         let flat = [UInt8](repeating: 100, count: width * height * 4)
         let blended = try blend(width: width, height: height, tile: 64, overlap: 16, scale: scale) { item in
@@ -151,8 +138,7 @@ final class SuperResolutionTests: XCTestCase {
                 largestStep = max(largestStep, abs(up - down))
             }
         }
-        // Hard tile edges would step by the full bias; fading across the overlap (38 or more
-        // output pixels here) spreads it to about one level per pixel.
+        // A hard seam jumps by the full tile bias; the ramp spreads that jump across the overlap.
         XCTAssertLessThanOrEqual(largestStep, 3)
         XCTAssertTrue(blended.allSatisfy { (100...140).contains($0) })
     }
@@ -174,8 +160,6 @@ final class SuperResolutionTests: XCTestCase {
                                             at: AIPixelRect(x: 6, y: 6, width: 4, height: 2),
                                             columnWeights: weights, rowWeights: weights))
     }
-
-    // MARK: Disk cache policy
 
     private func entry(_ key: String, _ megabytes: Int, _ age: TimeInterval) -> AIDiskCacheEntry {
         AIDiskCacheEntry(key: key, byteCount: megabytes * 1_024 * 1_024, lastAccess: Date(timeIntervalSince1970: 1_000_000 - age))
@@ -210,8 +194,6 @@ final class SuperResolutionTests: XCTestCase {
         XCTAssertEqual(replacing.bytesAfter, 100)
     }
 
-    // MARK: Lanes and gating
-
     func testLanesFollowMemoryAndThermalState() {
         let gigabyte: UInt64 = 1_024 * 1_024 * 1_024
         XCTAssertEqual(SRLanePolicy.lanes(physicalMemory: 4 * gigabyte), 1)
@@ -234,23 +216,18 @@ final class SuperResolutionTests: XCTestCase {
         let screen = AISize(width: 1_290, height: 2_796)
         XCTAssertTrue(SRApplicability.shouldEnhance(source: AISize(width: 800, height: 1_200), decoded: AISize(width: 800, height: 1_200),
                                                     viewport: screen, fitsWidthOnly: false))
-        // Downsampled to the screen already.
         XCTAssertFalse(SRApplicability.shouldEnhance(source: AISize(width: 3_000, height: 4_500), decoded: AISize(width: 1_290, height: 1_935),
                                                      viewport: screen, fitsWidthOnly: false))
-        // Reduced-power decoding (smaller than the source) is left alone.
         XCTAssertFalse(SRApplicability.shouldEnhance(source: AISize(width: 800, height: 1_200), decoded: AISize(width: 600, height: 900),
                                                      viewport: screen, fitsWidthOnly: false))
         let size = SRApplicability.outputSize(decoded: AISize(width: 800, height: 1_200), modelScale: 4, viewport: screen,
                                               fitsWidthOnly: false, maxPixels: 12_000_000)
-        // Never more than the screen needs: 1290 / 800 = 1.6125.
         XCTAssertEqual(size.width, 1_290)
         XCTAssertEqual(size.height, 1_935)
         let capped = SRApplicability.outputSize(decoded: AISize(width: 800, height: 1_200), modelScale: 2, viewport: AISize(width: 4_000, height: 6_000),
                                                 fitsWidthOnly: false, maxPixels: 1_000_000)
         XCTAssertLessThanOrEqual(capped.width * capped.height, 1_000_000)
     }
-
-    // MARK: Lane limiter
 
     func testLimiterQueuesBeyondItsLanesAndCancelsWaiters() async {
         let limiter = AILaneLimiter(lanes: 1)
@@ -283,7 +260,6 @@ final class SuperResolutionTests: XCTestCase {
     }
 }
 
-/// Deterministic pseudo-random bytes for test images.
 struct SplitMix {
     private var state: UInt64
 

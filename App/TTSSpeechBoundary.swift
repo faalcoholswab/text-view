@@ -3,7 +3,6 @@ import Foundation
 enum TTSSpeechBoundary {
     private static let blankLines = try! NSRegularExpression(pattern: #"\R(?:[\p{Zs}\t]*\R)+"#)
 
-    /// Blank lines are paragraph breaks; single hard wraps are deliberately not.
     static func paragraphBreaks(in text: String) -> [Int] {
         blankLines.matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
             .map { NSMaxRange($0.range) }
@@ -15,7 +14,6 @@ enum TTSSpeechBoundary {
             + #"|(?:제[ \t]*)?[0-9]+[ \t]*[장절부화])(?:[ \t]*[:：.\-–—][ \t]*\S.*)?)$"#
     )
 
-    /// Return an index into the original text; callers keep the source UTF-16 offsets when joining lines.
     static func first(
         in text: String, from start: String.Index, to limit: String.Index, startsAtLineBeginning: Bool
     ) -> String.Index? {
@@ -37,7 +35,6 @@ enum TTSSpeechBoundary {
                    endings.contains(last) { return index }
                 if lineStart != nil {
                     if endOfLine.isEmpty { return index }
-                    // Explicit Markdown is unambiguous; “Chapter one / of this book” is prose.
                     if endOfLine.first == "#" || !text[nextContent].isLowercase,
                        headingPattern.firstMatch(in: endOfLine, range: NSRange(endOfLine.startIndex..., in: endOfLine)) != nil {
                         return index

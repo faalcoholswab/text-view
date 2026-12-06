@@ -24,7 +24,6 @@ private struct ReadingStatsDisplay: Sendable {
 @MainActor
 @Observable
 final class ReadingStatsStore {
-    /// Both projections include other devices' synced reading.
     private(set) var stats = ReadingStats()
     private(set) var publicStats = ReadingStats()
     private(set) var hasSaveError = false
@@ -43,7 +42,6 @@ final class ReadingStatsStore {
     @ObservationIgnored private var pendingChanges: [Change] = []
     @ObservationIgnored private var pendingVaultFinishedBookIDs: Set<UUID> = []
     @ObservationIgnored private var pendingWithdrawnBookKeys: Set<String> = []
-    /// The latest catalog-backed reconciliation received before the document loaded.
     @ObservationIgnored private var pendingWithdrawalReconcile: (publicBooks: [UUID: String], vaultBookKeys: Set<String>)?
     @ObservationIgnored private var isDirty = false
     @ObservationIgnored private var debounce: Task<Void, Never>?
@@ -51,25 +49,16 @@ final class ReadingStatsStore {
     @ObservationIgnored private var saveAssertion: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var idleTracker = ReadingIdleTracker()
     @ObservationIgnored private var checkpoint: Task<Void, Never>?
-    /// The persisted document: local counters, private (secret vault) time, iCloud contributions.
-    /// Display statistics are derived from it.
     @ObservationIgnored private var document = CloudReadingStatsState()
-    /// Bumped by every change of `document`, so an off-main display derivation is published
-    /// only while it still matches.
     private(set) var revision: UInt64 = 0
     @ObservationIgnored private var deriveTask: Task<Void, Never>?
-    /// Time read now belongs to a secret vault book and is never contributed to iCloud.
     @ObservationIgnored private var readingIsPrivate = false
-    /// Told when local reading changes the statistics (not for iCloud merges), so sync can schedule an upload.
     @ObservationIgnored var onLocalChange: (() -> Void)?
 
-    /// Statistics are loaded, so iCloud contributions can be derived from and merged into them.
     var isReadyForCloudSync: Bool { isLoaded && !allowOverwriteFromReset }
 
-    /// Statistics have finished loading (or were explicitly reset), so widget snapshots reflect real totals.
     var hasLoadedDocument: Bool { isLoaded || allowOverwriteFromReset }
 
-    /// The document for computing this device's contribution; nil until loaded.
     func cloudDocument() -> CloudReadingStatsState? {
         isReadyForCloudSync ? document : nil
     }
@@ -104,7 +93,6 @@ final class ReadingStatsStore {
 
     func displayStats(in library: LibrarySession) -> ReadingStats {
         if library.isVaultUnlocked { return stats }
-        // The stats file may load before the catalog that identifies older vault completions.
         let excluded = library.canWrite
             ? library.vaultBookIDsForReadingStats : Set(publicStats.logs.flatMap(\.finishedBookIDs))
         return publicStats.excludingFinishedBooks(excluded)
@@ -119,9 +107,6 @@ final class ReadingStatsStore {
         return ecosystemActivity(now: Date())
     }
 
-    /// Folds fetched contributions (this device's own included) and finished-book resolutions in.
-    /// False while the statistics are not loaded. Saved like a local change; the shown statistics
-    /// are derived again off the main thread.
     @discardableResult
     func mergeCloud(
         _ contributions: [CloudReadingStatsContribution], localDeviceID: String, resolvedBooks: [String: UUID] = [:]
@@ -143,7 +128,6 @@ final class ReadingStatsStore {
     }
 
     private func deriveDisplay() {
-        // Let the current calculation finish and coalesce edits received during it.
         guard deriveTask == nil else { return }
         let snapshot = document
         let expected = revision
@@ -186,9 +170,7 @@ final class ReadingStatsStore {
         let elapsed = idleTracker.checkpoint(at: now)
         record(elapsed, now: now)
         updateCheckpoint()
-        // The visible cache may still be waiting on a derivation after a sync merge.
         let snapshot = document
-        // A pre-sync backup must identify the same local time even if the app restarts before its first upload.
         if snapshot.usesProvisionalBackupSource {
             isDirty = true
             flush()
@@ -201,13 +183,11 @@ final class ReadingStatsStore {
         }.value
         try Task.checkCancellation()
         guard !includeVault else { return result }
-        // Classification could have changed while the calculation was off-main. The library
-        // writer also filters against the current vault catalog before serializing a backup.
+        // Recheck vault classification after off-main work and again at backup serialization.
         let excluded = vaultIDs.union(document.vaultFinishedBookIDs).union(document.privateFinishedBookIDs)
         return result.excludingFinishedBooks(excluded)
     }
 
-    /// Replaces the selected display counters and awaits disk persistence before returning.
     func applyRestoredBackup(
         _ replacement: ReadingStats, provenance: ReadingStatsBackupProvenance? = nil, preservePrivate: Bool = false
     ) async throws -> Int {
@@ -288,7 +268,6 @@ final class ReadingStatsStore {
                 pendingChanges.removeAll()
             } catch {
                 guard generation == loadGeneration, !allowOverwriteFromReset else { return }
-                // Keep pending edits and protect existing disk data until load succeeds or resetAll() is invoked.
                 hasSaveError = true
             }
         }
@@ -296,10 +275,8 @@ final class ReadingStatsStore {
         await task.value
     }
 
-    /// `isPrivate`: the reader shows a secret vault book; its time stays on this device.
     func setReadingActive(_ isActive: Bool, isPrivate: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
-        // Time accrued so far belongs to the previous book.
         if isPrivate != readingIsPrivate { record(idleTracker.checkpoint(at: now), now: now) }
         let elapsed = idleTracker.setActive(isActive, at: now)
         record(elapsed, now: now)
@@ -311,8 +288,6 @@ final class ReadingStatsStore {
         let now = ProcessInfo.processInfo.systemUptime
         let wasIdle = now - lastInteractionUptime >= Self.wakeIdleLimit
         lastInteractionUptime = now
-        // The wake timer reads the exact timestamp at its deadline; only the first touch after idle
-        // needs to wake it back up through SwiftUI.
         if wasIdle { wakeInteractionRevision &+= 1 }
         let elapsed = idleTracker.interact(at: now)
         record(elapsed, now: now)
@@ -341,7 +316,6 @@ final class ReadingStatsStore {
         edit(.finished(bookID: bookID, date: date, calendar: ReadingStatsDates.calendar, isPrivate: isPrivate))
     }
 
-    /// Catalog publication need not wait for disk I/O to remove a known vault completion.
     func queueVaultFinishedBooks(_ ids: Set<UUID>, withdrawnBookKeys keys: Set<String> = []) {
         guard !ids.isEmpty || !keys.isEmpty else { return }
         if hasLoadedDocument {
@@ -349,7 +323,6 @@ final class ReadingStatsStore {
         } else {
             pendingVaultFinishedBookIDs.formUnion(ids)
             pendingWithdrawnBookKeys.formUnion(keys)
-            // A catalog read before this withdrawal must not undo it once the document loads.
             if var pending = pendingWithdrawalReconcile {
                 for id in ids { pending.publicBooks[id] = nil }
                 pending.vaultBookKeys.formUnion(keys)
@@ -359,14 +332,10 @@ final class ReadingStatsStore {
         flush()
     }
 
-    /// Whether `reconcileVaultWithdrawals` can change anything, so callers can skip building its input.
     var mayHaveVaultWithdrawals: Bool {
         !hasLoadedDocument || !document.withdrawnBookKeys.isEmpty || !document.vaultFinishedBookIDs.isEmpty
     }
 
-    /// Re-enables public statistics withdrawn for books that are public now: a vault move that failed,
-    /// was interrupted after its withdrawal was saved, or was reversed. `publicBooks` maps public books
-    /// (none being moved into the vault) to their cloud keys; keys in `vaultBookKeys` stay withdrawn.
     func reconcileVaultWithdrawals(publicBooks: [UUID: String], vaultBookKeys: Set<String>) {
         guard hasLoadedDocument else {
             pendingWithdrawalReconcile = (publicBooks, vaultBookKeys)
@@ -388,12 +357,10 @@ final class ReadingStatsStore {
     private func didRestoreWithdrawnBooks() {
         revision &+= 1
         isDirty = true
-        // Restored finishes reappear once the projections are derived again.
         deriveDisplay()
         onLocalChange?()
     }
 
-    /// Persist before changing or deleting catalog membership.
     func classifyVaultFinishedBooks(_ ids: Set<UUID>, withdrawnBookKeys keys: Set<String> = []) async throws {
         guard !ids.isEmpty || !keys.isEmpty else { return }
         queueVaultFinishedBooks(ids, withdrawnBookKeys: keys)
@@ -468,7 +435,6 @@ final class ReadingStatsStore {
                 await loadIfNeeded()
             }
             guard isLoaded || allowOverwriteFromReset else { return }
-            // Only one writer may flush a snapshot. Edits during I/O trigger the next write.
             while isDirty {
                 isDirty = false
                 do {
@@ -512,7 +478,6 @@ final class ReadingStatsStore {
         }
     }
 
-    /// Re-derives both views from the document so the daily cap and privacy split apply before sync growth.
     private func apply(_ change: Change) {
         var updated = document
         let calendar: Calendar
@@ -524,14 +489,12 @@ final class ReadingStatsStore {
             calendar = finishCalendar
             updated.markLocalFinished(bookID: bookID, at: date, calendar: calendar, isPrivate: isPrivate)
             if isPrivate, updated.privateFinishedBookIDs.contains(bookID) {
-                // Do not leave a reclassified finish visible while the background merge is pending.
                 let filtered = publicStats.excludingFinishedBooks([bookID])
                 if filtered != publicStats { publicStats = filtered }
             }
         case .reset:
             calendar = ReadingStatsDates.calendar
             updated.reset()
-            // A deliberate reset replaces an unreadable file even if memory is already empty.
             isDirty = true
         }
         guard updated != document else { return }
@@ -553,7 +516,6 @@ private actor ReadingStatsFile {
     private enum StorageError: Error { case backupExclusionMissing }
     private var cachedFileURL: URL?
 
-    /// The statistics fields plus their iCloud section, written atomically as one file.
     private struct FileContents: Decodable {
         let document: CloudReadingStatsState
 
@@ -578,7 +540,6 @@ private actor ReadingStatsFile {
         }
     }
 
-    /// Fresh statistics only when there is no file; any other failure throws (and pauses sync).
     func load() throws -> Loaded {
         let url = try fileURL()
         let data: Data
@@ -600,7 +561,6 @@ private actor ReadingStatsFile {
         let data = try JSONEncoder().encode(document)
         do {
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            // The child is replaced atomically, not its backup-excluded parent.
             try verifyBackupExclusion(url.deletingLastPathComponent())
         } catch {
             cachedFileURL = nil
@@ -621,7 +581,6 @@ private actor ReadingStatsFile {
         let file = directory.appendingPathComponent(legacy.lastPathComponent)
         if manager.fileExists(atPath: legacy.path) {
             if manager.fileExists(atPath: file.path) {
-                // A current file takes precedence; keep any legacy duplicate private.
                 try excludeFromBackup(&legacy)
             } else {
                 try manager.moveItem(at: legacy, to: file)

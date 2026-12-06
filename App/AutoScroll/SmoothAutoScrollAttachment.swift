@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Place inside the content of a SwiftUI ScrollView, not on the ScrollView's outside.
 @MainActor
 struct SmoothAutoScrollAttachment: UIViewRepresentable {
     let controller: SmoothAutoScrollController
@@ -53,7 +52,6 @@ struct SmoothAutoScrollAttachment: UIViewRepresentable {
         func disconnect() {
             refreshTask?.cancel()
             if let lease, let controller {
-                // A replacement may already be mounted when this teardown runs.
                 Task { controller.detach(lease) }
             }
             controller = nil

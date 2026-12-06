@@ -35,7 +35,6 @@ struct ReaderNavigationSheet<Contents: View>: View {
     @ViewBuilder
     private var tabContent: some View {
         if tab == .highlights {
-            // Keep the annotation list's own scope checks and lock-triggered export cleanup.
             AnnotationList(library: library, book: book, model: annotations, showsNavigationTitle: false,
                            onJump: jumpToAnnotation)
         } else if book.isSecretVault && !library.isVaultUnlocked {

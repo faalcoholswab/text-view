@@ -3,7 +3,6 @@ import ReaderCore
 import SwiftUI
 
 extension CloudSyncAvailability {
-    /// These installs cannot use sync; account or network changes won't make the settings useful.
     var isPermanentlyUnavailableForBuild: Bool {
         switch self {
         case .unsignedBuild, .hostedContainer, .missingEntitlement, .missingPushEntitlement:
@@ -112,7 +111,6 @@ private struct CloudSyncControls: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    /// Turning sync on is Pro; sync turned on earlier keeps running and can always be turned off.
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
@@ -168,7 +166,6 @@ private struct CloudSyncControls: View {
     }
 }
 
-/// The sync record file could not be read: sync stays paused until the user chooses to start over.
 @MainActor
 private struct CloudSyncStateRecoveryRow: View {
     let coordinator: CloudSyncCoordinator
@@ -231,7 +228,6 @@ private struct CloudSyncActivityRow: View {
     }
 }
 
-/// Book files in iCloud Drive: download into the library, or free a downloaded copy.
 @MainActor
 struct CloudBookAssetsView: View {
     let coordinator: CloudSyncCoordinator

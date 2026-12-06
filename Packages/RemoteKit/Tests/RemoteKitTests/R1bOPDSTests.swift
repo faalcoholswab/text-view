@@ -3,7 +3,6 @@ import ReaderCore
 import XCTest
 @testable import RemoteKit
 
-// The scripted transport never resolves a name or opens a socket.
 extension MockHTTPTransport: OPDSPublicPeerTransport {
     func enforcesPublicPeer(forHost host: String) -> Bool { true }
 }

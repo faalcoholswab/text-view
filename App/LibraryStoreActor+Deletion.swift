@@ -4,28 +4,16 @@ import OSLog
 import ReaderCore
 import SwiftData
 
-/// Deleted books' managed files, covers and converted copies are removed through a write-ahead
-/// `LibraryDeletionJournal`: recorded before the rows are deleted, replayed until done. Public and
-/// vault entries are journaled separately, the latter inside the vault directory. Each managed file
-/// is tracked by path and fingerprint, so a book ID that comes back (restore, rolled-back deletion)
-/// protects only the files its row references, never the old leftovers.
 extension LibraryStoreActor {
     private static let deletionLogger = Logger(subsystem: "com.local.textview", category: "storage")
 
     struct DeletionLeftovers: Sendable {
-        /// Books whose managed file could not be removed yet.
         var files = Set<UUID>()
         var covers = Set<UUID>()
-        /// Every book a journal listed in this replay, finished or not. Their IDs are never
-        /// offered back as orphan files, whatever the replay achieved.
         var fenced = Set<UUID>()
-        /// A journal exists that could not be read (or one was set aside as undecodable), so which
-        /// deleted books still have files is unknown: no file may be offered as an orphan.
         var hasUnknownPending = false
     }
 
-    /// Durably records the files of `books` before their rows are deleted. Throws when it cannot,
-    /// so the caller deletes nothing.
     func recordDeletionCleanup(_ books: [Book]) throws {
         for vault in [false, true] {
             let tier = books.filter { $0.isSecretVault == vault }
@@ -36,7 +24,6 @@ extension LibraryStoreActor {
             do {
                 journal = try Self.readDeletionJournal(at: url) ?? LibraryDeletionJournal()
             } catch is DecodingError {
-                // Set aside, never dropped (a newer version may still replay it); start a new journal.
                 try Self.quarantineDeletionJournal(at: url, vault: vault)
                 journal = LibraryDeletionJournal()
             }
@@ -45,10 +32,6 @@ extension LibraryStoreActor {
         }
     }
 
-    /// Replays both journals. A managed file is removed only while it is still the deleted book's
-    /// file (same fingerprint) and no row records its path; covers and converted copies only while
-    /// no row has the book's ID. Never a linked original. Entries stay journaled until all of that
-    /// succeeded; a failing entry never stops the others.
     @discardableResult
     func reconcileDeletionCleanup() -> DeletionLeftovers {
         var leftovers = DeletionLeftovers()
@@ -72,7 +55,7 @@ extension LibraryStoreActor {
                 }
                 continue
             } catch {
-                // A locked device (vault journal) or I/O error: the next launch or deletion retries.
+                // Data Protection can make the vault journal unreadable while locked.
                 leftovers.hasUnknownPending = true
                 Self.deletionLogger.error("Deleted-book cleanup will retry: \(String(describing: error), privacy: .private)")
                 continue
@@ -100,7 +83,6 @@ extension LibraryStoreActor {
         return leftovers
     }
 
-    /// Nil when the entry is finished; otherwise the entry with only what is still to do.
     private func cleanUpDeletedBook(
         _ entry: LibraryDeletionJournal.Entry, leftovers: inout DeletionLeftovers
     ) throws -> LibraryDeletionJournal.Entry? {
@@ -146,7 +128,6 @@ extension LibraryStoreActor {
         return next
     }
 
-    /// The deleted book's managed files that exist now, with their fingerprints.
     private static func presentManagedFiles(of book: Book) throws -> [LibraryDeletionJournal.ManagedFile] {
         let entry = LibraryDeletionJournal.Entry(book)
         guard book.storageMode == .copied, let paths = LibraryDeletionJournal.managedPaths(for: entry) else { return [] }
@@ -162,7 +143,6 @@ extension LibraryStoreActor {
         return try BookFileAccess.managedURL(for: book)
     }
 
-    /// Nil when no regular file is at `url` (a symlink or directory is never a book file).
     private static func fingerprint(of url: URL) throws -> LibraryDeletionJournal.FileFingerprint? {
         var info = stat()
         guard lstat(url.path, &info) == 0 else {
@@ -197,8 +177,6 @@ extension LibraryStoreActor {
         return directory
     }
 
-    /// Moves an undecodable journal aside (keeping its file protection), so new deletions can be
-    /// journaled while its unknown entries keep orphan adoption suspended.
     private static func quarantineDeletionJournal(at url: URL, vault: Bool) throws {
         let directory = try deletionQuarantineDirectory(create: true)
         let name = "\(vault ? "vault" : "public")-\(UUID().uuidString).json"
@@ -217,7 +195,6 @@ extension LibraryStoreActor {
         }
     }
 
-    /// Nil when there is no journal. A `DecodingError` means it can never be replayed by this version.
     private static func readDeletionJournal(at url: URL) throws -> LibraryDeletionJournal? {
         guard try LibraryPaths.itemExists(url) else { return nil }
         return try JSONDecoder().decode(LibraryDeletionJournal.self, from: Data(contentsOf: url))

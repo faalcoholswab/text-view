@@ -8,26 +8,17 @@ indirect enum MDInline {
     case emphasis([MDInline])
     case strong([MDInline])
     case strike([MDInline])
-    /// `href` is the raw destination; the writer decides whether it stays a link.
     case link(href: String, title: String?, [MDInline])
     case image(src: String, alt: [MDInline], title: String?)
 }
 
-/// CommonMark / GFM inline syntax: code spans, emphasis and strong (delimiter runs with the
-/// flanking and rule-of-three checks), `~~strikethrough~~`, inline and reference links and
-/// images, `<autolinks>`, bare `http(s)://` and `www.` links, backslash escapes, entity
-/// references and line breaks. Raw HTML stays text.
 struct MDInlineParser {
     let references: [String: MDReference]
     let limits: MarkdownLimits
     var textOnly = false
 
-    /// Allowed external schemes; the reader shows them as links but never opens them.
     static let externalSchemes: Set<String> = ["http", "https", "mailto"]
 
-    // MARK: Output
-
-    /// XHTML for `text`; `fragment(id)` resolves an in-document `#id` link to its chapter href.
     func render(_ text: String, fragment: (String) -> String?, into html: inout MDOutput) {
         guard !html.exceeded else { return }
         write(parse(text), fragment: fragment, into: &html)
@@ -110,8 +101,7 @@ struct MDInlineParser {
         }
     }
 
-    /// The href a link keeps, or nil when it must not be a link. Whitespace and control
-    /// characters are ignored when reading the scheme, as browsers do (`java\tscript:`).
+    // Browsers can ignore whitespace and controls in a scheme; check the normalized scheme.
     static func linkTarget(_ raw: String, fragment: (String) -> String?) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("#") {
@@ -127,7 +117,6 @@ struct MDInlineParser {
         return compact
     }
 
-    /// Only inline raster `data:` images: nothing is ever fetched.
     static func isSafeImage(_ src: String) -> Bool {
         let lower = src.prefix(32).lowercased()
         guard ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/gif;base64,",
@@ -137,8 +126,6 @@ struct MDInlineParser {
             CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "+" || $0 == "/" || $0 == "="
         }
     }
-
-    // MARK: Parsing
 
     private enum Piece {
         case inline(MDInline, depth: Int = 0)
@@ -160,7 +147,6 @@ struct MDInlineParser {
 
     private struct Bracket {
         let image: Bool
-        /// Scalar index just after `[`.
         let start: Int
     }
 
@@ -203,7 +189,6 @@ struct MDInlineParser {
         }
         var index = 0
         while index < s.count {
-            // Do not build an unbounded token array. Preserve the unparsed suffix verbatim.
             if tokensSpent + budget.constructed >= InlineBudget.maxNodes - 3 {
                 buffer.append(contentsOf: s[index...])
                 break
@@ -279,7 +264,7 @@ struct MDInlineParser {
             case "<":
                 if let (node, end) = Self.autolink(s, at: index) {
                     flush()
-                    tokensSpent += 1 // Autolinks also create their text child.
+                    tokensSpent += 1
                     append(.inline(node, depth: 1))
                     index = end
                 } else {
@@ -326,7 +311,6 @@ struct MDInlineParser {
         return budget.exhausted ? [.text(text)] : Self.inlines(result[...])
     }
 
-    /// Handles `]` at `index`; returns the index after what it consumed.
     private func closeBracket(
         _ s: [Unicode.Scalar], at index: Int, pieces: inout [Piece],
         opener: Int?, firstActiveLinkOpener: inout Int, budget: inout InlineBudget
@@ -380,13 +364,11 @@ struct MDInlineParser {
             pieces.append(.inline(.image(src: destination.href, alt: children, title: destination.title), depth: depth))
         } else {
             pieces.append(.inline(.link(href: destination.href, title: destination.title, children), depth: depth))
-            // Links cannot contain links: earlier `[` openers are now literal.
             firstActiveLinkOpener = index + 1
         }
         return end
     }
 
-    /// `dest "title")` after `(`; returns the destination, title and the index after `)`.
     private static func inlineDestination(_ s: [Unicode.Scalar], from start: Int, fuel: inout Int) -> (String, String?, Int)? {
         let end = min(s.count, start + min(4_096, fuel))
         var index = start
@@ -441,7 +423,6 @@ struct MDInlineParser {
         return (MDText.unescaped(String(destination)), title, index + 1)
     }
 
-    /// `<scheme:…>` or `<user@host>`.
     private static func autolink(_ s: [Unicode.Scalar], at index: Int) -> (MDInline, Int)? {
         var end = index + 1
         while end < s.count, end - index < 2_048, s[end] != ">" {
@@ -463,7 +444,6 @@ struct MDInlineParser {
         return nil
     }
 
-    /// GFM extended autolinks: `http://…`, `https://…`, `www.…`, trailing punctuation excluded.
     private static func bareLink(_ s: [Unicode.Scalar], at index: Int) -> (MDInline, Int)? {
         let rest = String(String.UnicodeScalarView(s[index..<min(s.count, index + 8)])).lowercased()
         let prefix: String
@@ -533,9 +513,6 @@ struct MDInlineParser {
             || CharacterSet.symbols.contains(scalar)
     }
 
-    // MARK: Emphasis
-
-    /// CommonMark's "process emphasis": each closer meets the nearest compatible opener.
     private static func resolveEmphasis(_ input: ArraySlice<Piece>, budget: inout InlineBudget) -> [Piece] {
         var items = Array(input)
         var closerIndex = 0

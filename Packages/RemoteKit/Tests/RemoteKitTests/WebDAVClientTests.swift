@@ -47,7 +47,6 @@ final class WebDAVClientTests: XCTestCase {
                 let transport = MockHTTPTransport(replies: [.text(207, body, headers: ["content-type": "application/xml"])])
                 let listing = try await WebDAVClient(transport: transport, credential: nil).list(nil, on: server)
 
-                // Directories first; then numeric, case-insensitive (`Book2` < `book10`), code-point order otherwise.
                 XCTAssertEqual(listing.items.map(\.name), ["소설", "Book2.TXT", "book10.txt", "만화 (2).cbz", "책 1.txt"],
                                "prefix \(prefix)")
                 XCTAssertEqual(listing.items.map(\.id.key), [
@@ -301,8 +300,6 @@ final class WebDAVClientTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "본문")
     }
 
-    // MARK: Backup
-
     func testBackupUploadPutsJSONIntoEndpointDirectory() async throws {
         let backup = Data(#"{"version":1}"#.utf8)
         for (endpoint, status) in [("https://dav.example.test/files", 201), ("https://dav.example.test/files/", 204),
@@ -445,7 +442,6 @@ final class WebDAVClientTests: XCTestCase {
         await assertThrows(.redirectRejected) {
             try await WebDAVClient(transport: crossOrigin, credential: nil).uploadArchive(from: fileURL, on: server)
         }
-        // A rejected PUT did not establish ownership of a staging resource.
         XCTAssertEqual(crossOrigin.requests.map(\.method), ["PUT"])
         let missingFile = fileURL.deletingLastPathComponent().appendingPathComponent("missing.tvbackup")
         await assertThrows(.invalidTemporaryFileURL) {

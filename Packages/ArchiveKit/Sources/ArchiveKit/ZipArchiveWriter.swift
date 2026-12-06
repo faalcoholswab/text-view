@@ -6,10 +6,6 @@ import Darwin
 import Glibc
 #endif
 
-/// Builds a single-disk ZIP at a private temporary path next to the destination.
-/// Enqueue additions in the desired archive order by awaiting each call.
-/// File payloads are streamed; only the central-directory metadata stays in memory.
-/// A failure, cancellation, or dropping the writer discards the unfinished archive.
 public actor ZipArchiveWriter {
     public enum Compression: UInt16, Sendable {
         case stored = 0
@@ -34,11 +30,9 @@ public actor ZipArchiveWriter {
     private var paths: Set<[String]> = []
     private static let chunkSize = 64 * 1_024
     private static let utf8Flag: UInt16 = 0x0800
-    private static let dosDate: UInt32 = 0x00210000 // 1980-01-01 00:00, no source timestamp
+    private static let dosDate: UInt32 = 0x00210000 // 1980-01-01 00:00 in DOS date/time.
     private static let sizeLimit = UInt64(UInt32.max) // Reserved as the Zip64 sentinel.
 
-    /// The destination's parent must already exist. With `forceZip64`, both
-    /// entry headers and the end records use Zip64 even for a small archive.
     public init(destinationURL: URL, forceZip64: Bool = false) throws {
         try Task.checkCancellation()
         guard destinationURL.isFileURL, !destinationURL.lastPathComponent.isEmpty else {
@@ -60,8 +54,7 @@ public actor ZipArchiveWriter {
         if let output { Self.discard(output, at: temporaryURL) }
     }
 
-    /// Adds a regular file at a safe, relative ZIP path, reading at most 64 KiB
-    /// at a time. The source file should not be modified while it is being added.
+    /// The source file must not change while it is being added.
     public func addFile(at sourceURL: URL, path: String, compression: Compression = .deflate) throws {
         try perform {
             let source: ZipFile
@@ -74,7 +67,6 @@ public actor ZipArchiveWriter {
         }
     }
 
-    /// Adds bytes as a regular file at a safe, relative ZIP path.
     public func addData(_ data: Data, path: String, compression: Compression = .deflate) throws {
         try perform {
             try add(path: path, size: UInt64(data.count), compression: compression) { offset, count in
@@ -84,9 +76,6 @@ public actor ZipArchiveWriter {
         }
     }
 
-    /// Closes the archive and atomically publishes it, replacing any existing
-    /// file at the destination. Until publication the destination is untouched.
-    /// An empty ZIP is valid. No more additions are allowed after finalizing.
     public func finalize() throws {
         try perform {
             try validateFilePrefixes()
@@ -104,12 +93,12 @@ public actor ZipArchiveWriter {
             }
             var end = Data()
             end.zipAppend(UInt32(0x06054b50))
-            end.zipAppend(UInt32(0)) // This disk and directory start disk
+            end.zipAppend(UInt32(0))
             end.zipAppend(UInt16(clamping: count))
             end.zipAppend(UInt16(clamping: count))
             end.zipAppend(UInt32(clamping: directorySize))
             end.zipAppend(UInt32(clamping: directoryOffset))
-            end.zipAppend(UInt16(0)) // Comment length
+            end.zipAppend(UInt16(0))
             try emit(end)
 
             let handle = try requireOutput()
@@ -128,8 +117,7 @@ public actor ZipArchiveWriter {
         }
     }
 
-    /// Discards an unfinished archive. Safe to call after close. To interrupt
-    /// an in-flight addition or finalize, cancel the task awaiting that call.
+    /// Cancel the awaiting task to interrupt an in-flight addition or finalize.
     public func cancel() {
         guard let output else { return }
         Self.discard(output, at: temporaryURL)
@@ -163,8 +151,7 @@ public actor ZipArchiveWriter {
             guard status == Z_OK else { throw WriteError.compressionFailed(status) }
         }
         defer { if compression == .deflate { _ = deflateEnd(&stream) } }
-        // The local header must leave enough room for both sizes. Ask the
-        // compressor for a bound before writing any of the entry.
+        // Choose Zip64 from deflateBound before writing the local header.
         let wideSizes = forceZip64 || size >= Self.sizeLimit ||
             (compression == .deflate && deflateBound(&stream, uLong(size)) >= Self.sizeLimit)
         let mutatingOffset = offset
@@ -200,7 +187,6 @@ public actor ZipArchiveWriter {
         entry.compressed = offset - payloadStart
         guard wideSizes || entry.compressed < Self.sizeLimit else { throw WriteError.archiveTooLarge }
 
-        // Patch CRC and sizes in place after streaming; no data descriptor is needed.
         let handle = try requireOutput()
         try handle.seek(toOffset: entry.offset)
         try handle.write(contentsOf: entry.localHeader())
@@ -249,10 +235,10 @@ public actor ZipArchiveWriter {
         let wideEndOffset = offset
         var end = Data()
         end.zipAppend(UInt32(0x06064b50))
-        end.zipAppend(UInt64(44)) // Remaining Zip64 EOCD length
+        end.zipAppend(UInt64(44))
         end.zipAppend(UInt16(45))
         end.zipAppend(UInt16(45))
-        end.zipAppend(UInt64(0)) // Single disk
+        end.zipAppend(UInt64(0))
         end.zipAppend(count)
         end.zipAppend(count)
         end.zipAppend(size)
@@ -341,14 +327,14 @@ public actor ZipArchiveWriter {
             let extra = extra(includeOffset: wideOffset)
             var header = Data()
             header.zipAppend(UInt32(0x02014b50))
-            header.zipAppend(UInt16(3 << 8) | version) // Unix creator
+            header.zipAppend(UInt16(3 << 8) | version)
             appendCommonFields(to: &header)
             header.zipAppend(UInt16(name.count))
             header.zipAppend(UInt16(extra.count))
-            header.zipAppend(UInt16(0)) // Comment length
-            header.zipAppend(UInt16(0)) // Disk start
-            header.zipAppend(UInt16(0)) // Internal attributes
-            header.zipAppend(UInt32(0o100644) << 16) // Regular file
+            header.zipAppend(UInt16(0))
+            header.zipAppend(UInt16(0))
+            header.zipAppend(UInt16(0))
+            header.zipAppend(UInt32(0o100644) << 16)
             header.zipAppend(wideOffset ? UInt32.max : UInt32(offset))
             header.append(name)
             header.append(extra)

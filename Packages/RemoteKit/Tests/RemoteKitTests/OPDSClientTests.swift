@@ -46,7 +46,6 @@ final class OPDSClientTests: XCTestCase {
     </OpenSearchDescription>
     """
 
-    /// The catalog host demands Basic auth; the CDN host serves anyone.
     private func makeTransport() -> MockHTTPTransport {
         MockHTTPTransport { request, _ in
             let url = request.url

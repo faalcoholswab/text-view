@@ -14,7 +14,6 @@ final class CloudSyncTests: XCTestCase {
 
     private var progressID: String { CloudSyncRecordKind.readingProgress.recordName(key: bookKey) }
 
-    /// A one-device progress state, as that device would upload it.
     private func progress(_ fraction: Double, at offset: TimeInterval, device: String) throws -> CloudSyncEnvelope {
         let candidate = CloudReadingProgressCandidate(
             deviceID: device, updatedAt: base.addingTimeInterval(offset), byteOffset: UInt64(fraction * 1000), fraction: fraction
@@ -54,8 +53,6 @@ final class CloudSyncTests: XCTestCase {
         CloudSyncApplyOutcome(appliedEnvelope: envelope, localDigest: digest, unresolved: unresolved)
     }
 
-    // MARK: Progress
-
     func testProgressConvergesInEveryArrivalOrder() throws {
         let saves = [try progress(0.9, at: 0, device: "A"), try progress(0.6, at: 4, device: "B"), try progress(0.3, at: 8, device: "C")]
         let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
@@ -68,7 +65,6 @@ final class CloudSyncTests: XCTestCase {
             results.insert(state)
         }
         XCTAssertEqual(results.count, 1)
-        // Pairwise folding in any order gives the same state as well.
         for order in orders {
             let folded = order.dropFirst().reduce(saves[order[0]]) { CloudSyncConflictResolver.preferred($0, saves[$1]) }
             XCTAssertEqual(folded, results.first)
@@ -114,7 +110,6 @@ final class CloudSyncTests: XCTestCase {
         let remote = try progress(0.6, at: 8, device: "B")
         journal.receive(remote)
         let first = try localProgress(0.2, at: 0)
-        // Not captured yet locally; mark what the device had as applied over.
         journal.markApplied(applied(remote, digest: first.digest))
         let local = try localProgress(0.3, at: 10)
         let result = journal.captureLocalChanges(
@@ -127,11 +122,8 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(state.fraction, 0.6)
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).map(\.envelope), [queued])
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).first?.expectedLocalDigest, local.digest)
-        // The server's version joined with ours never drops our position, even after a conflict.
         XCTAssertEqual(journal.receive(remote), .keepLocal(queued))
     }
-
-    // MARK: Tombstones
 
     func testTombstoneSurvivesOlderLiveRedelivery() throws {
         let id = UUID()
@@ -169,7 +161,6 @@ final class CloudSyncTests: XCTestCase {
 
         XCTAssertTrue(sender.captureLocalChanges([created], scope: scope, availableBookKeys: [], deviceID: "A", now: base).queued.isEmpty)
         let later = base.addingTimeInterval(60)
-        // A partial capture naming the folder sees it missing as well.
         let partial = CloudSyncCaptureScope.partial(bookKeys: [], recordIDs: [created.recordID])
         XCTAssertEqual(sender.captureLocalChanges([], scope: partial, availableBookKeys: [], deviceID: "A", now: later).queued, [created.recordID])
         let tombstone = try XCTUnwrap(sender.batchEnvelope(for: created.recordID, now: later))
@@ -287,7 +278,6 @@ final class CloudSyncTests: XCTestCase {
             .tag, key: CloudSyncEntityKey.make(tag.id), payload: renamed, createdAt: base.addingTimeInterval(100)
         )
         XCTAssertTrue(journal.captureLocalChanges([local], scope: .complete([.tag]), availableBookKeys: [], deviceID: "A", now: base).queued.isEmpty)
-        // The request is checked against the local version it was resolved with.
         XCTAssertEqual(journal.applyRequests(availableBookKeys: []), [CloudSyncApplyRequest(envelope: remote, expectedLocalDigest: local.digest)])
     }
 
@@ -312,8 +302,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(journal.applyRequests(availableBookKeys: []).isEmpty)
     }
 
-    // MARK: Compare-and-set apply
-
     func testApplyOfSupersededVersionIsNotAcknowledged() throws {
         let id = UUID()
         var journal = CloudSyncJournal()
@@ -327,8 +315,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(journal.markApplied(applied(second, digest: "y")))
         XCTAssertTrue(journal.applyRequests(availableBookKeys: []).isEmpty)
     }
-
-    // MARK: Secret vault
 
     private func bookRecords(_ book: Book, key: String, fraction: Double) throws -> [CloudSyncLocalRecord] {
         let mark = Bookmark(bookID: book.id, byteOffset: 1, previewText: "표시", createdAt: base)
@@ -381,7 +367,6 @@ final class CloudSyncTests: XCTestCase {
             XCTAssertTrue(journal.isDeleteDue(record.recordID, now: base))
         }
         XCTAssertEqual(journal.pendingAssetRemovals, [digest + ".epub"])
-        // A copy another device still uploads is deleted again, never stored.
         XCTAssertEqual(journal.receive(meta), .revoked)
         XCTAssertNil(journal.mirror[meta.recordID])
         XCTAssertTrue(journal.applyRequests(availableBookKeys: [key]).isEmpty)
@@ -407,7 +392,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(journal.captureLocalChanges(records, scope: scope, availableBookKeys: [key], deviceID: "B", now: base).queued.isEmpty)
         XCTAssertTrue(journal.applyRequests(availableBookKeys: [key]).isEmpty)
 
-        // Re-published by its owner: syncs again.
         var republished = meta
         republished.deviceID = "A"
         republished.updatedAt = base.addingTimeInterval(100)
@@ -426,7 +410,6 @@ final class CloudSyncTests: XCTestCase {
         let scope = CloudSyncCaptureScope.partial(bookKeys: [key], recordIDs: [])
         XCTAssertTrue(journal.captureLocalChanges(records, scope: scope, availableBookKeys: [key], deviceID: "B", now: base).queued.isEmpty)
         XCTAssertTrue(journal.pending.isEmpty)
-        // Deletions of other kinds never stop a book.
         var other = CloudSyncJournal()
         other.receiveServerDeletion(recordID: records[2].recordID)
         XCTAssertTrue(other.stoppedBookKeys.isEmpty)
@@ -442,12 +425,10 @@ final class CloudSyncTests: XCTestCase {
         journal.captureLocalChanges([], scope: scope, availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base)
         let back = journal.captureLocalChanges(records, scope: scope, availableBookKeys: [key], hiddenBookKeys: [], deviceID: "A", now: base)
         XCTAssertEqual(back.queued.count, 3)
-        // The deletion this device sent comes back from the server after the book left the vault.
         journal.receiveServerDeletion(recordID: records[0].recordID)
         XCTAssertTrue(journal.stoppedBookKeys.isEmpty)
         let meta = try XCTUnwrap(journal.batchEnvelope(for: records[0].recordID, now: base))
         journal.acknowledge(meta, serverSystemFields: nil)
-        // Published again: a later deletion is another device's withdrawal once the server confirms it.
         journal.receiveServerDeletion(recordID: records[0].recordID)
         XCTAssertTrue(journal.stoppedBookKeys.isEmpty)
         let check = try XCTUnwrap(journal.pendingDeletionChecks[records[0].recordID])
@@ -460,7 +441,6 @@ final class CloudSyncTests: XCTestCase {
         let book = Book(title: "남의 것", format: .plainText, relativePath: "Library/o.txt", fileSizeBytes: 1, addedAt: base, contentSHA256: digest)
         let key = CloudSyncBookKey.make(contentSHA256: digest, bookID: book.id)
         var journal = CloudSyncJournal()
-        // Hidden here before this device ever saw the book's record.
         journal.captureLocalChanges([], scope: .complete([]), availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base)
         XCTAssertTrue(journal.pendingAssetRemovals.isEmpty)
         let remote = try CloudSyncEnvelope.make(
@@ -470,8 +450,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(journal.pendingAssetRemovals, [digest + ".txt"])
         XCTAssertTrue(journal.isDeleteDue(remote.recordID, now: base))
     }
-
-    // MARK: Schema versions
 
     func testRecordsOfOtherSchemaVersionsAreIgnored() throws {
         var journal = CloudSyncJournal()
@@ -500,8 +478,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertFalse(journal.resolveForeignVersion(recordID: envelope.recordID, serverVersion: nil, serverSystemFields: Data(), now: base))
     }
 
-    // MARK: Unresolved references
-
     func testCollectionArrivingBeforeItsBooksKeepsMissingMembers() throws {
         let collection = BookCollection(name: "여름", bookIDs: [], createdAt: base, updatedAt: base)
         let present = "sha-" + String(repeating: "11", count: 32)
@@ -523,7 +499,6 @@ final class CloudSyncTests: XCTestCase {
         journal.markApplied(applied(request.envelope, digest: local.digest, unresolved: CloudSyncUnresolvedReferences(bookKeys: [missing])))
         XCTAssertTrue(journal.applyRequests(availableBookKeys: [present]).isEmpty)
 
-        // A local edit keeps the member that has not arrived.
         appliedCollection.updatedAt = base.addingTimeInterval(60)
         let edited = try CloudSyncLocalRecord.make(
             .collection, key: CloudSyncEntityKey.make(collection.id),
@@ -537,7 +512,6 @@ final class CloudSyncTests: XCTestCase {
         let sent = try XCTUnwrap(journal.batchEnvelope(for: edited.recordID, now: base)).decodePayload(CloudCollectionPayload.self)
         XCTAssertEqual(sent.bookKeys, [present, added, missing])
 
-        // The book file arrives later: the collection is applied again.
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [present, added, missing]).map(\.envelope.recordID), [edited.recordID])
     }
 
@@ -571,8 +545,6 @@ final class CloudSyncTests: XCTestCase {
         journal.captureLocalChanges([folderRecord], scope: .complete([.folder]), availableBookKeys: [key], deviceID: "A", now: base)
         XCTAssertEqual(journal.applyRequests(availableBookKeys: [key]).map(\.envelope.recordID), [renamed.recordID])
     }
-
-    // MARK: Journal queue
 
     func testQueueCoalescesAndAcknowledgementReportsNewerEdits() throws {
         let id = UUID()
@@ -614,7 +586,6 @@ final class CloudSyncTests: XCTestCase {
         journal.recordFailure(recordID: envelope.recordID, now: base)
         XCTAssertTrue(journal.promoteDue(now: base.addingTimeInterval(1)).isEmpty)
         XCTAssertNil(journal.batchEnvelope(for: envelope.recordID, now: base.addingTimeInterval(1)))
-        // The retry timer promotes only expired deadlines, not changes the engine already holds.
         let fresh = try folder("새것", id: UUID(), at: 0, device: "A")
         journal.enqueue(fresh, localDigest: nil)
         XCTAssertEqual(journal.promoteDue(now: base.addingTimeInterval(2), includingFresh: false).saves, [envelope.recordID])
@@ -645,7 +616,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(journal.pending[newer.recordID]?.attempts, 1)
         XCTAssertEqual(journal.batchEnvelope(for: newer.recordID, now: retry), newer)
 
-        // A merge with a fetched version keeps it too.
         let stats = try CloudSyncEnvelope.make(
             .readingStats, key: "A", payload: contribution("A", ["2024-03-01": 10]), updatedAt: base, deviceID: "A"
         )
@@ -695,8 +665,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(journal.mirror.isEmpty)
     }
 
-    // MARK: Statistics
-
     private func contribution(_ device: String, _ seconds: [String: Double], finished: [String: String] = [:]) -> CloudReadingStatsContribution {
         CloudReadingStatsContribution(deviceID: device, secondsByDay: seconds, finishedDayByBook: finished)
     }
@@ -728,9 +696,7 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(seconds(state.displayStats(calendar: calendar)), ["2024-03-01": 900])
         state.merge(contribution("B", ["2024-03-01": 20_000, "2024-03-02": 60]), localDeviceID: "A")
         XCTAssertEqual(seconds(state.displayStats(calendar: calendar)), ["2024-03-01": 20_300, "2024-03-02": 60])
-        // Only this device's own time is contributed.
         XCTAssertEqual(state.ownContribution(deviceID: "A") { _ in nil }.secondsByDay, ["2024-03-01": 300])
-        // This device's own record coming back is remembered, never added to what is shown.
         XCTAssertTrue(state.merge(contribution("A", ["2024-03-01": 50]), localDeviceID: "A"))
         XCTAssertNil(state.remote["A"])
         XCTAssertEqual(seconds(state.displayStats(calendar: calendar)), ["2024-03-01": 20_300, "2024-03-02": 60])
@@ -743,8 +709,6 @@ final class CloudSyncTests: XCTestCase {
         let remote = contribution("B", ["2024-03-02": 400])
         state.merge(remote, localDeviceID: "A")
         let expected = state.displayStats(calendar: calendar)
-        // The process died before the merged document was written: the older file is reloaded
-        // and the same contribution is fetched again.
         var reloaded = try CloudSyncCoding.decode(CloudReadingStatsState.self, from: saved)
         reloaded.merge(remote, localDeviceID: "A")
         XCTAssertEqual(reloaded.displayStats(calendar: calendar), expected)
@@ -821,7 +785,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(seconds(state.publicDisplayStats(calendar: calendar)), ["2024-03-03": 86_400])
         state = try CloudSyncCoding.decode(CloudReadingStatsState.self, from: CloudSyncCoding.encode(state))
 
-        // Another public restore on the same day confirms the first cap didn't discard private time.
         let publicBook = UUID()
         var smallerBackup = ReadingStats()
         smallerBackup.record(seconds: 60, endingAt: end, calendar: calendar)
@@ -861,7 +824,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(state.publicDisplayStats(calendar: calendar).logs.first?.finishedBookIDs, [vault])
 
         state.classifyVaultFinishedBooks([vault])
-        // Simulate reloading after catalog deletion; no caller supplies the former vault ID.
         state = try CloudSyncCoding.decode(CloudReadingStatsState.self, from: CloudSyncCoding.encode(state))
         XCTAssertTrue(state.publicDisplayStats(calendar: calendar).logs.isEmpty)
         XCTAssertEqual(state.displayStats(calendar: calendar).logs.first?.finishedBookIDs, [vault])
@@ -877,14 +839,12 @@ final class CloudSyncTests: XCTestCase {
         state.restore(snapshot)
         let fresh = UUID()
         state.markLocalFinished(bookID: fresh, at: try date(9), calendar: calendar)
-        // Finishing a restored book again is not a new finish.
         state.markLocalFinished(bookID: restoredBook, at: try date(9), calendar: calendar)
         let own = state.ownContribution(deviceID: "A") { id in id == restoredBook ? "sha-restored" : "sha-fresh" }
         XCTAssertEqual(own.finishedDayByBook, ["sha-fresh": "2024-03-09"])
         XCTAssertTrue(own.secondsByDay.isEmpty)
         let shown = state.displayStats(calendar: calendar)
         XCTAssertEqual(Set(shown.logs.flatMap(\.finishedBookIDs)), [restoredBook, fresh])
-        // Provenance survives a save and reload.
         let reloaded = try CloudSyncCoding.decode(CloudReadingStatsState.self, from: CloudSyncCoding.encode(state))
         XCTAssertEqual(reloaded.ownContribution(deviceID: "A") { id in id == restoredBook ? "sha-restored" : "sha-fresh" }, own)
     }
@@ -898,7 +858,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(state.displayStats(calendar: calendar), plain)
         XCTAssertTrue(state.publicDisplayStats(calendar: calendar).logs.isEmpty)
         XCTAssertEqual(state.ownContribution(deviceID: "A") { _ in "sha-x" }, CloudReadingStatsContribution(deviceID: "A"))
-        // Reading after the upgrade is this device's contribution; the legacy part never is.
         state.recordLocal(seconds: 60, endingAt: try date(10, hour: 21), calendar: calendar, isPrivate: false)
         XCTAssertEqual(state.ownContribution(deviceID: "A") { _ in "sha-x" }.secondsByDay, ["2024-03-10": 60])
         XCTAssertEqual(seconds(state.displayStats(calendar: calendar)), ["2024-03-10": 560])
@@ -911,7 +870,6 @@ final class CloudSyncTests: XCTestCase {
         let shared = UUID()
         state.recordLocal(seconds: 120, endingAt: try date(4), calendar: calendar, isPrivate: true)
         state.recordLocal(seconds: 60, endingAt: try date(4, hour: 21), calendar: calendar, isPrivate: false)
-        // Across midnight: the private part is split by day like the counters.
         state.recordLocal(seconds: 3600, endingAt: try date(6, hour: 0).addingTimeInterval(1800), calendar: calendar, isPrivate: true)
         state.markLocalFinished(bookID: vaultBook, at: try date(4), calendar: calendar, isPrivate: true)
         state.markLocalFinished(bookID: shared, at: try date(4), calendar: calendar)
@@ -1022,8 +980,6 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(CloudSyncConflictResolver.resolve(local: older, remote: combined), .acceptRemote(combined))
     }
 
-    // MARK: Keys
-
     func testBookKeysPreferContentDigest() {
         let id = UUID()
         let digest = String(repeating: "AB", count: 32)
@@ -1046,12 +1002,10 @@ final class CloudSyncTests: XCTestCase {
         let withdrawn = journal.captureLocalChanges([], scope: scope, availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base)
         XCTAssertEqual(withdrawn.deletes.count, 3)
 
-        // Omitting hiddenBookKeys on an unrelated partial capture must preserve vault protection.
         let otherCapture = journal.captureLocalChanges(records, scope: .partial(bookKeys: [], recordIDs: []), availableBookKeys: [key], deviceID: "A", now: base)
         XCTAssertTrue(otherCapture.queued.isEmpty)
         XCTAssertEqual(journal.hiddenBookKeys, [key])
 
-        // Direct enqueue of a hidden book must be ignored and must not clear pending deletes.
         let envelope = try CloudSyncEnvelope.make(
             .bookMeta, key: key, payload: CloudBookMetaPayload(book: book, bookKey: key), updatedAt: base, deviceID: "A", bookKey: key
         )
@@ -1071,7 +1025,6 @@ final class CloudSyncTests: XCTestCase {
         let metaID = try XCTUnwrap(first.deletes.first)
         let firstGen = try XCTUnwrap(journal.pendingDeleteGeneration(for: metaID))
 
-        // Republish and withdraw again before first delete ack arrives.
         journal.captureLocalChanges(records, scope: scope, availableBookKeys: [key], hiddenBookKeys: [], deviceID: "A", now: base.addingTimeInterval(10))
         _ = journal.captureLocalChanges([], scope: scope, availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base.addingTimeInterval(20))
         let secondGen = try XCTUnwrap(journal.pendingDeleteGeneration(for: metaID))

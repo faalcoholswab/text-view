@@ -1,8 +1,6 @@
 import Foundation
 import WebKit
 
-/// Uses the reader's existing isolated WebKit world. Speech and highlighting share the same DOM
-/// snapshot, so neither markup extraction nor a scroll percentage has to stand in for a text offset.
 @MainActor
 final class EPUBSpeechBridge {
     private let focus: ReaderNativeKeyFocus
@@ -12,8 +10,6 @@ final class EPUBSpeechBridge {
 
     init(focus: ReaderNativeKeyFocus) { self.focus = focus }
 
-    /// `start` (a chapter UTF-16 offset) overrides `fromViewport`; `end` cuts the text there, so
-    /// the segment stops short of the chapter's end.
     func segment(
         title: String, chapter: Int, fromViewport: Bool, from start: Int? = nil, upTo end: Int? = nil
     ) async throws -> TTSReaderSegment {
@@ -22,7 +18,6 @@ final class EPUBSpeechBridge {
         )
     }
 
-    /// Shares speech's DOM/UTF-16 mapping without installing a speech highlight.
     func rsvpSegment(title: String, chapter: Int, fromViewport: Bool = true) async throws -> TTSReaderSegment {
         try await makeSegment(title: title, chapter: chapter, fromViewport: fromViewport, start: nil, end: nil, speech: false)
     }
@@ -64,7 +59,6 @@ final class EPUBSpeechBridge {
         )
     }
 
-    /// `utf16Offset` is absolute within the chapter snapshot (including the segment's base offset).
     func revealRSVPPosition(utf16Offset: Int, token: Int) async throws -> Bool {
         guard !isSpeechSnapshot, let webView = snapshotView, focus.surface === webView, let snapshotID else { return false }
         let result = try await webView.callAsyncJavaScript(

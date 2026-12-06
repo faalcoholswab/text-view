@@ -1,6 +1,5 @@
 import Foundation
 
-/// Why a model response does not match its batch.
 public enum TranslationResponseError: Error, Equatable, Sendable {
     case noMarkers
     case missingMarker(Int)
@@ -10,17 +9,12 @@ public enum TranslationResponseError: Error, Equatable, Sendable {
     case emptySegment(Int)
 }
 
-/// Reads `[n] text` lines back from a model response and checks them against the batch: every
-/// marker from 1 to the segment count exactly once, in order, each with text.
 public enum TranslationResponseParser {
     public struct Marked: Equatable, Sendable {
         public let marker: Int
         public let text: String
     }
 
-    /// The translations in batch order, or the first schema violation. Text before the first
-    /// marker (a preamble such as "Here is the translation:") is ignored. A single-segment
-    /// batch also accepts an unmarked answer.
     public static func parse(_ response: String, expectedCount: Int) -> Result<[String], TranslationResponseError> {
         let marked = markedLines(response)
         guard !marked.isEmpty else {
@@ -33,8 +27,6 @@ public enum TranslationResponseParser {
         return .success(marked.map(\.text))
     }
 
-    /// The marker sequence's first violation, checked as duplicates, then markers outside
-    /// 1…`expectedCount`, then missing markers, then order.
     public static func validate(_ markers: [Int], expectedCount: Int) -> TranslationResponseError? {
         guard !markers.isEmpty else { return .noMarkers }
         var seen = Set<Int>()
@@ -47,11 +39,6 @@ public enum TranslationResponseParser {
         return nil
     }
 
-    /// Marked segments in response order. Every `[n]` (ASCII or full-width brackets, optionally
-    /// followed by `:`, `.` or `)`) at the start of a line or after whitespace opens segment `n`,
-    /// so markers a model runs together on one line ("[1] a [3] b [2] c") are all validated;
-    /// unmarked lines continue the open segment. Source text never carries such markers:
-    /// `TranslationBatcher` rewrites them before sending.
     public static func markedLines(_ response: String) -> [Marked] {
         var result: [(marker: Int, text: String)] = []
         let lines = response.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
@@ -70,9 +57,7 @@ public enum TranslationResponseParser {
 
     private struct MarkerToken {
         let marker: Int
-        /// Where the bracket opens.
         let start: String.Index
-        /// Where the segment text begins.
         let content: String.Index
     }
 
@@ -92,8 +77,7 @@ public enum TranslationResponseParser {
         return tokens
     }
 
-    /// Rewrites marker-like text in source paragraphs (footnote references such as "[12]") to
-    /// "(12)", so the response parser can treat every bracketed number as a segment marker.
+    // Footnotes in source text must not be echoed as translation segment markers.
     public static func neutralizingMarkers(in text: String) -> String {
         let line = Substring(text)
         var result = ""
@@ -113,7 +97,6 @@ public enum TranslationResponseParser {
     private static let openers: Set<Character> = ["[", "［"]
     private static let closers: Set<Character> = ["]", "］"]
 
-    /// `[n]` at the start of `text` and what follows it.
     private static func leadingMarker(in text: Substring) -> (Int, Substring)? {
         guard let number = markerNumber(at: text.startIndex, in: text) else { return nil }
         var index = number.end
@@ -121,7 +104,6 @@ public enum TranslationResponseParser {
         return (number.value, text[index...].drop { $0 == " " || $0 == "\t" })
     }
 
-    /// `[digits]` opening at `start`: its number and the index after the closing bracket.
     private static func markerNumber(at start: String.Index, in text: Substring) -> (value: Int, end: String.Index)? {
         guard start < text.endIndex, openers.contains(text[start]) else { return nil }
         var index = text.index(after: start)
@@ -137,7 +119,6 @@ public enum TranslationResponseParser {
 
     private static func digitValue(_ character: Character) -> Int? {
         if let ascii = character.wholeNumberValue, character.isASCII { return ascii }
-        // Full-width digits ０-９.
         guard let scalar = character.unicodeScalars.first, (0xFF10...0xFF19).contains(scalar.value) else { return nil }
         return Int(scalar.value - 0xFF10)
     }

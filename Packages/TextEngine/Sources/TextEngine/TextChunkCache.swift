@@ -76,7 +76,6 @@ public final class TextChunkCache: @unchecked Sendable {
     }
 
     func insert(_ chunk: TextChunk, for key: Key) {
-        // The line index can outweigh the text for newline-dense chunks, so it counts too.
         let (indexCost, indexOverflow) = chunk.lineStarts.capacity
             .multipliedReportingOverflow(by: MemoryLayout<TextLineStart>.stride)
         let (chunkCost, totalOverflow) = chunk.text.utf8.count.addingReportingOverflow(indexCost)

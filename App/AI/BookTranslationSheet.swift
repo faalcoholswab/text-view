@@ -6,8 +6,6 @@ import Translation
 #endif
 
 extension View {
-    /// Presents the translation of the reading position as a half-height sheet over the reader
-    /// (the page stays visible above it). `source` is read when the sheet opens.
     func bookTranslation(isPresented: Binding<Bool>, source: @escaping @MainActor () -> BookTranslationSource?) -> some View {
         modifier(BookTranslationModifier(isPresented: isPresented, source: source))
     }
@@ -47,13 +45,11 @@ private struct BookTranslationModifier: ViewModifier {
             }
             .readerSheetChrome { isPresented = false }
             .presentationDetents([.medium, .large])
-            // The reader behind stays still: touches there would turn pages away from the translation.
             .presentationBackgroundInteraction(.disabled)
         }
     }
 }
 
-/// The reader toolbar entry that opens the translation sheet.
 struct BookTranslationButton: View {
     let action: () -> Void
 
@@ -98,7 +94,6 @@ struct BookTranslationSheet: View {
     }
 }
 
-/// Engine, target language, layout and progress.
 @MainActor
 private struct BookTranslationHeader: View {
     let service: BookTranslationService
@@ -175,7 +170,6 @@ private struct BookTranslationHeader: View {
     }
 }
 
-/// Original and translation, side by side or paragraph after paragraph.
 @MainActor
 struct BilingualTranslationList: View {
     let service: BookTranslationService
@@ -238,9 +232,6 @@ private struct BilingualParagraphRow: View {
     }
 }
 
-// MARK: Glossary
-
-/// The per-book glossary (up to 80 names and terms) the on-device model must follow.
 @MainActor
 struct TranslationGlossaryEditor: View {
     let service: BookTranslationService
@@ -323,10 +314,7 @@ private struct GlossaryEntryRow: View {
     }
 }
 
-// MARK: Apple Translation host
-
 extension View {
-    /// Runs Apple Translation for the service whenever it asks (iOS 18+); nothing earlier.
     @MainActor
     @ViewBuilder
     func appleTranslationHost(_ service: BookTranslationService) -> some View {
@@ -334,8 +322,7 @@ extension View {
         if #available(iOS 18.0, *) {
             background {
                 if let request = service.appleRequest {
-                    // Use a new task view (including configuration) for every request, even
-                    // when the target is unchanged; the reader content keeps its identity.
+                    // Apple Translation needs a fresh task even when the target is unchanged.
                     AppleTranslationHost(service: service, request: request)
                         .id(request.id)
                 }
@@ -380,9 +367,6 @@ private struct AppleTranslationHost: View {
                             if let index = response.clientIdentifier.flatMap({ Int($0) }) { results[index] = response.targetText }
                         }
                     } catch {
-                        // A replaced or dismissed session cancels the task or advances the run
-                        // generation; a user declining the system language download throws
-                        // CancellationError while this task is still current and must exit `.translating`.
                         if !Task.isCancelled { await service.appleTranslationFailed(job.context) }
                         return
                     }

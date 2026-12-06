@@ -37,8 +37,6 @@ final class RemoteCBZTransferTests: XCTestCase {
     }
 }
 
-/// A valid stored ZIP with sparse padding and a second page deep in the file. Only requested
-/// blocks are materialized, and offsets outside the opened/read regions must never be returned.
 private actor VirtualCBZ: RemoteHTTPTransport {
     private let size = 524_288_000
     private let fragments: [(offset: Int, bytes: Data)]
@@ -121,8 +119,8 @@ private actor VirtualCBZ: RemoteHTTPTransport {
         }
 
         private func appendCommon(to header: inout Data) {
-            [20, 0, 0].forEach { header.le16($0) } // Version, flags, method (stored).
-            header.le32(0) // DOS timestamp.
+            [20, 0, 0].forEach { header.le16($0) }
+            header.le32(0)
             header.le32(crc)
             header.le32(UInt32(bytes.count))
             header.le32(UInt32(bytes.count))

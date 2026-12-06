@@ -4,7 +4,7 @@ import XCTest
 @testable import RemoteKit
 
 final class RemoteHashTests: XCTestCase {
-    /// RFC 1321 Appendix A.5 test suite.
+    // Hash vectors: RFC 1321 Appendix A.5 and FIPS 180-2 Appendix B, plus empty SHA-256.
     func testMD5MatchesRFC1321Suite() {
         let vectors = [
             ("", "d41d8cd98f00b204e9800998ecf8427e"),
@@ -20,7 +20,6 @@ final class RemoteHashTests: XCTestCase {
         }
     }
 
-    /// FIPS 180-2 Appendix B examples, plus the empty message.
     func testSHA256MatchesFIPS180Examples() {
         let vectors = [
             ("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
@@ -40,8 +39,6 @@ final class RemoteAuthTests: XCTestCase {
         "Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm=\(algorithm), " +
             "nonce=\"\(rfcNonce)\", opaque=\"\(rfcOpaque)\""
     }
-
-    // MARK: Challenge parsing
 
     func testParsesQuotedCommasEscapesAndSeveralChallengesInOneHeader() {
         let header = #"Newauth realm="apps", type=1, title="Login to \"apps\", please", Basic realm="simple, really", "# +
@@ -80,8 +77,6 @@ final class RemoteAuthTests: XCTestCase {
         }
     }
 
-    // MARK: RFC 7616 §3.9.1 vectors
-
     func testDigestResponsesMatchRFC7616Example() throws {
         for (algorithm, expected) in [("MD5", "8ca523f5e9506fed4657c9700eebdbec"),
                                       ("SHA-256", "753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1")] {
@@ -93,7 +88,6 @@ final class RemoteAuthTests: XCTestCase {
 
     func testDigestSHA256EndToEndRetriesOnceThenAuthorizesPreemptively() async throws {
         let server = try makeServer(.webDAV, "https://example.org/dir")
-        // Two spellings of one header name are joined with ", ", as repeated headers are.
         let challengeHeaders = ["WWW-Authenticate": rfcChallenge("SHA-256"), "www-authenticate": rfcChallenge("MD5")]
         let transport = MockHTTPTransport { request, _ in
             request[header: "authorization"] == nil
@@ -144,7 +138,6 @@ final class RemoteAuthTests: XCTestCase {
         )))
         let header = legacy.authorization(credential: mufasa, method: "GET", uri: "/dir/index.html", nonceCount: 1,
                                           cnonce: rfcCNonce)
-        // MD5(HA1:nonce:HA2), RFC 2069 form; no qop, nc, cnonce, or algorithm fields.
         XCTAssertEqual(authorizationField(header, "response"), "7b2cc3b30e75b4777ea31027084363fd")
         XCTAssertNil(authorizationField(header, "qop"))
         XCTAssertNil(authorizationField(header, "nc"))
@@ -256,7 +249,6 @@ final class RemoteAuthTests: XCTestCase {
         XCTAssertNotNil(transport.requests[2][header: "authorization"])
     }
 
-    /// Answers only requests carrying Authorization; everything else gets a Basic challenge.
     private func basicProtected(_ realm: String = "NAS", charset: Bool = false) -> MockHTTPTransport {
         let challenge = "Basic realm=\"\(realm)\"" + (charset ? ", charset=\"UTF-8\"" : "")
         return MockHTTPTransport { request, _ in
@@ -466,7 +458,6 @@ final class RemoteRedirectTests: XCTestCase {
             }
             XCTAssertEqual(transport.requests.count, 1, "\(status) \(method)")
         }
-        // A PUT answered by 303 to a sign-in page that returns 200 must not count as an upload.
         let signIn = MockHTTPTransport(replies: [.status(303, headers: ["location": "/login"]), .text(200, "<html/>")])
         await assertThrows(.redirectRejected) {
             try await WebDAVClient(transport: signIn, credential: nil).uploadBackup(Data("{}".utf8), on: server)

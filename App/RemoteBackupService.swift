@@ -24,8 +24,6 @@ enum RemoteBackupService {
         return try await process { try LibraryBackupSnapshot.decode(fromJSON: data) }
     }
 
-    /// An archive that skipped any book file is published under `incompleteArchiveName`, so it
-    /// never replaces the latest complete backup. Returns the published name.
     @discardableResult
     static func uploadArchive(
         _ archive: FullLibraryBackup.FinalizedArchive, to server: RemoteServer, servers: RemoteServerStore,
@@ -39,8 +37,6 @@ enum RemoteBackupService {
         return name
     }
 
-    /// `alternateUnchecked`: a partial canonical backup was chosen because the other generation could
-    /// not be downloaded or read, so a newer backup may exist on the server.
     static func downloadArchive(
         from server: RemoteServer, servers: RemoteServerStore, progress: @escaping BackupProgressHandler
     ) async throws -> (preview: FullBackupPreview, alternateUnchecked: Bool) {
@@ -48,8 +44,7 @@ enum RemoteBackupService {
         let primary = try BackupWorkspace()
         let alternate = try BackupWorkspace()
         var previews: [URL: FullBackupPreview] = [:]
-        // A complete backup wins, else the newer partial. The canonical file may itself be partial
-        // (written by an older version), so its manifest decides whether the other one is fetched.
+        // Older clients could publish a partial archive under the canonical name; inspect its manifest.
         let chosen = try await client.downloadLatestArchive(
             on: server, to: primary.archive, alternateFileURL: alternate.archive,
             maxBytes: FullLibraryBackup.maxArchiveBytes,

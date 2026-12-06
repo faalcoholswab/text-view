@@ -1,6 +1,5 @@
 import Foundation
 
-/// A point in a top-left-origin coordinate space (y grows downward).
 public struct AIPoint: Hashable, Codable, Sendable {
     public var x: Double
     public var y: Double
@@ -28,8 +27,7 @@ public struct AISize: Hashable, Codable, Sendable {
     public var isEmpty: Bool { !(width > 0 && height > 0) }
 }
 
-/// A rectangle in a top-left-origin space. Panel rectangles are normalized to the page (0…1 on
-/// both axes); viewport rectangles are in points.
+// Top-left origin, unlike Vision's bottom-left normalized boxes.
 public struct AIRect: Hashable, Codable, Sendable {
     public var x: Double
     public var y: Double
@@ -48,7 +46,6 @@ public struct AIRect: Hashable, Codable, Sendable {
     }
 
     public static let zero = AIRect(x: 0, y: 0, width: 0, height: 0)
-    /// The whole page in normalized coordinates.
     public static let unit = AIRect(x: 0, y: 0, width: 1, height: 1)
 
     public var minX: Double { x }
@@ -64,7 +61,6 @@ public struct AIRect: Hashable, Codable, Sendable {
     public var isEmpty: Bool { !(width > 0 && height > 0) }
     public var isFinite: Bool { x.isFinite && y.isFinite && width.isFinite && height.isFinite }
 
-    /// The same rectangle with a non-negative width and height.
     public var standardized: AIRect {
         AIRect(x: min(x, x + width), y: min(y, y + height), width: abs(width), height: abs(height))
     }
@@ -88,7 +84,6 @@ public struct AIRect: Hashable, Codable, Sendable {
         return AIRect(x: left, y: top, width: max(maxX, other.maxX) - left, height: max(maxY, other.maxY) - top)
     }
 
-    /// Intersection over union, 0 when either rectangle is empty.
     public func iou(_ other: AIRect) -> Double {
         let shared = intersectionArea(other)
         guard shared > 0 else { return 0 }
@@ -96,7 +91,6 @@ public struct AIRect: Hashable, Codable, Sendable {
         return total > 0 ? shared / total : 0
     }
 
-    /// How much of this rectangle lies inside `other` (0…1).
     public func containmentRatio(in other: AIRect) -> Double {
         let own = area
         guard own > 0 else { return 0 }
@@ -107,19 +101,16 @@ public struct AIRect: Hashable, Codable, Sendable {
         AIRect(x: x + dx, y: y + dy, width: width - 2 * dx, height: height - 2 * dy)
     }
 
-    /// Standardized and clipped to the unit square; nil when nothing finite and non-empty remains.
     public func clampedToUnit() -> AIRect? {
         clamped(to: .unit)
     }
 
-    /// Standardized and clipped to `bounds`; nil when nothing finite and non-empty remains.
     public func clamped(to bounds: AIRect) -> AIRect? {
         guard isFinite else { return nil }
         return standardized.intersection(bounds)
     }
 
-    /// This rectangle, normalized in the full space, expressed relative to `frame` (also
-    /// normalized in the full space), e.g. a page panel relative to the cropped part of the page.
+    // Both inputs use full-page coordinates, not viewport points.
     public func reframed(into frame: AIRect) -> AIRect? {
         guard frame.width > 0, frame.height > 0 else { return nil }
         return AIRect(
@@ -128,7 +119,6 @@ public struct AIRect: Hashable, Codable, Sendable {
         )
     }
 
-    /// This normalized rectangle placed in `frame`'s coordinate space.
     public func denormalized(in frame: AIRect) -> AIRect {
         AIRect(
             x: frame.x + x * frame.width, y: frame.y + y * frame.height,
@@ -136,7 +126,6 @@ public struct AIRect: Hashable, Codable, Sendable {
         )
     }
 
-    /// `content` scaled to fit inside `container` with its aspect ratio kept, centred.
     public static func aspectFit(_ content: AISize, in container: AIRect) -> AIRect {
         guard content.width > 0, content.height > 0, container.width > 0, container.height > 0 else { return container }
         let scale = min(container.width / content.width, container.height / content.height)
@@ -149,7 +138,6 @@ public struct AIRect: Hashable, Codable, Sendable {
     }
 }
 
-/// An integer pixel rectangle, top-left origin.
 public struct AIPixelRect: Hashable, Codable, Sendable {
     public var x: Int
     public var y: Int

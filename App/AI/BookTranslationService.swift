@@ -8,21 +8,15 @@ import FoundationModels
 import Translation
 #endif
 
-/// What a reader hands the translation sheet: which book, and its paragraphs at the reading position.
 struct BookTranslationSource {
     let bookID: UUID
-    /// Secret vault books never write translations or glossaries to disk.
     let isSecretVault: Bool
     let title: String
-    /// Paragraphs from the reading position on, about `maxCharacters` long in total.
     let load: @MainActor (_ maxCharacters: Int) async -> [String]
 }
 
-/// The translation engine this device can use, best first.
 enum BookTranslationEngine: Equatable, Sendable {
-    /// iOS 26+ on-device language model with `[n]` batches and the book glossary.
     case foundationModels
-    /// iOS 18+ Apple Translation (downloaded language packs).
     case appleTranslation
     case unavailable
 
@@ -33,7 +27,6 @@ enum BookTranslationEngine: Equatable, Sendable {
         return fallback
     }
 
-    /// Apple Translation when the system has it.
     static var fallback: BookTranslationEngine {
         #if canImport(Translation)
         if #available(iOS 18.0, *) { return .appleTranslation }
@@ -66,8 +59,6 @@ enum BookTranslationEngine: Equatable, Sendable {
     }
 }
 
-/// Everything one translation run uses, fixed when it starts, so its prompts and cache keys
-/// agree even when the glossary or target language changes meanwhile.
 struct TranslationRunContext: Sendable {
     let generation: Int
     let engine: BookTranslationEngine
@@ -83,7 +74,6 @@ struct TranslationRunContext: Sendable {
         )
     }
 
-    /// The glossary only shapes language-model output.
     func cacheKey(for text: String) -> String? {
         guard let engineID = engine.engineID else { return nil }
         return TranslationCacheKey.make(
@@ -98,8 +88,6 @@ struct AppleTranslationRequest: Sendable {
     let targetLanguage: String
 }
 
-/// Apple Translation work handed to the `.translationTask` closure: plain values only, so the
-/// `TranslationSession` never leaves that closure.
 struct AppleTranslationJob: Sendable {
     struct Item: Sendable {
         let index: Int
@@ -111,8 +99,6 @@ struct AppleTranslationJob: Sendable {
     let chunks: [[Item]]
 }
 
-/// Translates the paragraphs around the reading position of one book. Results are cached per
-/// paragraph (keyed by `ReaderAIKit` hashes); vault books keep them in memory only.
 @MainActor
 @Observable
 final class BookTranslationService {
@@ -121,9 +107,7 @@ final class BookTranslationService {
         case failed(String)
     }
 
-    /// Characters of source text loaded per run.
     static let sourceBudget = 6_000
-    /// One language-model request: the on-device context also holds instructions and output.
     private static let batchCharacters = 900
     private static let batchSegments = 20
     private static let appleChunk = 16
@@ -152,7 +136,6 @@ final class BookTranslationService {
     @ObservationIgnored private var privateSessionRevoked = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var appleJob: AppleTranslationJob?
-    /// Bumped by every start and cancel; work of an older run is dropped after each suspension.
     @ObservationIgnored private var generation = 0
 
     init(source: BookTranslationSource) {
@@ -201,7 +184,6 @@ final class BookTranslationService {
         text.allSatisfy { $0.isWhitespace || $0.isNewline }
     }
 
-    /// Loads the paragraphs at the reading position and translates what the cache lacks.
     func start() {
         cancel()
         guard hasCurrentAccess else { return }
@@ -257,11 +239,9 @@ final class BookTranslationService {
         paragraphs.indices.filter { !Self.isBlank(paragraphs[$0]) && translations[$0] == nil && !failedParagraphs.contains($0) }
     }
 
-    /// Fills pending paragraphs from the cache; false when the run ended while waiting.
     private func applyCache(_ context: TranslationRunContext) async -> Bool {
         var keys: [Int: String] = [:]
         for index in pendingParagraphs { keys[index] = context.cacheKey(for: paragraphs[index]) }
-        // Repeated paragraphs share a key; the lookup answers each of them.
         let lookup = TranslationCacheLookup(keysByIndex: keys)
         let found: [String: String]
         if context.persistent {
@@ -316,8 +296,6 @@ final class BookTranslationService {
         if pendingParagraphs.isEmpty, phase == .translating { phase = .finished }
     }
 
-    // MARK: Foundation Models
-
     private func translateWithLanguageModel(_ context: TranslationRunContext) async {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
@@ -349,7 +327,6 @@ final class BookTranslationService {
                     failedParagraphs.formUnion(result.failed.map(\.paragraph))
                     store(finished, context: context)
                 } catch is TranslationAbort {
-                    // The model cannot handle this language or is not ready: Apple Translation takes over.
                     guard isCurrent(context) else { return }
                     let fallback = context.with(engine: .fallback)
                     engine = fallback.engine
@@ -371,17 +348,12 @@ final class BookTranslationService {
         phase = .failed(BookTranslationEngine.unavailable.detail)
     }
 
-    // MARK: Apple Translation (driven by the `.translationTask` closure)
-
-    /// The job of `requestID`, handed out once. A session started for another request (or one
-    /// already cancelled) gets nothing and leaves the job for its own session.
     func takeAppleTranslationJob(requestID: UUID) -> AppleTranslationJob? {
         guard let job = appleJob, job.requestID == requestID, isCurrent(job.context) else { return nil }
         appleJob = nil
         return job
     }
 
-    /// One translated chunk; false when its run is over and the closure should stop.
     func receiveAppleTranslations(_ results: [Int: String], for chunk: [Int], context: TranslationRunContext) -> Bool {
         guard isCurrent(context) else { return false }
         translations.merge(results) { $1 }
@@ -409,7 +381,6 @@ enum FoundationModelsTranslator {
         return false
     }
 
-    /// A fresh session per request, so earlier batches never fill the context window.
     static func translate(_ batch: TranslationBatch, instructions: String) async throws -> String {
         let session = LanguageModelSession(instructions: instructions)
         do {
@@ -427,8 +398,6 @@ enum FoundationModelsTranslator {
 }
 #endif
 
-/// Which memory store a book's AI data lives in. Vault (private) data never shares a store with
-/// library (public) data, so leaving the vault cannot carry vault-era results to disk.
 struct AIBookSlot: Hashable, Sendable {
     let bookID: UUID
     let persistent: Bool
@@ -438,7 +407,6 @@ struct AIBookSlot: Hashable, Sendable {
         self.persistent = persistent
     }
 
-    /// Public only when the caller allows disk and the book is not in (or entering) the vault.
     static func resolved(bookID: UUID, persistent: Bool) -> AIBookSlot {
         AIBookSlot(exact: bookID, persistent: persistent && AIPersistenceGuard.allowsDisk(for: bookID))
     }
@@ -447,13 +415,10 @@ struct AIBookSlot: Hashable, Sendable {
     static func vault(_ bookID: UUID) -> AIBookSlot { AIBookSlot(exact: bookID, persistent: false) }
 }
 
-/// Per-paragraph translation cache: one versioned JSON file per library book under Caches,
-/// memory only for secret vault books.
 actor BookTranslationCache {
     static let shared = BookTranslationCache()
 
-    // Private runs never enqueue plaintext on the disk actor. Lock can revoke those runs and
-    // clear the private cache synchronously on the main actor, where deliveries are applied.
+    // Never enqueue private plaintext on the disk actor; vault lock revokes it synchronously.
     @MainActor private static var privateFiles: [UUID: TranslationCacheFile] = [:]
     private var files: [UUID: TranslationCacheFile] = [:]
 
@@ -508,7 +473,6 @@ actor BookTranslationCache {
         try AIPersistenceGuard.removeIfPresent(directory)
     }
 
-    /// Books entering the vault: their library translations leave memory and disk.
     func removePublic(bookIDs: Set<UUID>) throws {
         guard let directory = Self.cacheURL() else { throw CocoaError(.fileReadUnknown) }
         for id in bookIDs {
@@ -551,8 +515,6 @@ actor BookTranslationCache {
     }
 }
 
-/// Per-book glossaries under `Application Support/AI/Glossaries`; vault books keep theirs in
-/// memory for the session only.
 @MainActor
 enum BookGlossaryStore {
     private static var memory: [AIBookSlot: TranslationGlossary] = [:]
@@ -583,7 +545,6 @@ enum BookGlossaryStore {
         }
     }
 
-    /// The library glossaries of these books (memory or disk), kept while a vault move runs.
     static func publicGlossaries(bookIDs: Set<UUID>) -> [UUID: TranslationGlossary] {
         var glossaries: [UUID: TranslationGlossary] = [:]
         for id in bookIDs {
@@ -593,7 +554,6 @@ enum BookGlossaryStore {
         return glossaries
     }
 
-    /// Books entering the vault: the library glossary leaves memory and disk.
     static func removePublic(bookIDs: Set<UUID>) throws {
         guard let directory = directoryURL() else { throw CocoaError(.fileReadUnknown) }
         for id in bookIDs {
@@ -602,7 +562,6 @@ enum BookGlossaryStore {
         }
     }
 
-    /// Books leaving the vault: the session-only vault glossary is dropped, never written.
     static func removePrivate(bookIDs: Set<UUID>) {
         for id in bookIDs { memory[.vault(id)] = nil }
     }

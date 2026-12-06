@@ -34,7 +34,6 @@ final class HardwareInputSettingsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ViewerSettings.self, from: data), settings)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let input = try XCTUnwrap(object["hardwareInput"] as? [String: Any])
-        // The mapping stays a readable JSON object.
         XCTAssertEqual(input["gamepadMapping"] as? [String: String], ["buttonA": "toggleTTS", "dpadLeft": "nextPage"])
     }
 
@@ -66,7 +65,6 @@ final class HardwareInputSettingsTests: XCTestCase {
     }
 
     func testSyncedRemoteOptInIsIgnored() throws {
-        // Remote control is allowed per device; a synced or restored opt-in must not switch it on.
         let json = #"{"hardwareInput":{"gamepadEnabled":true,"bonjourRemoteEnabled":true}}"#
         let settings = try JSONDecoder().decode(ViewerSettings.self, from: Data(json.utf8))
         XCTAssertTrue(settings.hardwareInput.gamepadEnabled)
@@ -79,7 +77,6 @@ final class HardwareInputSettingsTests: XCTestCase {
         XCTAssertEqual(input.command(for: .dpadLeft, rightToLeft: false), .previousPage)
         XCTAssertEqual(input.command(for: .dpadLeft, rightToLeft: true), .nextPage)
         XCTAssertEqual(input.command(for: .dpadRight, rightToLeft: true), .previousPage)
-        // Up/down, shoulders and face buttons keep their meaning.
         XCTAssertEqual(input.command(for: .dpadDown, rightToLeft: true), .nextPage)
         XCTAssertEqual(input.command(for: .rightShoulder, rightToLeft: true), .nextPage)
         XCTAssertEqual(input.command(for: .buttonY, rightToLeft: true), .toggleTTS)

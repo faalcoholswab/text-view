@@ -89,7 +89,6 @@ actor AMSMB2Transport: SMBTransport {
         var parts = URLComponents()
         parts.scheme = "smb"
         parts.host = key.host
-        // libsmb2 uses 445 when omitted. Preserve an explicitly configured nonstandard port.
         if key.port != SMBPath.defaultPort { parts.port = key.port }
         let login = key.credential.map { value -> (domain: String, credential: URLCredential) in
             let components = value.username.split(separator: "\\", maxSplits: 1).map(String.init)

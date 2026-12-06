@@ -2,27 +2,21 @@ import Foundation
 import ReaderCore
 import SwiftData
 
-/// What a reconcile did to the saved layers, and which scopes are still in use.
 struct ViewerSettingsLayerReconciliation: Sendable {
     let plan: ViewerSettingsLayerLifecycle.Plan
     let liveKeys: Set<String>
 }
 
 enum ViewerSettingsLayerWriteError: Error {
-    /// The layer's book is gone, or no book uses its series or folder any more; nothing was saved.
     case scopeUnused
 }
 
 extension LibraryStoreActor {
-    /// Saved settings layers by `ViewerSettingsScope.storageKey`, after `reconcileViewerSettingsLayers`.
-    /// Every layer read and write goes through the library context, so book deletion and backup
-    /// restore change layers in their own saves and never meet a stale copy.
     func viewerSettingsOverrides() throws -> (rows: [String: Data], reconciled: ViewerSettingsLayerReconciliation) {
         let reconciled = try reconcileViewerSettingsLayers()
         return (try viewerSettingsOverrideRows(), reconciled)
     }
 
-    /// The saved layers as they are, for a store that already holds the latest reconcile's result.
     func viewerSettingsOverrideRows() throws -> [String: Data] {
         var result: [String: Data] = [:]
         for record in try modelContext.fetch(FetchDescriptor<ViewerSettingsOverrideRecord>())
@@ -32,9 +26,6 @@ extension LibraryStoreActor {
         return result
     }
 
-    /// Removes layers no book uses any more, moves a series layer after its books were renamed to
-    /// another series, and records which books use each series and folder layer. The settings store
-    /// applies the result to its uncommitted changes (`ViewerSettingsLayerChanges.following`).
     func reconcileViewerSettingsLayers() throws -> ViewerSettingsLayerReconciliation {
         let books = try viewerSettingsBookPlacements()
         let liveKeys = ViewerSettingsLayerLifecycle.liveKeys(books)
@@ -65,15 +56,11 @@ extension LibraryStoreActor {
         }
     }
 
-    /// The books' saved layers, which a book deletion removes in its own save.
     func viewerSettingsOverrideRecords(forBooks ids: Set<UUID>) throws -> [ViewerSettingsOverrideRecord] {
         let keys = Set(ids.map { ViewerSettingsScope.book($0).storageKey })
         return try modelContext.fetch(FetchDescriptor<ViewerSettingsOverrideRecord>()).filter { keys.contains($0.scopeKey) }
     }
 
-    /// Restores the layers of restored books, and the backup's series and folder layers those books
-    /// use, into the library context, saved with the restore. `books` maps each backup book ID to
-    /// the local book it restored into; it holds only books this restore may touch.
     func restoreViewerSettingsOverrides(
         _ entries: [LibraryBackupSnapshot.BookEntry], groups: [String: ViewerSettingsOverride],
         into books: [UUID: BookRecord]
@@ -85,8 +72,7 @@ extension LibraryStoreActor {
                   let data = try? encoder.encode(layer) else { continue }
             restored[ViewerSettingsScope.book(book.bookID).storageKey] = data
         }
-        // A layer needs a permitted book using it in the backup (so a vault-only series stays out even
-        // when a restored book keeps a same-named local series) and a restored book using it here.
+        // A same-named local series must not admit a vault-only backup layer.
         let sources = entries.filter { books[$0.bookID] != nil }.map {
             ViewerSettingsLayerLifecycle.BookPlacement(bookID: $0.bookID, seriesTitle: $0.seriesTitle, folderID: $0.folderID)
         }
@@ -108,9 +94,6 @@ extension LibraryStoreActor {
         }
     }
 
-    /// The layers for a backup of `books`: each book's own, and the series and folder layers those
-    /// books use (no others, so a vault-only series stays out of a public backup). The saved rows
-    /// have `uncommitted` changes (pending or failed writes, by storage key) laid over them.
     func viewerSettingsOverridesForBackup(
         _ books: [BookRecord], uncommitted: [String: ViewerSettingsOverride?]
     ) throws -> (books: [UUID: ViewerSettingsOverride], groups: [String: ViewerSettingsOverride]) {
@@ -133,10 +116,6 @@ extension LibraryStoreActor {
         return (bookLayers, groups)
     }
 
-    /// Stores `data` for the scope, or removes the scope's layer when `data` is nil. Returns only
-    /// once that is saved: a deleted book, or a series or folder no book uses, gets no layer back
-    /// and throws `scopeUnused`, so the change stays pending until a reconcile moves or drops it.
-    /// The saved row stays for that reconcile: its recorded members let it follow a rename.
     func saveViewerSettingsOverride(_ data: Data?, forKey key: String) throws {
         let existing = try modelContext.fetch(FetchDescriptor<ViewerSettingsOverrideRecord>(
             predicate: #Predicate { $0.scopeKey == key }

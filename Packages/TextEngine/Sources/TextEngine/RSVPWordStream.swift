@@ -1,42 +1,21 @@
-/// Indexed rapid serial visual presentation (RSVP) tokens for a text window.
 public struct RSVPWordStream: Sendable {
     public struct Token: Sendable, Hashable {
-        /// Display text, with inter-word whitespace collapsed to a single space.
         public let text: String
-        /// Half-open UTF-16 offsets into the original input, including any
-        /// inter-word whitespace covered by this token.
+        // Source UTF-16 offsets, including whitespace that the displayed text collapses.
         public let sourceRange: Range<Int>
-        /// Zero-based `Character` offset in `text`, not a UTF-16 offset.
-        /// Multi-word chunks anchor on their first word.
+        // The pivot is a Character index in the display text, not a source UTF-16 offset.
         public let orpIndex: Int
         public let durationMilliseconds: Int
-        /// Zero-based reading-unit indices covered by this token.
         public let wordRange: Range<Int>
     }
 
     public let tokens: [Token]
     public let wordCount: Int
 
-    /// Groups up to `wordsPerChunk` reading units (clamped to 1...3), ending
-    /// chunks at clause and sentence punctuation. WPM is clamped to at least 1.
-    ///
-    /// Korean eojeol and alphabetic runs are kept together (including interior
-    /// apostrophes and hyphens). Han and kana use one grapheme per reading unit
-    /// without a dictionary, so spaceless CJK remains readable at each chunk size.
-    /// Adjacent punctuation attaches to words; standalone marks and symbols
-    /// remain visible. Whitespace alone never yields a token.
-    ///
-    /// Timing starts at 60,000 / WPM per word, with 1.3× for words of nine or
-    /// more characters. A clause-ending chunk gets 1.25× and a sentence-ending
-    /// chunk gets 1.75×; the total is rounded to the nearest millisecond (min. 1).
     public init(text: String, wordsPerMinute: Int, wordsPerChunk: Int = 1) {
         self.init(text: text, wordsPerMinute: wordsPerMinute, wordsPerChunk: wordsPerChunk, checkpoint: {})
     }
 
-    /// The same tokens, calling `checkpoint` every `checkpointWords` words and every
-    /// `checkpointCharacters` characters scanned (a long run of whitespace or one very long word
-    /// is not one step), so a long scan can stop early: pass `{ try Task.checkCancellation() }` to
-    /// end a superseded scan of a long chapter.
     public init(
         text: String, wordsPerMinute: Int, wordsPerChunk: Int = 1, checkpointWords: Int = 512,
         checkpointCharacters: Int = 4096, checkpoint: () throws -> Void
@@ -88,8 +67,6 @@ public struct RSVPWordStream: Sendable {
         self.wordCount = wordCount
     }
 
-    /// Standard zero-based ORP buckets: 0 for one character, then 1 for 2–5,
-    /// 2 for 6–9, 3 for 10–13 and 4 for 14 or more. Empty words return 0.
     public static func orpIndex(forCharacterCount count: Int) -> Int {
         switch count {
         case ...1: return 0
@@ -100,18 +77,12 @@ public struct RSVPWordStream: Sendable {
         }
     }
 
-    /// Finds the token containing `offset` in O(log n). Returns `nil` for
-    /// whitespace between tokens and offsets outside their source ranges.
     public func tokenIndex(containingUTF16Offset offset: Int) -> Int? {
         let index = firstToken(endingAfter: offset, in: \.sourceRange)
         guard index < tokens.count, tokens[index].sourceRange.contains(offset) else { return nil }
         return index
     }
 
-    /// Rewinds from the first word of `tokenIndex`, or from the end if passed
-    /// `tokens.count`. Returns the chunk containing the target word. Clamps at
-    /// the start and returns `nil` if there is no target (empty stream or zero
-    /// rewind from the end).
     public func tokenIndex(rewindingWords count: Int = 10, from tokenIndex: Int) -> Int? {
         let index = min(max(0, tokenIndex), tokens.count)
         let start = index < tokens.count ? tokens[index].wordRange.lowerBound : wordCount
@@ -158,7 +129,6 @@ public struct RSVPWordStream: Sendable {
 
         var current: Character? { index == text.endIndex ? nil : text[index] }
 
-        /// Moves past the current character, calling `checkpoint` after each bounded stretch.
         mutating func advance(_ checkpoint: () throws -> Void) rethrows {
             let next = text.index(after: index)
             offset += text[index..<next].utf16.count
@@ -185,7 +155,6 @@ public struct RSVPWordStream: Sendable {
                 prefix += 1
                 try advance(checkpoint)
             }
-            // Leading punctuation does not delay the end of the following word.
             guard let first = current, !first.isWhitespace else {
                 return (text[start..<index], startOffset..<offset, 0, 0, pause)
             }

@@ -13,7 +13,6 @@ extension LibraryStoreActor {
         return try modelContext.fetch(query).map(\.snapshot)
     }
 
-    /// Check the current vault flag and open the file under the same actor isolation as vault moves.
     func openWiFiTransferBook(_ id: UUID) throws -> (book: Book, download: TransferBookDownload)? {
         let query = FetchDescriptor<BookRecord>(predicate: #Predicate { $0.bookID == id && !$0.isSecretVault })
         guard let book = try modelContext.fetch(query).first?.snapshot, !book.isSecretVault else { return nil }

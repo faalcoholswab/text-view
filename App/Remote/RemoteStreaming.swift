@@ -52,7 +52,7 @@ enum RemoteStreaming {
         switch server.kind {
         case .webDAV: return true
         case .smb: return RemoteLibraryCapabilities.supportsSMB
-        case .komga, .kavita: return item.fileExtension != nil // The catalog's format, not a title suffix.
+        case .komga, .kavita: return item.fileExtension != nil
         case .opds: return false
         }
     }
@@ -122,7 +122,6 @@ extension ComicArchive {
     }
 }
 
-/// An opened stream and the snapshot it reads, whose invalidation the viewer observes.
 struct RemoteStreamedComic: Sendable {
     let archive: ComicArchive
     let reader: RemoteRangeReader

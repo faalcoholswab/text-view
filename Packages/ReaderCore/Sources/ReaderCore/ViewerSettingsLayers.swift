@@ -1,31 +1,24 @@
 import Foundation
 
-/// Where a settings layer applies. Layers resolve from the app default inward: the book's series
-/// (or, without one, its folder), then the book.
 public enum ViewerSettingsScope: Hashable, Sendable {
     case book(UUID)
-    /// A series by `LibraryOrganizer.normalizedSeriesTitle`.
     case series(String)
-    /// The books of one folder that have no series.
     case folder(UUID)
 
     private static let bookPrefix = "book:"
     private static let seriesPrefix = "series:"
     private static let folderPrefix = "folder:"
 
-    /// The layer between the app default and a book: its series when it has one, else its folder.
     public static func middle(seriesTitle: String?, folderID: UUID?) -> ViewerSettingsScope? {
         let series = LibraryOrganizer.normalizedSeriesTitle(seriesTitle ?? "")
         if !series.isEmpty { return .series(series) }
         return folderID.map(ViewerSettingsScope.folder)
     }
 
-    /// A book's layers, broadest first.
     public static func layers(bookID: UUID, seriesTitle: String?, folderID: UUID?) -> [ViewerSettingsScope] {
         (middle(seriesTitle: seriesTitle, folderID: folderID).map { [$0] } ?? []) + [.book(bookID)]
     }
 
-    /// Stable key for persisting a layer.
     public var storageKey: String {
         switch self {
         case let .book(id): return Self.bookPrefix + id.uuidString
@@ -51,16 +44,11 @@ public enum ViewerSettingsScope: Hashable, Sendable {
     }
 }
 
-/// The look and layout fields one scope sets apart from the layers below it, field by field: a
-/// book that only changed its font size keeps following every other default, and keeps its own size
-/// whatever the default becomes. Only
-/// `ViewerSettings.layeredKeyNames` are captured and applied.
 public struct ViewerSettingsOverride: Codable, Sendable, Hashable {
     private var fields: [String: SettingsJSON]
 
     public init() { fields = [:] }
 
-    /// The fields of `settings` that differ from `parent`.
     public init(capturing settings: ViewerSettings, over parent: ViewerSettings) {
         fields = [:]
         guard case let .object(child)? = SettingsJSON(encoding: settings),
@@ -72,7 +60,6 @@ public struct ViewerSettingsOverride: Codable, Sendable, Hashable {
         }
     }
 
-    /// `self` with every field `newer` sets taken from it; fields only `self` sets stay.
     public func merging(_ newer: ViewerSettingsOverride) -> ViewerSettingsOverride {
         var result = self
         for (key, value) in newer.fields {
@@ -81,7 +68,6 @@ public struct ViewerSettingsOverride: Codable, Sendable, Hashable {
         return result
     }
 
-    /// The layer sets no field.
     public var isEmpty: Bool { fields.keys.allSatisfy { !ViewerSettings.layeredKeyNames.contains($0) } }
 
     public func applied(to settings: ViewerSettings) -> ViewerSettings {
@@ -104,16 +90,13 @@ public struct ViewerSettingsOverride: Codable, Sendable, Hashable {
 }
 
 extension ViewerSettings {
-    /// `self` with the layered (per-scope) fields taken from `source`; shared fields stay.
     public func replacingLayeredFields(from source: ViewerSettings) -> ViewerSettings {
         ViewerSettingsOverride(capturing: source, over: self).applied(to: self)
     }
 }
 
-/// Saved layers by `ViewerSettingsScope.storageKey` as the library store holds them, and changes it
-/// has not committed yet. A nil change removes the layer.
+// Journal entries use `ViewerSettingsScope.storageKey`; a nil value is a pending deletion.
 public enum ViewerSettingsLayerChanges {
-    /// `committed` with every uncommitted change laid over it.
     public static func merged(
         committed: [String: ViewerSettingsOverride], uncommitted: [String: ViewerSettingsOverride?]
     ) -> [String: ViewerSettingsOverride] {
@@ -122,11 +105,6 @@ public enum ViewerSettingsLayerChanges {
         return result
     }
 
-    /// Layers as the settings store holds them (`layers`: saved rows with uncommitted changes laid
-    /// over them; `pending`: the keys not committed yet) after the library store carried out `plan`.
-    /// A moved series takes its layer to the new key, uncommitted change included, unless the new
-    /// key has an uncommitted change of its own. A removed layer, and an uncommitted change to a
-    /// scope not in `liveKeys` (`ViewerSettingsLayerLifecycle.liveKeys`), go.
     public static func following(
         _ plan: ViewerSettingsLayerLifecycle.Plan, liveKeys: Set<String>,
         layers: [String: ViewerSettingsOverride], pending: Set<String>
@@ -153,7 +131,6 @@ public enum ViewerSettingsLayerChanges {
         return (layers, pending)
     }
 
-    /// Changes journaled by an earlier run, with this run's newer ones over them.
     public static func uncommitted(
         journal: [String: ViewerSettingsOverride?], inMemory: [String: ViewerSettingsOverride?]
     ) -> [String: ViewerSettingsOverride?] {
@@ -161,8 +138,7 @@ public enum ViewerSettingsLayerChanges {
     }
 }
 
-/// The app default and the layers of the open book, broadest first. Edits of layered fields go to
-/// the narrowest layer (or the default when there is none); shared fields always go to the default.
+// Supply `layers` broadest first.
 public struct ViewerSettingsResolution: Sendable, Hashable {
     public struct Layer: Sendable, Hashable {
         public var scope: ViewerSettingsScope
@@ -182,18 +158,12 @@ public struct ViewerSettingsResolution: Sendable, Hashable {
         self.layers = layers
     }
 
-    /// The settings a reader shows.
     public var effective: ViewerSettings { resolved(through: layers.count) }
 
-    /// The scope that receives edits of layered fields; nil means the app default.
     public var editedScope: ViewerSettingsScope? { layers.last?.scope }
 
-    /// What the edited layer sits on: the default with every broader layer applied.
     public var inherited: ViewerSettings { resolved(through: max(layers.count - 1, 0)) }
 
-    /// Records `edited` (a changed copy of `effective`) in the default and the narrowest layer. The
-    /// layer gains exactly the layered fields that changed; what it already set stays set, even
-    /// when it now equals the default, until the layer is reset.
     public mutating func apply(_ edited: ViewerSettings) {
         guard let last = layers.indices.last else {
             defaults = edited
@@ -204,7 +174,6 @@ public struct ViewerSettingsResolution: Sendable, Hashable {
         layers[last].override = layers[last].override.merging(changes)
     }
 
-    /// Makes the narrowest layer's look the default; what it shows stays the same.
     public mutating func promoteEditedLayerToDefaults() {
         guard let last = layers.indices.last else { return }
         let shown = effective
@@ -212,8 +181,6 @@ public struct ViewerSettingsResolution: Sendable, Hashable {
         layers[last].override = ViewerSettingsOverride(capturing: shown, over: inherited)
     }
 
-    /// Removes the narrowest layer. `keepingChanges` moves its fields into the layer below it (or
-    /// the default) first, so what is shown stays the same.
     public mutating func removeEditedLayer(keepingChanges: Bool) {
         guard let removed = layers.popLast() else { return }
         guard keepingChanges else { return }
@@ -229,7 +196,6 @@ public struct ViewerSettingsResolution: Sendable, Hashable {
     }
 }
 
-/// A JSON tree of encoded settings, compared and merged key by key.
 enum SettingsJSON: Codable, Sendable, Hashable {
     case null
     case bool(Bool)
@@ -250,7 +216,6 @@ enum SettingsJSON: Codable, Sendable, Hashable {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    /// The part of `child` that differs from `parent`; `null` marks a key `parent` has and `child` lacks.
     static func difference(_ child: SettingsJSON, from parent: SettingsJSON) -> SettingsJSON? {
         guard child != parent else { return nil }
         guard case let .object(childFields) = child, case let .object(parentFields) = parent else { return child }
@@ -262,7 +227,6 @@ enum SettingsJSON: Codable, Sendable, Hashable {
         return .object(result)
     }
 
-    /// `layer` laid over `self` with its `null` removal markers kept, for combining two layers.
     func overlaying(_ layer: SettingsJSON) -> SettingsJSON {
         guard case var .object(fields) = self, case let .object(layerFields) = layer else { return layer }
         for (key, value) in layerFields {
@@ -271,7 +235,6 @@ enum SettingsJSON: Codable, Sendable, Hashable {
         return .object(fields)
     }
 
-    /// `layer` laid over `self`; `null` in `layer` removes the key.
     func merging(_ layer: SettingsJSON) -> SettingsJSON {
         guard case var .object(fields) = self, case let .object(layerFields) = layer else { return layer }
         for (key, value) in layerFields {

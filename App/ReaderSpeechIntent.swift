@@ -1,4 +1,3 @@
-/// The speech command offered by a reader control, retained until deferred execution.
 enum ReaderSpeechIntent: Equatable {
     case start
     case pause

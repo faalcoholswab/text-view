@@ -2,7 +2,6 @@ import DesignSystem
 import ReaderCore
 import SwiftUI
 
-/// Compact format label shown on library, recent, and remote rows.
 struct FormatBadge: View {
     let format: BookFormat
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -23,7 +22,6 @@ struct FormatBadge: View {
     }
 }
 
-/// Subtle decorative progress bar paired with `ReadingProgressLabel` on started books.
 struct BookProgressTrack: View {
     let fraction: Double
 

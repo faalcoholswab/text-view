@@ -5,7 +5,6 @@ import Observation
 import ReaderCore
 import UIKit
 
-/// Finds nearby readers and uses the device-local pairing key after the first PIN exchange.
 @MainActor
 @Observable
 final class ReaderRemoteClient {
@@ -37,7 +36,6 @@ final class ReaderRemoteClient {
     private(set) var status: ReaderRemoteStatus?
     private(set) var lastOutcome: ReaderCommandOutcome?
     private(set) var message: String?
-    /// Searching stopped for good (usually the local network permission); `startBrowsing` retries.
     private(set) var browseFailed = false
 
     @ObservationIgnored private var browser: NWBrowser?
@@ -54,7 +52,6 @@ final class ReaderRemoteClient {
         stopBrowsing()
         browseFailed = false
         if phase == .browsing { message = nil }
-        // Purge legacy records even if no compatible host is selected. Report storage errors on use.
         _ = try? ReaderRemotePairingKeychain.loadController()
         browseGeneration += 1
         let current = browseGeneration
@@ -101,7 +98,6 @@ final class ReaderRemoteClient {
         connectIfPaired(to: peer)
     }
 
-    /// Back to the list of devices.
     func deselect() {
         closeConnection()
         peer = nil
@@ -307,8 +303,6 @@ final class ReaderRemoteClient {
                 send(.resume(pairingID: pairing.id, proof: proof))
             }
         case let .waiting(error):
-            // TLS alerts will not self-heal, whereas transient POSIX/DNS waits happen while the
-            // host restarts its listener (e.g. right after pairing) and recover within the timeout.
             if case .tls = error { handleConnectionFailure(error) }
         case let .failed(error):
             handleConnectionFailure(error)
@@ -436,7 +430,6 @@ final class ReaderRemoteClient {
         connection.send(content: frame, completion: .contentProcessed { @Sendable _ in })
     }
 
-    /// The reading device does not push changes; the pad refreshes its status line now and then.
     private func startStatusPolling() {
         statusPolling?.cancel()
         let current = connectionGeneration

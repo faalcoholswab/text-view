@@ -2,17 +2,13 @@ import Foundation
 
 public struct TextChapter: Identifiable, Sendable, Hashable, Codable {
     public let title: String
-    /// Absolute offset at the start of the source line, after any BOM.
     public let byteOffset: UInt64
-    /// Zero for numbered or decorated headings, or the Markdown level minus one.
     public let depth: Int
     public var id: UInt64 { byteOffset }
 }
 
-/// One detection pass: the chapters, and the `re:` rules it stopped using because they were too slow.
 public struct TextChapterDetection: Sendable, Hashable, Codable {
     public let chapters: [TextChapter]
-    /// Dropped rules as entered, `re:` included, in rule order.
     public let slowRules: [String]
 
     public init(chapters: [TextChapter], slowRules: [String]) {
@@ -23,14 +19,8 @@ public struct TextChapterDetection: Sendable, Hashable, Codable {
 
 public struct TextChapterRules: Sendable, Hashable {
     public static let none = Self(parsing: "")
-    /// Time one `re:` rule may spend over a whole scan before the scan drops it, on top of
-    /// `defaultRegexLineAllowance` for every line it was tried on.
     public static let defaultRegexScanBudget: Duration = .milliseconds(250)
-    /// Extra scan time a `re:` rule earns per line it is tried on. A fixed budget alone dropped
-    /// ordinary rules part way through long novels (hundreds of thousands of short lines at a few
-    /// microseconds each, measured on the wall clock while the paginator also runs); a rule is now
-    /// dropped only when it costs well above that on average, as a backtracking pattern that hits
-    /// the 5 ms per-line cap does within a few hundred lines.
+    // Headroom over the few microseconds per line ordinary rules took during pagination.
     public static let defaultRegexLineAllowance: Duration = .microseconds(40)
 
     private struct UserRegex: Sendable, Hashable {
@@ -41,9 +31,6 @@ public struct TextChapterRules: Sendable, Hashable {
     private let prefixes: [String]
     private let regexes: [UserRegex]
 
-    /// Commas and newlines separate entries. Plain entries match case-insensitive
-    /// prefixes; `re:` entries search the trimmed line using ICU regex syntax.
-    /// Empty entries and invalid patterns are ignored.
     public init(parsing raw: String) {
         var prefixes: [String] = []
         var regexes: [UserRegex] = []
@@ -66,14 +53,12 @@ public struct TextChapterRules: Sendable, Hashable {
         }
     }
 
-    /// Each prefix's first unit when it is an ASCII letter or digit, lowercased.
     private let prefixHeads: [UInt8?]
 
     private static func asciiLowercased(_ byte: UInt8) -> UInt8 {
         (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
     }
 
-    /// The entries `init(parsing:)` reads from `raw`, trimmed, with `re:` directly before its pattern.
     public static func entries(in raw: String) -> [String] {
         raw.split(whereSeparator: { $0 == "," || $0.isNewline }).compactMap { fragment in
             let entry = fragment.trimmingCharacters(in: .whitespaces)
@@ -83,9 +68,6 @@ public struct TextChapterRules: Sendable, Hashable {
         }
     }
 
-    /// Time each `re:` rule has used in one scan. A rule over its limit (`limit` plus `lineAllowance`
-    /// for each line it was tried on) is skipped for the rest of that scan, so a slow pattern costs
-    /// a bounded time per line on average rather than up to 5 ms per line.
     final class Budget {
         let limit: Duration
         let lineAllowance: Duration
@@ -112,10 +94,8 @@ public struct TextChapterRules: Sendable, Hashable {
         zip(regexes, budget.dropped).compactMap { $1 ? $0.entry : nil }
     }
 
-    /// The detector checks the UTF-16 line cap before evaluating user rules.
     fileprivate func matches(_ line: String, range: NSRange, budget: Budget?) -> Bool {
-        // A printable ASCII first unit only ever matches its own letter, either case, and a line
-        // starting with a Hangul syllable or a CJK ideograph (0 here) matches no ASCII head.
+        // Other scalars (such as U+212A KELVIN SIGN) can fold to ASCII, so only these heads prefilter.
         let head: UInt8? = line.unicodeScalars.first.flatMap { scalar in
             switch scalar.value {
             case 0x21...0x7E: return Self.asciiLowercased(UInt8(scalar.value))
@@ -132,8 +112,7 @@ public struct TextChapterRules: Sendable, Hashable {
         let clock = ContinuousClock()
         for (index, rule) in regexes.enumerated() {
             if let budget, budget.dropped[index] { continue }
-            // Short inputs can still backtrack heavily. Stop cooperatively
-            // at Foundation's progress callbacks, including on cancellation.
+            // Short lines can still backtrack heavily; Foundation's progress callbacks allow interruption.
             let start = clock.now
             var deadline = start + .milliseconds(5)
             if let budget {
@@ -178,15 +157,11 @@ public enum TextChapterDetector {
         case unmarked = "", hangul = "제", han = "第"
     }
 
-    // Index units by what they count, and require a marker for units commonly used as prose counters.
     private static let unitMarkers: [Unicode.Scalar: Set<OrdinalMarker>] = [
-        // Episodes and installments
         "화": [.unmarked, .hangul], "회": [.hangul], "편": [.hangul],
         "話": [.han], "话": [.han], "回": [.han],
-        // Chapters and sections
         "장": [.unmarked, .hangul], "절": [.hangul],
         "章": [.han], "節": [.han], "节": [.han],
-        // Volumes, parts, and acts
         "권": [.hangul], "부": [.hangul], "막": [.hangul],
         "卷": [.han], "巻": [.han], "部": [.han],
     ]
@@ -218,9 +193,6 @@ public enum TextChapterDetector {
     private static let markdown = try! NSRegularExpression(pattern: #"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$"#)
     private static let decorated = try! NSRegularExpression(pattern: #"^={3,}\s*([^=].*?)\s*={3,}$"#)
 
-    /// Streams one snapshot with bounded line buffering. Pass the viewer's
-    /// encoding when chapter offsets must match an already-open document.
-    /// Cancellation throws without publishing partial results.
     public static func detect(
         fileURL: URL, encodingOverride: TextEncodingKind? = nil,
         chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
@@ -230,9 +202,6 @@ public enum TextChapterDetector {
             .chapters
     }
 
-    /// Like `detect`, and also names the `re:` rules dropped after using `regexBudget` of time in
-    /// this scan plus `regexLineAllowance` for each line they were tried on; chapters they matched
-    /// before that stay in the result.
     public static func detection(
         fileURL: URL, encodingOverride: TextEncodingKind? = nil,
         chunkSize: Int = FileTextChunkLoader.defaultChunkSize,
@@ -314,7 +283,7 @@ public enum TextChapterDetector {
             var cursor = 0
             var starts = chunk.lineStarts.dropFirst()
             if trailingCR, units.first == 0x0A {
-                // A split CRLF advances the byte offset, not the blank-line context.
+                // A split CRLF advances the byte offset without adding a blank line.
                 cursor = 1
                 lineOffset = starts.first?.byteOffset ?? chunk.byteRange.upperBound
                 starts = starts.dropFirst()
@@ -341,9 +310,6 @@ public enum TextChapterDetector {
         return chapters
     }
 
-    /// Whether a trimmed line starting with this scalar can match a built-in heading pattern
-    /// (Markdown, decorated, numbered or special). Every pattern is anchored at the start, and the
-    /// case-insensitive ones begin with ASCII letters no other scalar case-folds to.
     private static func mayStartBuiltInHeading(_ value: UInt32) -> Bool {
         switch value {
         case 0x23, 0x3D, 0x5B, 0x30...0x39, 0xFF10...0xFF19: return true
@@ -353,9 +319,6 @@ public enum TextChapterDetector {
     }
     private static let headingStartScalars = Set("제第외번프에零〇一二兩两三四五六七八九十百千萬万".unicodeScalars.map(\.value))
 
-    /// The first non-whitespace unit of `line` and whether it continues a sentence, when that unit
-    /// follows only spaces and tabs and is a one-scalar Character that is printable ASCII or a
-    /// Hangul syllable. Nil when Character rules must decide.
     private static func simpleStart(of line: [UInt16]) -> (scalar: UInt32, continuesSentence: Bool)? {
         var index = 0
         while index < line.count, line[index] == 0x20 || line[index] == 0x09 { index += 1 }
@@ -363,7 +326,7 @@ public enum TextChapterDetector {
         let unit = line[index]
         let isASCII = (0x21...0x7E).contains(unit)
         guard isASCII || (0xAC00...0xD7A3).contains(unit) else { return nil }
-        // No scalar below U+0300 or Hangul syllable extends the Character before it.
+        // Use the fast path only when the next unit cannot extend this Character.
         if index + 1 < line.count {
             let next = line[index + 1]
             guard next < 0x300 || (0xAC00...0xD7A3).contains(next) else { return nil }
@@ -377,7 +340,6 @@ public enum TextChapterDetector {
     private static let whitespaces = CharacterSet.whitespaces
     private static let asciiWhitespaces = (0..<128).map { whitespaces.contains(Unicode.Scalar(UInt8($0))) }
 
-    /// `raw.trimmingCharacters(in: .whitespaces)`, without bridging lines that need no trimming.
     private static func trimmingWhitespaces(_ raw: String) -> String {
         func isWhitespace(_ scalar: Unicode.Scalar) -> Bool {
             scalar.value < 0x80 ? asciiWhitespaces[Int(scalar.value)] : whitespaces.contains(scalar)
@@ -395,11 +357,8 @@ public enum TextChapterDetector {
         return String(scalars[start..<end])
     }
 
-    /// False only when `heading(in:)` of these units, without rules, is certainly nil: too long, or
-    /// not starting (after whitespace) with a scalar a built-in heading can start with.
     static func mayBeBuiltInHeading(_ units: ArraySlice<UInt16>) -> Bool {
         guard units.count <= maxLineUnits else { return false }
-        // Whitespace is all in the BMP, and a surrogate cannot start a heading.
         guard let first = units.first(where: { unit in
             unit < 0x80 ? !asciiWhitespaces[Int(unit)] : Unicode.Scalar(unit).map { !whitespaces.contains($0) } ?? true
         }) else { return false }
@@ -409,7 +368,6 @@ public enum TextChapterDetector {
     static func heading(
         in raw: String, rules: TextChapterRules = .none, budget: TextChapterRules.Budget? = nil
     ) -> Heading? {
-        // UTF-16 never needs more units than UTF-8 needs bytes; count units only for longer lines.
         guard raw.utf8.count <= maxLineUnits || TextUnits.utf16Count(raw) <= maxLineUnits else { return nil }
         let line = trimmingWhitespaces(raw)
         guard let firstScalar = line.unicodeScalars.first else { return nil }
@@ -441,8 +399,6 @@ public enum TextChapterDetector {
         let suffix = line[prefix.upperBound...].trimmingCharacters(in: .whitespaces)
         if let first = suffix.first, let last = suffix.last, !titleDelimiters.contains(first) {
             guard !sentenceEnd.contains(last) else { return nil }
-            // After an English ordinal, lowercase text usually continues the
-            // sentence. Cased subtitles can still use a delimiter explicitly.
             if let numberMatch, numberMatch.range(at: 1).location != NSNotFound, first.isLowercase { return nil }
             let compact = suffix.count <= 32 && suffix.split(whereSeparator: \.isWhitespace).count <= 5
             return Heading(title: line, layout: compact ? .compact : .needsBlank)

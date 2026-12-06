@@ -11,7 +11,6 @@ struct PDFOutlineRow: Identifiable, Hashable, Sendable {
     let pageIndex: Int?
 }
 
-/// A page the PDF view should show; the token makes repeated requests for one page distinct.
 struct PDFPageRequest: Equatable {
     let index: Int
     let token: Int
@@ -47,7 +46,7 @@ final class PDFViewerViewModel {
     private nonisolated static let maxOutlineRows = 5_000
     private nonisolated static let maxOutlineDepth = 12
 
-    /// Created on a background task and only touched on the main actor afterwards.
+    // The PDFKit document is handed off once; only the main actor uses it afterward.
     private final class OpenedPDF: @unchecked Sendable {
         let document: PDFDocument
         let fileSize: UInt64
@@ -108,34 +107,27 @@ final class PDFViewerViewModel {
         marginCrop = crop ?? .init(mode: mode, document: nil)
     }
 
-    /// Where the reader was before the last jump (contents, search, bookmark, slider, thumbnails),
-    /// for the bar's return button.
     private(set) var jumpReturn = ReaderJumpReturn<Int>()
 
     var jumpReturnDirection: ReaderJumpDirection? {
         canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
     }
 
-    /// Goes back to where the reader was before the last jump, or forward again after going back.
     func returnFromJump() {
         guard canNavigate, let target = jumpReturn.take(current: currentPage) else { return }
         go(to: target)
     }
 
-    /// Keeps the shown page for the return button. Moves of `minimumDistance` pages or less
-    /// (a step button, a short drag) are page turns, not jumps.
     private func noteJump(to page: Int, minimumDistance: Int = 0) {
         guard canNavigate, abs(page - currentPage) > minimumDistance else { return }
         jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// A page the reader chose from the slider or the thumbnails.
     func scrub(to page: Int) {
         noteJump(to: page, minimumDistance: 1)
         go(to: page)
     }
 
-    /// A page the reader chose from the contents or a bookmark.
     func jump(toPage page: Int) {
         noteJump(to: page)
         go(to: page)
@@ -151,9 +143,6 @@ final class PDFViewerViewModel {
         go(to: annotation)
     }
 
-    /// A programmatic jump; the view applies it and answers with `didLand` or `didGiveUp`. The
-    /// page controls show the target at once, but progress is saved only on that answer, so
-    /// closing before the jump arrives keeps the last page actually seen.
     func go(to page: Int) {
         guard canNavigate else { return }
         autoScroll.stop()
@@ -181,8 +170,6 @@ final class PDFViewerViewModel {
         }
     }
 
-    /// The PDF view measured the requested page on screen: it is now the saved position, and
-    /// the first landing seeds progress.
     func didLand(_ request: PDFPageRequest) {
         guard canNavigate, request == pageRequest else { return }
         if currentPage != request.index { currentPage = request.index }
@@ -192,16 +179,12 @@ final class PDFViewerViewModel {
         session.didConfirmDisplay(page: request.index, pageCount: pageCount)
     }
 
-    /// The PDF view could not bring the requested page on screen; the page it measured
-    /// instead becomes the reading position. This never counts as a confirmed display.
     func didGiveUp(_ request: PDFPageRequest, showing page: Int?) {
         guard canNavigate, request == pageRequest, let page, (0..<pageCount).contains(page) else { return }
         if page != currentPage { currentPage = page }
         session.pageDidChange(page, pageCount: pageCount)
     }
 
-    /// The reader scrolled after `request` was applied. Reports for an older request are stale
-    /// and dropped; this never moves the view again.
     func didScroll(to page: Int, after request: PDFPageRequest?) {
         guard canNavigate, request == pageRequest, (0..<pageCount).contains(page), page != currentPage else { return }
         currentPage = page
@@ -270,7 +253,6 @@ final class PDFViewerViewModel {
                 request(currentPage)
                 isLoading = false
             } catch is CancellationError {
-                // A closed viewer neither shows the document nor an error.
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = await session.openFailureMessage(for: error)

@@ -53,8 +53,6 @@ struct TextEncodingProbe {
         self.encodingOverride = encodingOverride
     }
 
-    // A nil result means more bytes are needed to disambiguate the BOM or
-    // complete the bounded sample. An override changes encoding, not BOM length.
     mutating func append(_ bytes: [UInt8], isAtEnd: Bool) -> TextEncodingDetection? {
         if let result { return result }
         let remaining = Self.sampleLimit - sample.count
@@ -74,8 +72,7 @@ struct TextEncodingProbe {
         }
         guard isAtEnd || sample.count == Self.sampleLimit else { return nil }
         let wholeSample = isAtEnd && bytes.count <= remaining
-        // BOM-less UTF-16 containing ASCII is also valid UTF-8 because NUL is U+0000.
-        // Evaluate UTF-16 NUL-byte parity before UTF-8 validation whenever NULs appear.
+        // ASCII in BOM-less UTF-16 can look like UTF-8 with interleaved NULs.
         if sample.contains(0), let utf16 = Self.guessUTF16(sample) {
             return finish(utf16, basis: .heuristic)
         }
@@ -108,7 +105,6 @@ struct TextEncodingProbe {
         while index < bytes.count {
             let step = TextBoundaries.utf8(bytes, at: index)
             guard !step.invalid else { return .invalid }
-            // A valid but short step can only be a scalar cut off by the sample end.
             if step.width < expectedUTF8Width(bytes[index]) { return .incompleteTail }
             index += step.width
         }
@@ -169,7 +165,6 @@ struct TextEncodingProbe {
             }
             guard let text = try? TextDecoder.decode(bytes[..<end], as: kind) else { continue }
             let scalars = text.unicodeScalars
-            // Hoisted: comparing raw-value enums with == compares their raw strings.
             let isKorean = kind == .cp949, isGB18030 = kind == .gb18030, isBig5 = kind == .big5
             let isJapanese = kind == .shiftJIS || kind == .eucJP, isWestern = kind == .windows1252
             var score = 0
@@ -200,8 +195,6 @@ struct TextEncodingProbe {
                 case 0xFF61...0xFF9F:
                     unit = .halfwidthKana
                     if isJapanese {
-                        // Halfwidth runs alone are weak evidence: a Han pair can
-                        // decode into two halfwidth singles and inflate the score.
                         score += previous == .halfwidthKana ? 1 : 2
                         evidence += 1
                     }
@@ -230,18 +223,12 @@ struct TextEncodingProbe {
                         score -= 1
                     }
                 }
-                // Mixed-script Korean is valid, but a script switch inside
-                // a word is less evidence than ordinary Hangul or Han words.
                 if isKorean, (previous == .hangul && unit == .han) || (previous == .han && unit == .hangul) {
                     score -= 6
                 }
                 previous = unit
             }
-            // Script variants distinguish Chinese encodings in running text,
-            // not whether a single competing scalar is Chinese in the first place.
             if hanCount > 1 { score += variantScore }
-            // Prefer a conservative fallback for damaged short samples or
-            // samples that only decode into noise.
             guard evidence > 0, score > 0, replacements <= end / 64 else { continue }
             if let best, score <= best.score { continue }
             best = (kind, score)
@@ -251,7 +238,6 @@ struct TextEncodingProbe {
 
     private enum ScriptUnit { case hangul, han, halfwidthKana }
 
-    /// Membership of BMP scalars, one bit each: the scoring loop tests several sets per scalar.
     private struct ScalarBits {
         private var words = [UInt64](repeating: 0, count: 0x10000 / 64)
 
@@ -271,8 +257,6 @@ struct TextEncodingProbe {
         let syllable = scalar.value - 0xAC00
         let vowel = (syllable / 28) % 21
         let coda = syllable % 28
-        // Unlisted syllables still count. Complex vowels plus a coda, and
-        // rarer consonant clusters by themselves, are weaker evidence.
         switch coda {
         case 3, 5, 6, 9...15, 18: return 5
         case 0: return 8

@@ -14,7 +14,6 @@ final class ReaderNavigationPropertyTests: XCTestCase {
                 }
             }
         }
-        // A browsing run remembers its first origin; taking a return seals the run.
         enum Model {
             case empty, browsing(Int, Int), swapped(Int, Bool)
             var view: (Int?, ReaderJumpDirection) {

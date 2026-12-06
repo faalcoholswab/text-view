@@ -5,8 +5,6 @@ public enum AnnotationExporter {
         case markdown, obsidian
     }
 
-    /// Exports one book with YAML frontmatter and blockquotes (Obsidian uses quote callouts).
-    /// Only matching annotations are included, in input order. Returns nil for a book outside the scope.
     public static func markdown(
         for book: Book, annotations: [BookAnnotation], variant: MarkdownVariant = .markdown,
         exportedAt: Date = Date(), scope: LibraryOrganizer.Scope = .library
@@ -40,10 +38,7 @@ public enum AnnotationExporter {
         return sections.joined(separator: "\n\n") + "\n"
     }
 
-    /// Readwise CSV, in input annotation order, with CRLF record separators. URLs are optional book-level
-    /// strings provided by the caller. Annotations without a matching in-scope book are omitted.
-    /// `Location` is an integer, as Readwise's importer requires: the 1-based page for PDF anchors,
-    /// otherwise the 1-based order of the annotation within its book by position.
+    // Readwise's importer requires an integer Location.
     public static func readwiseCSV(
         _ annotations: [BookAnnotation], books: [Book], urlsByBookID: [UUID: String] = [:],
         scope: LibraryOrganizer.Scope = .library
@@ -73,20 +68,17 @@ public enum AnnotationExporter {
         return rows.joined(separator: "\r\n") + "\r\n"
     }
 
-    /// Encodes the exact supplied values as a JSON array. For a library export, pass only annotations
-    /// already selected for the intended scope (for example via `AnnotationSearchFilter`).
+    // Pre-filter to the authorized scope; this encoder writes every supplied annotation.
     public static func json(_ annotations: [BookAnnotation]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(annotations)
     }
 
-    /// Decodes the JSON array written by `json(_:)`, including IDs, dates and complete anchors.
     public static func decodeJSON(_ data: Data) throws -> [BookAnnotation] {
         try JSONDecoder().decode([BookAnnotation].self, from: data)
     }
 
-    /// Display positions use one-based chapter/page numbers; byte and UTF-16 offsets stay zero-based.
     public static func location(for anchor: AnnotationAnchor) -> String {
         switch anchor {
         case let .textByteRange(start, end): return "Bytes \(start)–\(end)"
@@ -129,13 +121,9 @@ public enum AnnotationExporter {
     }
 }
 
-/// A global annotation query. Missing criteria are wildcards; the selected book scope always applies.
 public struct AnnotationSearchFilter: Codable, Sendable, Hashable {
     public enum SortOrder: String, Codable, Sendable, Hashable {
-        /// Text, then EPUB/HTML, then PDF; within each kind, ascending anchor position.
-        /// Ties sort by creation date (newest first), then ID.
         case position
-        /// Descending creation date, then ID.
         case newest
     }
 
@@ -156,8 +144,6 @@ public struct AnnotationSearchFilter: Codable, Sendable, Hashable {
         self.sortOrder = sortOrder
     }
 
-    /// Substring search over selected text and note text, ignoring case and diacritics.
-    /// Annotations without a known, in-scope book are never returned.
     public func apply(
         to annotations: [BookAnnotation], books: [Book], scope: LibraryOrganizer.Scope = .library
     ) -> [BookAnnotation] {

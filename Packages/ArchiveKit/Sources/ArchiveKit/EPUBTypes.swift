@@ -1,37 +1,23 @@
 import Foundation
 
 public enum EPUBError: Error, Equatable, Sendable {
-    /// No `META-INF/container.xml`.
     case notEPUB
     case malformedContainer
-    /// The container's rootfile path is absent from the archive.
     case missingPackageDocument
     case malformedPackageDocument
-    /// No readable spine item.
     case emptySpine
-    /// `META-INF/encryption.xml` is present and is not a well-formed list of font-obfuscation
-    /// records (IDPF or Adobe algorithm, one unambiguous reference to an existing font each).
-    /// Any other, unknown or incomplete record counts as encryption and fails closed.
-    /// `META-INF/rights.xml` is rights metadata: alone it does not block opening, and
-    /// alongside non-font encryption the book is DRM-protected by the rule above.
     case drmProtected
-    /// Absolute, scheme, `..`, backslash, NUL, escaping the root, or a refused archive area.
     case unsafeResourcePath(String)
     case resourceNotFound(String)
     case resourceTooLarge(limit: UInt64)
-    /// `ZipArchiveReader` open-time failure.
     case archive(ArchiveOpenError)
-    /// Entry read failure (CRC, stream, ratio, archive-wide cap).
     case read(ArchiveReadError)
 }
 
 public struct EPUBLimits: Sendable, Hashable {
     public var archive: ArchiveOpenLimits
-    /// container, OPF, NCX, nav and encryption.xml.
     public var maxMetadataDocumentBytes: UInt64
-    /// One spine XHTML document.
     public var maxChapterBytes: UInt64
-    /// One image, stylesheet or font.
     public var maxResourceBytes: UInt64
     public var maxCoverBytes: UInt64
     public var maxTOCEntries: Int
@@ -95,9 +81,7 @@ public struct EPUBMetadata: Sendable, Hashable {
 
 public struct EPUBManifestItem: Sendable, Hashable {
     public let id: String
-    /// Normalized, percent-decoded archive path.
     public let path: String
-    /// Declared media type (normalized), or one inferred from the extension.
     public let mediaType: String
     public let properties: Set<String>
 
@@ -111,16 +95,12 @@ public struct EPUBManifestItem: Sendable, Hashable {
 
 public struct EPUBChapter: Sendable, Hashable, Identifiable {
     public var id: Int { index }
-    /// Position in `EPUBPackage.chapters`.
     public let index: Int
     public let manifestID: String
     public let path: String
     public let mediaType: String
     public let isLinear: Bool
-    /// First TOC title that targets this chapter.
     public let title: String?
-    /// The package lays this chapter out as fixed pages (`rendition:layout` pre-paginated, for
-    /// the whole book or on its itemref).
     public let isPrePaginated: Bool
 
     public init(
@@ -138,14 +118,10 @@ public struct EPUBChapter: Sendable, Hashable, Identifiable {
 }
 
 public struct EPUBTOCEntry: Sendable, Hashable, Identifiable {
-    /// Order in the flattened tree.
     public let id: Int
     public let title: String
-    /// 0 = top level.
     public let depth: Int
-    /// nil when the target is not a spine chapter.
     public let chapterIndex: Int?
-    /// Percent-decoded fragment without `#`.
     public let fragment: String?
 
     public init(id: Int, title: String, depth: Int, chapterIndex: Int?, fragment: String?) {
@@ -170,8 +146,6 @@ public struct EPUBResource: Sendable, Hashable {
 }
 
 public enum EPUBMediaType {
-    /// A declared type wins (lowercased, parameters dropped) unless it is empty or
-    /// `application/octet-stream`; otherwise the extension decides.
     public static func mimeType(forPath path: String, declared: String? = nil) -> String {
         if let declared {
             let normalized = normalize(declared)
@@ -185,25 +159,21 @@ public enum EPUBMediaType {
         return byExtension[ext] ?? "application/octet-stream"
     }
 
-    /// png, jpeg, gif, webp, svg+xml, bmp.
     public static func isImage(_ mimeType: String) -> Bool {
         imageTypes.contains(normalize(mimeType))
     }
 
-    /// application/xhtml+xml, text/html.
     public static func isHTML(_ mimeType: String) -> Bool {
         let type = normalize(mimeType)
         return type == "application/xhtml+xml" || type == "text/html"
     }
 
-    /// font/*, and legacy application/font-*, application/x-font-* and application/vnd.ms-opentype.
     public static func isFont(_ mimeType: String) -> Bool {
         let type = normalize(mimeType)
         return type.hasPrefix("font/") || type.hasPrefix("application/font-") || type.hasPrefix("application/x-font")
             || type == "application/vnd.ms-opentype"
     }
 
-    /// Spine documents served as chapters: HTML/XHTML and SVG content documents.
     static func isChapterDocument(_ mimeType: String) -> Bool {
         isHTML(mimeType) || normalize(mimeType) == "image/svg+xml"
     }

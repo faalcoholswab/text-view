@@ -86,7 +86,6 @@ final class LibrarySpotlight {
                 } catch {
                     indexed = nil
                     Self.logger.error("Spotlight privacy purge pending: \(String(describing: error), privacy: .private)")
-                    // Spotlight errors can outlast the activation that requested the purge.
                     do { try await Task.sleep(for: .seconds(10)) }
                     catch { return }
                     needsSync = true

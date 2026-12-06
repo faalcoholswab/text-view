@@ -47,7 +47,6 @@ final class ReaderCoreTests: XCTestCase {
             let book = Book(title: "t", format: format, relativePath: "Library/x.\(format.fileExtensions[0])", fileSizeBytes: 1)
             XCTAssertEqual(try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(book)).format, format)
         }
-        // A Markdown file imported before Phase 3 keeps its stored text format.
         let legacy = Book(title: "notes", format: .plainText, relativePath: "Library/x.md", fileSizeBytes: 1)
         XCTAssertEqual(try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(legacy)).format, .plainText)
     }
@@ -375,7 +374,6 @@ final class ReaderCoreTests: XCTestCase {
         XCTAssertEqual(decoded.text.alignment, .leading)
         XCTAssertEqual(decoded.comic.readingDirection, .rightToLeft)
         XCTAssertEqual(decoded.reader, ViewerSettings.ReaderBehavior())
-        // Legacy settings move to page turning; settings that already know `reader` keep their mode.
         XCTAssertEqual(decoded.readingMode, .paged)
         let current = Data(#"{"readingMode":"scroll","reader":{}}"#.utf8)
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: current).readingMode, .scroll)
@@ -451,7 +449,6 @@ final class ReaderCoreTests: XCTestCase {
             XCTAssertEqual(reader["imageZoomTrigger"] as? String, trigger.rawValue)
         }
 
-        // Behavior saved before the setting existed keeps its other choices and zooms on a long press.
         let legacy = Data(#"{"reader":{"autoHideChrome":false,"reverseTapZones":true}}"#.utf8)
         let decoded = try decoder.decode(ViewerSettings.self, from: legacy).reader
         XCTAssertEqual(decoded.imageZoomTrigger, .longPress)

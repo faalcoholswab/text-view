@@ -4,21 +4,16 @@ import OSLog
 import ReaderCore
 
 enum CloudDriveUploadResult: Sendable, Equatable {
-    /// An asset with this digest is already in iCloud Drive.
     case alreadyPresent
     case started
-    /// Not uploadable now (not a public copied book, no digest, folder unavailable); try later.
     case unavailable
 }
 
-/// A book file in iCloud Drive as seen from this device.
 struct CloudDriveAssetStatus: Sendable, Equatable {
     var state: BookCloudAssetState
-    /// The last download attempt failed.
     var downloadFailed = false
 }
 
-/// A verified private copy of a downloaded asset, for the regular import path.
 struct CloudDriveImport: Sendable {
     let file: URL
     let staging: URL
@@ -36,12 +31,6 @@ enum CloudDriveError: LocalizedError {
     }
 }
 
-/// Optional book-file sync through the app's iCloud Drive container:
-/// `<container>/Documents/LibraryAssets/<sha256>.<ext>`. Files are named by content, so every
-/// device refers to one copy. Secret vault books and linked originals are never uploaded.
-/// Bound to the iCloud account it was created for: every operation first checks the current
-/// ubiquity identity. All file work runs on this actor, off the main thread. After `invalidate()`
-/// (the session ended) every operation fails with `CancellationError` before touching a file.
 actor ICloudDriveAssetService {
     static let folderName = "LibraryAssets"
     private static let stagingPrefixes = ["CloudImport-", "CloudUpload-"]
@@ -64,8 +53,6 @@ actor ICloudDriveAssetService {
         cachedDirectory = nil
     }
 
-    /// Staging folders left by an earlier process. A handed-off import copy is needed only by
-    /// this process's import queue, so everything created before `processStart` is unowned.
     static func removeLeftovers(createdBefore processStart: Date) {
         let manager = FileManager.default
         let temporary = manager.temporaryDirectory
@@ -79,7 +66,6 @@ actor ICloudDriveAssetService {
         }
     }
 
-    /// The asset folder, created on first use, for the account this service belongs to.
     private func directory() throws -> URL {
         guard isActive else { throw CancellationError() }
         guard CloudSyncEntitlementProbe.currentUbiquityToken() == accountToken else {
@@ -129,10 +115,6 @@ actor ICloudDriveAssetService {
         }
     }
 
-    /// Copies a library file into iCloud Drive unless an asset with its digest is already there.
-    /// `stillPublic` (this very book is still a public library book) is asked right before
-    /// publishing, and the publication itself runs only while its key is public, serialized
-    /// against vault moves, so a book moved into the secret vault is never uploaded.
     func upload(_ book: Book, stillPublic: @Sendable () async -> Bool) async throws -> CloudDriveUploadResult {
         guard !book.isSecretVault, book.storageMode == .copied, let digest = book.contentSHA256 else { return .unavailable }
         let folder = try directory()
@@ -151,7 +133,6 @@ actor ICloudDriveAssetService {
         let target = try directory().appendingPathComponent(name)
         guard status(of: name, in: folder).state == .localOnly else { return .alreadyPresent }
         let key = CloudSyncBookKey.make(contentSHA256: digest, bookID: book.id)
-        // Moves the private copy into the ubiquity container; the library file stays where it is.
         let published = try visibility.ifPublic(key) {
             try manager.setUbiquitous(true, itemAt: copy, destinationURL: target)
         }
@@ -163,15 +144,11 @@ actor ICloudDriveAssetService {
         try FileManager.default.startDownloadingUbiquitousItem(at: directory().appendingPathComponent(name))
     }
 
-    /// Removes the local copy of a downloaded asset; it stays in iCloud and can be downloaded again.
     func evict(_ name: String) throws {
         guard Self.isAssetName(name) else { return }
         try FileManager.default.evictUbiquitousItem(at: directory().appendingPathComponent(name))
     }
 
-    /// Deletes the asset of a book withdrawn into the secret vault, unless a public copy of the same
-    /// content is in this library: that check and the deletion run as one step, serialized against
-    /// vault moves. Returns false when the asset was kept for a public copy.
     func removeWithdrawn(_ name: String) throws -> Bool {
         guard Self.isAssetName(name) else { return true }
         let folder = try directory()
@@ -189,9 +166,6 @@ actor ICloudDriveAssetService {
         }
     }
 
-    /// A private copy of a downloaded asset named after the book, for the regular import path
-    /// (which may move its input), verified against the digest in its name. The iCloud copy itself
-    /// is never handed to the importer. The caller removes `staging` once the import took the file.
     func importCopy(of name: String, title: String) throws -> CloudDriveImport? {
         guard Self.isAssetName(name) else { return nil }
         let folder = try directory()
@@ -236,7 +210,7 @@ actor ICloudDriveAssetService {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// `<64 hex>.<ext>` only, so a name from a record can never point outside the folder.
+    // `<64 hex>.<ext>` only, so a name from a record can never point outside the folder.
     static func isAssetName(_ name: String) -> Bool {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count <= 2, let digest = parts.first, digest.utf8.count == 64,

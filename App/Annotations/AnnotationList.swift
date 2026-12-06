@@ -176,7 +176,6 @@ struct AnnotationList: View {
         Menu {
             ForEach(AnnotationExport.Format.allCases) { format in
                 Button {
-                    // Exports are Pro; the list itself, editing and deleting stay free.
                     pro.run(.annotations) { makeExport(format) }
                 } label: {
                     if pro.isLocked(.annotations) {
@@ -212,7 +211,6 @@ struct AnnotationList: View {
         exportTask = Task {
             defer { exportTask = nil }
             do {
-                // Recheck the live catalog and store before exporting, including books being moved to the vault.
                 let fresh = try await library.annotations(bookID: bookID, scope: activeScope)
                 let visibleBooks = books
                 let entries = activeFilter.apply(to: fresh, books: visibleBooks, scope: activeScope)
@@ -220,7 +218,6 @@ struct AnnotationList: View {
                 let output = try await Task.detached(priority: .userInitiated) {
                     try AnnotationExport.create(format, books: visibleBooks, entries: entries, scope: activeScope)
                 }.value
-                // Preparing a large export may outlive a vault lock or a move/delete operation.
                 let approved = Set(books.map(\.id))
                 guard !Task.isCancelled, canSeeScope, entries.allSatisfy({ approved.contains($0.bookID) }) else {
                     output.removeFiles()

@@ -1,7 +1,6 @@
 import Foundation
 
-/// FIPS 180-4 SHA-256 in pure Swift: the package has no dependencies, and Linux has no CryptoKit.
-/// Streaming, so a large file is hashed block by block.
+// Linux has no CryptoKit; FIPS 180-4.
 public struct TextSHA256: Sendable {
     private static let k: [UInt32] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -42,7 +41,6 @@ public struct TextSHA256: Sendable {
             pending.withUnsafeBytes { compress($0.baseAddress!) }
             pending.removeAll(keepingCapacity: true)
         }
-        // Whole blocks go straight to the compression function without buffering.
         while bytes.count - offset >= 64 {
             compress(base + offset)
             offset += 64
@@ -68,7 +66,6 @@ public struct TextSHA256: Sendable {
         return digest
     }
 
-    /// Lowercase hex, the form `Book.contentSHA256` stores.
     public func hexDigest() -> String { Self.hex(finalize()) }
 
     public static func hex(_ bytes: [UInt8]) -> String {

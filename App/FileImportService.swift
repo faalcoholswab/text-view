@@ -65,14 +65,13 @@ enum LibraryPaths {
         }
     }
 
-    /// A coordinator may hand back another spelling of the same path (e.g. `/private/var` vs `/var`).
+    // NSFileCoordinator can return `/private/var` for `/var`.
     static func isSameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
         lhs.standardizedFileURL == rhs.standardizedFileURL ||
             lhs.resolvingSymlinksInPath().standardizedFileURL.path == rhs.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     static func secretDirectory(create: Bool) throws -> URL {
-        // The public library is exposed through Files. Its private tier belongs in Application Support.
         guard let location = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw FileImportError.invalidFile
         }
@@ -92,26 +91,22 @@ enum LibraryPaths {
 extension BookFormat {
     static let importableExtensions = Self.allCases.flatMap(\.fileExtensions)
 
-    /// Matches a lowercase extension exactly, as stored in library file names and journals.
     init?(importableExtension name: String) {
         guard Self.importableExtensions.contains(name), let format = BookFormat(fileExtension: name) else { return nil }
         self = format
     }
 
-    /// Whether a library file with extension `name` can hold a book of this format. Markdown files
-    /// imported before Phase 3 are plain-text books stored as `.md` / `.markdown`.
     func acceptsStoredExtension(_ name: String) -> Bool {
         let stored = BookFormat(importableExtension: name)
         return stored == self || (self == .plainText && stored == .markdown)
     }
 }
 
-// Only fixed source messages are keys; do not look up interpolated diagnostic text.
+// Only fixed source strings are catalog keys; interpolated diagnostics must not go through this lookup.
 private func localizedImportMessage(_ source: String) -> String {
     Bundle.main.localizedString(forKey: source, value: source, table: nil)
 }
 
-/// Where an import failed, shown to the user next to the OS error so a report is diagnosable.
 enum ImportStage: Sendable {
     case access, download, copy, validate, save
 
@@ -126,7 +121,6 @@ enum ImportStage: Sendable {
     }
 }
 
-/// A user-facing reason plus the underlying OS error (domain, code, description).
 struct ImportFailureDetail: Sendable {
     private let sourceReason: String
     private let causes: [(label: String?, error: Error)]
@@ -136,7 +130,6 @@ struct ImportFailureDetail: Sendable {
         causes = error.map { [(nil, $0)] } ?? []
     }
 
-    /// Keeps every error of a multi-step failure (e.g. a refused coordinated read and the direct read after it).
     init(_ reason: String, errors: [(label: String, error: Error)]) {
         sourceReason = reason
         causes = errors.map { ($0.label, $0.error) }
@@ -169,8 +162,6 @@ struct ImportFailureDetail: Sendable {
     }
 
     private static func diagnostic(_ error: Error, bridged: NSError, localized: Bool) -> String {
-        // Keep the original Swift error for app-owned descriptions; NSError's description
-        // already reflects the app language by the time it is read.
         let description: String
         if !localized, let storeError = error as? LibraryStoreError {
             description = storeError.wireDescription
@@ -197,12 +188,10 @@ enum FileImportError: LocalizedError {
     case folderUnsupported
     case unknownType
     case failed(stage: ImportStage, detail: ImportFailureDetail)
-    /// A new book needs Pro (a Pro-only format, or a linked original); existing books are unaffected.
     case requiresPro(ProFeature, extensionName: String)
 
     var errorDescription: String? { description(localized: true) }
 
-    /// The browser receives legacy Korean app text, regardless of the app language.
     var wireDescription: String { description(localized: false) }
 
     private func description(localized: Bool) -> String {
@@ -298,7 +287,6 @@ enum StagingCopy {
         return UInt64(capacity) - reserveBytes
     }
 
-    /// Called within the coordinated read of the source, with security-scoped access held.
     static func copy(_ source: URL, to destination: URL, reportedSize: UInt64, format: BookFormat) throws {
         try Task.checkCancellation()
         let (maximum, limitError) = sizeLimit(for: format)
@@ -312,7 +300,7 @@ enum StagingCopy {
         do {
             input = try FileHandle(forReadingFrom: source)
         } catch {
-            // Some providers refuse a raw open but still serve FileManager's copy.
+            // File providers can permit FileManager copying while refusing a raw open.
             try fileManagerCopy(source, to: destination, maximum: maximum, limitError: limitError, openError: error)
             return
         }
@@ -343,7 +331,6 @@ enum StagingCopy {
                 let count = UInt64(block.count)
                 guard count <= maximum - written else { throw limitError }
                 guard count <= diskBudget - written else { throw FileImportError.insufficientStorage }
-                // Other writers share the volume; between checks the write's own ENOSPC is the backstop.
                 if written + count >= nextCapacityCheck {
                     guard capacityCheckInterval <= (try availableBudget(in: directory)) else {
                         throw FileImportError.insufficientStorage
@@ -362,10 +349,6 @@ enum StagingCopy {
         }
     }
 
-    /// Same-volume sources become an APFS clone: no extra space and no byte copy. A clone is a
-    /// separate inode whose blocks are copy-on-write, so later writes to the source cannot change
-    /// the bytes that are verified and installed. Returns false when cloning is not possible
-    /// (another volume, a file provider, or a file system without clones) so the caller copies.
     private static func cloneIfPossible(
         _ source: URL, to destination: URL, maximum: UInt64, limitError: FileImportError
     ) throws -> Bool {
@@ -436,16 +419,11 @@ enum StagingCopy {
 enum CoordinatedFileRead {
     private static let logger = Logger(subsystem: "com.local.textview", category: "import")
 
-    // The accessor is synchronous and uses the coordinator-supplied URL, not the original URL.
-    // `startAccessingSecurityScopedResource()` returning false is normal for picker copies, Inbox
-    // files and app-owned files (and unreliable under LiveContainer), so the read is attempted anyway.
     static func read<T>(_ url: URL, accessor: (URL, Bool) throws -> T) throws -> T {
         var refusal: NSError?
         return try read(url, refusal: &refusal, accessor: accessor)
     }
 
-    /// Like `read`, and sets `refusal` when the coordinator refused and the accessor ran on `url` directly,
-    /// so a caller can report both errors when that direct read fails too.
     static func read<T>(_ url: URL, refusal: inout NSError?, accessor: (URL, Bool) throws -> T) throws -> T {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -455,7 +433,6 @@ enum CoordinatedFileRead {
             result = Result { try accessor(coordinatedURL, scoped) }
         }
         if let result { return try result.get() }
-        // The coordinator refused before running the accessor; the file may still be directly readable.
         if let coordinationError {
             logger.error("Coordinated read failed (\(coordinationError.domain, privacy: .public) \(coordinationError.code)); reading directly.")
             refusal = coordinationError
@@ -467,27 +444,15 @@ enum CoordinatedFileRead {
 enum FileImportService {
     enum Origin: Equatable, Sendable { case picker, openURL }
 
-    /// The imported book; `reused` when the file matched a book already in the library.
     struct Outcome: Sendable {
         let book: Book
         let reused: Bool
     }
 
     private static let logger = Logger(subsystem: "com.local.textview", category: "import")
-    /// Serializes duplicate detection and commit, so two deliveries of the same file (a repeated
-    /// Open In, or the same file picked twice) resolve to one book instead of both adding a copy.
     private static let commitGate = ImportCommitGate()
 
-    /// Secures files the picker or Open In just delivered in app-owned storage. Call it synchronously
-    /// inside the delivering callback, before any `Task`: picker copies, Documents/Inbox files and
-    /// LiveContainer's redirected Inbox may be removed or revoked once the callback returns.
-    ///
-    /// Only constant-time work runs here (on the main thread): a picker copy verified to be in this
-    /// app's own delivery folders is moved (rename), anything else on the same volume becomes an
-    /// APFS clone. A file that needs a real byte copy (another volume, a file provider, an evicted or
-    /// dataless file) is left at its URL with its security scope held, and the asynchronous import
-    /// copies it off the main thread under file coordination; the reason the fast path failed is
-    /// kept in `stagingFailure` so a later failure is diagnosable.
+    // Delivery URLs can expire when the main-thread callback returns; rename or clone before then.
     static func stageDeliveries(_ urls: [URL], origin: Origin, mode: BookStorageMode = .copied) -> [DeliveredFile] {
         if mode == .linked && origin == .picker { return urls.map { stageLink($0) } }
         return urls.map { stageDelivery($0, origin: origin) }
@@ -512,11 +477,8 @@ enum FileImportService {
                 origin: origin, inbox: nil, holdsScope: false, declaredType: nil
             )
         }
-        // false is normal for picker copies and Inbox files (and LiveContainer may report true
-        // regardless); the import decides whether the file is readable.
         let scoped = url.startAccessingSecurityScopedResource()
         let inbox = origin == .openURL ? InboxDelivery.identify(url) : nil
-        // Read before the move: a provider's type for an extensionless item is only known here.
         let declaredType = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier
         let failure: DeliveryStagingFailure
         do {
@@ -536,38 +498,29 @@ enum FileImportService {
             failure = .diagnostic(ImportFailureDetail.summary(error))
         }
         logger.notice("Delivered file not secured in the callback; copying asynchronously: \(failure.diagnostic, privacy: .private)")
-        // The scope stays held until `discardDelivery`, i.e. until the asynchronous copy has finished.
         return DeliveredFile(
             source: url, file: url, displayName: name, isStaged: false, stagingFailure: failure,
             origin: origin, inbox: inbox, holdsScope: scoped, declaredType: declaredType
         )
     }
 
-    /// Releases a delivery's staged copy, security scope and picker copy. Call exactly once.
     static func discardDelivery(_ delivery: DeliveredFile) {
         if delivery.holdsScope { delivery.source.stopAccessingSecurityScopedResource() }
         if delivery.isStaged {
             _ = DeliveryStaging.removeDirectory(containing: delivery.file)
         } else if delivery.origin == .picker && delivery.mode == .copied {
-            // A staged picker copy was already moved or removed in the callback; touching its old
-            // path now could delete a newer pick that reused the name.
             discardPickerCopy(delivery.source)
         }
     }
 
-    /// Staged deliveries left by an earlier process. Folders owned by a live delivery of this process
-    /// (queued Open In, picks being imported) are skipped regardless of age; the age limit only spares
-    /// folders another running instance of the app (e.g. a second LiveContainer launch) may own.
     static func removeDeliveryLeftovers() {
         DeliveryStaging.removeLeftovers(olderThan: 3_600)
     }
 
-    /// Reject only non-file deliveries here; an unknown filename may still contain an archive.
     static func unsupportedReason(for delivery: DeliveredFile) -> String? {
         delivery.file.isFileURL ? nil : FileImportError.invalidFile.errorDescription
     }
 
-    /// One entry of a per-file report: file name, failing stage and reason, and the OS error.
     static func failureReport(for delivery: DeliveredFile, error: Error) -> String {
         let reason = (error as? LocalizedError)?.errorDescription
             ?? String(localized: "가져오지 못했어요. (\(ImportFailureDetail.summary(error, localized: true)))")
@@ -575,8 +528,6 @@ enum FileImportService {
         return "\(delivery.displayName): \(reason)\(note)"
     }
 
-    /// The extension a file imports under: its own when importable, otherwise one derived from
-    /// trusted type metadata (`inferred`). Nil when neither identifies an importable format.
     fileprivate static func importExtension(for displayName: String, declaredType: String?) -> (name: String, inferred: Bool)? {
         let own = (displayName as NSString).pathExtension.lowercased()
         if BookFormat(importableExtension: own) != nil { return (own, false) }
@@ -585,7 +536,6 @@ enum FileImportService {
             return (preferred, true)
         }
         if let declared = BookDocumentTypes.preferredExtension(for: type) { return (declared, true) }
-        // Most specific first: EPUB and DOCX conform to ZIP, FB2 and Markdown to plain text.
         let ordered = ["epub", "docx", "cbz", "cbr", "cb7", "pdf", "html", "fb2", "mobi", "azw3", "md", "txt", "zip", "rar", "7z"]
         return ordered.first { candidate in
             UTType(filenameExtension: candidate).map { type.conforms(to: $0) } ?? false
@@ -600,15 +550,12 @@ enum FileImportService {
     static func discardPickerCopy(_ source: URL) {
         guard source.isFileURL else { return }
         if DeliveryStaging.removeDirectory(containing: source) { return }
-        // Only use the resolved target to check containment; unlink the delivered entry itself.
         guard let entry = ownedPickerEntry(source) else { return }
         try? FileManager.default.removeItem(at: entry)
     }
 
     static func isTemporaryPickerCopy(_ url: URL) -> Bool { ownedPickerEntry(url) != nil }
 
-    /// The delivered entry when it lies, both as spelled and resolved, in a folder where the system
-    /// puts this app's own picker copies; nil for anything else (which is never moved or deleted).
     private static func ownedPickerEntry(_ source: URL) -> URL? {
         guard source.isFileURL else { return nil }
         let files = FileManager.default
@@ -622,8 +569,7 @@ enum FileImportService {
         let name = source.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0"),
               let parent = canonicalPath(source.deletingLastPathComponent()) else { return nil }
-        // Picker copies live in tmp/<bundle id>-Inbox; LiveContainer's legacy picker fix symlinks
-        // that folder to <home>/Inbox, so both are delivery folders this app may clean.
+        // LiveContainer's picker fix symlinks tmp/<bundle id>-Inbox to <home>/Inbox.
         let roots = [
             files.temporaryDirectory,
             URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Inbox", isDirectory: true),
@@ -641,8 +587,6 @@ enum FileImportService {
         ).book
     }
 
-    /// Imports a file from `stageDeliveries` (replacing a missing book's file when `id` is set). The
-    /// delivery stays owned by the caller, which may retry it and must `discardDelivery` it once.
     static func importDelivered(
         _ delivery: DeliveredFile, replacing id: UUID? = nil, into store: LibraryStoreActor
     ) async throws -> Outcome {
@@ -678,11 +622,6 @@ enum FileImportService {
         )
     }
 
-    /// Only a brand-new book is gated: a duplicate of a library book, a replacement, a relink and
-    /// journal recovery never reach this. Reads the nonisolated Pro snapshot. Before refusing, the
-    /// other storage mode is searched too (vault books are never candidates), so a book already in
-    /// the library, shared back as a copy or picked as a link, opens as that book instead.
-    /// - Returns: The existing book to reuse, or nil when the new book may be added.
     private static func admitNewBook(
         extensionName: String, linked: Bool, size: UInt64, format: BookFormat, digest: Data, in store: LibraryStoreActor
     ) async throws -> Book? {
@@ -750,7 +689,6 @@ enum FileImportService {
         _ source: URL, displayName: String, declaredType: String?, inbox: InboxDelivery?, replacing id: UUID?,
         into store: LibraryStoreActor
     ) async throws -> Outcome {
-        // The private snapshot provides the final format for a replacement.
         let expected: BookFormat?
         if let id { expected = try await store.bookFormat(id) } else { expected = nil }
         let staged = try await ImportContentValidator.offWriter {
@@ -760,7 +698,6 @@ enum FileImportService {
         }
         if staged.checksInferredText {
             do {
-                // `.txt` is only assigned (by the commit) once the decoded sample reads as text.
                 try await ImportContentValidator.validateInferredText(staged.content.file)
             } catch {
                 await Task.detached(priority: .utility) { staged.journal.discard() }.value
@@ -779,12 +716,9 @@ enum FileImportService {
         return outcome
     }
 
-    /// Runs inside `commitGate`. Duplicate detection happens before the journal is written, so an
-    /// interruption here can never be replayed into a second copy of an existing book on next launch.
+    // Journaling before deduplication would let replay install a second copy.
     private static func commit(_ staged: StagedImport, replacing id: UUID?, into store: LibraryStoreActor) async throws -> Outcome {
         do {
-            // Re-importing a file that is already in the library (Open In, picker, Wi-Fi, remote) reuses
-            // the existing book so its reading position and bookmarks are kept instead of adding a copy.
             if id == nil {
                 let match = try await duplicate(
                     size: staged.content.identity.size, format: staged.journal.book.format,
@@ -794,7 +728,6 @@ enum FileImportService {
                     await Task.detached(priority: .utility) { staged.journal.discard() }.value
                     return Outcome(book: existing, reused: true)
                 }
-                // The catch below discards the staged copy and passes a refusal through.
                 if let existing = try await admitNewBook(
                     extensionName: staged.journal.extensionName, linked: false, size: staged.content.identity.size,
                     format: staged.journal.book.format, digest: staged.content.digest, in: store
@@ -818,9 +751,6 @@ enum FileImportService {
         }
     }
 
-    /// A duplicate confirmed by the writer at decision time (`LibraryStoreActor.confirmDuplicate`).
-    /// A match deleted, moved into the vault or replaced while candidates were hashed restarts the
-    /// search, so an import is never answered with a book that no longer has a readable public row.
     private static func duplicate(
         size: UInt64, format: BookFormat, digest: Data, mode: BookStorageMode, in store: LibraryStoreActor
     ) async throws -> Book? {
@@ -830,7 +760,6 @@ enum FileImportService {
             let confirmed = try await store.confirmDuplicate(
                 match.book, identity: match.identity, fileURL: match.lease.url, bookmarkData: match.bookmarkData
             )
-            // The security scope of a linked original stays open until the writer has checked it.
             withExtendedLifetime(match.lease) {}
             if let confirmed { return confirmed }
             logger.notice("A duplicate match changed during the import; searching again.")
@@ -838,8 +767,6 @@ enum FileImportService {
         return nil
     }
 
-    /// A hashed duplicate candidate: the file identity and (for a linked book) the bookmark the
-    /// writer revalidates, and the open lease whose URL it checks.
     private struct DuplicateMatch {
         let book: Book
         let identity: FileIdentity
@@ -847,16 +774,11 @@ enum FileImportService {
         let lease: BookFileAccess.Lease
     }
 
-    /// An existing book whose stored file has the same format, size and SHA-256 as the staged import.
-    /// The staged digest was already computed during validation; only same-size candidates are hashed.
-    /// A failed catalog lookup fails the import rather than silently adding a second copy; only a
-    /// candidate that is gone or whose file cannot be read is passed over.
     private static func unconfirmedDuplicate(
         size: UInt64, format: BookFormat, digest: Data, mode: BookStorageMode, in store: LibraryStoreActor
     ) async throws -> DuplicateMatch? {
         var candidates = try await store.duplicateCandidates(size: size, format: format, mode: mode)
         if format == .markdown {
-            // Linked rows do not store an extension; inspect their resolved source after opening.
             let legacy = try await store.duplicateCandidates(size: size, format: .plainText, mode: mode)
             candidates = legacy + candidates
         }
@@ -914,12 +836,9 @@ enum FileImportService {
         }
     }
 
-    /// A validated private copy whose journal is not written yet; `journal.discard()` removes it.
     private struct StagedImport: Sendable {
         let journal: ImportJournal
         let content: ImportContentValidator.VerifiedContent
-        /// A type-derived text format has no parser to reject binary data; its decoded sample is
-        /// checked before the commit (see `ImportContentValidator.validateInferredText`).
         let checksInferredText: Bool
     }
 
@@ -945,7 +864,6 @@ enum FileImportService {
         defer { if !keep { ImportJournal.removeRegularFile(stagedFile) } }
         var refusal: NSError?
         do {
-            // A coordinated read also waits for an evicted iCloud file to download.
             try CoordinatedFileRead.read(source, refusal: &refusal) { input, _ in
                 try Task.checkCancellation()
                 let size = try deliveredSize(input)
@@ -960,7 +878,6 @@ enum FileImportService {
                         copyFormat = signature == .zip && hinted == .docx ? .docx : .comicArchive
                     }
                 } catch ArchiveOpenError.unreadableFile {
-                    // A provider can refuse direct reads but still supply an app-owned copy.
                     copyFormat = .comicArchive
                 }
                 try StagingCopy.copy(input, to: stagedFile, reportedSize: size, format: copyFormat)
@@ -988,7 +905,6 @@ enum FileImportService {
         } catch {
             throw FileImportError.failed(stage: .validate, detail: ImportFailureDetail("임시 사본을 읽지 못했어요.", error: error))
         }
-        // A derived extension is assigned only now, after the content matched it.
         let title = resolved.inferred ? displayName : (displayName as NSString).deletingPathExtension
         let journal = ImportJournal(
             transaction: transaction, bookID: id ?? UUID(), replacesMissing: id != nil,
@@ -1015,14 +931,11 @@ enum FileImportService {
                 let isEPUB = try ArchiveFormatDetector.isEPUB(fileURL: input)
                 isZIP = true
                 if isEPUB { return ("epub", .epub, hint?.name == "epub" ? hint?.inferred == true : !hasSuffix) }
-                // Comics are listed under their own (larger) limits; a failed DOCX probe never rejects one.
                 if (try? DOCXParser.isDOCX(fileURL: input)) == true {
                     return ("docx", .docx, hint?.name == "docx" ? hint?.inferred == true : !hasSuffix)
                 }
-                // A file named .docx that is a ZIP without a Word document is not imported as a comic.
                 if hintedFormat == .docx { throw FileImportError.damagedDocument(.docx) }
             } catch ArchiveOpenError.notZipArchive where format == nil {
-                // The ordinary validator will report a missing or damaged container.
             } catch {
                 switch hintedFormat {
                 case .epub: throw FileImportError.epubError(for: error)
@@ -1045,8 +958,7 @@ enum FileImportService {
         guard let hint, let hintedFormat else {
             throw unsupportedError(for: displayName)
         }
-        // A replacement keeps the legacy text viewer and byte offsets. A new import still
-        // resolves the same file to Markdown; the replacement journal stores it as plain text.
+        // Legacy Markdown replacements must preserve plain-text byte offsets.
         if expected == .plainText, expected?.acceptsStoredExtension(hint.name) == true {
             return (hint.name, .plainText, hint.inferred)
         }
@@ -1069,9 +981,6 @@ enum FileImportService {
         return UInt64(clamping: size)
     }
 
-    /// The error shown when copying the source failed. Content limits pass through; a failed iCloud
-    /// download is reported as such; a refused coordinated read keeps both its error and the error of
-    /// the direct read after it instead of collapsing into a generic missing-file message.
     private static func readFailure(_ error: Error, source: URL, download: DownloadRequest, refusal: NSError?) -> Error {
         switch error {
         case FileImportError.failed(.access, _), FileImportError.failed(.copy, _): break
@@ -1085,8 +994,6 @@ enum FileImportService {
         )
         let ubiquitous = values?.isUbiquitousItem == true
         let freshStatus = ubiquitous ? values?.ubiquitousItemDownloadingStatus : nil
-        // A fresh local status means the download already succeeded, so the failure happened after it
-        // and must not be blamed on iCloud; the start-time eviction only counts when no fresh status exists.
         let nowLocal = freshStatus == .current || freshStatus == .downloaded
         let downloadError = ubiquitous && !nowLocal ? values?.ubiquitousItemDownloadingError : nil
         let startError = nowLocal ? nil : download.startError
@@ -1096,8 +1003,6 @@ enum FileImportService {
         if let startError { errors.append((label: "iCloud 내려받기 요청", error: startError)) }
         if let refusal { errors.append((label: "파일 조정", error: refusal)) }
         errors.append((label: refusal == nil ? "읽기" : "직접 읽기", error: error))
-        // Known download state is decided before any access/copy wrapper, so an evicted file is never
-        // reported as merely inaccessible.
         if downloadError != nil || startError != nil {
             return FileImportError.failed(stage: .download, detail: ImportFailureDetail(
                 "iCloud에서 파일을 내려받지 못했어요. 네트워크 연결과 iCloud 저장 공간을 확인하고 파일 앱에서 내려받은 뒤 다시 시도해 주세요.",
@@ -1122,14 +1027,11 @@ enum FileImportService {
         return FileImportError.failed(stage: .copy, detail: ImportFailureDetail("파일을 앱 저장소로 복사하지 못했어요.", error: error))
     }
 
-    /// Whether the source was an evicted iCloud file when the import started, and the error of the
-    /// download request if it failed immediately.
     private struct DownloadRequest {
         var evicted = false
         var startError: Error?
     }
 
-    /// Starts downloading an evicted iCloud file.
     private static func requestDownloadIfNeeded(_ source: URL) -> DownloadRequest {
         guard let values = try? source.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
               values.isUbiquitousItem == true,
@@ -1144,21 +1046,15 @@ enum FileImportService {
     }
 }
 
-/// A document the picker or Open In handed over, staged by `FileImportService.stageDeliveries`.
 struct DeliveredFile: Sendable {
-    /// The URL the system delivered.
     let source: URL
-    /// The app-owned copy when `isStaged`, otherwise `source`.
     let file: URL
     let displayName: String
     let isStaged: Bool
-    /// Why the file could not be moved or cloned in the callback; the import then copies it from
-    /// `source` off the main thread, with the security scope held until `discardDelivery`.
     fileprivate let stagingFailure: DeliveryStagingFailure?
     fileprivate let origin: FileImportService.Origin
     fileprivate let inbox: InboxDelivery?
     fileprivate let holdsScope: Bool
-    /// The UTType identifier reported for `source` at delivery, used for extensionless names.
     fileprivate let declaredType: String?
     fileprivate var mode: BookStorageMode = .copied
     fileprivate var bookmarkData: Data?
@@ -1194,23 +1090,15 @@ fileprivate enum DeliveryStagingFailure: Sendable {
     }
 }
 
-/// App-owned copies of delivered files, one UUID folder per file so the original name (the book
-/// title) is kept. Lives in Application Support: not visible in Files, not backed up.
 fileprivate enum DeliveryStaging {
     enum Secured {
-        /// `moved`: the delivered entry itself was renamed into staging and no longer exists.
         case secured(URL, moved: Bool)
-        /// Securing needs a real byte copy, which must not run in the (main-thread) callback.
         case deferred(DeliveryStagingFailure)
     }
 
-    /// `SF_DATALESS`: the file's content is not materialized; reading or cloning it would block on
-    /// its file provider.
+    // Darwin's SF_DATALESS: reading or cloning can block on the provider.
     private static let datalessFlag: UInt32 = 0x4000_0000
 
-    /// UUID folder names of staged deliveries this process still owns: registered before the folder
-    /// is created and removed only by `removeDirectory`, so a delivery queued for any length of time
-    /// (Open In waiting for the first unlock, a pick being imported) is never taken for a leftover.
     private static let live = OSAllocatedUnfairLock(initialState: Set<String>())
 
     static func root(create: Bool) throws -> URL {
@@ -1227,8 +1115,6 @@ fileprivate enum DeliveryStaging {
         return root
     }
 
-    /// Takes ownership of a delivered file in constant time, without reading its bytes: renames
-    /// `ownedEntry` (a verified app-owned picker copy) or clones the file. Everything else is deferred.
     static func secure(_ source: URL, named name: String, ownedEntry: URL?) throws -> Secured {
         let values = try source.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
         if values.isUbiquitousItem == true, values.ubiquitousItemDownloadingStatus == .notDownloaded {
@@ -1243,7 +1129,6 @@ fileprivate enum DeliveryStaging {
         guard Darwin.lstat(source.path, &attributes) == 0 else {
             return .deferred(.diagnostic("lstat: \(ImportFailureDetail.summary(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))"))
         }
-        // Folders and other non-regular items are reported by the asynchronous import.
         guard attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return .deferred(.nonRegularFile) }
         guard attributes.st_flags & datalessFlag == 0 else { return .deferred(.notMaterialized) }
         let folder = UUID().uuidString
@@ -1274,7 +1159,6 @@ fileprivate enum DeliveryStaging {
         ImportFailureDetail.summary(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
     }
 
-    /// Removes the UUID folder holding a staged copy; false when `file` is not a staged copy.
     static func removeDirectory(containing file: URL) -> Bool {
         guard file.isFileURL, let base = try? root(create: false) else { return false }
         let directory = file.deletingLastPathComponent().standardizedFileURL
@@ -1285,9 +1169,6 @@ fileprivate enum DeliveryStaging {
         return true
     }
 
-    /// Removes old staging folders that no live delivery of this process owns. A live folder is
-    /// registered before it exists and stays registered until removed, so checking membership
-    /// after listing cannot miss one.
     static func removeLeftovers(olderThan age: TimeInterval) {
         guard let base = try? root(create: false),
               let entries = try? FileManager.default.contentsOfDirectory(
@@ -1303,14 +1184,11 @@ fileprivate enum DeliveryStaging {
     }
 }
 
-/// A system-delivered copy in Documents/Inbox (or `<home>/Inbox`, where LiveContainer redirects
-/// Open In deliveries), removed once its content is in the library.
 fileprivate struct InboxDelivery: Sendable {
     let file: URL
     let identity: FileIdentity
 
-    /// Identified by location, not by `startAccessingSecurityScopedResource()`: LiveContainer's
-    /// picker fix makes that call return true for every URL.
+    // LiveContainer's picker fix reports security scope for every URL.
     static func identify(_ source: URL) -> Self? {
         guard source.isFileURL else { return nil }
         var roots: [(original: URL, resolved: URL)] = []
@@ -1330,7 +1208,6 @@ fileprivate struct InboxDelivery: Sendable {
         let standardized = source.standardizedFileURL
         let resolved = standardized.resolvingSymlinksInPath()
         for root in roots {
-            // The Inbox folder itself must be real: a symlinked one could point anywhere.
             guard root.resolved.resolvingSymlinksInPath().path == root.resolved.path,
                   standardized.path.hasPrefix(root.original.path + "/") ||
                     standardized.path.hasPrefix(root.resolved.path + "/"),
@@ -1341,8 +1218,6 @@ fileprivate struct InboxDelivery: Sendable {
         return nil
     }
 
-    /// Removes the Inbox file only while it is the same inode with the same size and times as when
-    /// it was staged, so a newer delivery under the same name is never deleted.
     func removeIfUnchanged() throws {
         let expected = identity
         func remove(_ url: URL) throws {
@@ -1363,7 +1238,6 @@ fileprivate struct InboxDelivery: Sendable {
     }
 }
 
-/// Runs operations one at a time, in arrival order.
 private actor ImportCommitGate {
     private var tail: Task<Void, Never>?
 

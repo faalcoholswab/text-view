@@ -5,8 +5,6 @@ import XCTest
 final class ViewerSettingsAdditionsTests: XCTestCase {
     private let decoder = JSONDecoder()
 
-    // MARK: Legacy JSON
-
     func testSettingsSavedBeforeThisRoundDecodeUnchangedApartFromTheTransitionMigration() throws {
         let legacy = Data("""
             {"theme":"sepia","readingMode":"scroll","epubRenderMode":"textOnly",
@@ -45,7 +43,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertTrue(decoded.reader.showFooterProgress)
         XCTAssertFalse(decoded.reader.speechKeepsScreenAwake)
 
-        // Re-encoding and decoding again is stable.
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: JSONEncoder().encode(decoded)), decoded)
     }
 
@@ -117,8 +114,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: badSections), ViewerSettings(theme: .dark))
     }
 
-    // MARK: Page transition migration
-
     func testPageTransitionDefaultsToInstantAndOldSlideMigratesOnce() throws {
         XCTAssertEqual(ViewerSettings().reader.pageTransition, .instant)
         let old = Data(#"{"reader":{"pageTransition":"slide"}}"#.utf8)
@@ -130,7 +125,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
             .instant
         )
 
-        // A slide chosen after the migration is written with the revision and survives.
         var chosen = migrated
         chosen.reader.pageTransition = .slide
         let saved = try JSONEncoder().encode(chosen)
@@ -140,8 +134,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         let wrongRevision = Data(#"{"reader":{"pageTransition":"slide","pageTransitionRevision":"1"}}"#.utf8)
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: wrongRevision).reader.pageTransition, .instant)
     }
-
-    // MARK: Hex colors
 
     func testCustomColorsNormalizeHexAndRejectInvalidInput() {
         XCTAssertEqual(CustomThemeColors.default.backgroundHex, "#FBFAF7")
@@ -166,21 +158,16 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(CustomThemeColors.hex(0x01), "#000001")
     }
 
-    // MARK: Chapter keywords
-
     func testChapterKeywordsStripControlCharactersAndCapLength() throws {
         var text = ViewerSettings.Text(chapterKeywords: "외전\r\n프롤로그\t,\u{0007}re:^막간")
         XCTAssertEqual(text.chapterKeywords, "외전\n프롤로그,re:^막간")
         text.chapterKeywords = String(repeating: "가", count: 2500)
         XCTAssertEqual(text.chapterKeywords.utf16.count, ViewerSettings.Text.maxChapterKeywordsLength)
-        // A character never splits across the cap.
         text.chapterKeywords = String(repeating: "a", count: 1999) + "😀"
         XCTAssertEqual(text.chapterKeywords, String(repeating: "a", count: 1999))
         let decoded = try decoder.decode(ViewerSettings.Text.self, from: Data(#"{"chapterKeywords":"a\u0000b"}"#.utf8))
         XCTAssertEqual(decoded.chapterKeywords, "ab")
     }
-
-    // MARK: Presets
 
     func testBuiltInPresetsAreStableAndDistinct() {
         XCTAssertEqual(Set(ReadingPreset.builtIns.map(\.name)).count, 4)
@@ -232,7 +219,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(applied.text.firstLineIndent, 2)
         XCTAssertEqual(applied.text.fontWeight, .bold)
         XCTAssertTrue(applied.text.hyphenation)
-        // Not part of a preset.
         XCTAssertEqual(applied.text.lineBreakMode, .automatic)
         XCTAssertTrue(applied.text.autoDetectTextChapters)
         XCTAssertEqual(applied.text.chapterKeywords, "번외")
@@ -309,8 +295,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(capped.userPresets.last?.name, "p11")
     }
 
-    // MARK: Typography reset
-
     func testTypographyResetKeepsLineBreakAndChapterSettings() {
         let text = ViewerSettings.Text(
             fontSize: 30, lineHeightMultiple: 2, horizontalMargin: 40, fontStyle: .serif, customFontName: "MyFont",
@@ -327,8 +311,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         )
         XCTAssertTrue(ViewerSettings.Text(lineBreakMode: .automatic, chapterKeywords: "x").hasDefaultTypography)
     }
-
-    // MARK: Reading guide
 
     func testReadingGuideDefaultsRoundTripAndDecodeLeniently() throws {
         let defaults = ViewerSettings().reader
@@ -349,8 +331,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(lenient.readingGuideDimming, .medium)
         XCTAssertTrue(lenient.showClock)
     }
-
-    // MARK: Tap layouts
 
     private typealias Layout = ViewerSettings.ReaderBehavior.TapZoneLayout
 

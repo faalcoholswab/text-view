@@ -1,12 +1,10 @@
 import Foundation
 import ReaderCore
 
-/// A location on an SMB server: `smb://host[:port]/share/path`. `components` are decoded names below the share.
 public struct SMBPath: Sendable, Hashable, CustomStringConvertible {
     public static let defaultPort = 445
 
     public let host: String
-    /// Nil means the SMB default, 445.
     public let port: Int?
     public let share: String
     public let components: [String]
@@ -21,7 +19,6 @@ public struct SMBPath: Sendable, Hashable, CustomStringConvertible {
         self.components = components
     }
 
-    /// Parses an `smb://` URL whose path starts with a share name.
     public init(url: URL) throws {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true), parts.scheme?.lowercased() == "smb",
               parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
@@ -32,7 +29,6 @@ public struct SMBPath: Sendable, Hashable, CustomStringConvertible {
         try self.init(host: host, port: parts.port, share: share, components: Array(segments.dropFirst()))
     }
 
-    /// A share or path name: not empty, `.`, or `..`, and free of `/`, `\` (the SMB path separator), and NUL.
     public static func isValidComponent(_ name: String) -> Bool {
         RemotePath.isSafeName(name) && !name.contains("\\")
     }
@@ -60,8 +56,7 @@ public struct SMBDirectoryEntry: Sendable, Hashable {
 }
 
 public enum SMBConnectFailure {
-    /// AMSMB2 4.0.3 records libsmb2's session-setup diagnostic in NSLocalizedDescriptionKey.
-    /// The POSIX errno alone is ambiguous: both TCP refusal and STATUS_LOGON_FAILURE use it.
+    // AMSMB2 4.0.3 keeps the libsmb2 login diagnostic in NSLocalizedDescriptionKey; errno also covers TCP refusal.
     public static func refused(_ error: NSError, hasCredential: Bool) -> RemoteLibraryError {
         let diagnostic = error.userInfo[NSLocalizedDescriptionKey] as? String ?? ""
         if diagnostic.lowercased().contains("session setup failed with (0xc000006d) status_logon_failure") {
@@ -71,23 +66,13 @@ public enum SMBConnectFailure {
     }
 }
 
-/// The byte-moving half of SMB, supplied by the app when an SMB client framework is linked. Each call
-/// carries everything needed to connect (host, port, share in `SMBPath`, plus the credential).
-///
-/// Implementations throw `CancellationError` on cancellation and `RemoteLibraryError` otherwise:
-/// `.authenticationRequired` / `.authenticationFailed` / `.accessDenied` for login and permission failures,
-/// `.connectionFailed` for network failures, and `.directoryNotFound` / `.itemNotFound` / `.itemIsDirectory`
-/// for missing or mistyped paths.
+// Throw CancellationError on cancellation; distinguish login, permission, connection, and path failures with RemoteLibraryError.
 public protocol SMBTransport: Sendable {
-    /// The entries of a directory, excluding `.` and `..`.
     func contentsOfDirectory(at path: SMBPath, credential: RemoteCredential?) async throws -> [SMBDirectoryEntry]
 
-    /// Up to `length` bytes of a file starting at `offset`. Returns fewer bytes only at the end of the file,
-    /// and empty data at or past the end.
+    // Return short data only at EOF and empty data at or beyond EOF.
     func read(_ path: SMBPath, offset: UInt64, length: Int, credential: RemoteCredential?) async throws -> Data
 
-    /// The attributes of one file or directory (size for range readers). The default lists the parent
-    /// directory; transports with a native stat call should override it.
     func attributesOfItem(at path: SMBPath, credential: RemoteCredential?) async throws -> SMBDirectoryEntry
 }
 
@@ -104,10 +89,6 @@ extension SMBTransport {
     }
 }
 
-/// SMB shares through an app-supplied `SMBTransport`. Keys are canonical percent-encoded paths
-/// `/share/dir/file` (directories end with "/"), confined to the endpoint's share and folder.
-/// Without a transport — the default build links no SMB framework — every call throws
-/// `.unsupportedBackend(.smb)`.
 public struct SMBRemoteLibrary: RemoteLibrary {
     static let readChunkSize = 256 * 1024
 
@@ -115,7 +96,6 @@ public struct SMBRemoteLibrary: RemoteLibrary {
     private let credential: RemoteCredential?
     private let binding: RemoteEndpointBinding
 
-    /// Use the server-bound initializer for authenticated operations.
     public init(transport: (any SMBTransport)? = nil, credential: RemoteCredential? = nil) {
         self.init(for: nil, transport: transport, credential: credential)
     }
@@ -199,7 +179,6 @@ public struct SMBRemoteLibrary: RemoteLibrary {
 }
 
 public enum RemoteLibraryFactory {
-    /// The client for a server's kind. SMB requires an app-supplied transport.
     public static func make(for server: RemoteServer, credential: RemoteCredential?,
                             transport: any RemoteHTTPTransport,
                             smbTransport: (any SMBTransport)? = nil) -> any RemoteLibrary {

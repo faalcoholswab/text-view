@@ -1,15 +1,10 @@
 import Foundation
 
-// A small tolerant tokenizer shared by every EPUB document reader. It never
-// expands DTD-declared or external entities, so XXE and entity-expansion
-// bombs cannot occur, and it behaves identically on Linux and Apple platforms.
+// DTD-declared and external entities are never expanded.
 
 struct MarkupAttribute: Sendable, Hashable {
-    /// Qualified name as written, e.g. `epub:type`.
     let name: String
-    /// ASCII-lowercased name without its namespace prefix.
     let localName: String
-    /// Entity-decoded value.
     let value: String
 }
 
@@ -27,12 +22,10 @@ struct MarkupTag: Sendable, Hashable {
 enum MarkupToken: Sendable, Hashable {
     case startTag(MarkupTag)
     case endTag(localName: String)
-    /// Entity-decoded character data, or raw CDATA / raw-text element content.
     case text(String)
 }
 
 enum MarkupDecoding {
-    /// UTF-8 bytes of a document: strips a UTF-8 BOM and transcodes UTF-16 (BOM or `<?` sniffed).
     static func utf8Bytes(_ data: Data) -> [UInt8] {
         if data.starts(with: [0xEF, 0xBB, 0xBF]) { return [UInt8](data.dropFirst(3)) }
         let bytes = [UInt8](data)
@@ -57,34 +50,23 @@ enum MarkupDecoding {
 }
 
 struct MarkupTokenizer {
-    /// Attributes beyond this count in one tag are scanned but dropped, so a single
-    /// tag cannot allocate an attribute per byte of the document.
     static let defaultMaxAttributesPerTag = 256
 
     private let bytes: [UInt8]
     private var index = 0
     private let rawTextElements: Set<String>
     private let maxAttributesPerTag: Int
-    /// Qualified name of the open raw-text element; its own close tag ends the raw text.
     private var pendingRawText: String?
-    /// Set once a tag, comment, CDATA section, declaration, processing instruction or quoted
-    /// attribute value ran into EOF unterminated (tolerated, but not well-formed).
     private(set) var reachedTruncatedMarkup = false
-    /// Strict mode: exact source bytes of the latest start / end tag's qualified name, compared
-    /// byte-for-byte (XML names are case-sensitive and not canonically equivalent).
+    // XML names compare as bytes: Swift String equality would accept canonical equivalents.
     private let recordsNameBytes: Bool
     private(set) var lastStartTagNameBytes: [UInt8] = []
     private(set) var lastEndTagNameBytes: [UInt8] = []
-    /// Strict mode: set once an end tag holds anything but XML whitespace between its name and `>`.
     private(set) var sawMalformedEndTag = false
-    /// Non-nil when the XML reference/attribute rules are checked (see `XMLConformance`).
     private(set) var conformance: XMLConformance?
-    /// Every scanned attribute, kept or dropped, is charged here; over the cap → `BudgetExceeded`.
     private let maxScannedAttributes: Int
     private var scannedAttributes = 0
 
-    /// `budget` caps scanned attributes (`maxAttributes`) and, with `checksXMLConformance`, the
-    /// name bytes the conformance checks hold (`maxTextBytes`).
     init(
         bytes: [UInt8], rawTextElements: Set<String> = [], maxAttributesPerTag: Int = defaultMaxAttributesPerTag,
         strict: Bool = false, checksXMLConformance: Bool = false, budget: MarkupElement.Budget? = nil
@@ -106,7 +88,6 @@ struct MarkupTokenizer {
                   checksXMLConformance: checksXMLConformance, budget: budget)
     }
 
-    /// Throws `CancellationError` from inside long scans (text runs, comments, raw text, names).
     mutating func next(discardText: Bool = false) throws -> MarkupToken? {
         if let raw = pendingRawText {
             pendingRawText = nil
@@ -147,9 +128,6 @@ struct MarkupTokenizer {
         return nil
     }
 
-    // MARK: Scanning
-
-    /// Polled every 64 KiB of a single scan.
     @inline(__always)
     private static func checkpoint(_ position: Int) throws {
         if position & 0xFFFF == 0 { try Task.checkCancellation() }
@@ -193,8 +171,6 @@ struct MarkupTokenizer {
         }
     }
 
-    /// `<!DOCTYPE …>` and other declarations, including a bracketed internal subset,
-    /// are skipped without interpreting any entity declarations.
     private mutating func skipDeclaration() throws {
         let start = index
         defer {
@@ -283,7 +259,6 @@ struct MarkupTokenizer {
         let name = try scanName()
         if recordsNameBytes {
             lastEndTagNameBytes = Array(bytes[nameStart..<index])
-            // XML allows only whitespace between an end tag's name and `>`.
             while index < bytes.count, Self.isXMLSpace(bytes[index]) {
                 try Self.checkpoint(index)
                 index += 1
@@ -306,7 +281,6 @@ struct MarkupTokenizer {
         var attributes: [MarkupAttribute] = []
         var selfClosing = false
         var terminated = false
-        // Conformance checks: exact bytes of every qualified attribute name, including dropped ones.
         var seenAttributeNames: Set<[UInt8]> = []
         conformance?.sawElement = true
         while index < bytes.count {
@@ -341,7 +315,6 @@ struct MarkupTokenizer {
             let attributeName = try scanName()
             if conformance != nil {
                 let nameBytes = Array(bytes[attributeStart..<index])
-                // Charged before insertion, so the set never outgrows the budget.
                 guard conformance?.reserveNameBytes(nameBytes.count) == true else { throw MarkupElement.BudgetExceeded() }
                 if !seenAttributeNames.insert(nameBytes).inserted { conformance?.violated = true }
             }
@@ -391,8 +364,6 @@ struct MarkupTokenizer {
         return decode ? MarkupEntities.decode(bytes[start..<index]) : ""
     }
 
-    // MARK: Character classes
-
     static func localName(of name: String) -> String {
         let utf8 = name.utf8
         let start = utf8.lastIndex(of: 0x3A).map { utf8.index(after: $0) } ?? utf8.startIndex
@@ -407,7 +378,6 @@ struct MarkupTokenizer {
         (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
     }
 
-    /// XML `S`: space, tab, CR, LF (no form feed).
     static func isXMLSpace(_ byte: UInt8) -> Bool {
         byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
     }
@@ -434,13 +404,7 @@ struct MarkupTokenizer {
     }
 }
 
-/// XML rules beyond tag balance that a WebKit XML parse enforces: unique attribute names,
-/// quoted attribute values without `<`, no stray `<` / `</` / `=` / `/`, no declaration other than
-/// one `<!DOCTYPE` before the root, and well-formed references to declared entities. Only the five
-/// predefined entities are declared unless the DOCTYPE carries an XHTML public identifier WebKit
-/// maps to its built-in XHTML entity set (the 253 XHTML 1.0 lat1/symbol/special names, see
-/// `MarkupEntities.xhtml`), or the internal subset declares the name. Names and identifiers are
-/// compared byte-for-byte. Nothing is expanded.
+// WebKit supplies built-in XHTML entities only for recognized public identifiers.
 struct XMLConformance: Sendable {
     static let predefinedEntities: Set<[UInt8]> = Set(["amp", "lt", "gt", "quot", "apos"].map { Array($0.utf8) })
     static let xhtmlEntities: Set<[UInt8]> = Set(MarkupEntities.xhtml.keys.map { Array($0.utf8) })
@@ -459,12 +423,10 @@ struct XMLConformance: Sendable {
 
     var violated = false
     var sawElement = false
-    /// Set when a DTD entity name did not fit `maxNameBytes`; the parse reports `BudgetExceeded`.
     private(set) var budgetExceeded = false
     private var sawDoctype = false
     private var usesXHTMLEntitySet = false
     private var declaredEntities: Set<[UInt8]> = []
-    /// Bytes of attribute names and DTD entity names held by the checks, charged before insertion.
     private let maxNameBytes: Int
     private var nameBytes = 0
 
@@ -481,7 +443,6 @@ struct XMLConformance: Sendable {
         return true
     }
 
-    /// `declaration` spans `<!DOCTYPE` through its closing `>`; one linear pass.
     mutating func readDoctype(_ declaration: ArraySlice<UInt8>) {
         guard !sawDoctype, !sawElement else {
             violated = true
@@ -518,8 +479,6 @@ struct XMLConformance: Sendable {
                 usesXHTMLEntitySet = Self.xhtmlPublicIdentifiers.contains(Array(identifier))
             }
         }
-        // Internal subset: general entity names declared by `<!ENTITY name …>`; quoted
-        // literals and comments are skipped so their contents never declare anything.
         while position < end, declaration[position] != 0x5B {
             if quotedLiteral() == nil { position += 1 }
         }
@@ -534,7 +493,7 @@ struct XMLConformance: Sendable {
                 position += 8
                 skipSpaces()
                 if position < end, declaration[position] == 0x25 {
-                    position += 1  // parameter entity: not referable from content
+                    position += 1
                     continue
                 }
                 let start = position
@@ -549,7 +508,6 @@ struct XMLConformance: Sendable {
         }
     }
 
-    /// Validates every `&` reference in character data or a quoted attribute value; one linear pass.
     mutating func checkReferences(_ text: ArraySlice<UInt8>, inAttribute: Bool) throws {
         guard !violated else { return }
         let end = text.endIndex
@@ -616,7 +574,6 @@ struct XMLConformance: Sendable {
             || (0xE000...0xFFFD).contains(value) || (0x10000...0x10FFFF).contains(value)
     }
 
-    /// ASCII name characters per XML; every non-ASCII UTF-8 byte is accepted.
     private static func isNameStartByte(_ byte: UInt8) -> Bool {
         (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == 0x5F || byte == 0x3A || byte >= 0x80
     }
@@ -627,8 +584,6 @@ struct XMLConformance: Sendable {
 }
 
 enum MarkupEntities {
-    /// Decodes predefined XML entities, numeric references and common HTML named
-    /// entities. Unknown or unterminated references are kept literally.
     static func decode(_ bytes: ArraySlice<UInt8>) -> String {
         guard bytes.contains(0x26) else { return String(decoding: bytes, as: UTF8.self) }
         var output: [UInt8] = []
@@ -690,8 +645,7 @@ enum MarkupEntities {
         (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
     }
 
-    /// The XHTML 1.0 entity set: HTML 4 lat1 (96), symbol (124) and special (32) plus `apos` — 253
-    /// names. Decoding and `XMLConformance`'s XHTML-doctype check share this one table.
+    // XHTML 1.0 uses the HTML 4 Latin-1, symbol and special sets plus `apos`.
     static let xhtml: [String: Character] = {
         var table: [(String, UInt32)] = []
         func run(_ first: UInt32, _ names: String, skipping skipped: Set<UInt32> = []) {
@@ -702,7 +656,6 @@ enum MarkupEntities {
                 value += 1
             }
         }
-        // HTMLlat1: U+00A0 … U+00FF in order.
         run(0xA0, """
         nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr \
         deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest \
@@ -711,7 +664,6 @@ enum MarkupEntities {
         agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml \
         eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml
         """)
-        // HTMLsymbol: Greek runs (U+03A2 is unassigned), then scattered code points.
         run(0x391, """
         Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho \
         Sigma Tau Upsilon Phi Chi Psi Omega
@@ -735,7 +687,6 @@ enum MarkupEntities {
             ("perp", 8869), ("sdot", 8901), ("lceil", 8968), ("rceil", 8969), ("lfloor", 8970), ("rfloor", 8971),
             ("lang", 9001), ("rang", 9002), ("loz", 9674),
             ("spades", 9824), ("clubs", 9827), ("hearts", 9829), ("diams", 9830),
-            // HTMLspecial, plus XHTML's `apos`.
             ("quot", 34), ("amp", 38), ("lt", 60), ("gt", 62), ("apos", 39),
             ("OElig", 338), ("oelig", 339), ("Scaron", 352), ("scaron", 353), ("Yuml", 376),
             ("circ", 710), ("tilde", 732), ("ensp", 8194), ("emsp", 8195), ("thinsp", 8201),
@@ -747,7 +698,6 @@ enum MarkupEntities {
     }()
 }
 
-/// A minimal element tree for bounded metadata documents (container, OPF, NCX, nav, encryption).
 struct MarkupElement: Sendable {
     enum Node: Sendable {
         case element(MarkupElement)
@@ -758,7 +708,6 @@ struct MarkupElement: Sendable {
     let attributes: [MarkupAttribute]
     var children: [Node] = []
 
-    /// Deeper start tags are ignored so tree walks stay within a small recursion budget.
     static let maxDepth = 256
 
     static let htmlVoidElements: Set<String> = [
@@ -770,13 +719,9 @@ struct MarkupElement: Sendable {
         self.attributes = attributes
     }
 
-    /// Caps on the tree built from one document, checked while parsing so memory
-    /// stays proportional to the budget rather than to the token count.
     struct Budget: Sendable {
-        /// Elements plus text nodes.
         var maxNodes: Int
         var maxAttributes: Int
-        /// UTF-8 bytes across all text nodes.
         var maxTextBytes: Int
 
         static let metadata = Budget(maxNodes: 150_000, maxAttributes: 300_000, maxTextBytes: 4 * 1_024 * 1_024)
@@ -784,16 +729,8 @@ struct MarkupElement: Sendable {
 
     struct BudgetExceeded: Error {}
 
-    /// A `strict` parse met markup that is not well-formed.
     struct NotWellFormed: Error {}
 
-    /// Builds a tolerant tree: an end tag closes the nearest open element of that
-    /// name, unmatched end tags are ignored, and unclosed elements end at EOF.
-    /// Throws `BudgetExceeded` once the document outgrows `budget`.
-    ///
-    /// `strict` instead throws `NotWellFormed` for an end tag whose qualified name (case-sensitive)
-    /// does not close the innermost open element, an element still open at EOF, nesting deeper
-    /// than `maxDepth`, or markup cut off by EOF. DTDs and entities stay unexpanded either way.
     static func parse(
         _ data: Data, html: Bool = false, strict: Bool = false,
         budget: Budget = .metadata, discardingTextIn: Set<String> = []
@@ -803,9 +740,7 @@ struct MarkupElement: Sendable {
             budget: budget
         )
         var stack = [MarkupElement(localName: "#document", attributes: [])]
-        // Open elements per name, so an unmatched end tag is rejected without scanning the stack.
         var open: [String: Int] = [:]
-        // Strict mode: qualified names of the open elements, parallel to `stack.dropFirst()`.
         var openNames: [[UInt8]] = []
         var count = 0, nodes = 0, attributes = 0, textBytes = 0
         func closeTop() {
@@ -841,7 +776,6 @@ struct MarkupElement: Sendable {
                     continue
                 }
                 guard open[name, default: 0] > 0 else { continue }
-                // Every element popped here is closed for good, so the walk is amortized O(1).
                 while let top = stack.last?.localName {
                     closeTop()
                     if top == name { break }
@@ -902,13 +836,8 @@ struct MarkupElement: Sendable {
         }
     }
 
-    /// Descendant text with whitespace runs collapsed to single spaces and trimmed.
     var textContent: String { textContent(limit: .max) }
 
-    /// Descendant text, gathered up to `limit` UTF-8 bytes, with whitespace runs collapsed.
-    /// With `alternatives`, an image contributes its `alt` (else `title`) and any other
-    /// element that yields no text contributes its `title`; when nothing is collected,
-    /// this element's own `title` is the text.
     func textContent(limit: Int = .max, alternatives: Bool = false) -> String {
         func collapsed(_ raw: String) -> String {
             raw.split(whereSeparator: { MarkupText.isCollapsibleSpace($0) }).joined(separator: " ")
@@ -979,13 +908,7 @@ enum MarkupText {
         character.unicodeScalars.allSatisfy(isCollapsibleSpace)
     }
 
-    /// Scalars that never join a neighbouring scalar: between two of them there is always a
-    /// `Character` boundary (except inside a CR LF pair), and a string made only of them is
-    /// already NFC (each is NFC_QC=Yes with combining class 0, and none composes with another).
-    /// Latin up to U+02FF, general punctuation, CJK symbols, kana (without the combining voiced
-    /// marks), compatibility jamo, CJK ideographs, Hangul syllables and fullwidth forms.
-    /// Whether every scalar of `text` is isolated; `checkpoint` runs every 64Ki scalars, so a
-    /// throwing one (a cancellation check) bounds how long a long text holds the scan.
+    // The scalar fast path requires NFC-stable scalars with no grapheme joins except CRLF.
     static func isIsolatedText(_ text: String, checkpoint: () throws -> Void) rethrows -> Bool {
         var scanned = 0
         for scalar in text.unicodeScalars {

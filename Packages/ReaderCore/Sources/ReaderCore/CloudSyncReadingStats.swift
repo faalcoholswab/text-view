@@ -1,16 +1,12 @@
 import Foundation
 
-/// One device's own reading time per day and the books it finished there. Each device writes only
-/// its own record (`readingStats.<deviceID>`) and totals are summed over devices, so no device's
-/// time is counted twice. A tombstone resets only that device's contribution.
+// Only the device named by readingStats.<deviceID> owns its counters; peers may relay them.
 public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
     public static let maxSecondsPerDay: Double = 86_400
     private static let legacyTimestamp = -Double.greatestFiniteMagnitude
 
     public let deviceID: String
-    /// `ReadingDay.key` → seconds this device read that day.
     public private(set) var secondsByDay: [String: Double]
-    /// Book key → `ReadingDay.key` of the day this device first finished it.
     public private(set) var finishedDayByBook: [String: String]
 
     private struct Version: Codable, Sendable, Hashable {
@@ -78,8 +74,6 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
 
     public var totalSeconds: Double { secondsByDay.values.reduce(0, +) }
 
-    /// Per-day maximum and earliest finish day: commutative, associative and idempotent, so two
-    /// copies of one device's record converge whatever order they arrive in.
     public func merged(with other: CloudReadingStatsContribution) -> CloudReadingStatsContribution {
         guard history != nil || other.history != nil else { return mergingValues(with: other) }
         let cutoff = [history?.deletedThrough, other.history?.deletedThrough].compactMap { $0 }.max()
@@ -169,13 +163,11 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
     }
 
     fileprivate func backupTime(including local: Self) -> Self {
-        // Unissued growth belongs to the known baseline only. A later deletion must be able to remove it.
         let timestamp = history?.deletedThrough?.nextUp ?? Self.legacyTimestamp
         return recordingGrowth(from: local, at: Date(timeIntervalSinceReferenceDate: timestamp)).timeFacts(newSince: nil)
     }
 
     fileprivate func addingTime(_ other: Self) -> Self {
-        // Descending timestamps enumerate every possible surviving suffix on both sides.
         var leftRows = Array(versions(at: Self.legacyTimestamp).reversed())
         var rightRows = Array(other.versions(at: Self.legacyTimestamp).reversed())
         var left: [String: Double] = [:]
@@ -225,7 +217,6 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
                 byTime[timestamp] = version
             }
         }
-        // Even a smaller checkpoint can be independent of local time prepared before the first fetch.
         var seconds: [String: Double] = [:]
         var finished: [String: String] = [:]
         var retained: [Version] = []
@@ -252,37 +243,22 @@ public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
         return min(value, maxSecondsPerDay)
     }
 
-    /// Whole milliseconds keep derived records byte-stable between captures.
+    // Whole milliseconds keep derived records byte-stable between captures.
     fileprivate static func rounded(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
 }
 
-/// Reading statistics with their iCloud parts, persisted as one document so a save is atomic:
-///
-/// - `local`: everything read on this device since the last reset, as shown before syncing;
-/// - `privateSecondsByDay` and `privateFinishedBookIDs`: the part of `local` that never leaves
-///   the device (secret vault reading, counters restored from a backup that may already contain
-///   other devices' time, and statistics recorded before this split existed — display only);
-/// - the own baseline: what this device had contributed when it was last reset or restored;
-/// - other devices' latest contributions, and their values at the last reset.
-///
-/// Displayed statistics are derived: local plus each other device's growth since the last reset.
-/// `publicDisplayStats` first removes private local counters so they cannot affect the merge.
-/// Stored counters aren't changed by either projection.
+// Persist with the cloud baselines so a save never captures half a reset.
 public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     public private(set) var local: ReadingStats
     public private(set) var privateSecondsByDay: [String: Double] = [:]
-    /// Vault completions and completions restored from backup or unclassified legacy data.
     public private(set) var privateFinishedBookIDs: Set<UUID> = []
-    /// Catalog-derived classifications survive even after the book is deleted or the stats reset.
     public private(set) var vaultFinishedBookIDs: Set<UUID> = []
-    /// Stable cloud book keys withdrawn into the vault and hidden from exports and merges.
     public private(set) var withdrawnBookKeys: Set<String> = []
-    /// Public restore history is display-only and never enters this device's cloud contribution.
+    // Display-only: restored public history can include other devices' time.
     public private(set) var restoredPublicStats: ReadingStats?
     public private(set) var ownBaselineSeconds: [String: Double] = [:]
     public private(set) var ownBaselineFinished: [String: String] = [:]
     private var carriedFinishedDays: [UUID: String] = [:]
-    /// The latest cloud copy of this device's own record.
     public private(set) var ownCloud: CloudReadingStatsContribution?
     public private(set) var remote: [String: CloudReadingStatsContribution] = [:]
     private var remoteResetBaseline: [String: CloudReadingStatsContribution] = [:]
@@ -290,7 +266,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         guard !withdrawnBookKeys.isEmpty else { return remoteResetBaseline }
         return remoteResetBaseline.mapValues { $0.excluding(bookKeys: withdrawnBookKeys) }
     }
-    /// Book key → local book ID, for other devices' finished books.
     public private(set) var finishedBookIDByKey: [String: UUID] = [:]
 
     private struct LocalCloudExclusion: Codable, Sendable, Hashable {
@@ -298,11 +273,9 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         var finishedBookIDs: Set<UUID>
     }
 
-    /// Untimestamped local values already present when the own-record deletion was learned.
     private var localCloudExclusion: LocalCloudExclusion?
 
-    // Independent cloud checkpoints and local earnings are additive from the first capture.
-    // Their composed snapshot is kept as a receipt because the journal can echo any subset of it.
+    // The journal can echo any subset of an issued snapshot, so retain it as a receipt.
     private struct OwnReadingTime: Codable, Sendable, Hashable {
         var base: CloudReadingStatsContribution
         var published: CloudReadingStatsContribution
@@ -313,7 +286,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             base = base.discardingVersions(through: cutoff)
             published = published.discardingVersions(through: cutoff)
             issued = issued?.discardingVersions(through: cutoff)
-            // The cutoff excludes all current raw counters. Only these timestamped earnings carry forward.
             beforeReset = published.secondsByDay
         }
     }
@@ -323,7 +295,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     private var backupSourceID: UUID?
     private var unboundBackupTime: [UUID: [String: Double]] = [:]
 
-    /// A backup made before sync learns the owner relies on the identifier in this document.
     public var usesProvisionalBackupSource: Bool { statsOwnerID == nil && backupSourceID != nil }
 
     private func timeAccount(for deviceID: String) -> OwnReadingTime {
@@ -336,8 +307,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         self.local = ReadingStats()
     }
 
-    /// Wraps populated statistics with explicit provenance. Unknown provenance defaults to private
-    /// (display-only), matching the legacy decoder, so mixed statistics are never exported publicly.
+    // Legacy data lacks provenance; do not export it as public.
     public init(local: ReadingStats, provenance: ReadingStatsBackupProvenance? = nil) {
         self.local = local
         if provenance != .publicOnly,
@@ -347,8 +317,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             backupSourceID = UUID()
         }
     }
-
-    // MARK: Local reading
 
     public mutating func recordLocal(seconds: Double, endingAt end: Date, calendar: Calendar, isPrivate: Bool) {
         guard isPrivate else {
@@ -369,17 +337,11 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
 
     public mutating func markLocalFinished(bookID: UUID, at date: Date, calendar: Calendar, isPrivate: Bool = false) {
         guard date.timeIntervalSinceReferenceDate.isFinite else { return }
-        // One completion is kept per book. For a book classified into the vault, which already hides
-        // all of its completions while it is there, a finish recorded publicly before stays the
-        // book's public completion: finishing it again in the vault records nothing new, so it must
-        // not turn that earlier finish private (leaving the vault then shows it again). Without the
-        // classification the private event is the only thing hiding the book, so it applies.
         let hasPublicFinish = vaultFinishedBookIDs.contains(bookID) && !privateFinishedBookIDs.contains(bookID)
             && (local.hasFinished(bookID) || restoredPublicStats?.hasFinished(bookID) == true)
         if restoredPublicStats?.hasFinished(bookID) != true {
             local.markFinished(bookID: bookID, at: date, calendar: calendar)
         }
-        // A subsequent public event must not undo a private classification.
         if isPrivate, !hasPublicFinish { privateFinishedBookIDs.insert(bookID) }
     }
 
@@ -390,10 +352,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return true
     }
 
-    /// Withdraws books by stable cloud key (and optional local IDs). Cached cloud contributions are
-    /// scrubbed and future merges filtered, so stale device contributions cannot restore them; they
-    /// are fetched again after `restoreWithdrawnBooks`. This device's own baseline finishes and key
-    /// resolutions are only hidden (`ownContribution` filters them), so a withdrawal is reversible.
+    // Refetch scrubbed peer contributions after lifting a withdrawal.
     @discardableResult
     public mutating func withdrawBooks(keys: Set<String>, ids: Set<UUID> = []) -> Bool {
         var changed = false
@@ -417,7 +376,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return changed
     }
 
-    /// Re-enables public cloud statistics for books explicitly moved back out of the vault.
     @discardableResult
     public mutating func restoreWithdrawnBooks(keys: Set<String>, ids: Set<UUID> = []) -> Bool {
         var changed = false
@@ -426,10 +384,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return changed
     }
 
-    /// Undoes withdrawals the catalog no longer backs: a vault move that failed or was interrupted
-    /// after its withdrawal was saved, or a book that left the vault. `publicBooks` maps each
-    /// public book (not being moved into the vault) to its cloud key; a key still used by a vault
-    /// book (`vaultBookKeys`) stays withdrawn. Private (vault-time) finishes stay private.
+    // `publicBooks` must exclude in-flight vault moves.
     @discardableResult
     public mutating func reconcileWithdrawals(publicBooks: [UUID: String], vaultBookKeys: Set<String>) -> Bool {
         let ids = vaultFinishedBookIDs.intersection(publicBooks.keys)
@@ -442,15 +397,11 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         privateFinishedBookIDs.union(vaultFinishedBookIDs)
     }
 
-    /// Book IDs this device finished, for `ownContribution`'s key lookup.
     public var localFinishedBookIDs: Set<UUID> {
         Set(local.logs.flatMap(\.finishedBookIDs)).union(carriedFinishedDays.keys)
     }
 
-    // MARK: Cloud
-
-    /// This device's record: its baseline plus everything read here since, without private time.
-    /// Finished books are named only when `bookKey` knows them (never for secret vault books).
+    // The bookKey resolver must omit vault books.
     public func ownContribution(deviceID: String, bookKey: (UUID) -> String?) -> CloudReadingStatsContribution {
         let seconds = ownBaselineSeconds.merging(localSeconds(excluding: localCloudExclusion), uniquingKeysWith: +)
         var finished = ownBaselineFinished.filter { !withdrawnBookKeys.contains($0.key) }
@@ -465,7 +416,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     }
 
     private var publicLifetimeFinishDays: [UUID: String] {
-        // Private classifications apply to the current logs. A private reread can follow a public reset baseline.
         let excluded = privateFinishedBookIDs.union(localCloudExclusion?.finishedBookIDs ?? [])
         var days = carriedFinishedDays
         for log in local.logs {
@@ -486,7 +436,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return seconds
     }
 
-    /// A read-only preview. The publisher uses prepareOwnContribution to remember what it sent.
+    // Use prepareOwnContribution for uploads so echoed writes have a receipt.
     public func ownContribution(
         deviceID: String, capturedAt date: Date, bookKey: (UUID) -> String?
     ) -> CloudReadingStatsContribution {
@@ -494,7 +444,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return preview.prepareOwnContribution(deviceID: deviceID, capturedAt: date, bookKey: bookKey)
     }
 
-    /// Remembers the locally authored time before the journal can echo it in a merged record.
     public mutating func prepareOwnContribution(
         deviceID: String, capturedAt date: Date, bookKey: (UUID) -> String?
     ) -> CloudReadingStatsContribution {
@@ -526,8 +475,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return snapshot
     }
 
-    /// Folds in a fetched contribution. Returns whether the document changed; the same
-    /// contribution again changes nothing.
     @discardableResult
     public mutating func merge(_ contribution: CloudReadingStatsContribution, localDeviceID: String) -> Bool {
         let sanitized = contribution.excluding(bookKeys: withdrawnBookKeys)
@@ -544,7 +491,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
                 )
                 account.discardVersions(through: cutoff)
             }
-            // A peer can relay our own writes. Only previously unseen observations can add a new base.
             account.base = account.base.merged(with: sanitized.timeFacts(newSince: account.issued))
             ownReadingTime = account
             ownCloud = merged
@@ -578,7 +524,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         }
     }
 
-    /// Other devices' finished books not resolved to a local book yet.
     public var unresolvedFinishedBookKeys: Set<String> {
         var keys = Set<String>()
         for (device, contribution) in remote {
@@ -600,8 +545,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return changed
     }
 
-    // MARK: Reset and restore
-
     public func backupSnapshot(includeVault: Bool, calendar: Calendar) -> ReadingStats {
         var stats = includeVault ? displayStats(calendar: calendar) : publicDisplayStats(calendar: calendar)
         var checkpoints = remoteResetBaseline.merging(remote) { $0.merged(with: $1) }
@@ -622,14 +565,10 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return stats
     }
 
-    /// Clears what is shown. This device's contribution keeps its total so far, so other
-    /// devices lose nothing; other devices' time read before the reset is not shown again.
     public mutating func reset() {
         rebase(local: ReadingStats())
     }
 
-    /// Moves the sync baselines without re-uploading restored counters. Only explicitly public
-    /// snapshots can be shown while locked; mixed/unknown statistics are ignored for locked restore.
     public mutating func restore(
         _ replacement: ReadingStats, provenance: ReadingStatsBackupProvenance? = nil,
         preservePrivate: Bool = false, calendar: Calendar = .current
@@ -640,10 +579,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         replacement.backupTimeByDevice = nil
         replacement.backupTimeBySource = nil
         if provenance == .publicOnly {
-            // A public backup only names completions of books the restore could match. Public
-            // completions shown here for any other book stay shown instead of being replaced away.
-            // Only the public projection counts: it drops the compacted local archive, whose
-            // provenance is unknown, so preserving must not publish completions from it.
             let keptPublicFinishes = publicDisplayStats(calendar: calendar)
                 .finishesOnly(excluding: replacement.allFinishedBookIDs)
             let previousPrivateIDs = preservePrivate ? privateFinishedBookIDs : []
@@ -659,7 +594,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
                 previousPrivate = publicHistoryFinishes.map {
                     localPrivate.addingDisplayHistory($0, calendar: calendar)
                 } ?? localPrivate
-                // Rebasing drops remote growth, so keep hidden finishes known only from other devices.
                 for (id, date) in remoteGrowthFinishes(of: hidden, calendar: calendar) {
                     previousPrivate.mergeFinish(bookID: id, at: date, calendar: calendar)
                 }
@@ -692,12 +626,10 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
     }
 
     private mutating func rebase(local replacement: ReadingStats) {
-        // A reset can precede catalog key resolution. Keep eligible IDs for the next capture.
         carriedFinishedDays = publicLifetimeFinishDays
         let own = ownContribution(deviceID: ownCloud?.deviceID ?? "") { _ in nil }
         let carried = (ownCloud.map { $0.mergingValues(with: own) } ?? own).excluding(bookKeys: withdrawnBookKeys)
         ownBaselineSeconds = carried.secondsByDay
-        // Withdrawn entries are kept (hidden by `ownContribution`) so leaving the vault restores them.
         ownBaselineFinished = carried.finishedDayByBook.merging(ownBaselineFinished) { min($0, $1) }
         if var account = ownReadingTime {
             account.beforeReset.merge(localSeconds(excluding: localCloudExclusion), uniquingKeysWith: +)
@@ -726,7 +658,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return result
     }
 
-    /// Everything in `local` becomes display-only (restored or unclassified data).
     private mutating func markAllLocalPrivate() {
         privateFinishedBookIDs.formUnion(local.archivedFinishedBookIDs)
         for log in local.logs {
@@ -735,15 +666,11 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         }
     }
 
-    // MARK: Display
-
-    /// Local statistics plus every other device's growth since the last reset.
     public func displayStats(calendar: Calendar) -> ReadingStats {
         let base = restoredPublicStats?.addingDisplayHistory(local, calendar: calendar) ?? local
         return displayStats(startingWith: base, excludingFinishedBooks: [], calendar: calendar)
     }
 
-    /// Removes private counters before remote growth fills the remaining daily capacity.
     public func publicDisplayStats(calendar: Calendar) -> ReadingStats {
         let hidden = hiddenFinishedBookIDs
         let publicLocal = local.publicProjection(privateSecondsByDay: privateSecondsByDay, privateFinishedBookIDs: hidden)
@@ -764,7 +691,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
                 guard added > 0, let end = Self.dayInterval(day, calendar: calendar)?.end else { continue }
                 var remaining = added
                 while remaining > 0 {
-                    // `record` caps one session; an end at midnight books the time on the day before it.
                     let chunk = min(remaining, ReadingStats.maxSessionSeconds)
                     stats.record(seconds: chunk, endingAt: end, calendar: calendar)
                     remaining -= chunk
@@ -780,7 +706,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return stats
     }
 
-    /// Whether `displayStats` differs from `local`, i.e. deriving it is worth doing off the main thread.
     public var hasRemoteGrowth: Bool {
         for (device, contribution) in remote {
             let baseline = remoteResetBaseline[device]
@@ -790,9 +715,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return false
     }
 
-    // MARK: Days
-
-    /// The local calendar day named by a `ReadingDay.key` (`YYYY-MM-DD`, a leading `-` for BCE).
     public static func dayInterval(_ key: String, calendar: Calendar) -> DateInterval? {
         let parts = key.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count >= 3, let month = Int(parts[parts.count - 2]), let day = Int(parts[parts.count - 1]),
@@ -802,7 +724,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return calendar.dateInterval(of: .day, for: noon)
     }
 
-    /// The days a session of `seconds` ending at `end` can touch (`record` caps a session).
     private static func dayKeys(seconds: Double, endingAt end: Date, calendar: Calendar) -> Set<String> {
         let span = seconds.isFinite ? min(max(seconds, 0), ReadingStats.maxSessionSeconds) : 0
         var keys: Set<String> = [ReadingDay(date: end, calendar: calendar).key]
@@ -824,9 +745,7 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         return result
     }
 
-    // MARK: Coding
-
-    /// Stored beside the `ReadingStats` fields, so the file stays readable as plain statistics.
+    // Encode beside ReadingStats fields so old readers can still decode the file.
     private struct CloudSection: Codable, Hashable {
         var privateSecondsByDay: [String: Double]
         var privateFinishedBookIDs: Set<UUID>
@@ -853,7 +772,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
         local = try ReadingStats(from: decoder)
         let values = try decoder.container(keyedBy: SectionKey.self)
         guard let section = try values.decodeIfPresent(CloudSection.self, forKey: .cloudSync) else {
-            // Statistics saved before the cloud split: their provenance is unknown, so display only.
             markAllLocalPrivate()
             return
         }
@@ -879,8 +797,6 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             backupSourceID = UUID()
         }
         if ownReadingTime == nil, let owner = statsOwnerID {
-            // Old documents have no receipt distinguishing an echo from an independent checkpoint.
-            // Preserve their current total and start measuring new local earnings from here.
             let projected = ownContribution(deviceID: owner) { _ in nil }.secondsByDay
             let cloud = ownCloud ?? CloudReadingStatsContribution(deviceID: owner, secondsByDay: projected)
             var extra: [String: Double] = [:]

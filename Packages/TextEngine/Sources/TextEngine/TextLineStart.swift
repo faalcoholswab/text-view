@@ -21,9 +21,7 @@ enum TextLineBreak {
 }
 
 public struct TextLineStart: Sendable, Hashable {
-    /// Absolute file offset of the line's first byte.
     public let byteOffset: UInt64
-    /// Offset of the same position in `TextChunk.text.utf16`.
     public let utf16Offset: Int
 
     static func collect(
@@ -63,8 +61,7 @@ public struct TextLineStart: Sendable, Hashable {
                 }
                 if isGB18030, lead >= 0x80 {
                     let size = TextBoundaries.legacy(.gb18030, in: bytes, at: index).width
-                    // Scan on GB18030 boundaries: the suffix of a four-byte unit
-                    // plus the prefix of the next can look like a separator.
+                    // GB18030 unit fragments can look like a line separator.
                     if size == 4, let scalar = LegacyTextMappings.bundled?.scalar(
                         in: bytes, at: index, width: size, encoding: .gb18030
                     ) {
@@ -80,8 +77,7 @@ public struct TextLineStart: Sendable, Hashable {
             }
             return (UInt16(exactly: value) ?? 0, width)
         }
-        // Use code units because Swift treats CRLF as one Character. Walk the decoded
-        // units lazily alongside the raw scan so no intermediate arrays are built.
+        // Swift treats CRLF as one Character, so line offsets use UTF-16 units.
         var decoded = text.utf16.makeIterator()
         var decodedLookahead = decoded.next()
         var decodedOffset = 0
@@ -94,8 +90,7 @@ public struct TextLineStart: Sendable, Hashable {
             return nil
         }
 
-        // Raw breaks map 1:1, in order, to decoded breaks. Lossy replacement
-        // never consumes a separator; CRLF counts once within a chunk.
+        // Raw and decoded breaks pair in order; lossy replacement never consumes a separator.
         var starts = [TextLineStart(byteOffset: start, utf16Offset: 0)]
         var index = bytes.startIndex
         while index < completeEnd {
@@ -112,9 +107,6 @@ public struct TextLineStart: Sendable, Hashable {
         return starts
     }
 
-    /// `collect` for encodings whose raw units are single bytes and whose only raw breaks are
-    /// LF, CR and (UTF-8) the three-byte LS/PS, read straight from the raw bytes and from the
-    /// decoded text's UTF-8 storage. Nil when that storage is not contiguous.
     private static func collectSingleByteUnits(
         in bytes: ArraySlice<UInt8>, decoded text: String, isUTF8: Bool, startingAt start: UInt64
     ) -> [TextLineStart]? {
@@ -148,7 +140,6 @@ public struct TextLineStart: Sendable, Hashable {
                         index = next
                         continue scan
                     }
-                    // The next line break in the decoded text, as a UTF-16 offset after it.
                     var found = false
                     while cursor < decodedCount {
                         let byte = decoded[cursor]
@@ -187,7 +178,6 @@ public struct TextLineStart: Sendable, Hashable {
         }
     }
 
-    /// The case where the decoded text is exactly the raw bytes: valid UTF-8, one pass.
     private static func collectValidUTF8(_ raw: UnsafeBufferPointer<UInt8>, startingAt start: UInt64) -> [TextLineStart] {
         var starts = [TextLineStart(byteOffset: start, utf16Offset: 0)]
         let count = raw.count
@@ -195,14 +185,12 @@ public struct TextLineStart: Sendable, Hashable {
         var index = 0
         while index < count {
             let byte = raw[index]
-            // A non-continuation byte starts a scalar; four-byte scalars take a surrogate pair.
             units &+= (byte & 0xC0 != 0x80 ? 1 : 0) &+ (byte >= 0xF0 ? 1 : 0)
             index += 1
             guard byte <= 0x0D || byte == 0xE2 else { continue }
             if byte == 0x0D {
                 if index < count && raw[index] == 0x0A { continue }
             } else if byte == 0xE2 {
-                // LS and PS are E2 80 A8 and E2 80 A9; the scan continues after them.
                 guard count - index >= 2, raw[index] == 0x80, raw[index + 1] == 0xA8 || raw[index + 1] == 0xA9 else { continue }
                 index += 2
             } else if byte != 0x0A {
