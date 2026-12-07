@@ -80,8 +80,7 @@ private struct ReaderBookNavigationModifier: ViewModifier {
                     .padding(ReadingSpacing.gutter)
                     .task(id: next.id) {
                         cover = nil
-                        guard !next.isSecretVault else { return }
-                        let revision = CoverStore.revision(for: next.id)
+                        guard !next.isSecretVault, let revision = CoverStore.revision(for: next.id) else { return }
                         let pixels = CoverStore.bucketedMaxPixels(for: CGSize(width: 36, height: 48), scale: displayScale)
                         let store = next.storageMode == .linked ? try? await library?.store() : nil
                         let thumbnail = await CoverStore.loadAsync(for: next, store: store, revision: revision, maxPixels: pixels)

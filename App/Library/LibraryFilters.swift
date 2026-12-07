@@ -19,6 +19,7 @@ extension LibraryView {
             }
         }
 
+        @MainActor
         private static func progressRank(_ record: LibraryCatalogRow) -> (state: Int, fraction: Double) {
             let fraction = record.savedProgress.flatMap { $0.bookID == record.id ? $0.fraction : nil } ?? 0
             switch LibraryOrganizer.readingState(for: record.book, progress: record.savedProgress) {

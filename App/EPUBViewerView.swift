@@ -69,13 +69,31 @@ struct EPUBViewerView: View {
     }
 
     var body: some View {
+        readerWithPresentations
+            .obstructsReading(when: presentationActive)
+            .readerInputs(commandHandler, settings: settings)
+            .bookTranslation(isPresented: $showsTranslation) { .epub(model) }
+            .onChange(of: showsTranslation) { wasPresented, isPresented in
+                if wasPresented && !isPresented { keyFocusRevision += 1 }
+            }
+            .proUpgradeSheet($upgrade)
+            .onChange(of: upgrade) { previous, current in
+                if previous != nil && current == nil { keyFocusRevision += 1 }
+            }
+    }
+
+    private var styledReader: some View {
         let palette = settings.value.palette
-        readerSurface(palette)
+        return readerSurface(palette)
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
             .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
             .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+    }
+
+    private var interactiveReader: some View {
+        styledReader
             .readerBookmarks(library: library, bookID: model.selection.id, publish: updateBookmarks)
             .readerAnnotationActions(annotations, book: model.selection.book, library: library)
             .opensReaderAnnotation(bookID: model.selection.id, when: model.canJumpToSavedLocation) { model.go(to: $0) }
@@ -91,115 +109,99 @@ struct EPUBViewerView: View {
                     }
                 }
             }
-        .overlay {
-            if let zoom = model.zoom {
-                ZoomableImageSheet(
-                    item: zoom,
-                    select: model.selectZoomImage,
-                    close: {
-                        model.dismissZoom(exitBehavior: settings.value.reader.imageGalleryExitBehavior)
-                    }
-                )
-                    .transition(.opacity)
-                    .onAppear { zoomVisible = true }
-                    .onDisappear { zoomVisible = false }
+            .overlay { zoomOverlay }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.zoom?.id)
+    }
+
+    @ViewBuilder
+    private var zoomOverlay: some View {
+        if let zoom = model.zoom {
+            ZoomableImageSheet(item: zoom, select: model.selectZoomImage(at:)) {
+                model.dismissZoom(exitBehavior: settings.value.reader.imageGalleryExitBehavior)
             }
+            .transition(.opacity)
+            .onAppear { zoomVisible = true }
+            .onDisappear { zoomVisible = false }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.zoom?.id)
-        .task {
-            if !Task.isCancelled { model.start(mode: settings.value.epubRenderMode) }
-        }
-        .onChange(of: settings.value.epubRenderMode) { _, mode in model.setRenderMode(mode) }
-        .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
-        .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { model.resetReadingPaceSample(); model.flushProgress() }
-        }
-        .onChange(of: paceSamplingBlocked) { _, blocked in
-            if blocked { model.resetReadingPaceSample() }
-        }
-        .onChange(of: model.session.notice) { _, notice in
-            if notice != nil { pendingBookmark = nil }
-        }
-        .onChange(of: model.activeFootnote?.id) { _, id in
-            if id != nil { playHaptic(.quickAction) }
-        }
-        .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
-            model.setAutoScrollSuspended(suspended)
-        }
-        .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
-            model.autoScroll.setSpeed(speed)
-        }
-        .onChange(of: settings.value.readingMode) { _, mode in
-            if mode == .paged { model.stopAutoScroll() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            model.didReceiveMemoryWarning()
-        }
-        .onDisappear { rsvpTask?.cancel(); model.close() }
-        .sheet(item: $sheet, onDismiss: {
-            pendingSearchQuery = nil
-            sheetVisible = false
-            keyFocusRevision += 1
-            if opensFullSettings {
-                opensFullSettings = false
-                sheet = .settings
+    }
+
+    private var readerTrackingProgress: some View {
+        interactiveReader
+            .task {
+                if !Task.isCancelled { model.start(mode: settings.value.epubRenderMode) }
             }
-        }) { presentation in
-            Group {
-                if presentation == .quickSettings {
-                    ReaderQuickSettingsSheet(
-                        settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
-                        mode: .epub, onOpenAllSettings: {
-                            opensFullSettings = true
-                            sheet = nil
-                        }, onInteraction: { chrome.noteInteraction() }
-                    )
-                } else if presentation == .pronunciation {
-                    TTSPronunciationSheet(speech: Binding(
-                        get: { settings.value.speech }, set: { settings.value.speech = $0 }
-                    ))
-                } else {
-                    Group {
-                        switch presentation {
-                        case .navigation: navigationSheet
-                        case .search:
-                            EPUBSearchPanel(
-                                model: model, recordsHistory: !model.selection.book.isSecretVault,
-                                initialQuery: pendingSearchQuery
-                            ) { result in
-                                model.open(result)
-                                sheet = nil
-                            }
-                            .navigationTitle("본문 검색")
-                        case .settings: settingsSheet
-                        case .quickSettings, .pronunciation: EmptyView()
-                        }
+            .onChange(of: settings.value.epubRenderMode) { _, mode in model.setRenderMode(mode) }
+            .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
+            .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { model.resetReadingPaceSample(); model.flushProgress() }
+            }
+            .onChange(of: paceSamplingBlocked) { _, blocked in
+                if blocked { model.resetReadingPaceSample() }
+            }
+    }
+
+    private var sessionReader: some View {
+        readerTrackingProgress
+            .onChange(of: model.session.notice) { _, notice in
+                if notice != nil { pendingBookmark = nil }
+            }
+            .onChange(of: model.activeFootnote?.id) { _, id in
+                if id != nil { playHaptic(.quickAction) }
+            }
+            .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+                model.setAutoScrollSuspended(suspended)
+            }
+            .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
+                model.autoScroll.setSpeed(speed)
+            }
+            .onChange(of: settings.value.readingMode) { _, mode in
+                if mode == .paged { model.stopAutoScroll() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                model.didReceiveMemoryWarning()
+            }
+            .onDisappear { rsvpTask?.cancel(); model.close() }
+    }
+
+    private var readerWithPresentations: some View {
+        sessionReader
+            .sheet(item: $sheet, onDismiss: dismissSheet) { presentation in
+                sheetContent(presentation)
+                    .onAppear { sheetVisible = true }
+            }
+            .sheet(
+                item: Binding(get: { model.activeFootnote }, set: { model.activeFootnote = $0 }),
+                onDismiss: { keyFocusRevision += 1 }
+            ) { footnote in
+                footnoteSheet(footnote)
+            }
+            .alert(
+                isMissingPremiumVoiceAlert ? LocalizedStringKey("프리미엄 음성 필요") : LocalizedStringKey("읽기 기록"),
+                isPresented: noticePresented
+            ) {
+                if isMissingPremiumVoiceAlert, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Button("iOS 설정 열기") {
+                        model.speech.clearMissingPremiumVoiceNotice()
+                        openURL(url)
                     }
-                    .readerSheetChrome { sheet = nil }
+                }
+                Button("확인", role: .cancel) { model.speech.clearMissingPremiumVoiceNotice() }
+            } message: {
+                Text(model.session.notice ?? "")
+            }
+            .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
+                RSVPReaderOverlay(
+                    text: session.text, startingUTF16Offset: session.offset, palette: settings.value.palette,
+                    settings: Binding(get: { settings.value.rsvp }, set: { settings.value.rsvp = $0 })
+                ) { exitOffset in
+                    model.commitRSVPExit(utf16Offset: exitOffset)
                 }
             }
-            .onAppear { sheetVisible = true }
-        }
-        .sheet(
-            item: Binding(get: { model.activeFootnote }, set: { model.activeFootnote = $0 }),
-            onDismiss: { keyFocusRevision += 1 }
-        ) { footnote in
-            EPUBFootnoteSheet(
-                preview: footnote.preview, palette: palette, isSensitive: model.selection.book.isSecretVault,
-                onCopy: {
-                    toast.show(String(localized: "각주를 복사했어요"), systemImage: "doc.on.doc")
-                    playHaptic(.success)
-                }, onJumpToTarget: {
-                    model.activeFootnote = nil
-                    model.followLink(footnote.url, from: footnote.sourceChapter)
-                }
-            )
-            .overlay { ReaderToastOverlay(controller: toast) }
-        }
-        .alert(
-            isMissingPremiumVoiceAlert ? LocalizedStringKey("프리미엄 음성 필요") : LocalizedStringKey("읽기 기록"),
-            isPresented: Binding(
+    }
+
+    private var noticePresented: Binding<Bool> {
+        Binding(
             get: { model.session.notice != nil && sheet == nil && model.activeFootnote == nil && !showsTranslation },
             set: {
                 if !$0 {
@@ -207,38 +209,60 @@ struct EPUBViewerView: View {
                     model.speech.clearMissingPremiumVoiceNotice()
                 }
             }
-        )) {
-            if isMissingPremiumVoiceAlert,
-               let url = URL(string: UIApplication.openSettingsURLString) {
-                Button("iOS 설정 열기") {
-                    model.speech.clearMissingPremiumVoiceNotice()
-                    openURL(url)
-                }
+        )
+    }
+
+    private func dismissSheet() {
+        pendingSearchQuery = nil
+        sheetVisible = false
+        keyFocusRevision += 1
+        if opensFullSettings {
+            opensFullSettings = false
+            sheet = .settings
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ presentation: Sheet) -> some View {
+        switch presentation {
+        case .quickSettings:
+            ReaderQuickSettingsSheet(
+                settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+                mode: .epub, onOpenAllSettings: {
+                    opensFullSettings = true
+                    sheet = nil
+                }, onInteraction: { chrome.noteInteraction() }
+            )
+        case .pronunciation:
+            TTSPronunciationSheet(speech: Binding(get: { settings.value.speech }, set: { settings.value.speech = $0 }))
+        case .navigation:
+            navigationSheet.readerSheetChrome { sheet = nil }
+        case .search:
+            EPUBSearchPanel(
+                model: model, recordsHistory: !model.selection.book.isSecretVault, initialQuery: pendingSearchQuery
+            ) { result in
+                model.open(result)
+                sheet = nil
             }
-            Button("확인", role: .cancel) {
-                model.speech.clearMissingPremiumVoiceNotice()
+            .navigationTitle("본문 검색")
+            .readerSheetChrome { sheet = nil }
+        case .settings:
+            settingsSheet.readerSheetChrome { sheet = nil }
+        }
+    }
+
+    private func footnoteSheet(_ footnote: EPUBFootnotePresentation) -> some View {
+        EPUBFootnoteSheet(
+            preview: footnote.preview, palette: settings.value.palette, isSensitive: model.selection.book.isSecretVault,
+            onCopy: {
+                toast.show(String(localized: "각주를 복사했어요"), systemImage: "doc.on.doc")
+                playHaptic(.success)
+            }, onJumpToTarget: {
+                model.activeFootnote = nil
+                model.followLink(footnote.url, from: footnote.sourceChapter)
             }
-        } message: {
-            Text(model.session.notice ?? "")
-        }
-        .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
-            RSVPReaderOverlay(
-                text: session.text, startingUTF16Offset: session.offset, palette: palette,
-                settings: Binding(get: { settings.value.rsvp }, set: { settings.value.rsvp = $0 })
-            ) { exitOffset in
-                model.commitRSVPExit(utf16Offset: exitOffset)
-            }
-        }
-        .obstructsReading(when: presentationActive)
-        .readerInputs(commandHandler, settings: settings)
-        .bookTranslation(isPresented: $showsTranslation) { .epub(model) }
-        .onChange(of: showsTranslation) { wasPresented, isPresented in
-            if wasPresented && !isPresented { keyFocusRevision += 1 }
-        }
-        .proUpgradeSheet($upgrade)
-        .onChange(of: upgrade) { previous, current in
-            if previous != nil && current == nil { keyFocusRevision += 1 }
-        }
+        )
+        .overlay { ReaderToastOverlay(controller: toast) }
     }
 
     private var commandHandler: ReaderCommandHandler {
