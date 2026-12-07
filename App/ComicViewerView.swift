@@ -16,6 +16,7 @@ struct ComicViewerView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var chrome = ReaderChromeController()
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
@@ -230,11 +231,6 @@ struct ComicViewerView: View {
                 showsStatusFooter: behavior.showStatusFooter && model.pageCount > 0
             )
         }
-        .overlay(alignment: .topTrailing) {
-            if !chrome.isVisible && !model.autoScroll.isActive && readerInputEnabled && model.bookmarkBookID != nil {
-                bookmarkCorner(palette)
-            }
-        }
         .overlay(alignment: .top) {
             if canAdjustBrightness, let brightnessPercent {
                 let percent = (Double(abs(brightnessPercent)) / 100).formatted(.percent)
@@ -266,9 +262,11 @@ struct ComicViewerView: View {
     private func chromeLayer(
         _ palette: ReaderPalette, direction: ComicReadingDirection, showsStatusFooter: Bool
     ) -> some View {
-        ComicPositionChrome(
-            model: model, palette: palette, direction: direction, visible: chrome.isVisible && !model.autoScroll.isActive,
-            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive, go: go,
+        let showsTopBar = chrome.isVisible && !model.autoScroll.isActive
+        return ComicPositionChrome(
+            model: model, palette: palette, direction: direction, visible: showsTopBar,
+            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive,
+            showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing, go: go,
             returnFromJump: { [chrome] in
                 chrome.noteInteraction()
                 model.returnFromJump()
@@ -276,8 +274,13 @@ struct ComicViewerView: View {
             scrubbingChanged: { isScrubbing = $0 }
         )
             .overlay(alignment: .top) {
-                topBar(palette)
-                    .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
+                VStack(alignment: .trailing, spacing: 0) {
+                    topBar(palette).readerTopBarVisibility(showsTopBar)
+                    if showsTopBar { bookmarkCorner(palette, showsUnmarkedIcon: true) }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !showsTopBar { bookmarkCorner(palette, showsUnmarkedIcon: false) }
+                }
             }
     }
 
@@ -286,7 +289,7 @@ struct ComicViewerView: View {
             model.close()
             dismiss()
         }) {
-            if model.bookmarkBookID != nil {
+            if model.bookmarkBookID != nil && !settings.value.comfort.showsCornerBookmark && horizontalSizeClass != .compact {
                 bookmarkToggle
             }
             Button {
@@ -300,7 +303,7 @@ struct ComicViewerView: View {
         }
     }
 
-    private var bookmarkToggle: some View {
+    private var bookmarkToggle: ReaderBookmarkToggle {
         ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: canToggleBookmark) {
             toggleBookmark($0)
         }
@@ -309,12 +312,17 @@ struct ComicViewerView: View {
     private var bookmarkPosition: UInt64 { UInt64(clamping: model.currentPage) }
 
     private var canToggleBookmark: Bool {
-        readerInputEnabled && library.canWrite && model.bookmarkBookID != nil && pendingBookmark == nil
+        !hasOtherPresentation && !isScrubbing && model.canNavigate
+            && library.canWrite && model.bookmarkBookID != nil && pendingBookmark == nil
     }
 
-    private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
+    private func bookmarkCorner(_ palette: ReaderPalette, showsUnmarkedIcon: Bool) -> some View {
         let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
-        return ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
+        return ReaderBookmarkCornerTarget(
+            isEnabled: settings.value.comfort.showsCornerBookmark && model.bookmarkBookID != nil
+                && !model.autoScroll.isActive && readerInputEnabled,
+            isBookmarked: intent.isRemoval, showsUnmarkedIcon: showsUnmarkedIcon, accentColor: palette.accent
+        ) {
             toggleBookmark(intent)
         }
         .disabled(!canToggleBookmark)
@@ -322,7 +330,7 @@ struct ComicViewerView: View {
 
     @discardableResult
     private func toggleBookmark(_ intent: ReaderBookmarkIntent) -> Bool {
-        guard canToggleBookmark,
+        guard canToggleBookmark, !chrome.isMoreMenuPresented,
               let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return false }
         pendingBookmark = action
         chrome.noteInteraction()
@@ -358,6 +366,9 @@ struct ComicViewerView: View {
     private var moreMenuActions: [ReaderMenuAction] {
         var actions: [ReaderMenuAction] = []
         if model.bookmarkBookID != nil {
+            if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass == .compact {
+                actions.append(bookmarkToggle.menuAction)
+            }
             actions.append(ReaderMenuAction(
                 title: String(localized: "책갈피 목록"), systemImage: "list.bullet",
                 hint: String(localized: "저장한 책갈피를 보고 그 쪽으로 이동해요.")
@@ -506,6 +517,7 @@ private struct ComicPositionChrome: View {
     let direction: ComicReadingDirection
     let visible: Bool
     let showsStatusFooter: Bool
+    let showsJumpReturn: Bool
     let go: (Int) -> Void
     let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
@@ -516,7 +528,7 @@ private struct ComicPositionChrome: View {
             .allowsHitTesting(false)
             .overlay(alignment: .bottom) {
                 if visible, model.pageCount > 0, model.slotCount > 0 {
-                    PageReaderControls(
+                    PageReaderScrubberControls(
                         page: model.currentSlot, pageCount: model.slotCount, enabled: model.canNavigate,
                         rightToLeft: direction == .rightToLeft, palette: palette,
                         go: { slot in
@@ -534,7 +546,9 @@ private struct ComicPositionChrome: View {
                     )
                     .padding(.vertical, ReadingSpacing.tight)
                     .readerHUDSurface(palette, edge: .bottom)
-                    .readerJumpReturn(model.jumpReturnDirection, palette: palette, action: returnFromJump)
+                    .readerJumpReturn(
+                        model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette, action: returnFromJump
+                    )
                     .onDisappear { scrubbingChanged(false) }
                     .transition(.opacity)
                 } else if !visible, showsStatusFooter {

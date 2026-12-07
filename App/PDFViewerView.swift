@@ -172,7 +172,7 @@ struct PDFViewerView: View {
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 0) {
                             ReaderToastOverlay(controller: toast)
-                            if !readingObstructed, annotationSelection == nil, !model.autoScroll.isActive {
+                            if showsInlineSearch {
                                 ReaderInlineSearchBar(
                                     state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
                                     onPrevious: { stepSearch(forward: false) }, onNext: { stepSearch(forward: true) },
@@ -222,6 +222,7 @@ struct PDFViewerView: View {
             model: model, palette: palette,
             showsThumbnails: settings.value.pdf.showsThumbnails,
             thumbnailsObscured: readingObstructed,
+            showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing,
             go: { page in
                 chrome.noteInteraction()
                 model.scrub(to: page)
@@ -245,19 +246,21 @@ struct PDFViewerView: View {
                 model.close()
                 dismiss()
             } actions: {
-                Button {
-                    present(.search)
-                } label: {
-                    ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+                if !showsInlineSearch {
+                    Button {
+                        present(.search)
+                    } label: {
+                        ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+                    }
+                    .disabled(!model.canNavigate || model.document?.documentURL == nil)
+                    .accessibilityHint("PDF 본문에서 낱말을 검색해요.")
                 }
-                .disabled(!model.canNavigate || model.document?.documentURL == nil)
-                .accessibilityHint("PDF 본문에서 낱말을 검색해요.")
                 Button {
                     present(.navigation)
                 } label: {
                     ReaderTopBarIcon(title: "목차·기록", systemImage: "list.bullet")
                 }
-                if horizontalSizeClass == .regular {
+                if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass != .compact {
                     bookmarkToggle
                 }
                 Button {
@@ -316,8 +319,9 @@ struct PDFViewerView: View {
     private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
         let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
         return ReaderBookmarkCornerTarget(
-            isEnabled: model.canNavigate && !readingObstructed,
-            isBookmarked: intent.isRemoval, accentColor: palette.accent
+            isEnabled: settings.value.comfort.showsCornerBookmark && model.canNavigate && !readingObstructed,
+            isBookmarked: intent.isRemoval, showsUnmarkedIcon: chrome.isVisible && !model.autoScroll.isActive,
+            accentColor: palette.accent
         ) {
             toggleBookmark(intent)
         }
@@ -359,7 +363,9 @@ struct PDFViewerView: View {
 
     private var moreMenuActions: [ReaderMenuAction] {
         var actions: [ReaderMenuAction] = []
-        if horizontalSizeClass != .regular { actions.append(bookmarkToggle.menuAction) }
+        if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass == .compact {
+            actions.append(bookmarkToggle.menuAction)
+        }
         actions.append(ReaderMenuAction(
             title: String(localized: "OCR 리플로우"), systemImage: "text.viewfinder",
             isEnabled: canOpenOCR, isLocked: pro.isLocked(.pdfOCRReflow),
@@ -477,6 +483,10 @@ struct PDFViewerView: View {
 
     private var readingObstructed: Bool {
         chrome.isMoreMenuPresented || hasOtherPresentation
+    }
+
+    private var showsInlineSearch: Bool {
+        inlineSearch.isPresented && !readingObstructed && annotationSelection == nil && !model.autoScroll.isActive
     }
 
     private var hasOtherPresentation: Bool {
@@ -624,6 +634,7 @@ private struct PDFBottomChrome: View {
     let palette: ReaderPalette
     let showsThumbnails: Bool
     let thumbnailsObscured: Bool
+    let showsJumpReturn: Bool
     let go: (Int) -> Void
     let step: (Int) -> Void
     let returnFromJump: () -> Void
@@ -641,7 +652,7 @@ private struct PDFBottomChrome: View {
                 )
                 .id(url)
             }
-            PageReaderControls(
+            PageReaderScrubberControls(
                 page: model.currentPage, pageCount: model.pageCount, enabled: model.canNavigate,
                 rightToLeft: false, palette: palette, go: go, step: step, scrubbingChanged: scrubbingChanged,
                 showsSlider: thumbnailURL == nil
@@ -649,7 +660,7 @@ private struct PDFBottomChrome: View {
         }
         .padding(.vertical, ReadingSpacing.tight)
         .readerHUDSurface(palette, edge: .bottom)
-        .readerJumpReturn(model.jumpReturnDirection, palette: palette, action: returnFromJump)
+        .readerJumpReturn(model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette, action: returnFromJump)
     }
 }
 

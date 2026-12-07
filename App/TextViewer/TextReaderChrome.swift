@@ -6,28 +6,23 @@ import TextEngine
 @MainActor
 struct TextReaderProgressControls: View {
     let model: TextViewerViewModel
-    let paged: Bool
     let quickJumps: Bool
     let bookmarks: [Bookmark]
     let palette: ReaderPalette
     let chapters: [TextChapter]
-    let paceEstimator: ReadingPaceEstimator
     let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
     @State private var scrubPosition = 0.0
 
     var body: some View {
-        let fraction = scrubbing ? scrubPosition : model.fraction
-        let line = TextViewerView.summary(
-            fraction: fraction, page: model.pagePosition, paged: paged && !scrubbing
-        )
+        let line = scrubbing ? pageLabel(at: scrubPosition) : currentLabel
         return VStack(spacing: 0) {
             HStack(spacing: ReadingSpacing.tight) {
                 if quickJumps { bookmarkJump(-1) }
                 ReaderScrubberBar(
                     value: Binding(
-                        get: { scrubbing ? scrubPosition : model.fraction },
+                        get: { scrubbing ? scrubPosition : currentPosition },
                         set: {
                             if scrubbing {
                                 scrubPosition = $0
@@ -40,18 +35,10 @@ struct TextReaderProgressControls: View {
                     accentColor: palette.accent,
                     trackColor: palette.chromeBorder,
                     hapticsEnabled: hapticsEnabled,
-                    previewTitle: { fraction in chapters.last { $0.byteOffset <= byteOffset(at: fraction) }?.title },
-                    previewDetail: { TextViewerView.summary(fraction: $0, page: nil, paged: false) },
-                    previewETA: { fraction in
-                        guard let count = model.pagePosition?.count, paceEstimator.isMeasured else { return nil }
-                        let remaining = ReadingPaceEstimator.estimateRemainingUnits(
-                            progress: fraction, totalUnits: Double(count)
-                        )
-                        return paceEstimator.estimatedRemaining(units: remaining).map(ReaderETALabel.format)
-                    },
+                    previewDetail: pageLabel(at:),
                     onEditingChanged: { editing in
                         noteInteraction()
-                        if editing { scrubPosition = model.fraction }
+                        if editing { scrubPosition = currentPosition }
                         scrubbing = editing
                         if !editing { seek(to: scrubPosition) }
                     }
@@ -74,13 +61,28 @@ struct TextReaderProgressControls: View {
         .padding(.vertical, ReadingSpacing.tight)
     }
 
-    private func byteOffset(at fraction: Double) -> UInt64 {
-        fraction >= 1 ? model.fileSize : UInt64(max(0, fraction) * Double(model.fileSize))
+    private var currentPosition: Double {
+        guard let page = model.pagePosition, page.isExact, page.count > 0 else { return model.fraction }
+        return Double(page.index) / Double(max(1, page.count - 1))
+    }
+
+    private var currentLabel: String {
+        guard let page = model.pagePosition, page.count > 0 else { return ReaderScrubberLabel.percent(model.fraction) }
+        return ReaderScrubberLabel.pages(page.index + 1, total: page.count, estimated: !page.isExact)
+    }
+
+    private func pageLabel(at fraction: Double) -> String {
+        guard let page = model.pagePosition, page.count > 0 else { return ReaderScrubberLabel.percent(fraction) }
+        let ratio = min(max(fraction, 0), 1)
+        let target = page.isExact
+            ? Int((ratio * Double(page.count - 1)).rounded()) + 1
+            : max(1, Int((ratio * Double(page.count)).rounded(.up)))
+        return ReaderScrubberLabel.pages(target, total: page.count, estimated: !page.isExact)
     }
 
     private func seek(to fraction: Double) {
         noteInteraction()
-        model.jump(to: byteOffset(at: fraction))
+        model.seek(to: fraction)
     }
 
     private func bookmarkJump(_ direction: Int) -> some View {

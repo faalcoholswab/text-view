@@ -42,12 +42,12 @@ struct SettingsView: View {
         return Section("화면 · 읽기 기본값") {
             AppAppearancePicker()
             NavigationLink {
-                SettingsFormPage(title: "테마 · 프리셋") {
+                SettingsFormPage(title: "테마") {
                     ReaderSettingsPreviewSection(store: settings)
-                    ReaderThemeSection(store: settings, showsPresets: true, showsPresetManagement: true)
+                    ReaderThemeSection(store: settings, showsSavedPresets: true, showsPresetManagement: true)
                 }
             } label: {
-                SettingsRowLabel("테마 · 프리셋", systemImage: "paintpalette", value: themeSummary(value))
+                SettingsRowLabel("테마", systemImage: "paintpalette", value: themeSummary(value))
             }
             NavigationLink {
                 SettingsFormPage(title: "텍스트 · 전자책") {
@@ -286,9 +286,9 @@ struct SettingsView: View {
     }
 
     private func themeSummary(_ value: ViewerSettings) -> String {
-        let all = ReadingPreset.builtIns + value.userPresets
-        guard let preset = all.first(where: { $0.matches(value) }) else { return value.theme.koreanName }
-        return "\(value.theme.koreanName) · \(preset.localizedDisplayName)"
+        let slot: ReaderThemeSlot = value.showsDarkChoice(systemIsDark: SystemAppearance.shared.isDark) ? .dark : .light
+        return value.userPresets.first { $0.applies(to: slot, in: value) && $0.matches(value) }?.name
+            ?? value[keyPath: slot.theme].koreanName
     }
 
     private func typographySummary(_ text: ViewerSettings.Text) -> String {

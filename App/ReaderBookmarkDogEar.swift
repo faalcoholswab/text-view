@@ -43,6 +43,7 @@ struct ReaderBookmarkDogEar: View {
 struct ReaderBookmarkCornerTarget: View {
     var isEnabled: Bool = true
     var isBookmarked: Bool
+    var showsUnmarkedIcon: Bool
     var accentColor: Color = .accentColor
     var onToggle: () -> Void
 
@@ -54,7 +55,7 @@ struct ReaderBookmarkCornerTarget: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(accentColor)
                         .padding(8)
-                        .opacity(isBookmarked ? 0 : 1)
+                        .opacity(!isBookmarked && showsUnmarkedIcon ? 1 : 0)
                     ReaderBookmarkDogEar(isBookmarked: isBookmarked, accentColor: accentColor)
                 }
                 .frame(width: 52, height: 52, alignment: .topTrailing)

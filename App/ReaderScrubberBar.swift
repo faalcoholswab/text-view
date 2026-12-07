@@ -1,3 +1,5 @@
+import DesignSystem
+import Foundation
 import ReaderCore
 import SwiftUI
 
@@ -9,9 +11,8 @@ struct ReaderScrubberBar: View {
     var accentColor: Color
     var trackColor: Color
     var hapticsEnabled: Bool
-    var previewTitle: (Double) -> String?
+    var accessibilityStep: Double?
     var previewDetail: (Double) -> String
-    var previewETA: (Double) -> String?
     var onEditingChanged: (Bool) -> Void
 
     @Environment(\.layoutDirection) private var layoutDirection
@@ -25,9 +26,8 @@ struct ReaderScrubberBar: View {
         accentColor: Color = .accentColor,
         trackColor: Color = .secondary.opacity(0.25),
         hapticsEnabled: Bool = true,
-        previewTitle: @escaping (Double) -> String? = { _ in nil },
+        accessibilityStep: Double? = nil,
         previewDetail: @escaping (Double) -> String,
-        previewETA: @escaping (Double) -> String? = { _ in nil },
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         _value = value
@@ -36,9 +36,8 @@ struct ReaderScrubberBar: View {
         self.accentColor = accentColor
         self.trackColor = trackColor
         self.hapticsEnabled = hapticsEnabled
-        self.previewTitle = previewTitle
+        self.accessibilityStep = accessibilityStep
         self.previewDetail = previewDetail
-        self.previewETA = previewETA
         self.onEditingChanged = onEditingChanged
     }
 
@@ -51,6 +50,7 @@ struct ReaderScrubberBar: View {
             let thumb = inset + trackWidth * physicalPosition(progress)
             let start = inset + trackWidth * physicalPosition(0)
             let trackCenter = proxy.size.height / 2
+            let thumbRadius: CGFloat = 11
 
             ZStack {
                 Capsule()
@@ -65,7 +65,7 @@ struct ReaderScrubberBar: View {
                 Circle()
                     .fill(accentColor)
                     .overlay { Circle().strokeBorder(.background, lineWidth: 2) }
-                    .frame(width: 22, height: 22)
+                    .frame(width: 2 * thumbRadius, height: 2 * thumbRadius)
                     .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
                     .position(x: thumb, y: trackCenter)
             }
@@ -76,18 +76,15 @@ struct ReaderScrubberBar: View {
                     .onChanged { updateDrag(x: $0.location.x, inset: inset, trackWidth: trackWidth) }
                     .onEnded { _ in endDrag() }
             )
-            .overlay(alignment: .top) {
+            .overlay {
                 if let dragPosition {
-                    let bubbleWidth = min(228, max(0, width - 16))
-                    let halfBubble = bubbleWidth / 2
-                    let edge = min(8, width / 2)
-                    let center = min(max(thumb, halfBubble + edge), width - halfBubble - edge)
-                    preview(at: denormalized(dragPosition))
-                        .frame(width: bubbleWidth)
-                        .alignmentGuide(.top) { $0[.bottom] + 6 }
-                        .offset(x: center - width / 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    ReaderScrubPreviewLayout(
+                        thumb: thumb, inset: inset, bottom: trackCenter - thumbRadius - ReadingSpacing.compact
+                    ) {
+                        preview(at: denormalized(dragPosition))
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -97,10 +94,17 @@ struct ReaderScrubberBar: View {
         }
         .onDisappear(perform: endDrag)
         .accessibilityRepresentation {
-            Slider(value: $value, in: range, label: {
-                Text("읽기 진행률")
-            }, onEditingChanged: onEditingChanged)
-            .accessibilityValue(Text(verbatim: previewDetail(value)))
+            if let accessibilityStep {
+                Slider(value: $value, in: range, step: accessibilityStep, label: {
+                    Text("읽기 진행률")
+                }, onEditingChanged: onEditingChanged)
+                .accessibilityValue(Text(verbatim: previewDetail(value)))
+            } else {
+                Slider(value: $value, in: range, label: {
+                    Text("읽기 진행률")
+                }, onEditingChanged: onEditingChanged)
+                .accessibilityValue(Text(verbatim: previewDetail(value)))
+            }
         }
     }
 
@@ -120,31 +124,16 @@ struct ReaderScrubberBar: View {
     }
 
     private func preview(at value: Double) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let title = previewTitle(value) {
-                Text(verbatim: title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(2)
-            }
-            Text(verbatim: previewDetail(value))
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .lineLimit(2)
-            if let eta = previewETA(value) {
-                Text(verbatim: eta)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-        }
-        .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+        Text(verbatim: previewDetail(value))
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.regularMaterial, in: Capsule())
+            .overlay { Capsule().strokeBorder(.primary.opacity(0.12)) }
+            .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
     }
 
     private func normalized(_ value: Double) -> Double {
@@ -181,5 +170,159 @@ struct ReaderScrubberBar: View {
         guard dragPosition != nil else { return }
         dragPosition = nil
         onEditingChanged(false)
+    }
+}
+
+private struct ReaderScrubPreviewLayout: Layout {
+    let thumb: CGFloat
+    let inset: CGFloat
+    let bottom: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let bubble = subviews.first else { return }
+        let width = min(bubble.sizeThatFits(.unspecified).width, bounds.width - 2 * inset)
+        let size = ProposedViewSize(width: width, height: nil)
+        let center = min(max(thumb, inset + width / 2), bounds.width - inset - width / 2)
+        bubble.place(at: CGPoint(x: bounds.minX + center, y: bounds.minY + bottom), anchor: .bottom, proposal: size)
+    }
+}
+
+enum ReaderScrubberLabel {
+    static func pages(_ first: Int, through last: Int? = nil, total: Int, estimated: Bool = false) -> String {
+        let page = first.formatted()
+        let position = if let last, last != first { "\(page)–\(last.formatted())" } else { page }
+        let count = total.formatted()
+        return estimated
+            ? String(localized: "약 \(position) / \(count)쪽")
+            : String(localized: "\(position) / \(count)쪽")
+    }
+
+    static func percent(_ fraction: Double) -> String {
+        let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+        return "\(percent)%"
+    }
+}
+
+@MainActor
+struct PageReaderScrubberControls: View {
+    let page: Int
+    let pageCount: Int
+    let enabled: Bool
+    let rightToLeft: Bool
+    let palette: ReaderPalette
+    let go: (Int) -> Void
+    let step: (Int) -> Void
+    let scrubbingChanged: (Bool) -> Void
+    var span: ((Int) -> PageReaderSpan)? = nil
+    var showsSlider = true
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var scrubPage: Double?
+
+    var body: some View {
+        let hasSlider = showsSlider && pageCount > 1
+        let summary = Text(verbatim: pageLabel(at: scrubPage ?? Double(page)))
+            .font(ReadingTypography.label.monospacedDigit())
+            .foregroundStyle(palette.secondary)
+            .accessibilityHidden(hasSlider)
+        Group {
+            if hasSlider && dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: ReadingSpacing.tight) {
+                    slider
+                    summary
+                    pageButton(rightToLeft ? 1 : -1)
+                    pageButton(rightToLeft ? -1 : 1)
+                }
+            } else if hasSlider {
+                VStack(spacing: 2) {
+                    HStack(spacing: ReadingSpacing.compact) {
+                        pageButton(rightToLeft ? 1 : -1)
+                        slider
+                        pageButton(rightToLeft ? -1 : 1)
+                    }
+                    summary
+                }
+            } else {
+                HStack {
+                    pageButton(rightToLeft ? 1 : -1)
+                    summary.frame(maxWidth: .infinity)
+                    pageButton(rightToLeft ? -1 : 1)
+                }
+            }
+        }
+        .padding(.horizontal, ReadingSpacing.item)
+        .foregroundStyle(palette.text)
+    }
+
+    private var slider: some View {
+        ReaderScrubberBar(
+            value: Binding(get: { scrubPage ?? Double(page) }, set: { value in
+                if scrubPage != nil { scrubPage = value } else { go(pageIndex(at: value)) }
+            }),
+            range: 0...Double(pageCount - 1),
+            accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: false,
+            accessibilityStep: 1, previewDetail: pageLabel(at:),
+            onEditingChanged: { editing in
+                if editing {
+                    scrubPage = Double(page)
+                } else if let target = scrubPage {
+                    scrubPage = nil
+                    go(pageIndex(at: target))
+                }
+                scrubbingChanged(editing)
+            }
+        )
+        .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
+        .accessibilityLabel("쪽 이동")
+        .accessibilityHint(span == nil ? "위아래로 쓸어 한 쪽씩 이동해요." : "위아래로 쓸어 한 화면씩 이동해요.")
+        .disabled(!enabled)
+    }
+
+    private func pageIndex(at value: Double) -> Int {
+        min(max(Int(value.rounded()), 0), max(pageCount - 1, 0))
+    }
+
+    private func pageLabel(at value: Double) -> String {
+        let index = pageIndex(at: value)
+        let covered = span?(index) ?? PageReaderSpan(first: index, last: index, pageCount: pageCount)
+        guard covered.pageCount > 0 else { return ReaderScrubberLabel.percent(0) }
+        return ReaderScrubberLabel.pages(covered.first + 1, through: covered.last + 1, total: covered.pageCount)
+    }
+
+    private func pageButton(_ direction: Int) -> some View {
+        let previous = direction < 0
+        let target = page + direction
+        return Button {
+            step(target)
+        } label: {
+            Label(
+                previous ? "이전 쪽" : "다음 쪽",
+                systemImage: previous != rightToLeft ? "chevron.backward" : "chevron.forward"
+            )
+            .modifier(PageReaderNavigationLabelStyle(showsTitle: dynamicTypeSize.isAccessibilitySize))
+        }
+        .buttonStyle(ReaderHUDIconButtonStyle(palette: palette))
+        .foregroundStyle(palette.accent)
+        .disabled(!enabled || !(0..<pageCount).contains(target))
+        .accessibilityHint(Text("\(targetPages(at: target))쪽으로 이동해요."))
+    }
+
+    private func targetPages(at index: Int) -> String {
+        guard (0..<pageCount).contains(index) else { return "" }
+        let covered = span?(index) ?? PageReaderSpan(first: index, last: index, pageCount: pageCount)
+        let first = (covered.first + 1).formatted()
+        return covered.first == covered.last ? first : "\(first)–\((covered.last + 1).formatted())"
+    }
+}
+
+private struct PageReaderNavigationLabelStyle: ViewModifier {
+    let showsTitle: Bool
+
+    func body(content: Content) -> some View {
+        if showsTitle { content.labelStyle(.titleAndIcon) } else { content.labelStyle(.iconOnly) }
     }
 }

@@ -360,6 +360,9 @@ struct EPUBViewerView: View {
 
     private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
     private var showsFullChrome: Bool { chrome.isVisible && !model.hidesChromeForAutoScroll }
+    private var showsFloatingControls: Bool {
+        !scrubbing && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown
+    }
     private var paceSamplingBlocked: Bool { presentationActive || scrubbing || model.speech.isActive || model.hasAutoScroll }
     private var autoScrollSuspended: Bool {
         chrome.isMoreMenuPresented || autoScrollStartBlocked
@@ -512,7 +515,7 @@ struct EPUBViewerView: View {
     private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if !scrubbing && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown {
+            if showsFloatingControls {
                 floatingControls(palette)
             }
             if showsFullChrome && model.book != nil && !model.showsRawMarkdown {
@@ -565,7 +568,8 @@ struct EPUBViewerView: View {
     }
 
     private func floatingControls(_ palette: ReaderPalette) -> some View {
-        VStack(spacing: ReadingSpacing.compact) {
+        let jumpDirection = settings.value.comfort.showsJumpReturn ? model.jumpReturnDirection : nil
+        return VStack(spacing: ReadingSpacing.compact) {
             if model.inlineSearch.isPresented {
                 ReaderInlineSearchBar(
                     state: model.inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
@@ -589,7 +593,7 @@ struct EPUBViewerView: View {
                     onExpand: { chrome.show() }, onStop: model.speech.stop
                 )
             }
-            if let direction = model.jumpReturnDirection {
+            if let direction = jumpDirection {
                 ReaderJumpReturnButton(direction: direction, palette: palette) {
                     chrome.noteInteraction()
                     model.returnFromJump()
@@ -598,7 +602,7 @@ struct EPUBViewerView: View {
             }
         }
         .padding(.horizontal, ReadingSpacing.item)
-        .padding(.bottom, model.inlineSearch.isPresented || model.speech.isActive || model.jumpReturnDirection != nil
+        .padding(.bottom, model.inlineSearch.isPresented || model.speech.isActive || jumpDirection != nil
                  ? ReadingSpacing.compact : 0)
         .padding(.bottom, !chrome.isVisible && !model.speech.isActive && !model.autoScroll.isActive
                  && settings.value.reader.showStatusFooter ? ReaderStatusFooter.height(for: dynamicTypeSize) : 0)
@@ -630,11 +634,13 @@ struct EPUBViewerView: View {
 
     private var moreMenuActions: [ReaderMenuAction] {
         var actions: [ReaderMenuAction] = []
-        if horizontalSizeClass != .regular {
+        if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass == .compact {
             actions.append(bookmarkToggle.menuAction)
+        }
+        if horizontalSizeClass != .regular {
             actions.append(readAloudAction)
         }
-        if showsAutoScroll {
+        if showsAutoScroll && !model.autoScroll.isActive {
             let enable = !model.hasAutoScroll
             actions.append(ReaderMenuAction(
                 title: enable ? String(localized: "자동 스크롤 시작") : String(localized: "자동 스크롤 중지"),
@@ -678,9 +684,11 @@ struct EPUBViewerView: View {
 
     @ViewBuilder
     private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
-        if canStartRSVP && !model.showsRawMarkdown {
+        if settings.value.comfort.showsCornerBookmark && canStartRSVP && !model.showsRawMarkdown {
             let intent = ReaderBookmarkIntent(position: model.location.packed, bookmarks: bookmarks)
-            ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
+            ReaderBookmarkCornerTarget(
+                isBookmarked: intent.isRemoval, showsUnmarkedIcon: showsFullChrome, accentColor: palette.accent
+            ) {
                 toggleBookmark(intent)
             }
             .disabled(!canToggleBookmark || presentationActive)
@@ -749,20 +757,24 @@ struct EPUBViewerView: View {
 
     private func topBar(_ palette: ReaderPalette) -> some View {
         ReaderTopBar(title: model.selection.book.title, palette: palette, close: close) {
-            Button {
-                sheet = .search
-            } label: {
-                ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+            if !showsFloatingControls || !model.inlineSearch.isPresented {
+                Button {
+                    sheet = .search
+                } label: {
+                    ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+                }
+                .disabled(!model.canNavigate)
+                .accessibilityHint("책 본문에서 낱말을 검색해요.")
             }
-            .disabled(!model.canNavigate)
-            .accessibilityHint("책 본문에서 낱말을 검색해요.")
             Button {
                 sheet = .navigation
             } label: {
                 ReaderTopBarIcon(title: "목차·기록", systemImage: "list.bullet")
             }
-            if horizontalSizeClass == .regular {
+            if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass != .compact {
                 bookmarkToggle
+            }
+            if horizontalSizeClass == .regular {
                 readAloudButton
             }
             Button {
@@ -1032,6 +1044,7 @@ private struct EPUBReaderProgressControls: View {
     private func positionDescription(count: Int, previewFraction: Double?) -> PositionDescription {
         let chapter: Int
         let bookPage: EPUBPageState?
+        let chapterPage: EPUBPageState?
         let fraction: Double
         let title: String
         if let previewFraction {
@@ -1039,28 +1052,34 @@ private struct EPUBReaderProgressControls: View {
             let titles = model.book?.server.chapterTitles ?? []
             chapter = target.chapterIndex
             bookPage = model.estimatedBookPage(for: target)
+            chapterPage = chapter == model.shownChapter
+                ? model.expectedPage(forChapterProgress: target.chapterProgress).map {
+                    EPUBPageState(index: $0, count: model.page.count)
+                }
+                : nil
             fraction = previewFraction
             title = titles.indices.contains(chapter) ? titles[chapter] : ""
         } else {
             chapter = model.shownChapter ?? 0
             bookPage = model.bookPage
+            chapterPage = model.page
             fraction = model.bookFraction
             title = model.currentChapterTitle
         }
-        let percent = Int((fraction * 100).rounded(.down))
-        var metrics: [String] = []
-        var spoken: [String] = []
+        let metrics: String
         if let bookPage, bookPage.count > 0 {
-            metrics.append(String(localized: "\(bookPage.index + 1) / \(bookPage.count)쪽"))
-            spoken.append(String(localized: "전체 \(bookPage.count)쪽 중 \(bookPage.index + 1)쪽"))
+            metrics = ReaderScrubberLabel.pages(
+                bookPage.index + 1, total: bookPage.count, estimated: count > 1 || chapterPage?.count != bookPage.count
+            )
+        } else if let chapterPage, chapterPage.count > 0 {
+            metrics = ReaderScrubberLabel.pages(chapterPage.index + 1, total: chapterPage.count)
+        } else if count > 0 {
+            metrics = String(localized: "\(chapter + 1) / \(count)장")
+        } else {
+            metrics = ReaderScrubberLabel.percent(fraction)
         }
-        metrics.append(String(localized: "\(chapter + 1) / \(count)장"))
-        spoken.append(String(localized: "전체 \(count)장 중 \(chapter + 1)장"))
-        metrics.append("\(percent)%")
-        spoken.append("\(percent)%")
-        if !title.isEmpty { spoken.insert(title, at: 0) }
         return PositionDescription(
-            title: title, metrics: metrics.joined(separator: " · "), spoken: spoken.joined(separator: ", ")
+            title: title, metrics: metrics, spoken: title.isEmpty ? metrics : "\(title), \(metrics)"
         )
     }
 
@@ -1079,15 +1098,7 @@ private struct EPUBReaderProgressControls: View {
             ),
             chapterStarts: model.book?.chapterStarts ?? [],
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: hapticsEnabled,
-            previewTitle: { fraction in
-                let chapter = EPUBLocation(bookFraction: fraction, chapterCount: count).chapterIndex
-                return model.book?.server.chapterTitles[chapter]
-            },
             previewDetail: { positionDescription(count: count, previewFraction: $0).metrics },
-            previewETA: { fraction in
-                model.estimatedReadingETA(for: EPUBLocation(bookFraction: fraction, chapterCount: count))
-                    .map(ReaderETALabel.format)
-            },
             onEditingChanged: { editing in
                 if editing {
                     scrubFraction = model.bookFraction

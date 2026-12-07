@@ -463,8 +463,7 @@ enum FileImportService {
         return DeliveredFile(
             source: url, file: url, displayName: url.lastPathComponent, isStaged: false, stagingFailure: nil,
             origin: .picker, inbox: nil, holdsScope: scoped,
-            declaredType: (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier,
-            mode: .linked, bookmarkData: try? BookFileAccess.bookmark(for: url)
+            declaredType: nil, mode: .linked
         )
     }
 
@@ -591,10 +590,12 @@ enum FileImportService {
         _ delivery: DeliveredFile, replacing id: UUID? = nil, into store: LibraryStoreActor
     ) async throws -> Outcome {
         if delivery.mode == .linked {
-            guard let bookmarkData = delivery.bookmarkData else { throw BookFileAccessError.bookmarkUnavailable }
             let expected: BookFormat?
             if let id { expected = try await store.bookFormat(id, mode: .linked) } else { expected = nil }
             let (book, verified, extensionName) = try await validateLinked(delivery, expectedFormat: expected)
+            let bookmarkData = try await ImportContentValidator.offWriter {
+                try BookFileAccess.bookmark(for: delivery.source, matching: verified.identity)
+            }
             return try await commitGate.run {
                 if let id {
                     let relinked = try await store.relinkOriginal(id, to: book, bookmarkData: bookmarkData)
@@ -650,8 +651,11 @@ enum FileImportService {
             var refusal: NSError?
             do {
                 return try CoordinatedFileRead.read(delivery.file, refusal: &refusal) { input, _ in
+                    try BookFileAccess.checkLinkTarget(delivery.source)
+                    try BookFileAccess.checkLinkTarget(input)
                     _ = try deliveredSize(input)
-                    let hint = importExtension(for: delivery.displayName, declaredType: delivery.declaredType)
+                    let declaredType = (try? input.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier
+                    let hint = importExtension(for: delivery.displayName, declaredType: declaredType)
                     let resolved = try resolveFormat(input, displayName: delivery.displayName, hint: hint, expected: expectedFormat)
                     if let expectedFormat, expectedFormat != resolved.format {
                         throw FileImportError.formatMismatch(expected: expectedFormat)
@@ -664,10 +668,12 @@ enum FileImportService {
                     )
                     return (resolved, verified)
                 }
+            } catch let error as BookFileAccessError {
+                throw error
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw readFailure(error, source: delivery.file, download: download, refusal: refusal)
+                throw readFailure(error, source: delivery.file, download: download, refusal: refusal, mode: .linked)
             }
         }
         if resolved.format == .markdown || (resolved.inferred && resolved.format == .plainText) {
@@ -984,7 +990,9 @@ enum FileImportService {
         return UInt64(clamping: size)
     }
 
-    private static func readFailure(_ error: Error, source: URL, download: DownloadRequest, refusal: NSError?) -> Error {
+    private static func readFailure(
+        _ error: Error, source: URL, download: DownloadRequest, refusal: NSError?, mode: BookStorageMode = .copied
+    ) -> Error {
         switch error {
         case FileImportError.failed(.access, _), FileImportError.failed(.copy, _): break
         case is FileImportError: return error
@@ -1027,6 +1035,11 @@ enum FileImportService {
             ))
         }
         if case FileImportError.failed = error { return error }
+        if mode == .linked {
+            return FileImportError.failed(stage: .access, detail: ImportFailureDetail(
+                "파일을 읽지 못했어요. 파일 접근 권한을 확인하거나 파일을 다시 선택해 주세요.", error: error
+            ))
+        }
         return FileImportError.failed(stage: .copy, detail: ImportFailureDetail("파일을 앱 저장소로 복사하지 못했어요.", error: error))
     }
 
@@ -1060,7 +1073,6 @@ struct DeliveredFile: Sendable {
     fileprivate let holdsScope: Bool
     fileprivate let declaredType: String?
     fileprivate var mode: BookStorageMode = .copied
-    fileprivate var bookmarkData: Data?
     var isLinkedOriginal: Bool { mode == .linked }
 }
 

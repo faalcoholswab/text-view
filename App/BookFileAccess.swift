@@ -8,7 +8,7 @@ enum BookFileAccessError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .originalUnavailable: return String(localized: "원본을 찾을 수 없어요 — 다시 연결")
-        case .bookmarkUnavailable: return String(localized: "이 위치의 파일을 원본으로 연결할 수 없어요. 다른 위치에서 선택하거나 서재에 복사해 주세요.")
+        case .bookmarkUnavailable: return String(localized: "이 위치에서는 원본을 다시 열 수 있는 링크를 만들 수 없어요. 다른 위치의 원본을 선택하거나 복사할 파일을 다시 선택해 주세요.")
         case .originalChanged: return String(localized: "등록한 원본과 내용이 달라요. 같은 파일을 선택하거나 새 책으로 가져와 주세요.")
         case .notLinked: return String(localized: "원본이 연결된 책이 아니에요.")
         }
@@ -51,12 +51,55 @@ enum BookFileAccess {
         return directory.appendingPathComponent(name)
     }
 
-    // iOS picker bookmarks carry sandbox access without macOS's `.withSecurityScope`.
-    static func bookmark(for url: URL) throws -> Data {
+    static func checkLinkTarget(_ url: URL) throws {
         guard url.isFileURL, !FileImportService.isTemporaryPickerCopy(url), !isManagedLibraryLocation(url) else {
+            throw BookFileAccessError.bookmarkUnavailable
+        }
+    }
+
+    private static func resolve(_ data: Data, stale: inout Bool) throws -> Lease {
+        let url = try URL(resolvingBookmarkData: data, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
+        let lease = Lease(url: url, scoped: url.startAccessingSecurityScopedResource())
+        try checkLinkTarget(url)
+        return lease
+    }
+
+    private static func checkReadable(_ input: URL, at url: URL) throws {
+        try checkLinkTarget(input)
+        guard LibraryPaths.isSameLocation(input, url), let size = try LibraryPaths.regularSize(input), size > 0 else {
             throw BookFileAccessError.originalUnavailable
         }
-        return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let reader = try FileHandle(forReadingFrom: input)
+        try reader.close()
+    }
+
+    // iOS picker bookmarks carry sandbox access without macOS's `.withSecurityScope`.
+    static func bookmark(for url: URL, matching identity: FileIdentity? = nil) throws -> Data {
+        try checkLinkTarget(url)
+        for options: URL.BookmarkCreationOptions in [.minimalBookmark, []] {
+            try Task.checkCancellation()
+            do {
+                let data = try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
+                var stale = false
+                let lease = try resolve(data, stale: &stale)
+                defer { withExtendedLifetime(lease) {} }
+                guard !stale, LibraryPaths.isSameLocation(lease.url, url) else { continue }
+                try CoordinatedFileRead.read(lease.url) { input, _ in
+                    try checkReadable(input, at: lease.url)
+                    if let identity, try FileIdentity(of: input) != identity {
+                        throw BookFileAccessError.originalChanged
+                    }
+                }
+                return data
+            } catch BookFileAccessError.originalChanged {
+                throw BookFileAccessError.originalChanged
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                continue
+            }
+        }
+        throw BookFileAccessError.bookmarkUnavailable
     }
 
     static func open(
@@ -74,18 +117,8 @@ enum BookFileAccess {
         guard let bookmarkData else { throw BookFileAccessError.originalUnavailable }
         do {
             var stale = false
-            let url = try URL(
-                resolvingBookmarkData: bookmarkData, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale
-            )
-            let lease = Lease(url: url, scoped: url.startAccessingSecurityScopedResource())
-            func checkReadable(_ input: URL) throws {
-                guard !isManagedLibraryLocation(input), LibraryPaths.isSameLocation(input, url),
-                      let size = try LibraryPaths.regularSize(input), size > 0 else {
-                    throw BookFileAccessError.originalUnavailable
-                }
-                let reader = try FileHandle(forReadingFrom: input)
-                try reader.close()
-            }
+            let lease = try resolve(bookmarkData, stale: &stale)
+            let url = lease.url
             switch policy {
             case let .coordinated(allowDownload):
                 if !allowDownload {
@@ -94,7 +127,7 @@ enum BookFileAccess {
                         throw BookFileAccessError.originalUnavailable
                     }
                 }
-                try CoordinatedFileRead.read(url) { input, _ in try checkReadable(input) }
+                try CoordinatedFileRead.read(url) { input, _ in try checkReadable(input, at: url) }
             case .localSearch:
                 try Task.checkCancellation()
                 let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
@@ -109,7 +142,7 @@ enum BookFileAccess {
                       attributes.st_flags & 0x4000_0000 == 0 else {
                     throw BookFileAccessError.originalUnavailable
                 }
-                try checkReadable(url)
+                try checkReadable(url, at: url)
                 return (lease, nil)
             }
             return (lease, stale ? try? bookmark(for: url) : nil)

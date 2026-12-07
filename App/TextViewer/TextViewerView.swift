@@ -539,7 +539,8 @@ struct TextViewerView: View {
                 )
                 .padding(.bottom, ReadingSpacing.compact)
             }
-            if chrome.isVisible, !hasAutoScroll, let direction = model.jumpReturnDirection {
+            if settings.value.comfort.showsJumpReturn, chrome.isVisible, !hasAutoScroll,
+               let direction = model.jumpReturnDirection {
                 ReaderJumpReturnButton(direction: direction, palette: palette) {
                     chrome.noteInteraction()
                     playHaptic(.quickAction)
@@ -557,20 +558,24 @@ struct TextViewerView: View {
             model.close()
             dismiss()
         }) {
-            Button {
-                sheet = .search
-            } label: {
-                ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+            if !inlineSearch.isPresented || scrubbing || hasAutoScroll {
+                Button {
+                    sheet = .search
+                } label: {
+                    ReaderTopBarIcon(title: "본문 검색", systemImage: "magnifyingglass")
+                }
+                .accessibilityHint("문서 본문에서 낱말을 검색해요.")
+                .disabled(!model.canNavigate || model.searchFileURL == nil)
             }
-            .accessibilityHint("문서 본문에서 낱말을 검색해요.")
-            .disabled(!model.canNavigate || model.searchFileURL == nil)
             Button {
                 sheet = .navigation
             } label: {
                 ReaderTopBarIcon(title: "목차·기록", systemImage: "list.bullet")
             }
-            if horizontalSizeClass == .regular {
+            if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass != .compact {
                 bookmarkToggle
+            }
+            if horizontalSizeClass == .regular {
                 readAloudButton
             }
             Button {
@@ -586,11 +591,13 @@ struct TextViewerView: View {
 
     private var moreMenuActions: [ReaderMenuAction] {
         var actions: [ReaderMenuAction] = []
-        if horizontalSizeClass != .regular {
+        if !settings.value.comfort.showsCornerBookmark && horizontalSizeClass == .compact {
             actions.append(bookmarkToggle.menuAction)
+        }
+        if horizontalSizeClass != .regular {
             actions.append(readAloudAction)
         }
-        if showsAutoScroll {
+        if showsAutoScroll && !model.autoScroll.isActive {
             let enable = !hasAutoScroll
             actions.append(ReaderMenuAction(
                 title: autoScrollTitle(enable: enable), systemImage: "arrow.down.to.line",
@@ -621,16 +628,15 @@ struct TextViewerView: View {
 
     @ViewBuilder
     private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
-        if let position = bookmarkPosition {
+        if settings.value.comfort.showsCornerBookmark, let position = bookmarkPosition {
             let intent = ReaderBookmarkIntent(position: position, bookmarks: bookmarks)
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
-                    toggleBookmark(intent)
-                }
-                .disabled(!canToggleBookmark || hasPresentation)
-            } else {
-                ReaderBookmarkDogEar(isBookmarked: intent.isRemoval, accentColor: palette.accent)
+            ReaderBookmarkCornerTarget(
+                isBookmarked: intent.isRemoval, showsUnmarkedIcon: chrome.isVisible && !model.autoScroll.isActive,
+                accentColor: palette.accent
+            ) {
+                toggleBookmark(intent)
             }
+            .disabled(!canToggleBookmark || hasPresentation)
         }
     }
 
@@ -732,9 +738,9 @@ struct TextViewerView: View {
         VStack(spacing: 0) {
             if chrome.isVisible && !model.chunks.isEmpty {
                 TextReaderProgressControls(
-                    model: model, paged: pagedReading,
+                    model: model,
                     quickJumps: settings.value.reader.showQuickNavigationButtons && !bookmarks.isEmpty,
-                    bookmarks: bookmarks, palette: palette, chapters: chapters, paceEstimator: paceEstimator,
+                    bookmarks: bookmarks, palette: palette, chapters: chapters,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() }
                 )

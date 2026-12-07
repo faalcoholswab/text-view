@@ -16,6 +16,8 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         XCTAssertTrue(settings.comfort.pinchFontSizeEnabled)
         XCTAssertTrue(settings.comfort.hapticsEnabled)
         XCTAssertFalse(settings.comfort.doubleTapForPrevious)
+        XCTAssertFalse(settings.comfort.showsCornerBookmark)
+        XCTAssertTrue(settings.comfort.showsJumpReturn)
         XCTAssertFalse(settings.epubPreferences.respectPublisherStyle)
         XCTAssertEqual(settings.epubPreferences.darkModeImageMode, .original)
         XCTAssertTrue(settings.epubPreferences.footnotePopupEnabled)
@@ -29,7 +31,8 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
 
     func testMalformedFieldsDoNotDiscardValidSiblings() throws {
         let json = """
-            {"comfort":{"warmthIntensity":"NaN","extraDimOpacity":0.45,"hapticsEnabled":null,"pinchFontSizeEnabled":false},
+            {"comfort":{"warmthIntensity":"NaN","extraDimOpacity":0.45,"hapticsEnabled":null,"pinchFontSizeEnabled":false,
+                        "showsCornerBookmark":"true","showsJumpReturn":null},
              "epubPreferences":{"darkModeImageMode":"future","respectPublisherStyle":true,"footnotePopupEnabled":[]},
              "textCleanup":{"blankLineMode":3,"bionicReadingEnabled":true,"highlightDialogue":false,
               "replacementRules":[{"id":"invalid","pattern":"a+","replacement":false,"caseSensitive":null}]}}
@@ -43,6 +46,8 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         XCTAssertEqual(settings.comfort.extraDimOpacity, 0.45)
         XCTAssertTrue(settings.comfort.hapticsEnabled)
         XCTAssertFalse(settings.comfort.pinchFontSizeEnabled)
+        XCTAssertFalse(settings.comfort.showsCornerBookmark)
+        XCTAssertTrue(settings.comfort.showsJumpReturn)
         XCTAssertTrue(settings.epubPreferences.respectPublisherStyle)
         XCTAssertEqual(settings.epubPreferences.darkModeImageMode, .original)
         XCTAssertTrue(settings.epubPreferences.footnotePopupEnabled)
@@ -61,6 +66,15 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         let json = #"{"theme":"dark","comfort":[],"epubPreferences":false,"textCleanup":null}"#
         let settings = try JSONDecoder().decode(ViewerSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings, ViewerSettings(theme: .dark))
+    }
+
+    func testReaderOverlayChoicesSurviveSavingAndReopeningSettings() throws {
+        let json = #"{"comfort":{"showsCornerBookmark":true,"showsJumpReturn":false}}"#
+        let decoder = JSONDecoder()
+        let original = try decoder.decode(ViewerSettings.self, from: Data(json.utf8))
+        let reopened = try decoder.decode(ViewerSettings.self, from: JSONEncoder().encode(original))
+        XCTAssertTrue(reopened.comfort.showsCornerBookmark)
+        XCTAssertFalse(reopened.comfort.showsJumpReturn)
     }
 
     func testComfortClampsBothBoundsAndResetsNonFiniteValues() {

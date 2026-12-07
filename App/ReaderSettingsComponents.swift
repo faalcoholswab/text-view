@@ -220,15 +220,10 @@ extension CustomThemeColors {
 extension ReadingPreset {
     var palette: ReaderPalette { theme.palette(custom: customColors) }
 
-    var localizedDisplayName: String {
-        guard isBuiltIn else { return name }
-        switch name {
-        case "문단 산책": return String(localized: "문단 산책")
-        case "잉크 정원": return String(localized: "잉크 정원")
-        case "새벽 안개": return String(localized: "새벽 안개")
-        case "선명한 활자": return String(localized: "선명한 활자")
-        default: return name
-        }
+    func applies(to slot: ReaderThemeSlot, in settings: ViewerSettings) -> Bool {
+        guard settings.themePolicy == .followSystem else { return true }
+        let target = capturedSlot ?? (theme.isDark(custom: customColors) ? .dark : .light)
+        return (slot == .dark) == (target == .dark)
     }
 
     var summary: String {
@@ -260,10 +255,10 @@ struct ReadingPresetChip: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(verbatim: preset.localizedDisplayName)
+                Text(verbatim: preset.name)
                     .font(.caption.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? palette.text : palette.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(minWidth: 72, minHeight: 60)
             .padding(.horizontal, ReadingSpacing.compact)
@@ -275,7 +270,7 @@ struct ReadingPresetChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: preset.localizedDisplayName))
+        .accessibilityLabel(Text(verbatim: preset.name))
         .accessibilityValue(Text(verbatim: preset.summary))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityHint("테마와 글자 설정을 이 프리셋으로 바꿔요.")
@@ -297,7 +292,7 @@ struct ReadingPresetManager: View {
                 .onDelete { store.value.userPresets.remove(atOffsets: $0) }
                 .onMove { store.value.userPresets.move(fromOffsets: $0, toOffset: $1) }
             } footer: {
-                Text("눌러서 적용해요. 왼쪽으로 밀면 삭제하고, 오른쪽으로 밀거나 길게 누르면 이름을 바꿀 수 있어요.")
+                Text("왼쪽으로 밀면 삭제하고, 오른쪽으로 밀거나 길게 누르면 이름을 바꿀 수 있어요.")
             }
         }
         .navigationTitle("내 프리셋")
@@ -315,36 +310,25 @@ struct ReadingPresetManager: View {
 
     private func row(_ preset: ReadingPreset) -> some View {
         let palette = preset.palette
-        let selected = preset.matches(store.value)
-        return Button {
-            store.value = preset.applied(to: store.value)
-            UIAccessibility.post(notification: .announcement, argument: String(localized: "\(preset.name) 프리셋을 적용했어요."))
-        } label: {
-            HStack(spacing: ReadingSpacing.item) {
-                Text(verbatim: "가")
-                    .font(.headline)
-                    .foregroundStyle(palette.text)
-                    .frame(width: 36, height: 36)
-                    .background(palette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.chromeBorder)
-                    }
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: preset.name).foregroundStyle(.primary)
-                    Text(verbatim: preset.summary).font(.footnote).foregroundStyle(.secondary)
+        return HStack(spacing: ReadingSpacing.item) {
+            Text(verbatim: "가")
+                .font(.headline)
+                .foregroundStyle(palette.text)
+                .frame(width: 36, height: 36)
+                .background(palette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.chromeBorder)
                 }
-                Spacer(minLength: 0)
-                if selected {
-                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)
-                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: preset.name).foregroundStyle(.primary)
+                Text(verbatim: preset.summary).font(.footnote).foregroundStyle(.secondary)
             }
-            .frame(minHeight: ReadingSpacing.minTouchTarget)
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityHint("이 프리셋을 적용해요.")
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
         .swipeActions(edge: .leading) {
             Button("이름 바꾸기") { beginRename(preset) }.tint(.blue)
         }

@@ -47,7 +47,7 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
 
     var body: some View {
         ReaderSettingsScopeSection(store: store)
-        ReaderThemeSection(store: store, showsPresets: isTextual, showsPresetManagement: false)
+        ReaderThemeSection(store: store, showsSavedPresets: isTextual)
         if isTextual {
             ReaderTypographyFields(store: store, part: .quickSize)
             ReaderTypographyFields(store: store, part: .margins)
@@ -60,6 +60,7 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
             TextWritingDirectionSection(store: store)
         }
         formatLayout
+        ReaderOverlaySettingsSection(store: store)
         comfort
         if isTextual || format == .pdf {
             ReaderAutoScrollAppearanceSection(store: store)
@@ -175,90 +176,49 @@ struct ReaderSettingsPreviewSection: View {
 @MainActor
 struct ReaderThemeSection: View {
     @Bindable var store: ViewerSettingsStore
-    var showsPresets = false
+    var showsSavedPresets = false
     var showsPresetManagement = false
+    @State private var systemSlot = ReaderThemeSlot.light
     @State private var namingPreset = false
     @State private var draftPresetName = ""
 
     var body: some View {
         let current = store.value
-        let presets = ReadingPreset.builtIns + current.userPresets
         let followsSystem = current.themePolicy == .followSystem
+        let slot = followsSystem ? systemSlot : .light
         Section {
             Toggle("시스템 화면 모드 따라가기", isOn: Binding(
                 get: { store.value.themePolicy == .followSystem },
                 set: { store.value.themePolicy = $0 ? .followSystem : .fixed }
             ))
             if followsSystem {
-                themeSlot("밝은 모드", selection: $store.value.theme, colors: current.customColors)
-                if current.theme == .custom {
-                    customColorsLink("밝은 모드 직접 지정 색 편집", slot: .light, colors: current.customColors)
+                Picker("화면 모드", selection: $systemSlot) {
+                    Text("밝은 모드").tag(ReaderThemeSlot.light)
+                    Text("다크 모드").tag(ReaderThemeSlot.dark)
                 }
-                themeSlot("다크 모드", selection: $store.value.darkTheme, colors: current.darkCustomColors)
-                if current.darkTheme == .custom {
-                    customColorsLink("다크 모드 직접 지정 색 편집", slot: .dark, colors: current.darkCustomColors)
-                }
-            } else {
-                ThemeSwatchPicker(selection: $store.value.theme, customColors: current.customColors)
-                    .padding(.vertical, ReadingSpacing.tight)
             }
-            if showsPresets {
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                    Text("읽기 프리셋")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: ReadingSpacing.compact) {
-                            ForEach(presets) { preset in
-                                ReadingPresetChip(preset: preset, selected: preset.matches(current)) {
-                                    apply(preset)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-                .padding(.vertical, 2)
+            ThemeSwatchPicker(settings: $store.value, slot: slot, showsSavedPresets: showsSavedPresets) {
+                if showsPresetManagement { savePresetButton(slot: slot) }
             }
-            if !followsSystem && current.theme == .custom {
-                customColorsLink("직접 지정 색 편집", slot: .light, colors: current.customColors)
+            if current[keyPath: slot.theme] == .custom {
+                customColorsLink("직접 지정 색 편집", slot: slot, colors: current[keyPath: slot.colors])
             }
-            if showsPresetManagement {
-                savePresetButton
-                if !current.userPresets.isEmpty {
-                    NavigationLink {
-                        ReadingPresetManager(store: store)
-                    } label: {
-                        LabeledContent("내 프리셋 관리", value: String(localized: "\(current.userPresets.count)개"))
-                    }
+            if showsPresetManagement && !current.userPresets.isEmpty {
+                NavigationLink {
+                    ReadingPresetManager(store: store)
+                } label: {
+                    LabeledContent("내 프리셋 관리", value: String(localized: "\(current.userPresets.count)개"))
                 }
             }
         } header: {
-            Text(showsPresets ? LocalizedStringKey("테마 · 프리셋") : LocalizedStringKey("테마"))
+            Text("테마")
         } footer: {
-            if followsSystem || showsPresets {
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                    if followsSystem {
-                        Text("기기가 다크 모드로 바뀌면 읽는 중에도 다크 모드 테마로 바로 바뀌어요.")
-                    }
-                    if showsPresets {
-                        Text("색 테마만 바꾸거나, 테마와 글자·여백 설정을 함께 묶은 프리셋으로 한 번에 전환할 수 있어요.")
-                    }
-                }
+            if followsSystem {
+                Text("기기가 다크 모드로 바뀌면 읽는 중에도 다크 모드 테마로 바로 바뀌어요.")
+            } else if showsPresetManagement {
+                Text("테마와 글자 설정을 저장해 다시 사용할 수 있어요.")
             }
         }
-    }
-
-    private func themeSlot(
-        _ title: LocalizedStringKey, selection: Binding<ViewerSettings.Theme>, colors: CustomThemeColors
-    ) -> some View {
-        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            ThemeSwatchPicker(selection: selection, customColors: colors)
-        }
-        .padding(.vertical, ReadingSpacing.tight)
     }
 
     private func customColorsLink(
@@ -273,23 +233,27 @@ struct ReaderThemeSection: View {
         }
     }
 
-    private var savePresetButton: some View {
+    private func savePresetButton(slot: ReaderThemeSlot) -> some View {
         let full = store.value.userPresets.count >= ViewerSettings.maxUserPresets
         return Button {
             draftPresetName = ""
             namingPreset = true
         } label: {
-            Label(
-                full ? "프리셋은 \(ViewerSettings.maxUserPresets)개까지 저장할 수 있어요" : "현재 설정을 프리셋으로 저장",
-                systemImage: "plus.circle"
-            )
+            Image(systemName: "plus.circle")
+                .font(.title2)
+                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(
+            full ? "프리셋은 \(ViewerSettings.maxUserPresets)개까지 저장할 수 있어요" : "현재 설정을 프리셋으로 저장"
+        ))
         .disabled(full)
         .alert("프리셋 저장", isPresented: $namingPreset) {
             TextField("프리셋 이름", text: $draftPresetName)
             Button("저장") {
                 store.value.userPresets.append(ReadingPreset(
-                    name: draftPresetName, capturing: store.value, systemIsDark: SystemAppearance.shared.isDark
+                    name: draftPresetName, capturing: store.value, systemIsDark: slot == .dark
                 ))
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "프리셋을 저장했어요."))
             }
@@ -297,14 +261,6 @@ struct ReaderThemeSection: View {
         } message: {
             Text("지금 테마와 글자·여백 설정을 이름을 붙여 저장해요.")
         }
-    }
-
-    private func apply(_ preset: ReadingPreset) {
-        store.value = preset.applied(to: store.value)
-        UIAccessibility.post(
-            notification: .announcement,
-            argument: String(localized: "\(preset.localizedDisplayName) 프리셋을 적용했어요.")
-        )
     }
 }
 
@@ -1003,22 +959,28 @@ private struct ReaderPreviewAttributedText: UIViewRepresentable {
 }
 
 @MainActor
-struct ThemeSwatchPicker: View {
-    @Binding var selection: ViewerSettings.Theme
-    var customColors: CustomThemeColors? = nil
+struct ThemeSwatchPicker<Accessory: View>: View {
+    @Binding var settings: ViewerSettings
+    let slot: ReaderThemeSlot
+    let showsSavedPresets: Bool
+    var inOpenReader = false
+    var onInteraction: (() -> Void)? = nil
+    @ViewBuilder let accessory: () -> Accessory
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
 
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
+    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: inOpenReader) }
+    private var selection: ViewerSettings.Theme { settings[keyPath: slot.theme] }
 
     private func swatchPalette(for theme: ViewerSettings.Theme) -> ReaderPalette {
-        theme.palette(custom: customColors ?? settings?.value.customColors ?? .default)
+        theme.palette(custom: settings[keyPath: slot.colors])
     }
 
     private var gatedSelection: Binding<ViewerSettings.Theme> {
-        pro.binding($selection, .customThemes) { $0 == .custom }
+        pro.binding(Binding(get: { selection }, set: { settings[keyPath: slot.theme] = $0 }), .customThemes) {
+            $0 == .custom
+        }
     }
 
     private func showsProBadge(_ theme: ViewerSettings.Theme) -> Bool {
@@ -1026,29 +988,55 @@ struct ThemeSwatchPicker: View {
     }
 
     var body: some View {
+        let presets = showsSavedPresets ? settings.userPresets.filter { $0.applies(to: slot, in: settings) } : []
+        let selectedPreset = presets.first { $0.matches(settings) }?.id
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: ReadingSpacing.compact) {
+                VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
                     ForEach(ViewerSettings.Theme.allCases, id: \.self) { theme in
-                        accessibleSwatch(for: theme)
+                        accessibleSwatch(for: theme, selected: selectedPreset == nil && selection == theme)
                     }
+                    savedThemes(presets, selected: selectedPreset)
+                    accessory()
                 }
             } else {
-                HStack(spacing: ReadingSpacing.compact) {
-                    ForEach(ViewerSettings.Theme.allCases, id: \.self) { theme in
-                        compactSwatch(for: theme)
+                ScrollView(.horizontal) {
+                    HStack(spacing: ReadingSpacing.compact) {
+                        ForEach(ViewerSettings.Theme.allCases, id: \.self) { theme in
+                            compactSwatch(for: theme, selected: selectedPreset == nil && selection == theme)
+                        }
+                        savedThemes(presets, selected: selectedPreset)
+                        accessory()
                     }
+                    .padding(.vertical, ReadingSpacing.compact)
                 }
             }
         }
         .proUpgradeSheet($upgrade)
     }
 
-    private func compactSwatch(for theme: ViewerSettings.Theme) -> some View {
+    private func savedThemes(_ presets: [ReadingPreset], selected: UUID?) -> some View {
+        ForEach(presets) { preset in
+            ReadingPresetChip(preset: preset, selected: preset.id == selected) {
+                onInteraction?()
+                if inOpenReader && showsProBadge(preset.theme) {
+                    pro.present(.customThemes)
+                    return
+                }
+                settings = preset.applied(to: settings)
+                UIAccessibility.post(
+                    notification: .announcement,
+                    argument: String(localized: "\(preset.name) 프리셋을 적용했어요.")
+                )
+            }
+        }
+    }
+
+    private func compactSwatch(for theme: ViewerSettings.Theme, selected: Bool) -> some View {
         let palette = swatchPalette(for: theme)
-        let selected = selection == theme
 
         return Button {
+            onInteraction?()
             gatedSelection.wrappedValue = theme
         } label: {
             VStack(spacing: ReadingSpacing.tight) {
@@ -1069,7 +1057,7 @@ struct ThemeSwatchPicker: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: .infinity, minHeight: 60)
+            .frame(minWidth: 60, minHeight: 60)
             .padding(.horizontal, ReadingSpacing.tight)
             .padding(.vertical, ReadingSpacing.compact)
             .background(palette.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1090,11 +1078,11 @@ struct ThemeSwatchPicker: View {
         .accessibilityHint("읽기 화면 테마를 변경해요.")
     }
 
-    private func accessibleSwatch(for theme: ViewerSettings.Theme) -> some View {
+    private func accessibleSwatch(for theme: ViewerSettings.Theme, selected: Bool) -> some View {
         let palette = swatchPalette(for: theme)
-        let selected = selection == theme
 
         return Button {
+            onInteraction?()
             gatedSelection.wrappedValue = theme
         } label: {
             HStack(spacing: ReadingSpacing.item) {
@@ -1213,8 +1201,21 @@ struct ReaderReadingAidSection: View {
         } header: {
             Text("읽기 보조")
         }
+        ReaderOverlaySettingsSection(store: store)
     }
 
+}
+
+@MainActor
+private struct ReaderOverlaySettingsSection: View {
+    @Bindable var store: ViewerSettingsStore
+
+    var body: some View {
+        Section("화면 표시 요소") {
+            Toggle("모서리 책갈피 버튼", isOn: $store.value.comfort.showsCornerBookmark)
+            Toggle("점프 복귀 버튼", isOn: $store.value.comfort.showsJumpReturn)
+        }
+    }
 }
 
 extension ViewerSettings.ReaderBehavior {
@@ -1626,7 +1627,7 @@ extension ViewerSettings {
     }
 }
 
-enum ReaderThemeSlot {
+enum ReaderThemeSlot: Hashable {
     case light, dark
 
     var theme: WritableKeyPath<ViewerSettings, ViewerSettings.Theme> {

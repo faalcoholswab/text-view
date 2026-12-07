@@ -688,12 +688,12 @@ struct ReaderJumpReturnButton: View {
 extension View {
     @MainActor
     func readerJumpReturn(
-        _ direction: ReaderJumpDirection?, palette: ReaderPalette, action: @escaping () -> Void
+        _ direction: ReaderJumpDirection?, enabled: Bool, palette: ReaderPalette, action: @escaping () -> Void
     ) -> some View {
         overlay(alignment: .topLeading) {
             // SwiftUI ignores an alignment guide set inside `if` (FB13676056), so the stack carries it.
             ZStack {
-                if let direction {
+                if enabled, let direction {
                     ReaderJumpReturnButton(direction: direction, palette: palette, action: action)
                         .transition(.opacity)
                 }

@@ -1,7 +1,6 @@
 import CoreGraphics
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -17,8 +16,6 @@ struct ReaderQuickSettingsSheet: View {
     let onInteraction: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
     @State private var brightness = 0.0
     @State private var screen: UIScreen?
 
@@ -67,7 +64,6 @@ struct ReaderQuickSettingsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .proUpgradeSheet($upgrade)
         .onAppear {
             screen = ReaderScreenBrightness.activeScreen
             if let screen { brightness = Double(screen.brightness) }
@@ -80,64 +76,11 @@ struct ReaderQuickSettingsSheet: View {
     private var themeControls: some View {
         VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
             heading("테마")
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: ReadingSpacing.compact) { themeSwatches }
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: ReadingSpacing.compact)],
-                          spacing: ReadingSpacing.compact) {
-                    themeSwatches
-                }
-            }
+            ThemeSwatchPicker(
+                settings: $settings, slot: settings.showsDarkChoice(systemIsDark: SystemAppearance.shared.isDark) ? .dark : .light,
+                showsSavedPresets: true, inOpenReader: true, onInteraction: onInteraction
+            ) { EmptyView() }
         }
-    }
-
-    private var themeSwatches: some View {
-        ForEach(ViewerSettings.Theme.allCases, id: \.self) { theme in
-            themeSwatch(theme)
-        }
-    }
-
-    private func themeSwatch(_ theme: ViewerSettings.Theme) -> some View {
-        let systemIsDark = SystemAppearance.shared.isDark
-        let darkSlot = settings.showsDarkChoice(systemIsDark: systemIsDark)
-        let selected = theme == settings.displayedTheme(systemIsDark: systemIsDark)
-        let palette = theme.palette(custom: settings.displayedCustomColors(systemIsDark: systemIsDark))
-        let gate = ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true)
-        let locked = theme == .custom && !selected && gate.isLocked(.customThemes)
-
-        return Button {
-            onInteraction?()
-            guard !selected else { return }
-            if locked {
-                gate.present(.customThemes)
-            } else if darkSlot {
-                settings.darkTheme = theme
-            } else {
-                settings.theme = theme
-            }
-        } label: {
-            VStack(spacing: ReadingSpacing.tight) {
-                Image(systemName: selected ? "checkmark" : locked ? "lock" : "textformat")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selected ? palette.accent : palette.text)
-                    .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
-                    .background(palette.background, in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(selected ? palette.accent : palette.chromeBorder, lineWidth: selected ? 2 : 1)
-                    }
-                    .accessibilityHidden(true)
-                Text(theme.koreanName)
-                    .font(.caption.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(theme.koreanName)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityHint(locked ? Text("Pro 기능") : Text(verbatim: ""))
     }
 
     private var comfortControls: some View {

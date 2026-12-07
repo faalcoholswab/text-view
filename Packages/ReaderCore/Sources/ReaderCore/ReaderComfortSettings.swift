@@ -15,11 +15,14 @@ extension ViewerSettings {
         public var pinchFontSizeEnabled: Bool
         public var hapticsEnabled: Bool
         public var doubleTapForPrevious: Bool
+        public var showsCornerBookmark: Bool
+        public var showsJumpReturn: Bool
 
         public init(
             warmthIntensity: Double = 0, extraDimOpacity: Double = 0,
             edgeBrightnessSwipeEnabled: Bool = true, pinchFontSizeEnabled: Bool = true,
-            hapticsEnabled: Bool = true, doubleTapForPrevious: Bool = false
+            hapticsEnabled: Bool = true, doubleTapForPrevious: Bool = false,
+            showsCornerBookmark: Bool = false, showsJumpReturn: Bool = true
         ) {
             self.warmthIntensity = clampedFinite(warmthIntensity, to: Self.warmthIntensityRange)
             self.extraDimOpacity = clampedFinite(extraDimOpacity, to: Self.extraDimOpacityRange)
@@ -27,11 +30,13 @@ extension ViewerSettings {
             self.pinchFontSizeEnabled = pinchFontSizeEnabled
             self.hapticsEnabled = hapticsEnabled
             self.doubleTapForPrevious = doubleTapForPrevious
+            self.showsCornerBookmark = showsCornerBookmark
+            self.showsJumpReturn = showsJumpReturn
         }
 
         private enum CodingKeys: String, CodingKey {
             case warmthIntensity, extraDimOpacity, edgeBrightnessSwipeEnabled, pinchFontSizeEnabled
-            case hapticsEnabled, doubleTapForPrevious
+            case hapticsEnabled, doubleTapForPrevious, showsCornerBookmark, showsJumpReturn
         }
 
         public init(from decoder: Decoder) throws {
@@ -42,7 +47,9 @@ extension ViewerSettings {
                 edgeBrightnessSwipeEnabled: (try? values.decode(Bool.self, forKey: .edgeBrightnessSwipeEnabled)) ?? true,
                 pinchFontSizeEnabled: (try? values.decode(Bool.self, forKey: .pinchFontSizeEnabled)) ?? true,
                 hapticsEnabled: (try? values.decode(Bool.self, forKey: .hapticsEnabled)) ?? true,
-                doubleTapForPrevious: (try? values.decode(Bool.self, forKey: .doubleTapForPrevious)) ?? false
+                doubleTapForPrevious: (try? values.decode(Bool.self, forKey: .doubleTapForPrevious)) ?? false,
+                showsCornerBookmark: (try? values.decode(Bool.self, forKey: .showsCornerBookmark)) ?? false,
+                showsJumpReturn: (try? values.decode(Bool.self, forKey: .showsJumpReturn)) ?? true
             )
         }
     }

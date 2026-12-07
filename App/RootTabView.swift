@@ -30,6 +30,7 @@ struct RootTabView: View {
     @State private var importProgress: (completed: Int, total: Int)?
     @State private var importConfirmation: ImportConfirmation?
     @State private var notice: String?
+    @State private var copyRetryNotice: String?
     @State private var reading: ReaderPresentation?
     @State private var presentedBookID: UUID?
     @State private var closedReaderSaveFailure: UUID?
@@ -574,10 +575,7 @@ struct RootTabView: View {
                             set: { if !$0 { importNoticeDismissed(readerID: presentation.id) } }
                         )
                     ) {
-                        if let feature = ProImportUpgrade.feature(for: notice) {
-                            Button("Pro 알아보기") { queueImportUpgrade(feature, readerID: presentation.id) }
-                        }
-                        Button("확인", role: .cancel) {}
+                        importNoticeActions(readerID: presentation.id)
                     } message: {
                         Text(notice ?? "")
                     }
@@ -590,10 +588,7 @@ struct RootTabView: View {
                     set: { if !$0 { importNoticeDismissed(readerID: nil) } }
                 )
             ) {
-                if let feature = ProImportUpgrade.feature(for: notice) {
-                    Button("Pro 알아보기") { queueImportUpgrade(feature, readerID: nil) }
-                }
-                Button("확인", role: .cancel) {}
+                importNoticeActions(readerID: nil)
             } message: {
                 Text(notice ?? "")
             }
@@ -640,6 +635,17 @@ struct RootTabView: View {
         choosesImportMode = true
     }
 
+    @ViewBuilder
+    private func importNoticeActions(readerID: UUID?) -> some View {
+        if let notice, notice == copyRetryNotice {
+            Button("복사해서 가져오기") { importPicker.present(mode: .copied) }
+        }
+        if let feature = ProImportUpgrade.feature(for: notice) {
+            Button("Pro 알아보기") { queueImportUpgrade(feature, readerID: readerID) }
+        }
+        Button("확인", role: .cancel) {}
+    }
+
     private func queueImportUpgrade(_ feature: ProFeature, readerID: UUID?) {
         importUpgrade = ImportUpgrade(feature: feature, readerID: readerID)
         // SwiftUI may close the alert before running the button's action.
@@ -648,6 +654,7 @@ struct RootTabView: View {
 
     private func importNoticeDismissed(readerID: UUID?) {
         notice = nil
+        copyRetryNotice = nil
         showQueuedImportUpgrade(readerID: readerID)
     }
 
@@ -774,6 +781,7 @@ struct RootTabView: View {
         var reused = 0
         var errors: [String] = []
         var proFeature: ProFeature?
+        var offersCopyRetry = false
     }
 
     private func importFiles(
@@ -793,6 +801,14 @@ struct RootTabView: View {
                 let handling = (await finished(index, error)).map { "\n\($0)" } ?? ""
                 report.errors.append(reason + handling)
                 report.proFeature = report.proFeature ?? ProImportUpgrade.feature(of: error)
+                if file.isLinkedOriginal {
+                    switch error {
+                    case BookFileAccessError.bookmarkUnavailable, FileImportError.failed(.access, _),
+                         FileImportError.requiresPro(.openInPlace, _):
+                        report.offersCopyRetry = true
+                    default: break
+                    }
+                }
             }
         }
         return report
@@ -804,6 +820,7 @@ struct RootTabView: View {
             let more = report.errors.count > 5 ? String(localized: "\n\n그 외 \(report.errors.count - 5)개") : ""
             let reusedText = report.reused > 0 ? String(localized: " (이미 서재에 있던 책 \(report.reused)개)") : ""
             notice = String(localized: "추가 \(report.added.count)개\(reusedText) · 실패 \(report.errors.count)개\n\n\(examples)\(more)")
+            copyRetryNotice = report.offersCopyRetry ? notice : nil
             ProImportUpgrade.offer(report.proFeature, notice: notice)
         } else if openAfter, let book = report.added.first {
             openBook(book)
