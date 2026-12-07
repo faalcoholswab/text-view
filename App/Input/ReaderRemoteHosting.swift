@@ -3,6 +3,28 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
+extension ReaderRemoteLifetimePolicy.Scene {
+    init(_ phase: ScenePhase) {
+        switch phase {
+        case .active: self = .active
+        case .inactive: self = .inactive
+        case .background: self = .background
+        @unknown default: self = .background
+        }
+    }
+}
+
+extension ReaderRemoteLifetimePolicy {
+    @MainActor
+    init(phase: ScenePhase, proAccess: ProAccessStore?, isLocked: Bool) {
+        self.init(
+            scene: .init(phase),
+            hostingAllowed: ReaderRemoteHostPreference.shared.isEnabled && proAccess?.allowsInOpenReader(.bonjourRemote) == true,
+            isLocked: isLocked
+        )
+    }
+}
+
 extension View {
     @MainActor
     func readerRemoteHosting(privacyLock: PrivacyLockManager, proAccess: ProAccessStore) -> some View {
@@ -19,15 +41,14 @@ private struct ReaderRemoteHosting: ViewModifier {
     @State private var pairingNoticePresenter = PairingNoticePresenter()
 
     func body(content: Content) -> some View {
-        let enabled = ReaderRemoteHostPreference.shared.isEnabled && proAccess.allowsInOpenReader(.bonjourRemote)
-            && scenePhase != .background && !privacyLock.isLocked
+        let policy = ReaderRemoteLifetimePolicy(phase: scenePhase, proAccess: proAccess, isLocked: privacyLock.isLocked)
         let pendingNotice = didEnableHost && scenePhase == .active && !privacyLock.isLocked
             ? ReaderRemoteHost.shared.pairingNotices.first : nil
         content
-            .onChange(of: enabled, initial: true) { _, enabled in
+            .onChange(of: policy.keepsHostAlive, initial: true) { _, enabled in
                 if enabled { didEnableHost = true }
                 guard didEnableHost else { return }
-                ReaderRemoteHost.shared.update(enabled: enabled)
+                ReaderRemoteHost.shared.update(policy)
             }
             .onChange(of: pendingNotice, initial: true) { _, device in
                 pairingNoticePresenter.update(device)

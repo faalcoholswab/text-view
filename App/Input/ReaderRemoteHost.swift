@@ -21,6 +21,8 @@ final class ReaderRemoteHost {
     private var displayedPIN = ""
     var pin: String { displayedPIN.isEmpty || session.pairingWindowRemaining == nil ? "" : displayedPIN }
     private(set) var connectedRemotes = 0
+    private(set) var wakeActivityRevision: UInt = 0
+    @ObservationIgnored private(set) var lastRemoteStatusUptime: TimeInterval?
     private(set) var failedAttempts = 0
     private(set) var hostID: String?
     private(set) var pairedDevices: [ReaderRemotePairedDevice] = []
@@ -62,11 +64,11 @@ final class ReaderRemoteHost {
         )
     }
 
-    func update(enabled: Bool) {
-        if enabled {
+    func update(_ policy: ReaderRemoteLifetimePolicy) {
+        if policy.keepsHostAlive {
             if !running { start() }
         } else if running || state != .off {
-            stop()
+            stop(notifyingPaired: policy.hostingAllowed ? nil : .pairingUnavailable)
         }
     }
 
@@ -107,7 +109,7 @@ final class ReaderRemoteHost {
     func revoke(_ id: String) -> Bool {
         var next = session.pairings
         guard next.revoke(id), save(next) else { return false }
-        cancel(session.revokePairing(id))
+        cancel(session.revokePairing(id), notifyingPaired: .pairingRejected)
         finishPairingWindow()
         pairingsChanged()
         return true
@@ -118,7 +120,7 @@ final class ReaderRemoteHost {
         var next = session.pairings
         next.revokeAll()
         guard save(next) else { return }
-        cancel(session.revokeAllPairings())
+        cancel(session.revokeAllPairings(), notifyingPaired: .pairingRejected)
         finishPairingWindow()
         pairingsChanged()
     }
@@ -154,8 +156,15 @@ final class ReaderRemoteHost {
         if running { startListener() }
     }
 
-    private func cancel(_ ids: [Int]) {
-        for id in ids { connections[id]?.cancel() }
+    private func cancel(_ ids: [Int], notifyingPaired reason: ReaderRemoteErrorCode? = nil) {
+        for id in ids {
+            guard let connection = connections[id] else { continue }
+            if let reason, session.pairingID(of: id) != nil {
+                send([.error(reason)], on: connection, thenClose: true)
+            } else {
+                connection.cancel()
+            }
+        }
     }
 
     private func updatePIN() {
@@ -246,7 +255,7 @@ final class ReaderRemoteHost {
         listener.start(queue: .main)
     }
 
-    private func stop() {
+    private func stop(notifyingPaired reason: ReaderRemoteErrorCode? = nil) {
         listenerGeneration += 1
         running = false
         listener?.cancel()
@@ -256,7 +265,7 @@ final class ReaderRemoteHost {
         finishPairingWindow()
         session.closePairingWindow()
         session.drainAll()
-        for connection in connections.values { connection.cancel() }
+        cancel(Array(connections.keys), notifyingPaired: reason)
         updateConnectedRemotes()
         state = .off
     }
@@ -365,6 +374,19 @@ final class ReaderRemoteHost {
     private func updateConnectedRemotes() {
         let count = connections.keys.filter { session.state(of: $0) == .authenticated }.count
         if count != connectedRemotes { connectedRemotes = count }
+        if count == 0, lastRemoteStatusUptime != nil {
+            lastRemoteStatusUptime = nil
+            wakeActivityRevision &+= 1
+        }
+    }
+
+    private func noteRemoteStatus() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let wasIdle = lastRemoteStatusUptime.map {
+            ReaderRemoteLifetimePolicy.remoteStatusRemaining(since: $0, at: now) == 0
+        } ?? true
+        lastRemoteStatusUptime = now
+        if wasIdle { wakeActivityRevision &+= 1 }
     }
 
     private func receive(on connection: NWConnection, id: Int) {
@@ -412,6 +434,12 @@ final class ReaderRemoteHost {
         )
         failedAttempts = session.consecutiveFailures
         updateConnectedRemotes()
+        if !response.closesConnection, session.state(of: id) == .authenticated {
+            for case .status in response.replies {
+                noteRemoteStatus()
+                break
+            }
+        }
         if response.issuedPairingID != nil {
             finishPairingWindow()
             pendingPairingReply = PendingPairingReply(id: id, connection: connection, replies: response.replies)

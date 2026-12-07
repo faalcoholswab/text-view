@@ -61,6 +61,13 @@ enum LibraryOrganizationError: LocalizedError {
     }
 }
 
+private struct VaultTransferRecoveryError: LocalizedError {
+    let pending: [UUID]
+    let underlying: any Error
+
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 struct BookDeletionSummary: Sendable {
     let deletedCount: Int
     let remainingFiles: [String]
@@ -104,7 +111,9 @@ actor LibraryStoreActor {
 
     func initialCatalog(onBookOpened handler: @escaping @Sendable (UUID) -> Void) throws -> CatalogSnapshot {
         onBookOpened = handler
-        return try catalogSnapshot()
+        do { return try catalogSnapshot() } catch {
+            throw LibraryOpeningError(failure: .catalogRead, underlying: error)
+        }
     }
 
     func prepareOpening() async throws -> (LibraryInventory, Bool) {
@@ -117,18 +126,23 @@ actor LibraryStoreActor {
             Self.logger.error("Backup publication cleanup will retry on the next activation or unlock.")
         }
         do { try reconcileVaultTransfers() } catch {
+            guard let recovery = error as? VaultTransferRecoveryError,
+                  recovery.pending.allSatisfy({ vaultTransferIsIsolated($0) }) else {
+                throw LibraryOpeningError(failure: .vaultRepair, underlying: error)
+            }
             Self.logger.error("Vault transfer recovery will retry on the next library open.")
         }
-        try repairMismatchedVaultFlags()
+        do { try repairMismatchedVaultFlags() } catch {
+            throw LibraryOpeningError(failure: .vaultRepair, underlying: error)
+        }
         reconcileDeletionCleanup()
         let initialInventory: LibraryInventory
-        if publicationReady {
-            initialInventory = try await reconcileImports(backupPublicationsReconciled: true)
+        if publicationReady, let reconciled = await reconcileImports() {
+            initialInventory = reconciled
         } else {
-            var pending = LibraryInventory()
-            pending.unfinishedImports = true
-            initialInventory = pending
+            initialInventory = LibraryInventory(unfinishedImports: true)
         }
+        discardUnjournaledTextPreparations()
         reconcileTextReplacements()
         return (initialInventory, publicationReady)
     }
@@ -242,18 +256,25 @@ actor LibraryStoreActor {
         return result
     }
 
-    func reconcileImports(backupPublicationsReconciled: Bool = false) async throws -> LibraryInventory {
-        if !backupPublicationsReconciled { try reconcileBackupPublications() }
+    func reconcileImports() async -> LibraryInventory? {
+        do {
+            return try await replayImports()
+        } catch {
+            Self.logger.error("Import cleanup could not finish: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    private func replayImports() async throws -> LibraryInventory {
         let incoming = try LibraryPaths.incoming(create: true)
         let staging = try LibraryPaths.privateStaging(create: true)
         let stagedEntries = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
         let entries = try FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil)
-        var journaledTransactions = Set<UUID>()
-        var usedStaging = Set<UUID>()
+        var cleanup = ImportReplayCleanup()
         var unfinished = false
         for file in entries {
-            guard let transaction = ImportJournal.transaction(at: file, extensionName: "json") else { continue }
-            journaledTransactions.insert(transaction)
+            guard let transaction = ImportJournal.transaction(at: file, extensionName: "json"),
+                  cleanup.claim(transaction, isActive: ImportTransactions.isActive(transaction)) else { continue }
             do {
                 let journal = try ImportJournal.read(file, transaction: transaction)
                 let destination = try BookFileAccess.managedURL(for: journal.book)
@@ -276,27 +297,20 @@ actor LibraryStoreActor {
                     Self.logger.error("Discarded an interrupted import whose format differs from its record.")
                     continue
                 }
-                let needsIndex: Bool
-                if let existing {
-                    if !journal.replacesMissing {
-                        needsIndex = false
-                    } else if existing.relativePath == journal.book.relativePath {
-                        needsIndex = true
-                    } else {
-                        needsIndex = try storedFileSize(existing.snapshot) == nil
-                    }
-                } else {
-                    needsIndex = !journal.replacesMissing
-                }
                 let destinationExists = try LibraryPaths.itemExists(destination)
                 let candidate = try journal.candidate(destination: destination, incoming: incoming, staging: staging)
-                if !destinationExists {
-                    guard needsIndex, try LibraryPaths.itemExists(candidate) else {
-                        journal.discard()
-                        continue
-                    }
+                let step = try ImportReplayStep(
+                    journalPath: journal.book.relativePath, replacesMissing: journal.replacesMissing,
+                    recordPath: existing?.relativePath,
+                    recordFileMissing: { try existing.map { try storedFileSize($0.snapshot) == nil } ?? true },
+                    destinationExists: destinationExists, candidateExists: { try LibraryPaths.itemExists(candidate) }
+                )
+                if step == .conflict { throw FileImportError.recoveryConflict(journal.bookID) }
+                if step == .discard {
+                    journal.discard()
+                    continue
                 }
-                if !needsIndex {
+                if step == .checkInstalled {
                     let destinationIdentity = try await ImportContentValidator.offWriter {
                         try journal.verifiedIdentity(at: destination)
                     }
@@ -317,7 +331,7 @@ actor LibraryStoreActor {
                         }
                         CoverStore.replace(for: journal.bookID, jpeg: verifiedCover)
                         }
-                } else if destinationExists {
+                } else if step == .indexInstalled {
                     let verified = try await RecoveryContentCheck.snapshot(
                         destination, for: journal.book, expectedDigest: journal.sha256
                     )
@@ -326,42 +340,46 @@ actor LibraryStoreActor {
                     try commitSnapshot(verified, indexing: journal.book, replacing: existing, journal: journal)
                 } else {
                     let verified = try await Self.verifyReplay(journal, at: candidate, staging: staging)
-                    usedStaging.insert(transaction)
+                    cleanup.keepStagedCopy(transaction)
                     try Task.checkCancellation()
                     do {
                         _ = try installStaged(journal, verified: verified, rollBackToStagedOnSaveFailure: false)
                     } catch FileImportError.alreadyPresent, FileImportError.formatMismatch,
                             LibraryStoreError.duplicateID, LibraryStoreError.bookNotFound {
-                        ImportJournal.removeRegularFile(verified.file)
+                        if ImportReplayCleanup.mayRemoveVerifiedFile(verified.file, readFrom: candidate) {
+                            ImportJournal.removeRegularFile(verified.file)
+                        }
                         throw FileImportError.recoveryConflict(journal.bookID)
                     }
                 }
                 journal.discard()
                 failedReplays.remove(transaction)
             } catch FileImportError.recoveryConflict {
-                usedStaging.insert(transaction)
+                cleanup.keepStagedCopy(transaction)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 unfinished = true
                 failedReplays.insert(transaction)
-                usedStaging.insert(transaction)
+                cleanup.keepStagedCopy(transaction)
                 Self.logger.error("Interrupted import could not reconcile: \(String(describing: error), privacy: .private)")
             }
         }
-        for file in entries {
-            if let transaction = ImportJournal.transaction(at: file, extensionName: "part"),
-               !journaledTransactions.contains(transaction) {
+        func removeUnowned(_ files: [URL], in location: ImportReplayCleanup.Location) {
+            for file in files {
+                guard let transaction = ImportJournal.transaction(at: file, extensionName: "part"),
+                      cleanup.mayRemovePart(
+                          of: transaction, in: location, isActive: { ImportTransactions.isActive(transaction) },
+                          hasJournal: {
+                              (try? LibraryPaths.itemExists(ImportJournal.metadataFile(for: transaction, in: incoming))) != false
+                          }
+                      ) else { continue }
                 ImportJournal.removeRegularFile(file)
             }
         }
-        for file in stagedEntries {
-            guard let transaction = ImportJournal.transaction(at: file, extensionName: "part") else { continue }
-            if !usedStaging.contains(transaction) || !journaledTransactions.contains(transaction) {
-                ImportJournal.removeRegularFile(file)
-            }
-        }
-        var result = try await inventory(pruneCovers: true)
+        removeUnowned(entries, in: .incoming)
+        removeUnowned(stagedEntries, in: .privateStaging)
+        var result = try await scanInventory(pruneCovers: true)
         result.unfinishedImports = result.unfinishedImports || unfinished
         return result
     }
@@ -396,8 +414,12 @@ actor LibraryStoreActor {
         }
     }
 
-    func inventory(pruneCovers: Bool = false) async throws -> LibraryInventory {
+    func inventory() async throws -> LibraryInventory {
         try reconcileBackupPublications()
+        return try await scanInventory(pruneCovers: false)
+    }
+
+    private func scanInventory(pruneCovers: Bool) async throws -> LibraryInventory {
         let deletion = reconcileDeletionCleanup()
         let books = try modelContext.fetch(FetchDescriptor<BookRecord>()).map(\.snapshot)
         let ids = Set(books.map(\.id))
@@ -458,6 +480,21 @@ actor LibraryStoreActor {
             if !Self.hasPresentRegularFile(for: book, in: regularFilesByName) {
                 result.missing.insert(book.id)
             }
+        }
+        for journal in journals {
+            guard let book = books.first(where: { $0.id == journal.bookID }),
+                  book.storageMode == .copied, !book.isSecretVault, book.format == journal.book.format,
+                  try ImportReplayStep.lostToInstalledReplacement(
+                      journalPath: journal.book.relativePath, replacesMissing: journal.replacesMissing,
+                      recordPath: book.relativePath, recordFileMissing: { result.missing.contains(book.id) },
+                      candidateExists: {
+                          try LibraryPaths.itemExists(journal.candidate(
+                              destination: BookFileAccess.managedURL(for: journal.book),
+                              incoming: incoming, staging: staging
+                          ))
+                      }
+                  ) else { continue }
+            conflicts.insert(journal.bookID)
         }
         for (name, entry) in regularFilesByName {
             let file = entry.url
@@ -948,7 +985,8 @@ actor LibraryStoreActor {
         try save()
     }
 
-    func reconcileTextReplacements() {
+    // Conversions create these before their journal, so only an opening without a live session may discard them.
+    private func discardUnjournaledTextPreparations() {
         guard let backups = try? TextConversionPaths.store(create: false) else { return }
         for id in backups.preparingBookIDs() where !backups.hasJournal(bookID: id) {
             do {
@@ -964,6 +1002,10 @@ actor LibraryStoreActor {
                 Self.logger.error("An interrupted TXT restore copy could not be removed; it is retried next launch.")
             }
         }
+    }
+
+    func reconcileTextReplacements() {
+        guard let backups = try? TextConversionPaths.store(create: false) else { return }
         for journal in backups.journals() {
             reconcile(journal, backups: backups) {
                 try UUID(uuidString: journal.bookID).flatMap { try lookup($0) }
@@ -1456,27 +1498,76 @@ extension LibraryStoreActor {
                       for: Self.vaultDestination(for: book, intoVault: !book.isSecretVault)
                   ) else { continue }
             do {
-                if try LibraryPaths.regularSize(destination) == nil {
-                    guard try LibraryPaths.regularSize(alternate) != nil else { continue }
+                let alternateCopy = try FileIdentity(of: alternate)
+                let step = try VaultTransferRecoveryStep(
+                    inVault: book.isSecretVault, fileExists: LibraryPaths.regularSize(destination) != nil,
+                    alternateExists: alternateCopy != nil,
+                    alternateDuplicatesFile: { try Self.hasSameContent(alternate, destination) }
+                )
+                switch step {
+                case .retire, .protect:
+                    break
+                case .moveIntoPlace:
                     try Self.moveVaultFile(alternate, to: destination)
+                case .removeExposedCopy:
+                    guard let alternateCopy else { throw LibraryOrganizationError.vaultTransferPending }
+                    try withVerifiedIdentity(at: alternate, expected: alternateCopy, bookID: id, access: .delete) {
+                        try FileManager.default.removeItem(at: $0)
+                    }
+                case .keepPending:
+                    throw LibraryOrganizationError.vaultTransferPending
                 }
-                try Self.setVaultProtection(at: destination, inVault: book.isSecretVault)
-                try Self.protectOriginalTextBackup(for: book, inVault: book.isSecretVault)
+                if step != .retire {
+                    try Self.setVaultProtection(at: destination, inVault: book.isSecretVault)
+                    try Self.protectOriginalTextBackup(for: book, inVault: book.isSecretVault)
+                }
+                if book.isSecretVault, try LibraryPaths.itemExists(alternate) {
+                    throw LibraryOrganizationError.vaultTransferPending
+                }
             } catch {
                 remaining.append(id)
                 if firstError == nil { firstError = error }
             }
         }
-        if remaining.isEmpty {
-            try FileManager.default.removeItem(at: journalURL)
-        } else {
-            if remaining.count != ids.count {
+        do {
+            if remaining.isEmpty {
+                try FileManager.default.removeItem(at: journalURL)
+            } else if remaining.count != ids.count {
                 try JSONEncoder().encode(remaining).write(
                     to: journalURL, options: [.atomic, .completeFileProtection]
                 )
             }
-            if let firstError { throw firstError }
+        } catch {
+            // Replaying an already finished transfer is harmless, so only the remaining books are affected.
+            throw VaultTransferRecoveryError(pending: remaining, underlying: firstError ?? error)
         }
+        if let firstError { throw VaultTransferRecoveryError(pending: remaining, underlying: firstError) }
+    }
+
+    // A failed transfer can leave vault content outside the vault or without vault protection.
+    private func vaultTransferIsIsolated(_ id: UUID) -> Bool {
+        do {
+            guard let record = try lookup(id), record.isSecretVault else { return true }
+            let book = record.snapshot
+            let file = try BookFileAccess.managedURL(for: book)
+            let exposed = try BookFileAccess.managedURL(for: Self.vaultDestination(for: book, intoVault: false))
+            guard try !LibraryPaths.itemExists(exposed), try Self.hasVaultProtection(file) else { return false }
+            guard book.format == .plainText else { return true }
+            let backup = try TextConversionPaths.store(create: false).backupURL(for: book.id.uuidString)
+            return try LibraryPaths.regularSize(backup) == nil || Self.hasVaultProtection(backup)
+        } catch {
+            return false
+        }
+    }
+
+    private static func hasSameContent(_ lhs: URL, _ rhs: URL) throws -> Bool {
+        guard let size = try LibraryPaths.regularSize(lhs), try LibraryPaths.regularSize(rhs) == size,
+              let digest = try FileDigest.sha256(at: lhs, byteCount: size) else { return false }
+        return try FileDigest.sha256(at: rhs, byteCount: size) == digest
+    }
+
+    private static func hasVaultProtection(_ url: URL) throws -> Bool {
+        try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey] as? FileProtectionType == .complete
     }
 
     @discardableResult

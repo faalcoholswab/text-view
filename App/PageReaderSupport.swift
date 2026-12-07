@@ -64,16 +64,16 @@ final class PageReaderSession {
 
     let library: LibrarySession
     private let progressDebounce = ReaderProgressDebounce()
-    @ObservationIgnored private var pendingProgress: ReadingProgress?
+    private enum ShownPosition: Equatable, Sendable {
+        case unknown
+        case page(ReaderPagePosition)
+        case chapter(EPUBLocation)
+    }
+
+    @ObservationIgnored private var progressBuffer = ReaderProgressBuffer<ShownPosition>(shown: .unknown)
     @ObservationIgnored private var hasCurrentSnapshot = false
     @ObservationIgnored private var markedOpened = false
-    @ObservationIgnored private var shownPage: Int?
     @ObservationIgnored private var seededProgress = false
-    @ObservationIgnored private var shownLocation: EPUBLocation?
-    @ObservationIgnored private var shownPageIsComplete = false
-    @ObservationIgnored private var chapterWriteGeneration = 0
-    @ObservationIgnored private var pendingChapterWrite: Int?
-    @ObservationIgnored private var latestChapterProgress: ReadingProgress?
     @ObservationIgnored private(set) var isActive = true
 
     init(selection: ReadingSelection, library: LibrarySession) {
@@ -83,6 +83,21 @@ final class PageReaderSession {
 
     var bookID: UUID { selection.id }
     var completedPage: Int? { shownPageIsComplete ? shownPage : nil }
+
+    private var shownPage: Int? {
+        if case let .page(page) = progressBuffer.shown { return page.index }
+        return nil
+    }
+
+    private var shownPageIsComplete: Bool {
+        if case let .page(page) = progressBuffer.shown { return page.isComplete }
+        return false
+    }
+
+    private var shownLocation: EPUBLocation? {
+        if case let .chapter(location) = progressBuffer.shown { return location }
+        return nil
+    }
 
     func didShowEnd() {
         if isActive { library.readerDidShowEnd(for: bookID) }
@@ -101,8 +116,7 @@ final class PageReaderSession {
     func restoredPage(pageCount: Int) -> Int {
         guard pageCount > 0 else { return 0 }
         let page = min(max(selection.progress?.pageIndex ?? 0, 0), pageCount - 1)
-        shownPage = page
-        shownPageIsComplete = selection.progress?.fraction == 1
+        progressBuffer.show(.page(ReaderPagePosition(index: page, isComplete: selection.progress?.fraction == 1)))
         return page
     }
 
@@ -121,7 +135,7 @@ final class PageReaderSession {
     }
 
     func didConfirmDisplay(page: Int, pageCount: Int) {
-        guard isActive, !seededProgress, selection.progress == nil, pendingProgress == nil,
+        guard isActive, !seededProgress, selection.progress == nil, progressBuffer.pending == nil,
               page == shownPage else { return }
         seededProgress = true
         scheduleSave(page: page, pageCount: pageCount, showsFinalPage: false)
@@ -130,7 +144,6 @@ final class PageReaderSession {
     func pageDidChange(_ page: Int, pageCount: Int, showsFinalPage: Bool = false) {
         guard isActive, pageCount > 0,
               page != shownPage || (showsFinalPage && !shownPageIsComplete) else { return }
-        shownPage = page
         scheduleSave(page: page, pageCount: pageCount, showsFinalPage: showsFinalPage)
     }
 
@@ -139,37 +152,25 @@ final class PageReaderSession {
         let progress = ReadingProgress(
             bookID: selection.id, pageIndex: page, pageCount: pageCount, showsFinalPage: showsFinalPage
         )
-        shownPageIsComplete = progress.fraction == 1
-        pendingProgress = progress
-        pendingChapterWrite = nil
+        let position = ReaderPagePosition(progress)
+        progressBuffer.show(.page(ReaderPagePosition(index: page, isComplete: position.isComplete)))
+        progressBuffer.schedule(progress, at: .page(position))
         scheduleProgressFlush(for: progress)
     }
 
     @discardableResult
     func flushProgress(background: Bool = true) -> Bool {
         progressDebounce.cancel()
-        let progressToWrite = pendingProgress
-        if let progress = progressToWrite {
-            pendingProgress = nil
-            let chapterWrite = pendingChapterWrite
-            pendingChapterWrite = nil
-            library.enqueueReaderProgress(progress) { [weak self] in
+        let write = progressBuffer.take()
+        if let write {
+            library.enqueueReaderProgress(write.progress) { [weak self] in
                 guard let self else { return }
-                if let chapterWrite {
-                    if isActive, chapterWrite == chapterWriteGeneration, pendingProgress == nil,
-                       shownLocation?.packed == progress.epubLocation.packed {
-                        pendingProgress = progress
-                        pendingChapterWrite = chapterWrite
-                    }
-                } else if isActive, shownPage == progress.pageIndex,
-                          shownPageIsComplete == (progress.fraction == 1), pendingProgress == nil {
-                    pendingProgress = progress
-                }
+                progressBuffer.restore(write, isActive: isActive)
                 notice = String(localized: "읽던 위치를 저장하지 못했어요.")
             }
         }
         if background { library.assertBackgroundTime(for: selection.id) }
-        return progressToWrite != nil
+        return write != nil
     }
 
     func addBookmark(page: Int, preview: String) {
@@ -203,12 +204,12 @@ final class PageReaderSession {
     func restoredLocation(chapterCount: Int) -> EPUBLocation {
         let stored = selection.progress?.epubLocation ?? EPUBLocation(chapterIndex: 0, chapterProgress: 0)
         let location = stored.clamped(chapterCount: chapterCount)
-        shownLocation = location
+        progressBuffer.show(.chapter(location))
         return location
     }
 
     func didConfirmDisplay(location: EPUBLocation, chapterCount: Int) {
-        guard isActive, !seededProgress, selection.progress == nil, pendingProgress == nil,
+        guard isActive, !seededProgress, selection.progress == nil, progressBuffer.pending == nil,
               location.packed == shownLocation?.packed else { return }
         seededProgress = true
         scheduleSave(ReadingProgress(bookID: selection.id, location: location, chapterCount: chapterCount))
@@ -219,7 +220,7 @@ final class PageReaderSession {
         if let shownLocation, location.chapterIndex != shownLocation.chapterIndex {
             flushProgress()
         }
-        shownLocation = location
+        progressBuffer.show(.chapter(location))
         scheduleSave(ReadingProgress(bookID: selection.id, location: location, chapterCount: chapterCount))
     }
 
@@ -228,35 +229,22 @@ final class PageReaderSession {
         guard isActive else { return }
         isActive = false
         progressDebounce.cancel()
-        let known = latestChapterProgress
-        pendingProgress = nil
-        pendingChapterWrite = nil
-        chapterWriteGeneration += 1
+        let known = progressBuffer.latestSequenced
+        progressBuffer.discardPending()
         guard known != nil || finalLocation != nil else { return }
         let bookID = selection.id
         let shown = shownLocation
-        let slot = library.reserveReaderWrite(for: bookID, retries: 2)
-        library.assertBackgroundTime(for: bookID)
-        Task {
-            var newest = known
+        library.enqueueFinalReaderProgress(for: bookID) {
             if let location = await finalLocation?.value, chapterCount > 0, location.packed != shown?.packed {
-                newest = ReadingProgress(bookID: bookID, location: location, chapterCount: chapterCount)
+                return ReadingProgress(bookID: bookID, location: location, chapterCount: chapterCount)
             }
-            guard let progress = newest else {
-                slot.release()
-                return
-            }
-            slot.fill(progress: progress) { [weak self] in
-                self?.notice = "읽던 위치를 저장하지 못했어요."
-            }
+            return known
         }
+        library.assertBackgroundTime(for: bookID)
     }
 
     private func scheduleSave(_ progress: ReadingProgress) {
-        pendingProgress = progress
-        latestChapterProgress = progress
-        chapterWriteGeneration += 1
-        pendingChapterWrite = chapterWriteGeneration
+        progressBuffer.scheduleSequenced(progress, at: .chapter(progress.epubLocation))
         scheduleProgressFlush(for: progress)
     }
 

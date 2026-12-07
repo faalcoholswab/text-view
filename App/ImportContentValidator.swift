@@ -229,17 +229,23 @@ enum RecoveryContentCheck {
         let original: URL
         let originalIdentity: FileIdentity
         let content: ImportContentValidator.VerifiedContent
+        private let transaction: UUID
 
         fileprivate init(
             original: URL, originalIdentity: FileIdentity,
-            content: ImportContentValidator.VerifiedContent
+            content: ImportContentValidator.VerifiedContent, transaction: UUID
         ) {
             self.original = original
             self.originalIdentity = originalIdentity
             self.content = content
+            self.transaction = transaction
         }
 
-        func discard() { ImportJournal.removeRegularFile(content.file) }
+        /// Call once the snapshot is saved or abandoned; until then replay cleanup keeps its staged copy.
+        func discard() {
+            ImportJournal.removeRegularFile(content.file)
+            ImportTransactions.end(transaction)
+        }
     }
 
     static func verify(_ book: Book) async throws -> VerifiedFile {
@@ -255,10 +261,17 @@ enum RecoveryContentCheck {
     private static func verifySynchronously(_ original: URL, for book: Book, expectedDigest: Data?) throws -> VerifiedFile {
         try Task.checkCancellation()
         let staging = try LibraryPaths.privateStaging(create: true)
-        let staged = ImportJournal.stagingFile(for: UUID(), in: staging)
+        let transaction = ImportTransactions.begin()
+        let staged = ImportJournal.stagingFile(for: transaction, in: staging)
         let conflict = FileImportError.recoveryConflict(book.id)
         var copied = false
-        defer { if copied { ImportJournal.removeRegularFile(staged) } }
+        var handedOff = false
+        defer {
+            if !handedOff {
+                if copied { ImportJournal.removeRegularFile(staged) }
+                ImportTransactions.end(transaction)
+            }
+        }
         let originalIdentity = try CoordinatedFileRead.read(original) { input, _ in
             try Task.checkCancellation()
             guard input.standardizedFileURL == original.standardizedFileURL else { throw conflict }
@@ -274,8 +287,10 @@ enum RecoveryContentCheck {
             staged, format: book.format, expectedDigest: expectedDigest, changed: conflict
         )
         guard content.identity.size == originalIdentity.size else { throw conflict }
-        copied = false
-        return VerifiedFile(original: original, originalIdentity: originalIdentity, content: content)
+        handedOff = true
+        return VerifiedFile(
+            original: original, originalIdentity: originalIdentity, content: content, transaction: transaction
+        )
     }
 }
 

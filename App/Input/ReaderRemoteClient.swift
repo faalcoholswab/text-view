@@ -27,7 +27,6 @@ final class ReaderRemoteClient {
     }
 
     private static let connectionTimeout: Duration = .seconds(12)
-    private static let statusInterval: Duration = .seconds(5)
     private static let receiveChunk = 8 * 1024
 
     private(set) var peers: [Peer] = []
@@ -45,8 +44,33 @@ final class ReaderRemoteClient {
     @ObservationIgnored private var connectionGeneration = 0
     @ObservationIgnored private var statusPolling: Task<Void, Never>?
     @ObservationIgnored private var connectionTimer: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var reconnectBackoff = ReaderRemoteLifetimePolicy.ReconnectBackoff()
+    @ObservationIgnored private var resumesAutomatically = false
+    @ObservationIgnored private var isForeground = false
+    @ObservationIgnored private var lastStatusUptime: TimeInterval?
     @ObservationIgnored private var credential: Credential?
     @ObservationIgnored private var tlsReady = false
+
+    func updateScene(_ scene: ReaderRemoteLifetimePolicy.Scene) {
+        switch scene {
+        case .active:
+            guard !isForeground else { return }
+            isForeground = true
+            startBrowsing()
+            attemptAutomaticReconnect()
+        case .inactive:
+            break
+        case .background:
+            isForeground = false
+            cancelReconnect()
+            stopBrowsing()
+            if connection != nil {
+                closeConnection()
+                phase = resumesAutomatically ? .needsReconnect : .needsPIN
+            }
+        }
+    }
 
     func startBrowsing() {
         stopBrowsing()
@@ -85,6 +109,8 @@ final class ReaderRemoteClient {
     }
 
     func stop() {
+        isForeground = false
+        resetReconnect()
         stopBrowsing()
         closeConnection()
         peer = nil
@@ -92,6 +118,7 @@ final class ReaderRemoteClient {
     }
 
     func select(_ peer: Peer) {
+        resetReconnect()
         closeConnection()
         self.peer = peer
         message = nil
@@ -99,6 +126,7 @@ final class ReaderRemoteClient {
     }
 
     func deselect() {
+        resetReconnect()
         closeConnection()
         peer = nil
         message = nil
@@ -108,7 +136,7 @@ final class ReaderRemoteClient {
     func submit(pin: String) {
         let digits = String(pin.filter { $0.isASCII && $0.isNumber })
         guard phase == .needsPIN, let selected = peer, digits.count == ReaderRemoteProtocol.pinLength else { return }
-        let peer = rediscovered(selected)
+        let peer = rediscovered(selected) ?? selected
         guard checkPairingVersion(of: peer) else { return }
         guard let secret = ReaderRemoteTLS.pinSecret(digits),
               let parameters = ReaderRemoteTLS.clientParameters(pin: digits) else {
@@ -119,13 +147,17 @@ final class ReaderRemoteClient {
     }
 
     func reconnect() {
-        guard phase == .needsReconnect, let peer else { return }
-        connectIfPaired(to: rediscovered(peer))
+        guard phase == .needsReconnect else { return }
+        cancelReconnect()
+        reconnectBackoff = .init()
+        resumesAutomatically = true
+        attemptAutomaticReconnect()
     }
 
     func repair() {
         guard phase == .needsReconnect, let selected = peer else { return }
-        let peer = rediscovered(selected)
+        resetReconnect()
+        let peer = rediscovered(selected) ?? selected
         guard checkPairingVersion(of: peer) else { return }
         self.peer = peer
         do {
@@ -144,12 +176,40 @@ final class ReaderRemoteClient {
         send(.command(command))
     }
 
-    private func rediscovered(_ peer: Peer) -> Peer {
-        if let exact = peers.first(where: { $0.endpoint == peer.endpoint && $0.hostID == peer.hostID }) {
-            return exact
+    private func cancelReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+    }
+
+    private func resetReconnect() {
+        cancelReconnect()
+        reconnectBackoff = .init()
+        resumesAutomatically = false
+    }
+
+    private func scheduleReconnect() {
+        guard isForeground, resumesAutomatically, phase == .needsReconnect, reconnectTask == nil else { return }
+        let delay = reconnectBackoff.nextDelay()
+        reconnectTask = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.reconnectTask = nil
+            self.attemptAutomaticReconnect()
         }
-        let sameHost = peers.filter { $0.hostID == peer.hostID }
-        return sameHost.count == 1 ? sameHost[0] : peer
+    }
+
+    private func attemptAutomaticReconnect() {
+        guard isForeground, resumesAutomatically, phase == .needsReconnect, let peer else { return }
+        switch ReaderRemoteLifetimePolicy.ReconnectStep(isBrowsing: browser != nil, rediscovered: rediscovered(peer)) {
+        case .startBrowsing: startBrowsing()
+        case .waitForHost: break
+        case let .connect(target): connectIfPaired(to: target)
+        }
+        scheduleReconnect()
+    }
+
+    private func rediscovered(_ peer: Peer) -> Peer? {
+        ReaderRemoteLifetimePolicy.rediscoveredPeer(matching: peer, in: peers, hostID: \.hostID, endpoint: \.endpoint)
     }
 
     private func checkPairingVersion(of peer: Peer) -> Bool {
@@ -161,6 +221,7 @@ final class ReaderRemoteClient {
     }
 
     private func pairingVersionMismatch() {
+        resetReconnect()
         closeConnection()
         phase = .needsReconnect
         message = String(localized: "상대 기기의 Text View를 업데이트한 뒤 다시 페어링해 주세요.")
@@ -171,6 +232,7 @@ final class ReaderRemoteClient {
         guard checkPairingVersion(of: peer) else { return }
         do {
             guard let pairing = try ReaderRemotePairingKeychain.loadController().pairing(forHost: peer.hostID) else {
+                resetReconnect()
                 phase = .needsPIN
                 message = nil
                 return
@@ -188,6 +250,7 @@ final class ReaderRemoteClient {
             message = String(localized: "보안 연결을 준비하지 못했어요.")
             return
         }
+        resumesAutomatically = true
         connect(to: peer, using: parameters, credential: .paired(pairing))
     }
 
@@ -207,8 +270,10 @@ final class ReaderRemoteClient {
         connection.start(queue: .main)
         connectionTimer = Task { [weak self] in
             do { try await Task.sleep(for: Self.connectionTimeout) } catch { return }
-            guard let self, self.connectionGeneration == current else { return }
-            self.connectionEnded(String(localized: "연결 응답이 없어요. 상대 기기와 Wi-Fi를 확인한 뒤 다시 시도해 주세요."))
+            guard !Task.isCancelled, let self, self.connectionGeneration == current else { return }
+            self.connectionEnded(
+                String(localized: "연결 응답이 없어요. 상대 기기와 Wi-Fi를 확인한 뒤 다시 시도해 주세요."), action: .init(hostError: nil)
+            )
         }
     }
 
@@ -222,31 +287,30 @@ final class ReaderRemoteClient {
         connection = nil
         status = nil
         lastOutcome = nil
+        lastStatusUptime = nil
         credential = nil
         tlsReady = false
     }
 
-    private func connectionEnded(_ text: String) {
+    private func connectionEnded(_ text: String, action: ReaderRemoteLifetimePolicy.PairedDisconnectAction = .waitForUser) {
         let wasPaired: Bool
-        if case .paired = credential { wasPaired = true } else { wasPaired = false }
+        if case .paired = credential {
+            wasPaired = true
+        } else {
+            wasPaired = false
+        }
         closeConnection()
         message = text
         phase = peer == nil ? .browsing : (wasPaired ? .needsReconnect : .needsPIN)
+        if wasPaired && action == .retry { scheduleReconnect() } else { resetReconnect() }
     }
 
-    private func discardRejected(_ pairing: ReaderRemotePairing) {
-        guard let peer else { return }
-        closeConnection()
-        phase = .needsPIN
-        do {
-            var saved = try ReaderRemotePairingKeychain.loadController()
-            if saved.discardRejected(pairingID: pairing.id, host: peer.hostID) {
-                try ReaderRemotePairingKeychain.save(saved, account: .controller)
-            }
-            message = String(localized: "상대 기기에서 이 페어링을 받아들이지 않았어요. 상대 기기에서 새 페어링을 시작하고 PIN을 다시 입력해 주세요.")
-        } catch {
-            message = String(localized: "이전 페어링을 지우지 못했어요. 상대 기기에서 새 페어링을 시작하고 PIN을 입력하면 바꿀 수 있어요.")
-        }
+    private func connectionLost() {
+        connectionEnded(String(localized: "연결이 끊어졌어요. 다시 연결해 주세요."), action: .init(hostError: nil))
+    }
+
+    private func pairingRejected() {
+        connectionEnded(String(localized: "상대 기기에서 페어링을 받아들이지 않았어요."), action: .init(hostError: .pairingRejected))
     }
 
     private func stopBrowsing() {
@@ -313,12 +377,14 @@ final class ReaderRemoteClient {
 
     private func handleConnectionFailure(_ error: NWError) {
         switch credential {
-        case let .paired(pairing) where !tlsReady && ReaderRemoteTLS.pairingRejected(error):
-            discardRejected(pairing)
+        case .paired where !tlsReady && ReaderRemoteTLS.pairingRejected(error):
+            pairingRejected()
         case .pin, .confirming:
             connectionEnded(String(localized: "연결하지 못했어요. 상대 기기의 페어링 창과 PIN을 확인하고 잠시 뒤 다시 시도해 주세요."))
         default:
-            connectionEnded(String(localized: "연결하지 못했어요. 상대 기기와 Wi-Fi를 확인한 뒤 다시 시도해 주세요."))
+            connectionEnded(
+                String(localized: "연결하지 못했어요. 상대 기기와 Wi-Fi를 확인한 뒤 다시 시도해 주세요."), action: .init(hostError: nil)
+            )
         }
     }
 
@@ -330,7 +396,7 @@ final class ReaderRemoteClient {
                 if let data, !data.isEmpty { self.received(data) }
                 guard self.connectionGeneration == current else { return }
                 if complete || failed {
-                    self.connectionEnded(String(localized: "연결이 끊어졌어요. 다시 연결해 주세요."))
+                    self.connectionLost()
                 } else {
                     self.receive(on: connection, generation: current)
                 }
@@ -370,27 +436,37 @@ final class ReaderRemoteClient {
                 guard phase == .connected else { continue }
                 lastOutcome = outcome
                 self.status = status
+                lastStatusUptime = ProcessInfo.processInfo.systemUptime
             case let .status(status):
                 guard case .paired = credential else { continue }
+                lastStatusUptime = ProcessInfo.processInfo.systemUptime
                 if phase == .connecting {
                     connectionTimer?.cancel()
                     connectionTimer = nil
+                    reconnectBackoff = .init()
                     phase = .connected
                     startStatusPolling()
                 }
                 self.status = status
-            case .error(.unsupportedPairingVersion):
-                pairingVersionMismatch()
-                return
-            case .error(.pairingRejected):
-                if phase == .connecting, case let .paired(pairing) = credential { discardRejected(pairing) }
-                else { connectionEnded(String(localized: "상대 기기에서 페어링을 받아들이지 않았어요.")) }
-                return
-            case .error(.pairingUnavailable):
-                connectionEnded(String(localized: "상대 기기에서 새 페어링을 시작할 수 없어요. 페어링 창과 저장 상태를 확인해 주세요."))
-                return
-            case .error:
-                connectionEnded(String(localized: "기기와 통신하지 못했어요. 두 기기의 앱 버전을 확인해 주세요."))
+            case let .error(code):
+                let text: String
+                switch code {
+                case .unsupportedPairingVersion:
+                    pairingVersionMismatch()
+                    return
+                case .pairingRejected:
+                    pairingRejected()
+                    return
+                case .pairingUnavailable:
+                    if case .paired = credential {
+                        text = String(localized: "조작할 기기의 설정에서 다른 기기에서 조작 허용을 켜 주세요. 처음 연결할 때는 새 기기 페어링도 시작해 주세요.")
+                    } else {
+                        text = String(localized: "상대 기기에서 새 페어링을 시작할 수 없어요. 페어링 창과 저장 상태를 확인해 주세요.")
+                    }
+                case .malformedMessage, .frameTooLarge:
+                    text = String(localized: "기기와 통신하지 못했어요. 두 기기의 앱 버전을 확인해 주세요.")
+                }
+                connectionEnded(text, action: .init(hostError: code))
                 return
             }
         }
@@ -416,12 +492,13 @@ final class ReaderRemoteClient {
               ReaderRemotePairing.constantTimeEquals(keys.hostConfirmation, proof) else { return false }
 
         var saved = try ReaderRemotePairingKeychain.loadController()
-        guard let pairing = saved.accept(grant, secret: keys.secret, hostName: peer.name, at: Date()) else {
+        guard saved.accept(grant, secret: keys.secret, hostName: peer.name, at: Date()) != nil else {
             return false
         }
         try ReaderRemotePairingKeychain.save(saved, account: .controller)
-        let currentPeer = rediscovered(peer)
-        if checkPairingVersion(of: currentPeer) { connect(to: currentPeer, pairing: pairing) }
+        closeConnection()
+        phase = .needsReconnect
+        reconnect()
         return true
     }
 
@@ -435,8 +512,15 @@ final class ReaderRemoteClient {
         let current = connectionGeneration
         statusPolling = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: Self.statusInterval) } catch { return }
+                do { try await Task.sleep(for: ReaderRemoteLifetimePolicy.statusPollInterval) } catch { return }
                 guard let self, self.connectionGeneration == current, self.phase == .connected else { return }
+                if let lastStatus = self.lastStatusUptime,
+                   ReaderRemoteLifetimePolicy.remoteStatusRemaining(
+                       since: lastStatus, at: ProcessInfo.processInfo.systemUptime
+                   ) == 0 {
+                    self.connectionLost()
+                    return
+                }
                 self.send(.requestStatus)
             }
         }

@@ -5,37 +5,6 @@ import ReaderCore
 import SwiftData
 
 @MainActor
-final class ReaderWriteSlot {
-    struct Content {
-        let progress: ReadingProgress
-        let onFailure: @MainActor () -> Void
-    }
-
-    private var resolved = false
-    private var value: Content?
-    private var waiter: CheckedContinuation<Content?, Never>?
-
-    func fill(progress: ReadingProgress, onFailure: @escaping @MainActor () -> Void) {
-        resolve(Content(progress: progress, onFailure: onFailure))
-    }
-
-    func release() { resolve(nil) }
-
-    fileprivate func content() async -> Content? {
-        if resolved { return value }
-        return await withCheckedContinuation { waiter = $0 }
-    }
-
-    private func resolve(_ content: Content?) {
-        guard !resolved else { return }
-        resolved = true
-        value = content
-        waiter?.resume(returning: content)
-        waiter = nil
-    }
-}
-
-@MainActor
 @Observable
 final class LibrarySession {
     private static let logger = Logger(subsystem: "com.local.textview", category: "storage")
@@ -44,6 +13,7 @@ final class LibrarySession {
     @ObservationIgnored private var writer: LibraryStoreActor?
     @ObservationIgnored private var catalogReader: LibraryCatalogReader?
     @ObservationIgnored private var opening: Task<Void, Never>?
+    @ObservationIgnored private var inventoryRecovery: Task<Void, Never>?
     @ObservationIgnored private var catalogRefreshTask: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var requestedCatalogRevision = 0
     @ObservationIgnored private var appliedCatalogRevision = 0
@@ -143,9 +113,19 @@ final class LibrarySession {
                         existed = FileManager.default.fileExists(atPath: configuration.url.path)
                         defaults.set(existed, forKey: onboardingKey)
                     }
+                    let version = LibraryMigrationPlan.targetVersion
+                    let versionKey = "library.lastOpenedSchemaVersion"
+                    do {
+                        try LibraryStoreMigrationBackup.createIfNeeded(
+                            at: configuration.url, targetVersion: version, lastOpenedVersion: defaults.string(forKey: versionKey)
+                        )
+                    } catch {
+                        throw LibraryOpeningError(failure: .migrationBackup, underlying: error)
+                    }
                     let container = try ModelContainer(
                         for: schema, migrationPlan: LibraryMigrationPlan.self, configurations: [configuration]
                     )
+                    defaults.set(version, forKey: versionKey)
                     return (container, LibraryStoreActor(modelContainer: container), existed)
                 }.value
                 self.wasExistingInstallation = wasExistingInstallation
@@ -178,8 +158,10 @@ final class LibrarySession {
                     : String(localized: "이전 복원 작업의 임시 파일을 아직 정리하지 못했어요. 기기 잠금을 해제하거나 여유 공간을 확인한 뒤 다시 시도해 주세요.")
                 status = .persistent
             } catch {
-                Self.logger.error("Persistent library could not open: \(String(describing: error), privacy: .private)")
-                status = .unavailable
+                let openingError = error as? LibraryOpeningError
+                let underlying = openingError?.underlying ?? error
+                Self.logger.error("Persistent library could not open: \(String(describing: underlying), privacy: .private)")
+                status = .unavailable(openingError?.failure ?? .storeOpen)
             }
         }
         opening = task
@@ -355,40 +337,28 @@ final class LibrarySession {
             onFailure()
             return
         }
+        scheduleReaderWrite(for: id, retries: retries, onFailure: onFailure) { write }
+    }
+
+    func enqueueFinalReaderProgress(for id: UUID, progress: @escaping @MainActor () async -> ReadingProgress?) {
+        scheduleReaderWrite(for: id, retries: 2, onFailure: {}) {
+            await progress().map(ReaderWrite.progress)
+        }
+    }
+
+    private func scheduleReaderWrite(
+        for id: UUID, retries: Int, onFailure: @escaping @MainActor () -> Void,
+        write: @escaping @MainActor () async -> ReaderWrite?
+    ) {
         let predecessor = readerWrites[id]?.task
         let token = UUID()
         let task = Task {
             await predecessor?.value
             defer { finishReaderWrite(id, token: token) }
+            guard let write = await write() else { return }
             await performReaderWrite(id, token: token, retries: retries, write: write, onFailure: onFailure)
         }
         readerWrites[id] = PendingReaderWrite(token: token, task: task)
-    }
-
-    func reserveReaderWrite(for id: UUID, retries: Int = 0, timeout: Duration = .seconds(2)) -> ReaderWriteSlot {
-        let slot = ReaderWriteSlot()
-        guard canWrite else {
-            slot.release()
-            return slot
-        }
-        let predecessor = readerWrites[id]?.task
-        let token = UUID()
-        let expiry = Task {
-            try? await Task.sleep(for: timeout)
-            slot.release()
-        }
-        let task = Task {
-            await predecessor?.value
-            defer { finishReaderWrite(id, token: token) }
-            let content = await slot.content()
-            expiry.cancel()
-            guard let content else { return }
-            await performReaderWrite(
-                id, token: token, retries: retries, write: .progress(content.progress), onFailure: content.onFailure
-            )
-        }
-        readerWrites[id] = PendingReaderWrite(token: token, task: task)
-        return slot
     }
 
     private func performReaderWrite(
@@ -440,7 +410,6 @@ final class LibrarySession {
         for id: UUID, onFinish: @escaping @MainActor (UUID, Date) -> Void,
         onReachEnd: @escaping @MainActor () -> Void
     ) {
-        failedReaderPositions.remove(id)
         readerCompletion = ReaderCompletion(bookID: id, onFinish: onFinish, onReachEnd: onReachEnd)
     }
 
@@ -468,11 +437,16 @@ final class LibrarySession {
         completion.onFinish(id, date)
     }
 
-    func readerDidClose(_ id: UUID) async {
+    func readerDidClose(_ id: UUID) async -> ReaderPositionSaveState {
         await drainReaderWrites(for: id)
-        failedReaderPositions.remove(id)
+        let result = readerPositionSaveState(for: id)
         if readerCompletion?.bookID == id { readerCompletion = nil }
         await refreshCatalogNow(bookID: id)
+        return result
+    }
+
+    func acknowledgeReaderSaveFailure(for id: UUID) {
+        failedReaderPositions.remove(id)
     }
 
     enum ReaderPositionSaveState { case pending, failed, saved }
@@ -751,8 +725,8 @@ final class LibrarySession {
 
     func refreshInventory() async {
         guard let writer else { return }
-        if backupPublicationRecoveryPending {
-            await retryBackupPublicationRecovery()
+        if backupPublicationRecoveryPending || inventory.unfinishedImports {
+            await recoverInventory(using: writer)
             return
         }
         do {
@@ -765,18 +739,31 @@ final class LibrarySession {
 
     func retryBackupPublicationRecovery() async {
         guard backupPublicationRecoveryPending, let writer else { return }
-        do {
-            try await writer.reconcileBackupPublications()
-            backupPublicationRecoveryPending = false
-            backupPublicationRecoveryError = nil
-            let reconciled = try await writer.reconcileImports()
-            await writer.reconcileTextReplacements()
-            applyInventory(reconciled)
-            lastInventoryScan = ContinuousClock().now
-            await refreshCatalogNow()
-        } catch {
-            Self.logger.error("Backup publication cleanup still pending: \(String(describing: error), privacy: .private)")
+        await recoverInventory(using: writer)
+    }
+
+    private func recoverInventory(using writer: LibraryStoreActor) async {
+        if let inventoryRecovery {
+            await inventoryRecovery.value
+            return
         }
+        let task = Task {
+            defer { inventoryRecovery = nil }
+            do {
+                try await writer.reconcileBackupPublications()
+                backupPublicationRecoveryPending = false
+                backupPublicationRecoveryError = nil
+                let reconciled = await writer.reconcileImports()
+                await writer.reconcileTextReplacements()
+                applyInventory(inventory.updated(by: reconciled))
+                if reconciled != nil { lastInventoryScan = ContinuousClock().now }
+                await refreshCatalogNow()
+            } catch {
+                Self.logger.error("Library recovery still pending: \(String(describing: error), privacy: .private)")
+            }
+        }
+        inventoryRecovery = task
+        await task.value
     }
 }
 

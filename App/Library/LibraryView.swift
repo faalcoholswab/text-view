@@ -313,7 +313,7 @@ struct LibraryView: View {
             .searchable(text: $search, prompt: "제목, 작가, 시리즈 검색")
         } else if library.status == .opening {
             ProgressView("서재를 여는 중…")
-        } else {
+        } else if let failure = library.status.failure {
             ScrollView {
                 VStack(spacing: ReadingSpacing.item) {
                     EmptyState(
@@ -323,6 +323,9 @@ struct LibraryView: View {
                         actionTitle: "서재 다시 열기",
                         action: { Task { await library.retryOpen() } }
                     )
+                    Text(failure.message)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .padding(ReadingSpacing.gutter)
             }

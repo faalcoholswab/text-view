@@ -600,7 +600,10 @@ final class TextViewerViewModel {
     private(set) var arrivalDirection = 0
     private(set) var fileSize: UInt64 = 0
     private(set) var contentStart: UInt64 = 0
-    private(set) var byteOffset: UInt64 = 0
+    var byteOffset: UInt64 {
+        access(keyPath: \.byteOffset)
+        return progressBuffer.shown
+    }
     private(set) var displayID = 0
     private(set) var pagePosition: TextPagePosition?
     private(set) var isLoading = true
@@ -633,7 +636,7 @@ final class TextViewerViewModel {
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchedBoundary: UInt64?
     private let progressDebounce = ReaderProgressDebounce()
-    @ObservationIgnored private var pendingProgress: ReadingProgress?
+    @ObservationIgnored private var progressBuffer = ReaderProgressBuffer<UInt64>(shown: 0)
     @ObservationIgnored private var active = false
     @ObservationIgnored private var markedOpened = false
     @ObservationIgnored private var mode: ViewerSettings.ReadingMode = .paged
@@ -1487,7 +1490,7 @@ final class TextViewerViewModel {
         }
         search.reset()
         progressDebounce.cancel()
-        pendingProgress = nil
+        progressBuffer.discardPending()
         if let url = readerSnapshot?.url {
             Self.cache.removeAll(forFile: url)
             Self.offsetCache.removeAll(forFile: url)
@@ -1532,18 +1535,17 @@ final class TextViewerViewModel {
     @discardableResult
     func flushProgress(background: Bool = true) -> Bool {
         progressDebounce.cancel()
-        if fileReplacement == .recoveryPending { pendingProgress = nil }
-        let progressToWrite = pendingProgress
-        if let progress = progressToWrite {
-            pendingProgress = nil
-            library.enqueueReaderProgress(progress) { [weak self] in
+        if fileReplacement == .recoveryPending { progressBuffer.discardPending() }
+        let write = progressBuffer.take()
+        if let write {
+            library.enqueueReaderProgress(write.progress) { [weak self] in
                 guard let self else { return }
-                if active, byteOffset == progress.byteOffset, pendingProgress == nil { pendingProgress = progress }
+                progressBuffer.restore(write, isActive: active)
                 notice = String(localized: "읽던 위치를 저장하지 못했어요.")
             }
         }
         if background { library.assertBackgroundTime(for: selection.id) }
-        return progressToWrite != nil
+        return write != nil
     }
 
     func close() {
@@ -1722,7 +1724,7 @@ final class TextViewerViewModel {
                 isLoading = false
                 scanContents(snapshot: snapshot, encoding: detection.encoding)
                 if case .initial = movement {
-                    byteOffset = offset == size ? size : (document.byteOffset(at: 0) ?? first.byteRange.lowerBound)
+                    showPosition(offset == size ? size : (document.byteOffset(at: 0) ?? first.byteRange.lowerBound))
                     positionTracker.pin(byteOffset)
                     positionTracker.publish(displayID: displayID, awaitsLanding: false)
                 } else {
@@ -2033,15 +2035,19 @@ final class TextViewerViewModel {
         return (anchors, document)
     }
 
+    private func showPosition(_ offset: UInt64) {
+        withMutation(keyPath: \.byteOffset) { progressBuffer.show(offset) }
+    }
+
     private func setPosition(_ offset: UInt64, immediately: Bool = false) {
         guard fileSize > 0, fileReplacement != .recoveryPending else { return }
         let next = min(offset, fileSize)
-        guard next != byteOffset || immediately && pendingProgress != nil else { return }
+        guard next != byteOffset || immediately && progressBuffer.pending != nil else { return }
         if next != byteOffset {
-            byteOffset = next
-            pendingProgress = ReadingProgress(bookID: selection.id, byteOffset: next, fraction: fraction)
+            showPosition(next)
+            progressBuffer.schedule(ReadingProgress(bookID: selection.id, byteOffset: next, fraction: fraction), at: next)
         }
-        guard let progress = pendingProgress else { return }
+        guard let progress = progressBuffer.pending else { return }
         if immediately || progress.isFinished(format: .plainText, fileSize: fileSize) {
             flushProgress()
             return

@@ -691,9 +691,12 @@ enum FileImportService {
     ) async throws -> Outcome {
         let expected: BookFormat?
         if let id { expected = try await store.bookFormat(id) } else { expected = nil }
+        let transaction = ImportTransactions.begin()
+        defer { ImportTransactions.end(transaction) }
         let staged = try await ImportContentValidator.offWriter {
             try stage(
-                source, displayName: displayName, declaredType: declaredType, replacing: id, expectedFormat: expected
+                source, displayName: displayName, declaredType: declaredType, replacing: id, expectedFormat: expected,
+                transaction: transaction
             )
         }
         if staged.checksInferredText {
@@ -843,7 +846,8 @@ enum FileImportService {
     }
 
     private static func stage(
-        _ source: URL, displayName: String, declaredType: String?, replacing id: UUID?, expectedFormat: BookFormat?
+        _ source: URL, displayName: String, declaredType: String?, replacing id: UUID?, expectedFormat: BookFormat?,
+        transaction: UUID
     ) throws -> StagedImport {
         try Task.checkCancellation()
         guard source.isFileURL else { throw FileImportError.invalidFile }
@@ -858,7 +862,6 @@ enum FileImportService {
             throw FileImportError.failed(stage: .copy, detail: ImportFailureDetail("앱 임시 폴더를 만들지 못했어요.", error: error))
         }
         let download = requestDownloadIfNeeded(source)
-        let transaction = UUID()
         let stagedFile = ImportJournal.stagingFile(for: transaction, in: staging)
         var keep = false
         defer { if !keep { ImportJournal.removeRegularFile(stagedFile) } }

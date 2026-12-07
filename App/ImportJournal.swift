@@ -1,5 +1,25 @@
 import Foundation
+import os
 import ReaderCore
+
+enum ImportTransactions {
+    private static let active = OSAllocatedUnfairLock(initialState: Set<UUID>())
+
+    /// Begin before creating any staged file, and end only after the import stops using it.
+    static func begin() -> UUID {
+        let id = UUID()
+        active.withLock { _ = $0.insert(id) }
+        return id
+    }
+
+    static func end(_ id: UUID) {
+        active.withLock { _ = $0.remove(id) }
+    }
+
+    static func isActive(_ id: UUID) -> Bool {
+        active.withLock { $0.contains(id) }
+    }
+}
 
 struct ImportJournal: Codable, Equatable, Sendable {
     let transaction: UUID
@@ -57,6 +77,10 @@ struct ImportJournal: Codable, Equatable, Sendable {
     }
 
     func metadata(in incoming: URL) -> URL {
+        Self.metadataFile(for: transaction, in: incoming)
+    }
+
+    static func metadataFile(for transaction: UUID, in incoming: URL) -> URL {
         incoming.appendingPathComponent(transaction.uuidString + ".json")
     }
 
@@ -116,17 +140,5 @@ struct ImportJournal: Codable, Equatable, Sendable {
 
     static func removeRegularFile(_ file: URL) {
         if (try? LibraryPaths.regularSize(file)) != nil { try? FileManager.default.removeItem(at: file) }
-    }
-}
-
-struct LibraryInventory: Sendable {
-    var missing = Set<UUID>()
-    var orphans: [Book] = []
-    var unfinishedImports = false
-    private(set) var recoveryConflicts = Set<UUID>()
-
-    mutating func showRecoveryConflicts(_ ids: Set<UUID>) {
-        recoveryConflicts = ids
-        orphans.removeAll { ids.contains($0.id) }
     }
 }

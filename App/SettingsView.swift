@@ -204,7 +204,7 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel(
                     "저장공간 및 캐시", systemImage: "internaldrive",
-                    value: library.status == .unavailable ? library.status.label : storage.cacheSummary
+                    value: library.status.failure != nil ? library.status.label : storage.cacheSummary
                 )
             }
             NavigationLink {

@@ -416,28 +416,20 @@ extension EPUBWebView {
 
         func beginSample() -> Task<EPUBPositionSample?, Never>? {
             guard let webView, let loaded, loaded.bridgeReady else { return nil }
-            let box = EPUBSampleBox()
+            let request = EPUBPositionRequest<EPUBPositionSample>()
             webView.callAsyncJavaScript(
                 "return window.__tvSample ? window.__tvSample() : null;", arguments: [:], in: nil, in: .defaultClient
             ) { result in
                 guard case let .success(value) = result, let body = value as? [String: Any],
                       let token = (body["token"] as? NSNumber)?.intValue,
                       let progress = (body["progress"] as? NSNumber)?.doubleValue, progress.isFinite else {
-                    box.finish(nil)
+                    request.receive(nil)
                     return
                 }
                 let text = String(((body["text"] as? String) ?? "").prefix(200))
-                box.finish(EPUBPositionSample(token: token, progress: min(max(progress, 0), 1), text: text))
+                request.receive(EPUBPositionSample(token: token, progress: min(max(progress, 0), 1), text: text))
             }
-            return Task {
-                let timeout = Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    box.finish(nil)
-                }
-                let sample = await box.wait()
-                timeout.cancel()
-                return sample
-            }
+            return Task { await request.value() }
         }
 
         private func quoteContext(from value: Any?) -> EPUBQuoteContext? {
@@ -703,26 +695,6 @@ extension EPUBWebView {
                   let right = URLComponents(url: rhs, resolvingAgainstBaseURL: false) else { return false }
             return left.scheme?.lowercased() == right.scheme?.lowercased() && left.host?.lowercased() == right.host?.lowercased()
                 && left.percentEncodedPath == right.percentEncodedPath && left.percentEncodedQuery == right.percentEncodedQuery
-        }
-    }
-}
-
-@MainActor
-private final class EPUBSampleBox {
-    private var outcome: EPUBPositionSample??
-    private var waiter: CheckedContinuation<EPUBPositionSample?, Never>?
-
-    func finish(_ sample: EPUBPositionSample?) {
-        guard outcome == nil else { return }
-        outcome = .some(sample)
-        waiter?.resume(returning: sample)
-        waiter = nil
-    }
-
-    func wait() async -> EPUBPositionSample? {
-        if let outcome { return outcome }
-        return await withCheckedContinuation { continuation in
-            waiter = continuation
         }
     }
 }

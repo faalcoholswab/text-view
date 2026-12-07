@@ -28,7 +28,6 @@ final class ReadingStatsStore {
     private(set) var publicStats = ReadingStats()
     private(set) var hasSaveError = false
     static let dailyGoalRange = 5...180
-    static let wakeIdleLimit: TimeInterval = 600
     private(set) var wakeInteractionRevision: UInt = 0
     @ObservationIgnored private(set) var lastInteractionUptime = ProcessInfo.processInfo.systemUptime
     private static let dailyGoalKey = "textview.reading-stats.daily-goal-minutes"
@@ -286,7 +285,7 @@ final class ReadingStatsStore {
 
     func noteInteraction() {
         let now = ProcessInfo.processInfo.systemUptime
-        let wasIdle = now - lastInteractionUptime >= Self.wakeIdleLimit
+        let wasIdle = now - lastInteractionUptime >= ReaderRemoteLifetimePolicy.localWakeIdleLimit
         lastInteractionUptime = now
         if wasIdle { wakeInteractionRevision &+= 1 }
         let elapsed = idleTracker.interact(at: now)

@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 struct ReaderRemoteControllerView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var client = ReaderRemoteClient()
     @State private var pin = ""
 
@@ -26,8 +27,9 @@ struct ReaderRemoteControllerView: View {
         }
         .navigationTitle("리모컨")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { client.startBrowsing() }
+        .onAppear { client.updateScene(.init(scenePhase)) }
         .onDisappear { client.stop() }
+        .onChange(of: scenePhase) { _, phase in client.updateScene(.init(phase)) }
         .onChange(of: client.phase) { _, phase in
             if phase != .needsPIN { pin = "" }
         }

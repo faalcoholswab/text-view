@@ -174,41 +174,44 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
     let enabled: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @Environment(ReadingStatsStore.self) private var readingStats: ReadingStatsStore?
     @State private var holding = false
 
     private struct WakeRequest: Equatable {
-        let enabled: Bool
+        let policy: ReaderRemoteLifetimePolicy
+        let localKeepAwake: Bool
         let interactionRevision: UInt
+        let remoteActivityRevision: UInt
     }
 
-    private var wantsAwake: Bool {
-        (enabled || remoteIsTurningPages) && scenePhase == .active && !(privacyLock?.isLocked ?? false)
-    }
-
-    private var remoteIsTurningPages: Bool {
-        ReaderRemoteHostPreference.shared.isEnabled && ReaderRemoteHost.shared.connectedRemotes > 0
+    private var lifetimePolicy: ReaderRemoteLifetimePolicy {
+        ReaderRemoteLifetimePolicy(phase: scenePhase, proAccess: proAccess, isLocked: privacyLock?.isLocked ?? false)
     }
 
     func body(content: Content) -> some View {
+        let policy = lifetimePolicy
         let request = WakeRequest(
-            enabled: wantsAwake,
-            interactionRevision: wantsAwake ? readingStats?.wakeInteractionRevision ?? 0 : 0
+            policy: policy,
+            localKeepAwake: enabled,
+            interactionRevision: policy.canKeepReaderAwake && enabled ? readingStats?.wakeInteractionRevision ?? 0 : 0,
+            remoteActivityRevision: policy.canKeepReaderAwake && policy.keepsHostAlive
+                ? ReaderRemoteHost.shared.wakeActivityRevision : 0
         )
         content
-            .task(id: request) { await keepAwake(for: request) }
+            .task(id: request) { await keepAwake() }
             .onDisappear { update(false) }
     }
 
-    private func keepAwake(for request: WakeRequest) async {
-        guard !Task.isCancelled else { return }
-        guard request.enabled, wantsAwake else { update(false); return }
-
+    private func keepAwake() async {
         let start = ProcessInfo.processInfo.systemUptime
-        while !Task.isCancelled, wantsAwake {
-            let lastInteraction = readingStats?.lastInteractionUptime ?? start
-            let elapsed = ProcessInfo.processInfo.systemUptime - lastInteraction
-            let remaining = ReadingStatsStore.wakeIdleLimit - elapsed
+        while !Task.isCancelled {
+            let policy = lifetimePolicy
+            let remaining = policy.wakeRemaining(
+                localKeepAwake: enabled, lastInteraction: readingStats?.lastInteractionUptime ?? start,
+                lastRemoteStatus: policy.keepsHostAlive ? ReaderRemoteHost.shared.lastRemoteStatusUptime : nil,
+                now: ProcessInfo.processInfo.systemUptime
+            )
             update(remaining > 0)
             guard remaining > 0 else { return }
             do { try await Task.sleep(for: .seconds(remaining)) } catch { return }

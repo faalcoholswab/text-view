@@ -43,6 +43,10 @@ struct RecentView: View {
                 )
                 .padding(.vertical, ReadingSpacing.gutter)
                 .listRowSeparator(.hidden)
+                if let failure = library.status.failure {
+                    Text(failure.message)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .listStyle(.plain)

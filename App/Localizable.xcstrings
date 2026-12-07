@@ -6617,6 +6617,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "包含私密书库"}}
       }
     },
+    "비밀 서재를 안전하게 확인하지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "비밀 서재를 안전하게 확인하지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't verify that Secret Vault books would stay private. Unlock your device and try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "シークレット書庫の本を非公開のまま保てるか確認できませんでした。端末のロックを解除してから、もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法确认私密书库中的图书能否保持私密。请解锁设备后重试。"}}
+      }
+    },
     "비밀 서재가 비어 있어요": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "비밀 서재가 비어 있어요"}},
@@ -7673,6 +7681,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "重新打开书库"}}
       }
     },
+    "서재 목록을 읽지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "서재 목록을 읽지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't read the Library catalog. Unlock your device and try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリの一覧を読み込めませんでした。端末のロックを解除してから、もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法读取书库目录。请解锁设备后重试。"}}
+      }
+    },
     "서재 목록은 복원했지만 설정이나 읽기 통계를 저장하지 못했어요. 앱을 다시 열면 자동으로 다시 적용해요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "서재 목록은 복원했지만 설정이나 읽기 통계를 저장하지 못했어요. 앱을 다시 열면 자동으로 다시 적용해요."}},
@@ -7751,6 +7767,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Couldn't open Library storage. Reopen it from the Library tab."}},
         "ja": {"stringUnit": {"state": "translated", "value": "ライブラリのストレージを開けません。「ライブラリ」タブから開き直してください。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法打开书库存储。请从“书库”标签页重新打开。"}}
+      }
+    },
+    "서재 저장소를 열거나 업데이트하지 못했어요. 기기 잠금을 해제하고 여유 공간을 확인한 뒤 다시 시도해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "서재 저장소를 열거나 업데이트하지 못했어요. 기기 잠금을 해제하고 여유 공간을 확인한 뒤 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't open or update Library storage. Unlock your device, check the available space, and try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリのストレージを開くか更新することができませんでした。端末のロックを解除し、空き容量を確認してから、もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法打开或更新书库存储。请解锁设备，检查可用空间后重试。"}}
       }
     },
     "서재 저장소를 열고 있어요.": {
@@ -12289,12 +12313,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有已保存的高亮或笔记"}}
       }
     },
-    "저장소를 열 수 없어 서재 기능이 중지됨": {
+    "업데이트에 앞서 서재 저장소를 백업하지 못했어요. 여유 공간을 확인한 뒤 다시 시도해 주세요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "저장소를 열 수 없어 서재 기능이 중지됨"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Library disabled because storage couldn't open"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ストレージを開けないためライブラリ機能を停止中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法打开存储，书库功能已停用"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "업데이트에 앞서 서재 저장소를 백업하지 못했어요. 여유 공간을 확인한 뒤 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't back up Library storage before the update. Check the available space on your device and try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "更新前にライブラリのストレージをバックアップできませんでした。端末の空き容量を確認してから、もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在更新前备份书库存储。请检查设备的可用空间后重试。"}}
       }
     },
     "저장하는 중": {

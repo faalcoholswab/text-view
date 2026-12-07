@@ -10,7 +10,7 @@ struct SettingsStorageView: View {
 
     var body: some View {
         Form {
-            if library.status == .unavailable {
+            if library.status.failure != nil {
                 Section {
                     Label(library.status.label, systemImage: "exclamationmark.triangle")
                 }

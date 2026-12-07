@@ -32,6 +32,7 @@ struct RootTabView: View {
     @State private var notice: String?
     @State private var reading: ReaderPresentation?
     @State private var presentedBookID: UUID?
+    @State private var closedReaderSaveFailure: UUID?
     @State private var remoteReaderPresented = false
     @State private var visibleReaderID: UUID?
     @State private var queuedBook: (book: Book, annotation: BookAnnotation?, publicOnly: Bool)?
@@ -229,10 +230,11 @@ struct RootTabView: View {
                 updateReadingActivity()
                 if phase == .active {
                     foregroundInventoryPending = true
-                    if library.status == .unavailable {
+                    if library.status.failure != nil {
                         Task { await library.retryOpen() }
-                    } else if library.backupPublicationRecoveryPending {
-                        Task { await library.retryBackupPublicationRecovery() }
+                    } else if library.backupPublicationRecoveryPending || library.inventory.unfinishedImports {
+                        foregroundInventoryPending = false
+                        Task { await library.refreshInventory() }
                     } else {
                         refreshForegroundInventoryIfNeeded()
                         Task { await library.refreshCatalogIfNeeded() }
@@ -596,6 +598,16 @@ struct RootTabView: View {
                 Text(notice ?? "")
             }
             .proUpgradeSheet(importUpgradeBinding(readerID: nil), onDismiss: importUpgradeDidDismiss)
+            .alert("읽던 위치를 저장하지 못했어요.", isPresented: Binding(
+                get: { closedReaderSaveFailure != nil && notice == nil && scenePhase == .active && !privacyLock.isLocked },
+                set: { _ in }
+            ), presenting: closedReaderSaveFailure) { id in
+                Button("확인") {
+                    library.acknowledgeReaderSaveFailure(for: id)
+                    closedReaderSaveFailure = nil
+                    Task { await finishReaderDismissal() }
+                }
+            }
             .alert("실패한 공유 파일을 모두 삭제할까요?", isPresented: $confirmsDiscardPausedShares) {
                 Button("삭제", role: .destructive) {
                     Task {
@@ -1071,17 +1083,23 @@ struct RootTabView: View {
         if importUpgrade?.readerID != nil { importUpgrade = nil }
         endReadingActivity()
         Task {
-            if let closed { await library.readerDidClose(closed) }
+            if let closed, await library.readerDidClose(closed) == .failed {
+                closedReaderSaveFailure = closed
+            }
             readingStats.flush(protectInBackground: true)
             publishEcosystemSnapshot()
-            presentedBookID = nil
-            remoteReaderPresented = false
-            if let next = queuedBook {
-                queuedBook = nil
-                await self.presentFresh(next.book.id, at: next.annotation, publicOnly: next.publicOnly)
-            }
-            refreshForegroundInventoryIfNeeded()
+            if closedReaderSaveFailure == nil { await finishReaderDismissal() }
         }
+    }
+
+    private func finishReaderDismissal() async {
+        presentedBookID = nil
+        remoteReaderPresented = false
+        if let next = queuedBook {
+            queuedBook = nil
+            await self.presentFresh(next.book.id, at: next.annotation, publicOnly: next.publicOnly)
+        }
+        refreshForegroundInventoryIfNeeded()
     }
 
     private func refreshForegroundInventoryIfNeeded() {

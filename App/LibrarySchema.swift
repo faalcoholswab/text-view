@@ -742,6 +742,11 @@ typealias ViewerSettingsOverrideRecord = LibrarySchemaV5.ViewerSettingsOverrideR
 typealias LibraryCurrentSchema = LibrarySchemaV5
 
 enum LibraryMigrationPlan: SchemaMigrationPlan {
+    static var targetVersion: String {
+        let version = LibraryCurrentSchema.versionIdentifier
+        return "\(version.major).\(version.minor).\(version.patch)"
+    }
+
     static var schemas: [any VersionedSchema.Type] {
         [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self, LibrarySchemaV5.self]
     }
@@ -755,14 +760,41 @@ enum LibraryMigrationPlan: SchemaMigrationPlan {
     }
 }
 
+enum LibraryOpeningFailure: Equatable {
+    case migrationBackup, storeOpen, vaultRepair, catalogRead
+
+    var message: String {
+        switch self {
+        case .migrationBackup:
+            return String(localized: "업데이트에 앞서 서재 저장소를 백업하지 못했어요. 여유 공간을 확인한 뒤 다시 시도해 주세요.")
+        case .storeOpen:
+            return String(localized: "서재 저장소를 열거나 업데이트하지 못했어요. 기기 잠금을 해제하고 여유 공간을 확인한 뒤 다시 시도해 주세요.")
+        case .vaultRepair:
+            return String(localized: "비밀 서재를 안전하게 확인하지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요.")
+        case .catalogRead:
+            return String(localized: "서재 목록을 읽지 못했어요. 기기 잠금을 해제한 뒤 다시 시도해 주세요.")
+        }
+    }
+}
+
+struct LibraryOpeningError: Error {
+    let failure: LibraryOpeningFailure
+    let underlying: any Error
+}
+
 enum LibraryStorageStatus: Equatable {
-    case opening, persistent, unavailable
+    case opening, persistent, unavailable(LibraryOpeningFailure)
+
+    var failure: LibraryOpeningFailure? {
+        if case let .unavailable(failure) = self { return failure }
+        return nil
+    }
 
     var label: String {
         switch self {
         case .opening: return String(localized: "서재 저장소를 여는 중")
         case .persistent: return String(localized: "기기에 저장")
-        case .unavailable: return String(localized: "저장소를 열 수 없어 서재 기능이 중지됨")
+        case let .unavailable(failure): return failure.message
         }
     }
 }

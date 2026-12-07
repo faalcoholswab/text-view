@@ -62,10 +62,10 @@ struct TextViewApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 privacyLock.retryStorage()
                 library.attachPersistence(settings: settings, readingStats: readingStats)
-                if library.status == .unavailable {
+                if library.status.failure != nil {
                     Task { await library.retryOpen() }
-                } else if library.backupPublicationRecoveryPending {
-                    Task { await library.retryBackupPublicationRecovery() }
+                } else if library.backupPublicationRecoveryPending || library.inventory.unfinishedImports {
+                    Task { await library.refreshInventory() }
                 }
                 if library.backupPreferencesPending {
                     Task { await library.retryPendingBackupPreferences() }
