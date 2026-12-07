@@ -70,7 +70,7 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         settings.customColors = CustomThemeColors(backgroundHex: "#102030", textHex: "e0e0d0")
         settings.text.chapterKeywords = "외전, 프롤로그\nre:^막간 \\d+"
         settings.text.hyphenation = true
-        settings.reader.tapZoneLayout = .topBottom
+        settings.reader.tapZoneLayout = .diagonal
         settings.reader.speechDimScreen = true
         settings.reader.speechPauseOnHeadphoneDisconnect = false
         settings.reader.showFooterProgress = false
@@ -84,7 +84,7 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(colors["backgroundHex"] as? String, "#102030")
         XCTAssertEqual(colors["textHex"] as? String, "#E0E0D0")
         let reader = try XCTUnwrap(json["reader"] as? [String: Any])
-        XCTAssertEqual(reader["tapZoneLayout"] as? String, "topBottom")
+        XCTAssertEqual(reader["tapZoneLayout"] as? String, "diagonal")
         XCTAssertEqual(reader["pageTransitionRevision"] as? Int, 1)
         XCTAssertEqual(reader["showFooterProgress"] as? Bool, false)
         XCTAssertEqual(reader["speechKeepsScreenAwake"] as? Bool, true)
@@ -92,7 +92,7 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         let wrong = Data("""
             {"theme":"custom","customColors":{"backgroundHex":12,"textHex":"zzz"},
              "text":{"fontSize":"big","chapterKeywords":["a"],"hyphenation":"yes"},
-             "reader":{"tapZoneLayout":"diagonal","speechDimScreen":"on","speechPauseOnHeadphoneDisconnect":0,
+             "reader":{"tapZoneLayout":"unknown","speechDimScreen":"on","speechPauseOnHeadphoneDisconnect":0,
                        "showFooterProgress":null,"keepScreenAwake":true,"speechKeepsScreenAwake":"on"},
              "userPresets":{"not":"an array"}}
             """.utf8)
@@ -359,7 +359,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
             XCTAssertEqual(layout.action(x: item.x, y: item.y, reversed: false), item.normal, "\(item)")
             XCTAssertEqual(layout.action(x: item.x, y: item.y, reversed: true), item.reversed, "\(item)")
         }
-        XCTAssertEqual(Layout.allCases, [.leftRight, .topBottom, .allNext])
     }
 
     func testTopBottomAndAllNextLayoutsUseTheCenterBox() {

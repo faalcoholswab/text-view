@@ -29,6 +29,7 @@ extension EPUBWebView {
         private var loaded: Loaded?
         private var style: EPUBReaderStyle
         private var pageTurn: EPUBPageTurn
+        private var webZoomBounds: ClosedRange<CGFloat>?
         private weak var curlView: PageCurlView?
         private var purgedGeneration: Int?
         private var chaptersLoadedSinceCachePurge = 0
@@ -37,6 +38,7 @@ extension EPUBWebView {
         private var modelGeneration: UInt64 = 0
 
         private static let messageHandlerName = "tvReader"
+        private static let footnoteHandlerName = "footnoteActivated"
         private static let chapterCachePurgeInterval = 12
 
         private enum RulesState {
@@ -79,9 +81,10 @@ extension EPUBWebView {
             configuration.mediaTypesRequiringUserActionForPlayback = .all
             configuration.allowsAirPlayForMediaPlayback = false
             configuration.allowsPictureInPictureMediaPlayback = false
-            contentController.add(
-                EPUBScriptMessageProxy(target: self), contentWorld: .defaultClient, name: Self.messageHandlerName
-            )
+            let proxy = EPUBScriptMessageProxy(target: self)
+            for name in [Self.messageHandlerName, Self.footnoteHandlerName] {
+                contentController.add(proxy, contentWorld: .defaultClient, name: name)
+            }
             configuration.userContentController = contentController
 
             let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -96,6 +99,7 @@ extension EPUBWebView {
             appliedBackground = background
             webView.scrollView.contentInsetAdjustmentBehavior = .never
             Self.configureScrolling(webView, paged: style.layout.paged)
+            configurePinch(in: webView)
             self.webView = webView
             installSampler()
             installRules()
@@ -106,7 +110,28 @@ extension EPUBWebView {
             let scrollView = webView.scrollView
             if scrollView.isScrollEnabled == paged { scrollView.isScrollEnabled = !paged }
             if scrollView.bounces == paged { scrollView.bounces = !paged }
-            if let pinch = scrollView.pinchGestureRecognizer, pinch.isEnabled == paged { pinch.isEnabled = !paged }
+        }
+
+        private func configurePinch(in webView: WKWebView) {
+            let scrollView = webView.scrollView
+            let disablesWebZoom = style.layout.paged || style.pinchFontSizeEnabled
+            if disablesWebZoom {
+                if scrollView.minimumZoomScale < scrollView.maximumZoomScale {
+                    webZoomBounds = scrollView.minimumZoomScale...scrollView.maximumZoomScale
+                } else if webZoomBounds == nil {
+                    webZoomBounds = 1...4
+                }
+                if scrollView.zoomScale != 1 { scrollView.setZoomScale(1, animated: false) }
+                scrollView.minimumZoomScale = 1
+                scrollView.maximumZoomScale = 1
+            } else if let bounds = webZoomBounds {
+                webZoomBounds = nil
+                if scrollView.minimumZoomScale == 1, scrollView.maximumZoomScale == 1 {
+                    scrollView.maximumZoomScale = bounds.upperBound
+                    scrollView.minimumZoomScale = bounds.lowerBound
+                }
+            }
+            scrollView.pinchGestureRecognizer?.isEnabled = !disablesWebZoom
         }
 
         func syncAutoScroll(in webView: WKWebView, paged: Bool) {
@@ -221,7 +246,9 @@ extension EPUBWebView {
             webView.stopLoading()
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
-            contentController.removeAllScriptMessageHandlers()
+            for name in [Self.messageHandlerName, Self.footnoteHandlerName] {
+                contentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
+            }
             contentController.removeAllUserScripts()
             contentController.removeAllContentRuleLists()
             schemeHandler.close()
@@ -234,8 +261,11 @@ extension EPUBWebView {
         func apply(style: EPUBReaderStyle, pageTurn: EPUBPageTurn, in webView: WKWebView) {
             guard style != self.style || pageTurn != self.pageTurn else { return }
             if !style.differsOnlyInColors(from: self.style) || pageTurn != self.pageTurn { dropCurl() }
+            let pinchChanged = style.pinchFontSizeEnabled != self.style.pinchFontSizeEnabled
+                || style.layout.paged != self.style.layout.paged
             self.style = style
             self.pageTurn = pageTurn
+            if pinchChanged { configurePinch(in: webView) }
             guard let loaded, loaded.bridgeReady else { return }
             if style.differsOnlyInColors(from: loaded.style), pageTurn == loaded.pageTurn {
                 recolor(webView)
@@ -446,10 +476,16 @@ extension EPUBWebView {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             let origin = message.frameInfo.securityOrigin
-            guard message.frameInfo.isMainFrame, origin.`protocol`.lowercased() == EPUBContentServer.scheme,
+            guard !invalidated, message.frameInfo.isMainFrame, origin.`protocol`.lowercased() == EPUBContentServer.scheme,
                   [server.contentHost, server.textHost].contains(origin.host.lowercased()),
-                  let body = message.body as? [String: Any], let type = body["type"] as? String,
+                  let body = message.body as? [String: Any],
                   let token = (body["token"] as? NSNumber)?.intValue else { return }
+            if message.name == Self.footnoteHandlerName {
+                guard let url = message.frameInfo.request.url else { return }
+                activateFootnote(body, token: token, source: url)
+                return
+            }
+            guard message.name == Self.messageHandlerName, let type = body["type"] as? String else { return }
             switch type {
             case "annotationSelection":
                 guard let loaded, loaded.token == token, token == model.display?.token else { return }
@@ -469,8 +505,9 @@ extension EPUBWebView {
                       let id = (body["id"] as? String).flatMap(UUID.init(uuidString:)) else { return }
                 onAnnotationTap(id)
             case "pageTurn":
-                guard token == loaded?.token, token == model.display?.token else { return }
-                model.didTurnPage()
+                guard token == loaded?.token, token == model.display?.token,
+                      let step = (body["step"] as? NSNumber)?.intValue, step == -1 || step == 1 else { return }
+                model.didTurnPage(step: step)
             case "chapterTurn":
                 guard token == loaded?.token, token == model.display?.token,
                       let step = (body["step"] as? NSNumber)?.intValue, step == -1 || step == 1 else { return }
@@ -567,6 +604,28 @@ extension EPUBWebView {
             }
         }
 
+        private func activateFootnote(_ body: [String: Any], token: Int, source: URL) {
+            guard let loaded, loaded.token == token, token == model.display?.token,
+                  Self.sameDocument(source, loaded.url),
+                  let href = body["href"] as? String, !href.isEmpty,
+                  let relative = URLComponents(string: href), relative.scheme == nil, relative.host == nil,
+                  let fragment = relative.percentEncodedFragment, !fragment.isEmpty,
+                  let url = URL(string: href, relativeTo: loaded.url)?.absoluteURL,
+                  url.scheme == EPUBContentServer.scheme, url.host == loaded.url.host else { return }
+            guard style.footnotePopupEnabled,
+                  let label = body["label"] as? String,
+                  let text = body["bodyText"] as? String, text.utf16.count <= 32_000,
+                  let truncated = body["isTruncated"] as? Bool,
+                  let crossChapter = body["needsCrossChapterLookup"] as? Bool else {
+                model.followLink(url, from: loaded.chapter)
+                return
+            }
+            model.activateFootnote(
+                href: href, url: url, fragment: fragment, chapter: loaded.chapter, label: String(label.prefix(256)),
+                bodyText: text, isTruncated: truncated, needsCrossChapterLookup: crossChapter
+            )
+        }
+
         private func matchesZoomSetting(_ body: [String: Any]) -> Bool {
             let longPress = (body["longPress"] as? NSNumber)?.boolValue == true
             return style.layout.imageZoom == (longPress ? .longPress : .tap)
@@ -595,7 +654,9 @@ extension EPUBWebView {
                 spread: currentTurn.showsSpread(in: size)
             )
             let perScreen = (body["screenColumns"] as? NSNumber)?.intValue ?? 1
-            model.didReportPages(token: token, index: index, count: count, perScreen: perScreen, layoutKey: layoutKey)
+            let readingScreens = (body["readingScreens"] as? NSNumber)?.intValue ?? 0
+            model.didReportPages(token: token, index: index, count: count, perScreen: perScreen,
+                                 readingScreens: readingScreens, layoutKey: layoutKey)
         }
 
         private func curl(step: Int, id: Int, token: Int, in webView: WKWebView) {
@@ -654,6 +715,7 @@ extension EPUBWebView {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard let loaded, let navigation, navigation === loaded.navigation else { return }
+            configurePinch(in: webView)
             model.didFinishLoading(token: loaded.token)
             stableLoad?.cancel()
             stableLoad = Task { [weak self] in

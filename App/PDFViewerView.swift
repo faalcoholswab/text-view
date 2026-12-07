@@ -20,6 +20,10 @@ struct PDFViewerView: View {
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
     @State private var bookmarks: [Bookmark] = []
+    @State private var pendingBookmark: ReaderBookmarkIntent?
+    @StateObject private var toast = ReaderToastController()
+    @State private var inlineSearch = ReaderInlineSearchState()
+    @State private var showsSearchHighlights = true
     @State private var hasManualZoom = false
     @State private var scrubbing = false
     @State private var thumbnailScrubbing = false
@@ -61,7 +65,8 @@ struct PDFViewerView: View {
                 || scenePhase != .active || voiceOverEnabled
         )
         .readerKeepsScreenAwake(behavior.keepScreenAwake)
-        .readerBookmarks(library: library, bookID: model.selection.id) { bookmarks = $0 }
+        .readerBookmarks(library: library, bookID: model.selection.id, publish: bookmarksDidChange)
+        .readerEndOfBookDetails(model.selection.book) { model.go(to: 0) }
         .readerAnnotationActions(annotations, book: model.selection.book, library: library)
         .opensReaderAnnotation(bookID: model.selection.id, when: model.canNavigate) { model.go(to: $0) }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
@@ -86,17 +91,22 @@ struct PDFViewerView: View {
         .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
             model.autoScroll.setSpeed(speed)
         }
+        .onChange(of: model.session.notice) { _, notice in
+            if notice != nil { pendingBookmark = nil }
+        }
+        .onChange(of: model.search.query) { _, query in
+            if inlineSearch.isPresented, query != inlineSearch.query {
+                inlineSearch.dismiss(clearQuery: true)
+                showsSearchHighlights = false
+            }
+        }
         .onDisappear { model.close() }
         .sheet(item: $sheet, onDismiss: {
-            model.search.reset()
             sheetVisible = false
             keyFocusRevision += 1
         }) { presentation in
             sheetContent(presentation)
-                .readerSheetChrome {
-                    if presentation == .search { model.search.reset() }
-                    sheet = nil
-                }
+                .readerSheetChrome { sheet = nil }
                 .onAppear { sheetVisible = true }
         }
         .alert("읽기 기록", isPresented: Binding(
@@ -130,7 +140,8 @@ struct PDFViewerView: View {
             toggleTTS: { false },
             addBookmark: {
                 guard !readingObstructed, model.canNavigate else { return false }
-                model.addBookmark()
+                let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
+                if !intent.isRemoval { toggleBookmark(intent) }
                 return true
             },
             rightToLeft: { false },
@@ -155,6 +166,23 @@ struct PDFViewerView: View {
                         !nativeKeyFocus.ownsKeys && turnPage(step)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topTrailing) {
+                        if !chrome.isVisible || model.autoScroll.isActive { bookmarkCorner(palette) }
+                    }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 0) {
+                            ReaderToastOverlay(controller: toast)
+                            if !readingObstructed, annotationSelection == nil, !model.autoScroll.isActive {
+                                ReaderInlineSearchBar(
+                                    state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                                    onPrevious: { stepSearch(forward: false) }, onNext: { stepSearch(forward: true) },
+                                    onOpenResults: { present(.search) }, onClose: closeSearch
+                                )
+                                .padding(ReadingSpacing.compact)
+                            }
+                        }
+                        .padding(.bottom, showsBottomChrome ? 0 : footerInset(safeBottom: 0) ?? 0)
+                    }
                 if showsBottomChrome {
                     bottomChrome(palette)
                         .fixedSize(horizontal: false, vertical: true)
@@ -240,10 +268,13 @@ struct PDFViewerView: View {
                 .accessibilityHint("테마와 넘김, 메뉴 표시를 바꿔요.")
                 ReaderMoreMenu(palette: palette, chrome: chrome, actions: moreMenuActions)
             }
-            if hasManualZoom && model.canNavigate {
-                zoomResetPill(palette)
-                    .padding(.trailing, ReadingSpacing.item)
+            HStack(spacing: ReadingSpacing.compact) {
+                if hasManualZoom && model.canNavigate {
+                    zoomResetPill(palette)
+                }
+                if !model.autoScroll.isActive { bookmarkCorner(palette) }
             }
+            .padding(.trailing, ReadingSpacing.item)
             if marginCropMode != .off && model.marginCrop?.mode != marginCropMode && !ReaderPowerPolicy.shared.reduced {
                 ProgressView("PDF 여백을 찾는 중…")
                     .font(.footnote)
@@ -276,14 +307,51 @@ struct PDFViewerView: View {
     }
 
     private var bookmarkToggle: ReaderBookmarkToggle {
-        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: model.canNavigate) { intent in
-            guard model.canNavigate,
-                  let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
-            chrome.noteInteraction()
-            switch action {
-            case .add: model.addBookmark()
-            case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
-            }
+        ReaderBookmarkToggle(
+            position: bookmarkPosition, bookmarks: bookmarks, isEnabled: model.canNavigate && pendingBookmark == nil,
+            perform: toggleBookmark
+        )
+    }
+
+    private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
+        let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
+        return ReaderBookmarkCornerTarget(
+            isEnabled: model.canNavigate && !readingObstructed,
+            isBookmarked: intent.isRemoval, accentColor: palette.accent
+        ) {
+            toggleBookmark(intent)
+        }
+        .disabled(pendingBookmark != nil)
+    }
+
+    private func toggleBookmark(_ intent: ReaderBookmarkIntent) {
+        guard model.canNavigate, pendingBookmark == nil,
+              let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
+        if case .add = action, model.document?.page(at: model.currentPage) == nil { return }
+        chrome.noteInteraction()
+        pendingBookmark = action
+        switch action {
+        case .add: model.addBookmark()
+        case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
+        }
+    }
+
+    private func bookmarksDidChange(_ values: [Bookmark]) {
+        bookmarks = values
+        guard let pendingBookmark else { return }
+        let message: String
+        switch pendingBookmark {
+        case let .add(position):
+            guard values.contains(where: { $0.byteOffset == position }) else { return }
+            message = String(localized: "책갈피 추가됨")
+        case let .remove(id):
+            guard !values.contains(where: { $0.id == id }) else { return }
+            message = String(localized: "책갈피 삭제됨")
+        }
+        self.pendingBookmark = nil
+        ReaderHaptics.play(.bookmarkToggled, enabled: settings.value.comfort.hapticsEnabled)
+        if !voiceOverEnabled || pendingBookmark.isRemoval {
+            toast.show(message, systemImage: pendingBookmark.isRemoval ? "bookmark.slash" : "bookmark.fill")
         }
     }
 
@@ -338,10 +406,10 @@ struct PDFViewerView: View {
         switch presentation {
         case .search:
             if let url = model.document?.documentURL {
-                PDFSearchSheet(controller: model.search, fileURL: url) { hit in
-                    sheet = nil
-                    model.jump(to: hit)
-                }
+                PDFSearchSheet(
+                    controller: model.search, fileURL: url, pick: selectSearchHit,
+                    recordsHistory: !model.selection.book.isSecretVault
+                )
             }
         case .navigation:
             navigationSheet
@@ -350,6 +418,29 @@ struct PDFViewerView: View {
         case .ocrReflow:
             PDFOCRReflowSheet(model: model, settings: settings, library: library)
         }
+    }
+
+    private func selectSearchHit(_ hit: PDFSearchLocation) {
+        guard case let .results(results) = model.search.state,
+              let index = results.hits.firstIndex(where: { $0.location == hit }) else { return }
+        inlineSearch.activate(query: model.search.query, totalMatches: results.hits.count, selectedIndex: index)
+        showsSearchHighlights = true
+        sheet = nil
+        model.jump(to: hit)
+    }
+
+    private func stepSearch(forward: Bool) {
+        guard inlineSearch.query == model.search.query, case let .results(results) = model.search.state else { return }
+        let index = forward ? inlineSearch.stepNext() : inlineSearch.stepPrevious()
+        guard let index, results.hits.indices.contains(index) else { return }
+        chrome.noteInteraction()
+        model.go(to: results.hits[index].location)
+    }
+
+    private func closeSearch() {
+        inlineSearch.dismiss(clearQuery: true)
+        model.search.reset()
+        showsSearchHighlights = false
     }
 
     private var navigationSheet: some View {
@@ -463,6 +554,7 @@ struct PDFViewerView: View {
             cropMode: marginCropMode, preparedCrop: model.marginCrop,
             pageKeys: ReaderNativePageKeys(enabled: { pageKeysEnabled }, canTurn: canTurnPage, turn: turnPage),
             annotations: annotations.entries, clearSelectionRevision: clearSelectionRevision,
+            showsSearchHighlights: showsSearchHighlights,
             onManualZoomChanged: { hasManualZoom = $0 },
             onAnnotationSelection: { annotationSelection = $0 },
             onAnnotationTap: { if !readingObstructed { annotations.edit(id: $0) } },
@@ -471,6 +563,17 @@ struct PDFViewerView: View {
                 if readerTapsEnabled { chrome.toggle() }
             }
         )
+        .mask {
+            Color.white.autoScrollEdgeFade(isActive: model.autoScroll.isActive && settings.value.autoScroll.edgeFadeEnabled)
+        }
+        .overlay { ReaderComfortOverlay(comfort: settings.value.comfort) }
+        .modifier(ReaderEdgeBrightnessGestureModifier(
+            extraDimOpacity: Binding(
+                get: { settings.value.comfort.extraDimOpacity },
+                set: { settings.value.comfort.extraDimOpacity = $0 }
+            ),
+            enabled: settings.value.comfort.edgeBrightnessSwipeEnabled && !readingObstructed && annotationSelection == nil
+        ))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("PDF 읽기")
         .accessibilityAction(named: Text("메뉴 보기")) {
@@ -568,10 +671,51 @@ private struct PDFOutlineList: View {
     let rows: [PDFOutlineRow]
     let jump: (Int) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var filter = ""
+
+    private var term: String { filter.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var shownRows: [PDFOutlineRow] {
+        guard !term.isEmpty else { return rows }
+        return rows.filter { $0.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if rows.count >= 8 { filterField }
+            outlineList
+        }
+    }
+
+    private var filterField: some View {
+        HStack(spacing: ReadingSpacing.compact) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(ReadingColor.muted)
+                .accessibilityHidden(true)
+            TextField("목차에서 찾기", text: $filter)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+            if !filter.isEmpty {
+                Button {
+                    filter = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(ReadingColor.muted)
+                        .frame(width: ReadingSpacing.minTouchTarget, height: ReadingSpacing.minTouchTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("검색어 지우기")
+            }
+        }
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+        .padding(.horizontal, ReadingSpacing.item)
+        .padding(.vertical, ReadingSpacing.tight)
+    }
+
+    private var outlineList: some View {
         let indentStep = dynamicTypeSize.isAccessibilitySize ? ReadingSpacing.compact : ReadingSpacing.item
-        List(rows) { row in
+        return List(shownRows) { row in
             Button {
                 if let page = row.pageIndex { jump(page) }
             } label: {
@@ -616,6 +760,14 @@ private struct PDFOutlineList: View {
                     title: "목차가 없어요",
                     message: "이 PDF에는 목차 정보가 들어 있지 않아요.",
                     systemImage: "list.bullet.indent"
+                )
+                .padding(ReadingSpacing.gutter)
+                .allowsHitTesting(false)
+            } else if shownRows.isEmpty {
+                EmptyState(
+                    title: "일치하는 목차가 없어요",
+                    message: "다른 낱말로 찾아보세요.",
+                    systemImage: "magnifyingglass"
                 )
                 .padding(ReadingSpacing.gutter)
                 .allowsHitTesting(false)
@@ -677,6 +829,7 @@ private struct PDFKitView: UIViewRepresentable {
     let pageKeys: ReaderNativePageKeys
     let annotations: [BookAnnotation]
     let clearSelectionRevision: Int
+    let showsSearchHighlights: Bool
     let onManualZoomChanged: (Bool) -> Void
     let onAnnotationSelection: (PDFLiveReaderSelection?) -> Void
     let onAnnotationTap: (UUID) -> Void
@@ -721,6 +874,7 @@ private struct PDFKitView: UIViewRepresentable {
         context.coordinator.onAnnotationSelection = onAnnotationSelection
         context.coordinator.onAnnotationTap = onAnnotationTap
         context.coordinator.syncAnnotations(annotations, clearRevision: clearSelectionRevision, in: view)
+        context.coordinator.syncSearchHighlight(showsSearchHighlights, in: view)
         context.coordinator.sync(view)
     }
 
@@ -761,6 +915,7 @@ private struct PDFKitView: UIViewRepresentable {
         private var measurementQueued = false
         private var lastPage: PDFPage?
         private var searchSelection: PDFSelection?
+        private var showsSearchHighlights = true
         private var pending: PDFPageRequest?
         private var attempts = 0
         private var settled: PDFPageRequest?
@@ -984,6 +1139,17 @@ private struct PDFKitView: UIViewRepresentable {
             }
         }
 
+        func syncSearchHighlight(_ enabled: Bool, in view: ReaderPDFView) {
+            guard showsSearchHighlights != enabled else { return }
+            showsSearchHighlights = enabled
+            updateSearchHighlight(for: pending ?? settled, in: view)
+        }
+
+        private func updateSearchHighlight(for request: PDFPageRequest?, in view: ReaderPDFView) {
+            view.highlightedSelections = showsSearchHighlights && request?.showsSearchHighlight == true
+                ? searchSelection.map { [$0] } : nil
+        }
+
         private func queueSelectionReport(in view: ReaderPDFView) {
             guard !selectionReportQueued else { return }
             selectionReportQueued = true
@@ -1133,7 +1299,7 @@ private struct PDFKitView: UIViewRepresentable {
             searchSelection = settled.flatMap { request in
                 request.searchRange.flatMap { document.page(at: request.index)?.selection(for: $0) }
             }
-            view.highlightedSelections = settled?.showsSearchHighlight == true ? searchSelection.map { [$0] } : nil
+            updateSearchHighlight(for: settled, in: view)
             if let selection { view.setCurrentSelection(selection, animate: false) }
 
             let box = replacement.bounds(for: view.displayBox)
@@ -1264,7 +1430,7 @@ private struct PDFKitView: UIViewRepresentable {
                 pending = request
                 attempts = 0
                 searchSelection = request.searchRange.flatMap { page.selection(for: $0) }
-                view.highlightedSelections = request.showsSearchHighlight ? searchSelection.map { [$0] } : nil
+                updateSearchHighlight(for: request, in: view)
             } else if lands(on: page, in: view, document: document) {
                 finish(request, landed: true, in: view, document: document)
                 return

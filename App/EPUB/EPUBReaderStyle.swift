@@ -56,9 +56,15 @@ struct EPUBReaderStyle: Equatable {
     let customFontFamily: String?
     let layout: EPUBPageLayout
     let colors: EPUBReaderColors
+    let respectPublisherStyle: Bool
+    let darkModeImageMode: ViewerSettings.EPUBDarkImageMode
+    let footnotePopupEnabled: Bool
+    let pinchFontSizeEnabled: Bool
 
     func differsOnlyInColors(from other: EPUBReaderStyle) -> Bool {
         css == other.css && customFontFamily == other.customFontFamily && layout == other.layout
+            && respectPublisherStyle == other.respectPublisherStyle && darkModeImageMode == other.darkModeImageMode
+            && footnotePopupEnabled == other.footnotePopupEnabled
     }
 
     private struct Inputs: Equatable {
@@ -68,17 +74,25 @@ struct EPUBReaderStyle: Equatable {
         let reducedPower: Bool
         let importedFontID: UUID?
         let colors: EPUBReaderColors
+        let respectPublisherStyle: Bool
+        let darkModeImageMode: ViewerSettings.EPUBDarkImageMode
+        let footnotePopupEnabled: Bool
     }
 
     @MainActor private static var last: (inputs: Inputs, style: EPUBReaderStyle)?
 
     @MainActor
-    init(settings: ViewerSettings, textScale: Double, reduceMotion: Bool) {
+    init(
+        settings: ViewerSettings, textScale: Double, reduceMotion: Bool, respectPublisherStyle: Bool,
+        darkModeImageMode: ViewerSettings.EPUBDarkImageMode, footnotePopupEnabled: Bool
+    ) {
         let reducedPower = ReaderPowerPolicy.shared.reduced
         let imported = ReaderFont.importedRecord(for: settings.text.customFontName)
         let inputs = Inputs(
             settings: settings, textScale: textScale, reduceMotion: reduceMotion, reducedPower: reducedPower,
-            importedFontID: imported?.id, colors: EPUBReaderColors(settings.palette)
+            importedFontID: imported?.id, colors: EPUBReaderColors(settings.palette),
+            respectPublisherStyle: respectPublisherStyle, darkModeImageMode: darkModeImageMode,
+            footnotePopupEnabled: footnotePopupEnabled
         )
         if let last = Self.last, last.inputs == inputs {
             self = last.style
@@ -96,12 +110,23 @@ struct EPUBReaderStyle: Equatable {
             allowManualPageTurn: settings.speech.allowManualPageTurn
         )
         colors = inputs.colors
+        self.respectPublisherStyle = respectPublisherStyle
+        self.darkModeImageMode = darkModeImageMode
+        self.footnotePopupEnabled = footnotePopupEnabled
+        pinchFontSizeEnabled = settings.comfort.pinchFontSizeEnabled
         let size = Self.number(max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1)))
+        let writingMode = verticalWriting ? "vertical-rl" : "horizontal-tb"
+        let mediaCSS = Self.mediaCSS(paged: paged, isDark: colors.dark, imageMode: darkModeImageMode)
+        if respectPublisherStyle && settings.epubRenderMode == .richWithImages {
+            customFontFamily = nil
+            css = Self.publisherCSS(size: size, writingMode: writingMode, mediaCSS: mediaCSS, isDark: colors.dark)
+            Self.last = (inputs, self)
+            return
+        }
         let line = Self.number(text.lineHeightMultiple)
         let margin = Self.number(text.horizontalMargin)
         let vertical = Self.number(text.verticalMargin)
         let paragraph = Self.number(text.paragraphSpacing)
-        let writingMode = verticalWriting ? "vertical-rl" : "horizontal-tb"
         let firstMargin = verticalWriting ? "margin-right" : "margin-top"
         let justified = text.alignment == .justified
             ? "body, body p { text-align: justify; } body.tv-text p { text-align: justify !important; }"
@@ -118,7 +143,6 @@ struct EPUBReaderStyle: Equatable {
             + "ruby, rb, rt, label, li, dd, dt, td, blockquote, figcaption, section, article, aside, header, "
             + "footer, main, nav) { font-weight: inherit !important; } "
             + "body :is(b, strong, h1, h2, h3, h4, h5, h6, th) { font-weight: bolder !important; }"
-        let svgPage = paged ? ":root:not(html) { height: 100vh !important; }" : ""
         let hyphens = text.hyphenation ? "body { hyphens: auto; -webkit-hyphens: auto; }" : ""
         let background = "var(--tv-bg)"
         let foreground = "var(--tv-text)"
@@ -158,13 +182,7 @@ struct EPUBReaderStyle: Equatable {
         body a, body a * { color: \(accent) !important; }
         \(families)
         img, svg { max-width: 100% !important; height: auto !important; }
-        :root:not(html) { width: 100vw !important; max-width: 100vw !important; height: auto !important; \
-        background-color: \(background) !important; cursor: zoom-in; }
-        \(svgPage)
-        img, svg, image, a { -webkit-touch-callout: none; }
-        img, svg, image { -webkit-user-select: none; -webkit-user-drag: none; }
-        :root:not(html) { -webkit-touch-callout: none; -webkit-user-select: none; }
-        img { cursor: zoom-in; }
+        \(mediaCSS)
         pre { white-space: pre-wrap !important; }
         table { max-width: 100% !important; }
         ::selection { background-color: \(selection); }
@@ -180,6 +198,57 @@ struct EPUBReaderStyle: Equatable {
         \(hyphens)
         """
         Self.last = (inputs, self)
+    }
+
+    private static func publisherCSS(size: String, writingMode: String, mediaCSS: String, isDark: Bool) -> String {
+        let theme = isDark ? """
+        html, body { background-color: var(--tv-bg) !important; color: var(--tv-text) !important; }
+        body *:not(a):not(code):not(pre):not(mark) { color: inherit !important; }
+        body *:not(mark):not(img):not(svg) { background-color: transparent !important; background-image: none !important; }
+        body a:any-link, body a:any-link * { color: var(--tv-accent) !important; }
+        body pre, body code { color: inherit !important; }
+        """ : """
+        :where(html) { background-color: var(--tv-bg); }
+        :where(body) { color: var(--tv-text); }
+        :where(body a:any-link) { color: var(--tv-accent); }
+        """
+        return """
+        html { -webkit-text-size-adjust: 100%; font-size: \(size)px !important; touch-action: manipulation; }
+        html, body { writing-mode: \(writingMode) !important; -webkit-writing-mode: \(writingMode) !important; }
+        \(theme)
+        ::selection { background-color: var(--tv-highlight); }
+        \(mediaCSS)
+        """
+    }
+
+    private static func mediaCSS(paged: Bool, isDark: Bool, imageMode: ViewerSettings.EPUBDarkImageMode) -> String {
+        let svgPage = paged ? ":root:not(html) { height: 100vh !important; }" : ""
+        return """
+        :root:not(html) { width: 100vw !important; max-width: 100vw !important; height: auto !important; \
+        background-color: var(--tv-bg) !important; cursor: zoom-in; }
+        \(svgPage)
+        img, svg, image, a { -webkit-touch-callout: none; }
+        img, svg, image { -webkit-user-select: none; -webkit-user-drag: none; }
+        :root:not(html) { -webkit-touch-callout: none; -webkit-user-select: none; }
+        img { cursor: zoom-in; }
+        \(darkImageCSS(isDark: isDark, mode: imageMode))
+        """
+    }
+
+    private static func darkImageCSS(isDark: Bool, mode: ViewerSettings.EPUBDarkImageMode) -> String {
+        guard isDark else { return "" }
+        switch mode {
+        case .original:
+            return ""
+        case .dimmed:
+            return "img, svg:not(:root) { filter: brightness(0.78) contrast(1.04) !important; }"
+        case .invertDiagrams:
+            return """
+            img, svg:not(:root):has(image) { filter: brightness(0.80) contrast(1.05) !important; }
+            svg:not(:root):not(:has(image)), img:is(.diagram, .formula, .math, [role="math"], [epub\\:type~="math"]), \
+            :is(.diagram, .formula, .math, math, [role="math"]) img { filter: invert(0.88) hue-rotate(180deg) !important; }
+            """
+        }
     }
 
     private static func number(_ value: Double) -> String {

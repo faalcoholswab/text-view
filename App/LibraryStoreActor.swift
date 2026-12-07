@@ -1117,6 +1117,35 @@ actor LibraryStoreActor {
         return book.snapshot
     }
 
+    func updateBookMetadata(
+        id: UUID, title: String, author: String?, seriesTitle: String?, seriesIndex: Double?,
+        authorization: VaultAuthorization? = nil
+    ) throws -> Book {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw LibraryStoreError.emptyTitle }
+        if let seriesIndex, !seriesIndex.isFinite || seriesIndex < 0 { throw CocoaError(.formatting) }
+        let book = try require(id)
+        guard book.isSecretVault == (authorization != nil) else { throw LibraryOrganizationError.vaultLocked }
+        try authorization?.check()
+        if book.title != trimmed || book.author != author || book.seriesTitle != seriesTitle || book.seriesIndex != seriesIndex {
+            book.title = trimmed
+            book.author = author
+            book.seriesTitle = seriesTitle
+            book.seriesIndex = seriesIndex
+            try save()
+        }
+        return book.snapshot
+    }
+
+    func clearLastOpened(_ id: UUID) throws {
+        let book = try require(id)
+        guard !book.isSecretVault else { throw LibraryOrganizationError.vaultLocked }
+        if book.lastOpenedAt != nil {
+            book.lastOpenedAt = nil
+            try save()
+        }
+    }
+
     func deleteBook(_ id: UUID) throws {
         let summary = try deleteBooks([id])
         guard summary.deletedCount > 0 else { throw LibraryStoreError.bookNotFound }

@@ -1,3 +1,4 @@
+import Foundation
 import DesignSystem
 import ReaderCore
 import SwiftUI
@@ -10,7 +11,11 @@ struct ReaderNavigationSheet<Contents: View>: View {
     let jumpToBookmark: (Bookmark) -> Void
     let removeBookmark: (UUID) -> Void
     let jumpToAnnotation: (BookAnnotation) -> Void
+    var contentsCount: Int? = nil
+    var bookmarkCount: Int? = nil
+    var annotationCount: Int? = nil
     @ViewBuilder let contents: () -> Contents
+    @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @State private var tab: Tab = .contents
 
     private enum Tab: Hashable { case contents, bookmarks, highlights }
@@ -18,9 +23,9 @@ struct ReaderNavigationSheet<Contents: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("목차·기록", selection: $tab) {
-                Text("목차").tag(Tab.contents)
-                Text("책갈피").tag(Tab.bookmarks)
-                Text("형광펜").tag(Tab.highlights)
+                segmentTitle("목차", count: contentsCount).tag(Tab.contents)
+                segmentTitle("책갈피", count: bookmarkCount).tag(Tab.bookmarks)
+                segmentTitle("형광펜", count: annotationCount).tag(Tab.highlights)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, ReadingSpacing.gutter)
@@ -30,6 +35,15 @@ struct ReaderNavigationSheet<Contents: View>: View {
         }
         .navigationTitle("목차·기록")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: tab) {
+            ReaderHaptics.play(.quickAction, enabled: settings?.value.comfort.hapticsEnabled ?? true)
+        }
+    }
+
+    private func segmentTitle(_ title: LocalizedStringKey, count: Int?) -> Text {
+        let label = Text(title)
+        guard !book.isSecretVault || library.isVaultUnlocked, let count else { return label }
+        return label + Text(verbatim: " \(count.formatted())")
     }
 
     @ViewBuilder

@@ -6,7 +6,7 @@ import ReaderCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct PendingBookDeletion: Identifiable {
+struct PendingBookDeletion: Identifiable {
     let id = UUID()
     let ids: [UUID]
     let title: String?
@@ -18,6 +18,67 @@ private struct PendingBookDeletion: Identifiable {
     var message: String {
         let subject = title.map { String(localized: "‘\($0)’의 ") } ?? ""
         return String(localized: "\(subject)서재 기록과 서재에 복사한 파일이 삭제돼요. 연결된 원본은 남아요. 이 작업은 되돌릴 수 없어요.")
+    }
+}
+
+extension View {
+    func bookDeletionConfirmation(
+        _ pending: Binding<PendingBookDeletion?>, onConfirm: @escaping ([UUID]) -> Void
+    ) -> some View {
+        confirmationDialog(
+            Text(verbatim: pending.wrappedValue?.question ?? String(localized: "책을 삭제할까요?")),
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pending.wrappedValue
+        ) { deletion in
+            Button("삭제", role: .destructive) { onConfirm(deletion.ids) }
+            Button("취소", role: .cancel) {}
+        } message: { deletion in
+            Text(verbatim: deletion.message)
+        }
+    }
+
+    func bookDeletionFeedback(failure: Binding<Bool>, cleanupWarning: Binding<BookDeletionSummary?>) -> some View {
+        alert(
+            "서재에서는 삭제했지만 일부 파일이 남았어요",
+            isPresented: Binding(
+                get: { cleanupWarning.wrappedValue != nil },
+                set: { if !$0 { cleanupWarning.wrappedValue = nil } }
+            )
+        ) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            if let summary = cleanupWarning.wrappedValue {
+                Text(cleanupWarningMessage(for: summary))
+            }
+        }
+        .alert("서재를 변경하지 못했어요", isPresented: failure) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("서재 파일에 접근할 수 있는지 확인한 뒤 다시 시도해 주세요.")
+        }
+    }
+
+    private func cleanupWarningMessage(for summary: BookDeletionSummary) -> String {
+        var sections: [String] = []
+        if !summary.remainingFiles.isEmpty {
+            let preview = summary.remainingFiles.prefix(5).joined(separator: "\n")
+            let more = summary.remainingFiles.count > 5 ? String(localized: "\n그 외 \(summary.remainingFiles.count - 5)개") : ""
+            sections.append(String(localized: "남은 책 파일:\n\(preview)\(more)"))
+        }
+        if !summary.remainingCovers.isEmpty {
+            let preview = summary.remainingCovers.prefix(5).joined(separator: "\n")
+            let more = summary.remainingCovers.count > 5 ? String(localized: "\n그 외 \(summary.remainingCovers.count - 5)개") : ""
+            sections.append(String(localized: "남은 표지 파일:\n\(preview)\(more)"))
+        }
+        let detail = sections.joined(separator: "\n\n")
+        let recoveryHint = summary.remainingFiles.isEmpty
+            ? String(localized: "남은 표지 파일은 다음 서재 정리 때 다시 삭제를 시도해요.")
+            : String(localized: "남은 책 파일은 ‘복구할 수 있는 파일’에 표시될 수 있어요.")
+        return String(localized: "서재 기록과 읽기 위치, 책갈피는 삭제되었지만 일부 파일이 기기에 남아 있어요.\n\n\(detail)\n\n\(recoveryHint)")
     }
 }
 
@@ -90,6 +151,7 @@ struct LibraryView: View {
     @State private var isDeletingBulk = false
     @State private var renamingBook: Book?
     @State private var pendingDeletion: PendingBookDeletion?
+    @State private var collapsedSeries: Set<String> = []
 
     init(
         library: LibrarySession, isPickingFiles: Bool, isImporting: Bool,
@@ -161,9 +223,10 @@ struct LibraryView: View {
         let filtered = filteredCatalog()
         let allVisibleSelected = !filtered.visibleIDs.isEmpty && filtered.visibleIDs.isSubset(of: selectedBookIDs)
 
-        return singleDeleteConfirmation(organizationPresentation(
+        return organizationPresentation(
             libraryBodyWithSheets(filtered: filtered, allVisibleSelected: allVisibleSelected)
-        ))
+        )
+            .bookDeletionConfirmation($pendingDeletion, onConfirm: delete)
             .confirmationDialog(
                 Text("\(frozenBulkDeleteIDs.count)권을 서재에서 삭제할까요?"),
                 isPresented: $showBulkDeleteConfirmation,
@@ -185,24 +248,7 @@ struct LibraryView: View {
             } message: {
                 Text("표시된 목록이 바뀌어 선택한 책을 다시 확인해야 해요. 목록을 확인한 뒤 다시 삭제해 주세요.")
             }
-            .alert(
-                "서재에서는 삭제했지만 일부 파일이 남았어요",
-                isPresented: Binding(
-                    get: { deleteCleanupWarning != nil },
-                    set: { if !$0 { deleteCleanupWarning = nil } }
-                )
-            ) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                if let summary = deleteCleanupWarning {
-                    Text(cleanupWarningMessage(for: summary))
-                }
-            }
-            .alert("서재를 변경하지 못했어요", isPresented: $deleteFailure) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text("서재 파일에 접근할 수 있는지 확인한 뒤 다시 시도해 주세요.")
-            }
+            .bookDeletionFeedback(failure: $deleteFailure, cleanupWarning: $deleteCleanupWarning)
             .alert("파일을 복구하지 못했어요", isPresented: Binding(
                 get: { recoveryFailure != nil },
                 set: { if !$0 { recoveryFailure = nil } }
@@ -283,6 +329,7 @@ struct LibraryView: View {
                 recordCount: scopedCatalog.count,
                 visible: filtered.visible,
                 seriesRows: filtered.seriesRows,
+                collapsedSeries: $collapsedSeries,
                 formatCounts: filtered.formatCounts,
                 activeFormat: filtered.effectiveFormat,
                 search: search,
@@ -301,6 +348,8 @@ struct LibraryView: View {
                 onPickFiles: pickFiles,
                 onClearSearch: { search = "" },
                 onClearFormatFilter: { setFormatFilter(nil) },
+                canActOnBook: canActOnBook,
+                organizationActions: singleBookOrganizationActions,
                 organizationHeader: listOrganizationHeader(
                     isSelecting: isSelecting, hidesSubfolders: !search.isEmpty, folderBookCounts: filtered.folderBookCounts
                 ),
@@ -594,8 +643,115 @@ struct LibraryView: View {
     }
 
     private func beginRename(_ book: Book) {
-        guard library.canWrite, !isSelecting, !isDeletingBulk else { return }
+        guard canActOnBook(book) else { return }
         renamingBook = book
+    }
+
+    private func canActOnBook(_ book: Book) -> Bool {
+        library.canWrite && !isSelecting && !isDeletingBulk && scope.includes(book)
+            && scopedCatalog.contains { $0.id == book.id }
+    }
+
+    @ViewBuilder
+    private func singleBookOrganizationActions(_ book: Book) -> some View {
+        let ids: Set<UUID> = [book.id]
+        if book.folderID != nil || !library.folders.isEmpty {
+            Menu {
+                if book.folderID != nil {
+                    Button("폴더에서 빼기", systemImage: "folder") {
+                        runSingleBookOrganizationWrite(book) { try await library.moveBooks(ids, toFolder: nil) }
+                    }
+                }
+                let tree = LibraryOrganizer.FolderTree(library.folders)
+                let destinations = library.folders.map { folder in
+                    (id: folder.id, path: tree.breadcrumb(for: folder.id).map(\.name).joined(separator: " / "))
+                }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                ForEach(destinations, id: \.id) { destination in
+                    Button {
+                        runSingleBookOrganizationWrite(book) { try await library.moveBooks(ids, toFolder: destination.id) }
+                    } label: {
+                        membershipLabel(destination.path, included: book.folderID == destination.id)
+                    }
+                    .disabled(book.folderID == destination.id)
+                }
+            } label: {
+                Label("폴더로 옮기기", systemImage: "folder")
+            }
+        }
+        if !library.tags.isEmpty {
+            Menu {
+                ForEach(library.tags) { tag in
+                    let assigned = book.tagIDs.contains(tag.id)
+                    Button {
+                        runSingleBookOrganizationWrite(book) { try await library.setTag(tag.id, on: ids, assigned: !assigned) }
+                    } label: {
+                        membershipLabel(tag.name, included: assigned)
+                    }
+                }
+            } label: {
+                Label("태그", systemImage: "tag")
+            }
+        }
+        if !library.collections.isEmpty {
+            Menu {
+                ForEach(library.collections) { collection in
+                    let included = collection.bookIDs.contains(book.id)
+                    Button {
+                        runSingleBookOrganizationWrite(book) {
+                            try await library.setCollectionMembership(collection.id, on: ids, included: !included)
+                        }
+                    } label: {
+                        membershipLabel(collection.name, included: included)
+                    }
+                }
+            } label: {
+                Label("모음집", systemImage: "square.stack")
+            }
+        }
+        if scope == .vaultUnlocked {
+            Button("일반 서재로 옮기기", systemImage: "lock.open") {
+                runSingleBookOrganizationWrite(book) { try await library.moveBooksToVault(ids, intoVault: false) }
+            }
+        } else {
+            Button {
+                guard canActOnBook(book), !organization.isWriting else { return }
+                pro.run(.secretVault) {
+                    if book.storageMode == .linked {
+                        organization.message = LibraryOrganizationError.linkedCannotEnterVault.localizedDescription
+                    } else if privacyLock.isEnabled {
+                        organization.vaultRequest = VaultRequest(bookIDs: ids)
+                    } else {
+                        showsPrivacyLockSettings = true
+                    }
+                }
+            } label: {
+                ProMenuLabel("비밀 서재로 옮기기", systemImage: "lock", locked: pro.isLocked(.secretVault))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func membershipLabel(_ name: String, included: Bool) -> some View {
+        if included {
+            Label(name, systemImage: "checkmark")
+        } else {
+            Text(name)
+        }
+    }
+
+    private func runSingleBookOrganizationWrite(_ book: Book, _ operation: @escaping @MainActor () async throws -> Void) {
+        guard canActOnBook(book), !organization.isWriting else { return }
+        organization.isWriting = true
+        Task {
+            defer { organization.isWriting = false }
+            guard canActOnBook(book) else { return }
+            do {
+                try await operation()
+            } catch is CancellationError {
+            } catch {
+                if !book.isSecretVault || library.isVaultUnlocked { organization.message = error.localizedDescription }
+            }
+        }
     }
 
     private struct ReplacementRequest: Equatable {
@@ -673,6 +829,7 @@ struct LibraryView: View {
         organization.inVault = false
         organization.resetFilters()
         search = ""
+        collapsedSeries.removeAll()
         renamingBook = nil
         pendingDeletion = nil
         showBulkDeleteConfirmation = false
@@ -723,27 +880,6 @@ struct LibraryView: View {
         pendingDeletion = PendingBookDeletion(ids: unique, title: title)
     }
 
-    private func singleDeleteConfirmation<Content: View>(_ content: Content) -> some View {
-        content.confirmationDialog(
-            Text(verbatim: pendingDeletion?.question ?? String(localized: "책을 삭제할까요?")),
-            isPresented: Binding(
-                get: { pendingDeletion != nil },
-                set: { if !$0 { pendingDeletion = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDeletion
-        ) { pending in
-            Button(role: .destructive) {
-                delete(pending.ids)
-            } label: {
-                Text("삭제")
-            }
-            Button("취소", role: .cancel) {}
-        } message: { pending in
-            Text(verbatim: pending.message)
-        }
-    }
-
     private func delete(_ ids: [UUID]) {
         let targetIDs = Set(ids)
         let wasVault = scope == .vaultUnlocked
@@ -760,25 +896,6 @@ struct LibraryView: View {
             }
             await library.refreshInventory()
         }
-    }
-
-    private func cleanupWarningMessage(for summary: BookDeletionSummary) -> String {
-        var sections: [String] = []
-        if !summary.remainingFiles.isEmpty {
-            let preview = summary.remainingFiles.prefix(5).joined(separator: "\n")
-            let more = summary.remainingFiles.count > 5 ? String(localized: "\n그 외 \(summary.remainingFiles.count - 5)개") : ""
-            sections.append(String(localized: "남은 책 파일:\n\(preview)\(more)"))
-        }
-        if !summary.remainingCovers.isEmpty {
-            let preview = summary.remainingCovers.prefix(5).joined(separator: "\n")
-            let more = summary.remainingCovers.count > 5 ? String(localized: "\n그 외 \(summary.remainingCovers.count - 5)개") : ""
-            sections.append(String(localized: "남은 표지 파일:\n\(preview)\(more)"))
-        }
-        let detail = sections.joined(separator: "\n\n")
-        let recoveryHint = summary.remainingFiles.isEmpty
-            ? String(localized: "남은 표지 파일은 다음 서재 정리 때 다시 삭제를 시도해요.")
-            : String(localized: "남은 책 파일은 ‘복구할 수 있는 파일’에 표시될 수 있어요.")
-        return String(localized: "서재 기록과 읽기 위치, 책갈피는 삭제되었지만 일부 파일이 기기에 남아 있어요.\n\n\(detail)\n\n\(recoveryHint)")
     }
 
     private func recover(_ book: Book) {

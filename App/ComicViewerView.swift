@@ -15,10 +15,14 @@ struct ComicViewerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var chrome = ReaderChromeController()
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
     @State private var bookmarks: [Bookmark] = []
+    @State private var pendingBookmark: ReaderBookmarkIntent?
+    @State private var brightnessPercent: Int?
+    @StateObject private var toast = ReaderToastController()
     @State private var isScrubbing = false
     @State private var keyFocusRevision = 0
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
@@ -62,9 +66,15 @@ struct ComicViewerView: View {
         }
         .background {
             if let bookID = model.bookmarkBookID {
-                Color.clear.readerBookmarks(library: library, bookID: bookID) { bookmarks = $0 }
+                Color.clear.readerBookmarks(library: library, bookID: bookID, publish: updateBookmarks)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
+                if let book = library.publicGrid.rows.first(where: { $0.id == bookID })?.book
+                    ?? library.vaultCatalog.first(where: { $0.id == bookID })?.book {
+                    Color.clear.readerEndOfBookDetails(book) { model.go(to: 0) }
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
@@ -82,6 +92,12 @@ struct ComicViewerView: View {
         }
         .onChange(of: model.hasVisibleDecodeFailure) { _, failed in
             if failed { chrome.show() }
+        }
+        .onChange(of: model.sessionNotice) { _, notice in
+            if notice != nil { pendingBookmark = nil }
+        }
+        .onChange(of: canAdjustBrightness) { _, enabled in
+            if !enabled { brightnessPercent = nil }
         }
         .onChange(of: ReaderPowerPolicy.shared.assessment) { previous, current in
             if previous.reduced != current.reduced || previous.critical != current.critical {
@@ -150,9 +166,9 @@ struct ComicViewerView: View {
             },
             toggleTTS: { false },
             addBookmark: {
-                guard readerInputEnabled, model.bookmarkBookID != nil else { return false }
-                model.addBookmark()
-                return true
+                let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
+                guard !intent.isRemoval else { return false }
+                return toggleBookmark(intent)
             },
             rightToLeft: { (model.layout ?? settings.value.comic.readingDirection) == .rightToLeft },
             status: {
@@ -178,6 +194,11 @@ struct ComicViewerView: View {
         !readerObstructed && !isScrubbing && model.canNavigate
     }
 
+    private var canAdjustBrightness: Bool {
+        settings.value.comfort.edgeBrightnessSwipeEnabled && readerInputEnabled
+            && !model.isPanLocked && !model.autoScroll.isActive
+    }
+
     private var autoScrollSuspended: Bool {
         chrome.isMoreMenuPresented || autoScrollStartBlocked
     }
@@ -197,6 +218,7 @@ struct ComicViewerView: View {
     ) -> some View {
         ZStack {
             content(palette, comic: comic)
+                .overlay { ReaderComfortOverlay(comfort: settings.value.comfort) }
                 .readerKeyCommands(
                     enabled: readerInputEnabled, focusRevision: keyFocusRevision,
                     direction: model.layout ?? comic.readingDirection
@@ -208,6 +230,24 @@ struct ComicViewerView: View {
                 showsStatusFooter: behavior.showStatusFooter && model.pageCount > 0
             )
         }
+        .overlay(alignment: .topTrailing) {
+            if !chrome.isVisible && !model.autoScroll.isActive && readerInputEnabled && model.bookmarkBookID != nil {
+                bookmarkCorner(palette)
+            }
+        }
+        .overlay(alignment: .top) {
+            if canAdjustBrightness, let brightnessPercent {
+                let percent = (Double(abs(brightnessPercent)) / 100).formatted(.percent)
+                let isExtraDim = settings.value.comfort.extraDimOpacity > 0
+                ReaderFloatingMetricHUD(
+                    systemImage: isExtraDim ? "moon" : "sun.max",
+                    label: isExtraDim ? String(localized: "야간 어둡게 \(percent)") : percent
+                )
+                .padding(ReadingSpacing.gutter)
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: brightnessPercent != nil)
         .overlay(alignment: .bottom) {
             if model.autoScroll.isActive {
                 SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) { speed in
@@ -217,6 +257,7 @@ struct ComicViewerView: View {
                 .padding(.bottom, ReadingSpacing.compact)
             }
         }
+        .overlay { ReaderToastOverlay(controller: toast) }
         .background(palette.background.ignoresSafeArea())
         .tint(palette.accent)
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
@@ -249,6 +290,7 @@ struct ComicViewerView: View {
                 bookmarkToggle
             }
             Button {
+                noteQuickAction()
                 sheet = .settings
             } label: {
                 ReaderTopBarIcon(title: "보기 설정", systemImage: "slider.horizontal.3")
@@ -259,18 +301,59 @@ struct ComicViewerView: View {
     }
 
     private var bookmarkToggle: some View {
-        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: model.canNavigate) { intent in
-            guard model.canNavigate, model.bookmarkBookID != nil,
-                  let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
-            chrome.noteInteraction()
-            switch action {
-            case .add: model.addBookmark()
-            case let .remove(bookmarkID): model.deleteBookmark(bookmarkID)
-            }
+        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: canToggleBookmark) {
+            toggleBookmark($0)
         }
     }
 
     private var bookmarkPosition: UInt64 { UInt64(clamping: model.currentPage) }
+
+    private var canToggleBookmark: Bool {
+        readerInputEnabled && library.canWrite && model.bookmarkBookID != nil && pendingBookmark == nil
+    }
+
+    private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
+        let intent = ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks)
+        return ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
+            toggleBookmark(intent)
+        }
+        .disabled(!canToggleBookmark)
+    }
+
+    @discardableResult
+    private func toggleBookmark(_ intent: ReaderBookmarkIntent) -> Bool {
+        guard canToggleBookmark,
+              let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return false }
+        pendingBookmark = action
+        chrome.noteInteraction()
+        switch action {
+        case .add: model.addBookmark()
+        case let .remove(bookmarkID): model.deleteBookmark(bookmarkID)
+        }
+        return true
+    }
+
+    private func updateBookmarks(_ values: [Bookmark]) {
+        bookmarks = values
+        guard let pendingBookmark else { return }
+        switch pendingBookmark {
+        case let .add(position):
+            guard values.contains(where: { $0.byteOffset == position }) else { return }
+            if !voiceOverEnabled {
+                toast.show(String(localized: "책갈피 추가됨"), systemImage: "bookmark.fill")
+            }
+        case let .remove(id):
+            guard !values.contains(where: { $0.id == id }) else { return }
+            toast.show(String(localized: "책갈피 삭제됨"), systemImage: "bookmark")
+        }
+        self.pendingBookmark = nil
+        ReaderHaptics.play(.bookmarkToggled, enabled: settings.value.comfort.hapticsEnabled)
+    }
+
+    private func noteQuickAction() {
+        chrome.noteInteraction()
+        ReaderHaptics.play(.quickAction, enabled: settings.value.comfort.hapticsEnabled)
+    }
 
     private var moreMenuActions: [ReaderMenuAction] {
         var actions: [ReaderMenuAction] = []
@@ -279,11 +362,12 @@ struct ComicViewerView: View {
                 title: String(localized: "책갈피 목록"), systemImage: "list.bullet",
                 hint: String(localized: "저장한 책갈피를 보고 그 쪽으로 이동해요.")
             ) {
+                noteQuickAction()
                 sheet = .bookmarks
             })
         }
         if model.layout != .vertical {
-            actions.append(ComicPanelZoomAction(model: model, pro: aiPro, interacted: chrome.noteInteraction).menuAction)
+            actions.append(ComicPanelZoomAction(model: model, pro: aiPro, interacted: noteQuickAction).menuAction)
         }
         actions.append(superResolutionAction)
         if model.layout == .vertical {
@@ -295,6 +379,7 @@ struct ComicViewerView: View {
                 guard !model.autoScroll.isActive, !autoScrollSuspended, model.canStartAutoScroll,
                       !ReaderPowerPolicy.shared.critical else { return }
                 pro.run(.smoothAutoScroll) {
+                    ReaderHaptics.play(.quickAction, enabled: settings.value.comfort.hapticsEnabled)
                     model.autoScroll.setSuspended(false)
                     model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
                 }
@@ -310,7 +395,7 @@ struct ComicViewerView: View {
             title: enable ? String(localized: "AI 선명화 켜기") : String(localized: "AI 선명화 끄기"),
             systemImage: "sparkles", isLocked: enable && aiPro.isLocked(.onDeviceAI)
         ) {
-            chrome.noteInteraction()
+            noteQuickAction()
             guard enable else {
                 preferences.value.superResolutionEnabled = false
                 return
@@ -385,7 +470,14 @@ struct ComicViewerView: View {
                     if let layout = model.layout {
                         ComicPager(
                             model: model, viewport: proxy.size, direction: layout, fitMode: comic.fitMode,
-                            revision: model.pagerRevision,
+                            revision: model.pagerRevision, brightness: ComicBrightnessAttachment(
+                                enabled: canAdjustBrightness,
+                                extraDimOpacity: Binding(
+                                    get: { settings.value.comfort.extraDimOpacity },
+                                    set: { settings.value.comfort.extraDimOpacity = $0 }
+                                ),
+                                onPercentChange: { brightnessPercent = $0 }
+                            ),
                             go: go, toggleChrome: toggleChrome,
                             tapped: { location, allowsPageTurn in
                                 handleTap(location, viewport: proxy.size, direction: layout, allowsPageTurn: allowsPageTurn)
@@ -473,6 +565,7 @@ private struct ComicPager: View {
     let direction: ComicReadingDirection
     let fitMode: ComicFitMode
     let revision: Int
+    let brightness: ComicBrightnessAttachment
     let go: (Int) -> Void
     let toggleChrome: () -> Void
     let tapped: (CGPoint, Bool) -> Void
@@ -493,6 +586,7 @@ private struct ComicPager: View {
                 .frame(minHeight: viewport.height, alignment: .top)
                 .background { verticalBlankArea }
                 .background { SmoothAutoScrollAttachment(controller: model.autoScroll) }
+                .background { brightness }
             }
             .coordinateSpace(.named(Self.scrollSpace))
             .scrollPosition(id: position, anchor: .top)
@@ -509,6 +603,7 @@ private struct ComicPager: View {
                         }
                     }
                     .scrollTargetLayout()
+                    .background { brightness }
                 }
                 .coordinateSpace(.named(Self.scrollSpace))
                 .scrollTargetBehavior(.paging)
@@ -588,6 +683,99 @@ private struct ComicPager: View {
             }
         }
         .onDisappear { [revision] in model.pageFrame(index, frame: nil, revision: revision) }
+    }
+}
+
+@MainActor
+private struct ComicBrightnessAttachment: UIViewRepresentable {
+    let enabled: Bool
+    let extraDimOpacity: Binding<Double>
+    let onPercentChange: (Int?) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(configuration: self) }
+    func updateUIView(_ view: Probe, context: Context) { view.update(self) }
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.disconnect() }
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        private var configuration: ComicBrightnessAttachment
+        private var session: (screen: UIScreen, brightness: Double, extraDim: Double)?
+        private lazy var pan: UIPanGestureRecognizer = {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(adjustBrightness(_:)))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            pan.isEnabled = configuration.enabled
+            return pan
+        }()
+
+        init(configuration: ComicBrightnessAttachment) {
+            self.configuration = configuration
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var ancestor = window == nil ? nil : superview
+            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+            guard pan.view !== ancestor else { return }
+            disconnect()
+            ancestor?.addGestureRecognizer(pan)
+        }
+
+        func update(_ configuration: ComicBrightnessAttachment) {
+            self.configuration = configuration
+            if !configuration.enabled { session = nil }
+            pan.isEnabled = configuration.enabled
+        }
+
+        func disconnect() {
+            session = nil
+            pan.view?.removeGestureRecognizer(pan)
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let surface = pan.view, let screen = surface.window?.windowScene?.screen else { return false }
+            let translation = pan.translation(in: surface)
+            let velocity = pan.velocity(in: surface)
+            let startX = pan.location(in: surface).x - translation.x - surface.bounds.minX
+            guard abs(velocity.y) > abs(velocity.x),
+                  EdgeSwipeBrightnessMath.isInLeftEdgeZone(x: Double(startX), width: Double(surface.bounds.width)) else {
+                return false
+            }
+            session = (screen, Double(screen.brightness), configuration.extraDimOpacity.wrappedValue)
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer === (pan.view as? UIScrollView)?.panGestureRecognizer
+        }
+
+        @objc private func adjustBrightness(_ gesture: UIPanGestureRecognizer) {
+            guard let session, let surface = gesture.view else { return }
+            switch gesture.state {
+            case .began, .changed:
+                let result = EdgeSwipeBrightnessMath.adjustedBrightness(
+                    startBrightness: session.brightness, startExtraDim: session.extraDim,
+                    verticalDelta: Double(gesture.translation(in: surface).y), containerHeight: Double(surface.bounds.height)
+                )
+                if session.screen.brightness != CGFloat(result.brightness) {
+                    session.screen.brightness = CGFloat(result.brightness)
+                }
+                if configuration.extraDimOpacity.wrappedValue != result.extraDim {
+                    configuration.extraDimOpacity.wrappedValue = result.extraDim
+                }
+                configuration.onPercentChange(result.displayPercent)
+            case .ended, .cancelled, .failed:
+                self.session = nil
+                configuration.onPercentChange(nil)
+            default:
+                break
+            }
+        }
     }
 }
 

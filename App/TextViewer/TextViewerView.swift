@@ -1,4 +1,6 @@
+import CoreGraphics
 import DesignSystem
+import Foundation
 import MonetizationKit
 import ReaderCore
 import SwiftUI
@@ -24,8 +26,20 @@ struct TextViewerView: View {
     @State private var hudHeights = TextReaderHUDHeights()
     @State private var textInteraction = false
     @State private var sheet: Sheet?
+    @State private var pendingSearchQuery: String?
     @State private var sheetVisible = false
+    @State private var opensFullSettings = false
+    @State private var showsReplacementRules = false
     @State private var bookmarks: [Bookmark] = []
+    @State private var pendingBookmark: ReaderBookmarkIntent?
+    @StateObject private var toast = ReaderToastController()
+    @State private var inlineSearch = ReaderInlineSearchState()
+    @State private var paceEstimator = ReadingPaceEstimator(unit: .pages)
+    @State private var paceAnchor: (page: Int, time: ContinuousClock.Instant)?
+    @State private var samplingPageTurn = false
+    @GestureState private var pinching = false
+    @State private var pinchBaseSize: Double?
+    @State private var pendingTap: (point: CGPoint, task: Task<Void, Never>)?
     @State private var keyFocusRevision = 0
     @State private var scrubbing = false
     @State private var annotations = ReaderAnnotations()
@@ -38,7 +52,7 @@ struct TextViewerView: View {
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
-        case navigation, settings, search
+        case navigation, quickSettings, settings, search, ttsPronunciation
         var id: String { rawValue }
     }
 
@@ -70,6 +84,13 @@ struct TextViewerView: View {
     }
     private var verticalWriting: Bool { settings.value.text.writingDirection == .vertical }
     private var pagedReading: Bool { TextReaderSettingsObservers.readingMode(settings.value) == .paged }
+    private var chapters: [TextChapter] {
+        if case let .ready(chapters) = model.contents { return chapters }
+        return []
+    }
+    private var brightnessSwipeEnabled: Bool {
+        settings.value.comfort.edgeBrightnessSwipeEnabled && !hasPresentation && !scrubbing && !textInteraction
+    }
     private var showsAutoScroll: Bool { !pagedReading || verticalWriting }
     private var autoScrollSuspended: Bool {
         chrome.isMoreMenuPresented || autoScrollStartBlocked
@@ -91,62 +112,10 @@ struct TextViewerView: View {
 
     var body: some View {
         let palette = settings.value.palette
-        readerSurface(palette)
-            .background(palette.background.ignoresSafeArea())
-            .tint(palette.accent)
-            .preferredColorScheme(palette.isDark ? .dark : .light)
-            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
-            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
-            .readerBookmarks(library: library, bookID: model.selection.id) { bookmarks = $0 }
-            .readerAnnotationActions(annotations, book: model.selection.book, library: library)
-            .opensReaderAnnotation(bookID: model.selection.id, when: model.canNavigate, jump: jumpToAnnotation)
-            .task {
-                if !Task.isCancelled {
-                    model.start(
-                        mode: TextReaderSettingsObservers.readingMode(settings.value),
-                        lineBreakMode: settings.value.text.lineBreakMode,
-                        detectsChapters: settings.value.text.autoDetectTextChapters,
-                        vertical: verticalWriting
-                    )
-                }
-            }
-            .modifier(TextReaderSettingsObservers(settings: settings, model: model))
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .inactive || phase == .background { model.flushProgress() }
-            }
-            .onChange(of: ReaderPowerPolicy.shared.reduced) { _, reduced in
-                if reduced { model.cancelAdjacentWindowPrefetch() }
-            }
-            // Vertical page dwell has no display-link tick to notice thermal changes.
-            .onChange(of: ReaderPowerPolicy.shared.critical) { _, critical in
-                if critical { stopAutoScroll() }
-            }
-            .onChange(of: model.loadError) { _, error in
-                if error != nil { stopAutoScroll(); chrome.show() }
-            }
-            .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
-                model.autoScroll.setSuspended(suspended)
-                if !suspended { resumeAutoScrollAfterWindow() }
-            }
-            .onChange(of: model.autoScroll.attachmentID) { _, _ in resumeAutoScrollAfterWindow() }
-            .onChange(of: showsAutoScroll) { _, enabled in if !enabled { stopAutoScroll() } }
-            .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in model.autoScroll.setSpeed(speed) }
-            .onChange(of: model.displayID) { _, _ in textInteraction = false }
-            .onChange(of: voiceOverEnabled) { _, enabled in if enabled { chrome.show() } }
-            .onDisappear {
-                viewport.outgoingPage = nil
-                model.close()
-            }
-            .sheet(item: $sheet, onDismiss: {
-                model.search.reset()
-                sheetVisible = false
-                keyFocusRevision += 1
-            }) { presentation in
+        configuredReader(palette)
+            .readerEndOfBookDetails(model.selection.book) { model.jump(to: 0, remembersOrigin: false) }
+            .sheet(item: $sheet, onDismiss: dismissSheet) { presentation in
                 sheetContent(presentation)
-                    .readerSheetChrome {
-                        if presentation == .search { model.search.reset() }
-                        sheet = nil
-                    }
                     .onAppear { sheetVisible = true }
             }
             .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
@@ -193,21 +162,162 @@ struct TextViewerView: View {
             }
     }
 
+    private func configuredReader(_ palette: ReaderPalette) -> some View {
+        readerSurface(palette)
+            .background(palette.background.ignoresSafeArea())
+            .tint(palette.accent)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+            .readerBookmarks(library: library, bookID: model.selection.id, publish: updateBookmarks)
+            .readerAnnotationActions(annotations, book: model.selection.book, library: library)
+            .opensReaderAnnotation(bookID: model.selection.id, when: model.canNavigate, jump: jumpToAnnotation)
+            .task {
+                if !Task.isCancelled {
+                    model.start(
+                        mode: TextReaderSettingsObservers.readingMode(settings.value),
+                        lineBreakMode: settings.value.text.lineBreakMode,
+                        cleanup: TextReaderCleanup(settings.value.textCleanup),
+                        detectsChapters: settings.value.text.autoDetectTextChapters,
+                        vertical: verticalWriting
+                    )
+                }
+            }
+            .modifier(TextReaderSettingsObservers(settings: settings, model: model))
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    paceAnchor = nil
+                    samplingPageTurn = false
+                    cancelPendingTap()
+                    model.flushProgress()
+                } else if let page = model.pagePosition {
+                    updatePace(page)
+                }
+            }
+            .onChange(of: model.pagePosition, initial: true) { _, page in updatePace(page) }
+            .onChange(of: settings.value.text.fontSize) { _, _ in
+                paceEstimator = ReadingPaceEstimator(unit: .pages)
+                paceAnchor = nil
+                samplingPageTurn = false
+            }
+            .onChange(of: hasPresentation) { _, presented in
+                paceAnchor = nil
+                samplingPageTurn = false
+                if presented { cancelPendingTap() }
+                else if let page = model.pagePosition { updatePace(page) }
+            }
+            .onChange(of: model.notice) { _, notice in if notice != nil { pendingBookmark = nil } }
+            .onChange(of: model.searchFileURL) { oldURL, _ in
+                if oldURL != nil { closeInlineSearch() }
+            }
+            .onChange(of: settings.value.comfort.doubleTapForPrevious) { _, _ in cancelPendingTap() }
+            .onChange(of: ReaderPowerPolicy.shared.reduced) { _, reduced in
+                if reduced { model.cancelAdjacentWindowPrefetch() }
+            }
+            // Vertical page dwell has no display-link tick to notice thermal changes.
+            .onChange(of: ReaderPowerPolicy.shared.critical) { _, critical in
+                if critical { stopAutoScroll() }
+            }
+            .onChange(of: model.loadError) { _, error in
+                if error != nil { stopAutoScroll(); chrome.show() }
+            }
+            .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+                model.autoScroll.setSuspended(suspended)
+                if !suspended { resumeAutoScrollAfterWindow() }
+            }
+            .onChange(of: model.autoScroll.attachmentID) { _, _ in resumeAutoScrollAfterWindow() }
+            .onChange(of: showsAutoScroll) { _, enabled in if !enabled { stopAutoScroll() } }
+            .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in model.autoScroll.setSpeed(speed) }
+            .onChange(of: model.displayID) { _, _ in
+                textInteraction = false
+                cancelPendingTap()
+            }
+            .onChange(of: voiceOverEnabled) { _, enabled in if enabled { chrome.show() } }
+            .onDisappear {
+                cancelPendingTap()
+                viewport.outgoingPage = nil
+                model.close()
+            }
+    }
+
+    private func dismissSheet() {
+        switch model.search.state {
+        case .results where inlineSearch.isActive && inlineSearch.query == model.search.query: break
+        default: closeInlineSearch()
+        }
+        pendingSearchQuery = nil
+        sheetVisible = false
+        keyFocusRevision += 1
+        if opensFullSettings {
+            opensFullSettings = false
+            sheet = .settings
+        }
+    }
+
     @ViewBuilder
     private func sheetContent(_ presentation: Sheet) -> some View {
         switch presentation {
         case .navigation:
-            navigationSheet
+            navigationSheet.readerSheetChrome { sheet = nil }
         case .search:
             if let url = model.searchFileURL {
-                TextSearchSheet(controller: model.search, fileURL: url, encoding: model.detectedEncoding) { offset in
+                TextSearchSheet(
+                    controller: model.search, fileURL: url, encoding: model.detectedEncoding,
+                    keepResultsOnSelect: true, onSelectMatchIndex: activateInlineSearch,
+                    recordsHistory: !model.selection.book.isSecretVault, initialQuery: pendingSearchQuery
+                ) { offset in
                     sheet = nil
                     model.jump(to: offset)
                 }
+                .readerSheetChrome { sheet = nil }
             }
+        case .quickSettings:
+            quickSettingsSheet
         case .settings:
-            settingsSheet
+            settingsSheet.readerSheetChrome { sheet = nil }
+        case .ttsPronunciation:
+            TTSPronunciationSheet(speech: Binding(
+                get: { settings.value.speech },
+                set: { settings.value.speech = $0 }
+            ))
         }
+    }
+
+    private var quickSettingsSheet: some View {
+        ReaderQuickSettingsSheet(
+            settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+            mode: .text,
+            onOpenAllSettings: {
+                opensFullSettings = true
+                sheet = nil
+            },
+            onOpenReplacementRules: { showsReplacementRules = true },
+            onInteraction: { playHaptic(.quickAction) }
+        )
+        .sheet(isPresented: $showsReplacementRules) {
+            TextReplacementRulesSheet(rules: Binding(
+                get: { settings.value.textCleanup.replacementRules },
+                set: { settings.value.textCleanup.replacementRules = $0 }
+            ))
+        }
+    }
+
+    private func activateInlineSearch(at index: Int) {
+        guard case let .results(results) = model.search.state else { return }
+        playHaptic(.quickAction)
+        inlineSearch.activate(query: model.search.query, totalMatches: results.hits.count, selectedIndex: index)
+    }
+
+    private func stepInlineSearch(forward: Bool) {
+        guard model.canNavigate, case let .results(results) = model.search.state else { return }
+        let index = forward ? inlineSearch.stepNext() : inlineSearch.stepPrevious()
+        guard let index, results.hits.indices.contains(index) else { return }
+        model.jump(to: results.hits[index].location, remembersOrigin: false)
+    }
+
+    private func closeInlineSearch() {
+        inlineSearch.dismiss(clearQuery: true)
+        model.search.reset()
     }
 
     private var navigationSheet: some View {
@@ -228,6 +338,7 @@ struct TextViewerView: View {
                 slowRules: model.slowChapterRules, refreshing: model.isRefreshingContents
             ) { offset in
                 sheet = nil
+                playHaptic(.chapterBoundary)
                 model.jump(to: offset)
             }
         }
@@ -321,6 +432,26 @@ struct TextViewerView: View {
                     .padding(.top, frame.top)
                     .padding(.bottom, frame.bottom)
                     .background { tapSurface(in: frame.screen) }
+                    .overlay { ReaderComfortOverlay(comfort: settings.value.comfort) }
+                    .modifier(ReaderEdgeBrightnessGestureModifier(
+                        extraDimOpacity: Binding(
+                            get: { settings.value.comfort.extraDimOpacity },
+                            set: { settings.value.comfort.extraDimOpacity = $0 }
+                        ),
+                        enabled: brightnessSwipeEnabled
+                    ))
+                    .simultaneousGesture(
+                        fontPinch, including: settings.value.comfort.pinchFontSizeEnabled ? .all : .none
+                    )
+                    .overlay {
+                        if pinchBaseSize != nil {
+                            ReaderFloatingMetricHUD(
+                                systemImage: "textformat.size",
+                                label: "\(Int(settings.value.text.fontSize)) pt"
+                            )
+                        }
+                    }
+                    .onChange(of: pinching) { _, active in if !active { pinchBaseSize = nil } }
                     .ignoresSafeArea(.container, edges: .vertical)
                     .coordinateSpace(.named(ReaderSurfaceCoordinateSpace.name))
                 chromeLayer(palette, safeBottom: safe.bottom, speechMaxHeight: frame.hudHeightLimit)
@@ -328,14 +459,26 @@ struct TextViewerView: View {
             .onPreferenceChange(TextReaderHUDHeightKey.self) { [heights = $hudHeights] value in
                 heights.wrappedValue = value
             }
+            .overlay(alignment: .top) {
+                ReaderToastOverlay(controller: toast)
+                    .frame(height: 3 * ReadingSpacing.minTouchTarget)
+            }
         }
         .ignoresSafeArea(.keyboard)
     }
 
     private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat, speechMaxHeight: CGFloat) -> some View {
         let showsTopBar = chrome.isVisible && !model.autoScroll.isActive
+        let hiddenFooterInset = footerEnabled && !chrome.isVisible
+            ? ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
+            : 0
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
+            if !scrubbing && !model.autoScroll.isActive {
+                floatingControls(palette)
+                    .background { if !chrome.isVisible { hudHeight(for: \.floating) } }
+                    .padding(.bottom, hiddenFooterInset)
+            }
             bottomHUD(palette, speechMaxHeight: speechMaxHeight)
         }
         .frame(maxWidth: .infinity)
@@ -343,6 +486,10 @@ struct TextViewerView: View {
             topBar(palette)
                 .background { if showsTopBar { hudHeight(for: \.top) } }
                 .readerTopBarVisibility(showsTopBar)
+        }
+        .overlay(alignment: .topTrailing) {
+            bookmarkCorner(palette)
+                .padding(.top, showsTopBar ? hudHeights.top : 0)
         }
         .overlay(alignment: .bottom) {
             if model.autoScroll.isActive {
@@ -352,13 +499,57 @@ struct TextViewerView: View {
                 .padding(.horizontal, ReadingSpacing.compact)
                 .padding(.bottom, ReadingSpacing.compact)
             } else if footerEnabled && !chrome.isVisible {
-                TextReaderStatusFooter(model: model, paged: pagedReading, palette: palette)
+                TextReaderETAStatusFooter(
+                    model: model, paged: pagedReading, paceEstimator: paceEstimator, palette: palette
+                )
                     .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
                         safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
                     ))
                     .transition(.opacity)
             }
         }
+    }
+
+    private func floatingControls(_ palette: ReaderPalette) -> some View {
+        VStack(spacing: ReadingSpacing.compact) {
+            if inlineSearch.isPresented {
+                ReaderInlineSearchBar(
+                    state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                    onPrevious: { stepInlineSearch(forward: false) },
+                    onNext: { stepInlineSearch(forward: true) },
+                    onOpenResults: { sheet = .search },
+                    onClose: closeInlineSearch
+                )
+                .padding(.bottom, ReadingSpacing.compact)
+            }
+            if !chrome.isVisible && (model.speech.isSpeaking || model.speech.isPaused) {
+                TTSMiniPlayerPill(
+                    isPaused: model.speech.isPaused, rate: model.speech.rate, sleepDeadline: model.speech.sleepDeadline,
+                    palette: palette, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                    onTogglePlayback: {
+                        if model.speech.isPaused { model.speech.resume() }
+                        else { model.speech.pause() }
+                    },
+                    onCycleRate: {
+                        let next = model.speech.rate + TTSReaderController.rateStep
+                        let range = TTSReaderController.rateRange
+                        model.speech.setRate(next > range.upperBound ? range.lowerBound : next)
+                    },
+                    onExpand: { chrome.show() }, onStop: { model.speech.stop() }
+                )
+                .padding(.bottom, ReadingSpacing.compact)
+            }
+            if chrome.isVisible, !hasAutoScroll, let direction = model.jumpReturnDirection {
+                ReaderJumpReturnButton(direction: direction, palette: palette) {
+                    chrome.noteInteraction()
+                    playHaptic(.quickAction)
+                    model.returnFromJump()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, ReadingSpacing.compact)
+            }
+        }
+        .padding(.horizontal, ReadingSpacing.item)
     }
 
     private func topBar(_ palette: ReaderPalette) -> some View {
@@ -383,7 +574,8 @@ struct TextViewerView: View {
                 readAloudButton
             }
             Button {
-                sheet = .settings
+                playHaptic(.quickAction)
+                sheet = .quickSettings
             } label: {
                 ReaderTopBarIcon(title: "보기 설정", systemImage: "textformat.size")
             }
@@ -422,21 +614,58 @@ struct TextViewerView: View {
     }
 
     private var bookmarkToggle: ReaderBookmarkToggle {
-        ReaderBookmarkToggle(
-            position: bookmarkPosition, bookmarks: bookmarks, isEnabled: canToggleBookmark
-        ) { intent in
-            guard canToggleBookmark,
-                  let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks) else { return }
-            chrome.noteInteraction()
-            switch action {
-            case .add: model.addBookmark()
-            case let .remove(bookmarkID): model.deleteBookmark(bookmarkID)
+        ReaderBookmarkToggle(position: bookmarkPosition, bookmarks: bookmarks, isEnabled: canToggleBookmark) {
+            toggleBookmark($0)
+        }
+    }
+
+    @ViewBuilder
+    private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
+        if let position = bookmarkPosition {
+            let intent = ReaderBookmarkIntent(position: position, bookmarks: bookmarks)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
+                    toggleBookmark(intent)
+                }
+                .disabled(!canToggleBookmark || hasPresentation)
+            } else {
+                ReaderBookmarkDogEar(isBookmarked: intent.isRemoval, accentColor: palette.accent)
             }
         }
     }
 
+    private func toggleBookmark(_ intent: ReaderBookmarkIntent) {
+        guard canToggleBookmark, let action = intent.revalidated(currentPosition: bookmarkPosition, bookmarks: bookmarks)
+        else { return }
+        pendingBookmark = action
+        chrome.noteInteraction()
+        playHaptic(.bookmarkToggled)
+        switch action {
+        case .add: model.addBookmark()
+        case let .remove(bookmarkID): model.deleteBookmark(bookmarkID)
+        }
+    }
+
+    private func updateBookmarks(_ values: [Bookmark]) {
+        bookmarks = values
+        guard let pendingBookmark else { return }
+        switch pendingBookmark {
+        case let .add(position):
+            guard values.contains(where: { $0.byteOffset == position }) else { return }
+            toast.show(String(localized: "책갈피 추가됨"), systemImage: "bookmark.fill")
+        case let .remove(bookmarkID):
+            guard !values.contains(where: { $0.id == bookmarkID }) else { return }
+            toast.show(String(localized: "책갈피 삭제됨"), systemImage: "bookmark")
+        }
+        self.pendingBookmark = nil
+    }
+
+    private func playHaptic(_ event: ReaderHaptics.Event) {
+        ReaderHaptics.play(event, enabled: settings.value.comfort.hapticsEnabled)
+    }
+
     private var canToggleBookmark: Bool {
-        model.canNavigate && model.visibleOffset != nil && !model.anchors.isEmpty
+        pendingBookmark == nil && model.canNavigate && model.visibleOffset != nil && !model.anchors.isEmpty
     }
 
     private var bookmarkPosition: UInt64? {
@@ -458,6 +687,7 @@ struct TextViewerView: View {
             guard intent.canPerform(isActive: model.speech.isActive, isPaused: model.speech.isPaused),
                   intent != .start || model.canNavigate else { return }
             chrome.noteInteraction()
+            playHaptic(.quickAction)
             stopAutoScroll()
             switch intent {
             case .start:
@@ -480,7 +710,7 @@ struct TextViewerView: View {
 
     @ViewBuilder
     private func bottomHUD(_ palette: ReaderPalette, speechMaxHeight: CGFloat) -> some View {
-        if (chrome.isVisible && !model.chunks.isEmpty && !hasAutoScroll) || model.speech.isActive {
+        if chrome.isVisible && ((!model.chunks.isEmpty && !hasAutoScroll) || model.speech.isActive) {
             Group {
                 if chrome.isPinned {
                     ViewThatFits(in: .vertical) {
@@ -494,10 +724,6 @@ struct TextViewerView: View {
             }
             .background { hudHeight(for: \.bottom) }
             .readerHUDSurface(palette, edge: .bottom, speechActive: model.speech.isActive)
-            .readerJumpReturn(chrome.isVisible ? model.jumpReturnDirection : nil, palette: palette) {
-                chrome.noteInteraction()
-                model.returnFromJump()
-            }
             .transition(.identity)
         }
     }
@@ -508,7 +734,8 @@ struct TextViewerView: View {
                 TextReaderProgressControls(
                     model: model, paged: pagedReading,
                     quickJumps: settings.value.reader.showQuickNavigationButtons && !bookmarks.isEmpty,
-                    bookmarks: bookmarks, palette: palette, scrubbing: $scrubbing,
+                    bookmarks: bookmarks, palette: palette, chapters: chapters, paceEstimator: paceEstimator,
+                    hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() }
                 )
                     .background { hudHeight(for: \.progress) }
@@ -516,14 +743,18 @@ struct TextViewerView: View {
             }
             if model.speech.isActive {
                 ViewThatFits(in: .vertical) {
-                    TTSControlBar(reader: model.speech, palette: palette)
-                    ScrollView { TTSControlBar(reader: model.speech, palette: palette) }
+                    speechControls(palette)
+                    ScrollView { speechControls(palette) }
                 }
                 .frame(maxHeight: speechMaxHeight)
                 .background { hudHeight(for: \.speech) }
                 .onChange(of: model.speech.rate) { _, _ in chrome.noteInteraction() }
             }
         }
+    }
+
+    private func speechControls(_ palette: ReaderPalette) -> some View {
+        TTSControlBar(reader: model.speech, palette: palette, onOpenPronunciation: { sheet = .ttsPronunciation })
     }
 
     private func hudHeight(for keyPath: WritableKeyPath<TextReaderHUDHeights, CGFloat>) -> some View {
@@ -545,6 +776,11 @@ struct TextViewerView: View {
                     .padding(.vertical, margin)
                 if model.loadError == nil, let document = model.document, !model.anchors.isEmpty {
                     textContent(document, palette: palette, frame: frame, margin: margin)
+                        .mask {
+                            // Keep the scroll target mounted when the helper switches mask branches.
+                            Rectangle().autoScrollEdgeFade(isActive: !pagedReading && model.autoScroll.isActive
+                                && !model.autoScroll.isPaused && settings.value.autoScroll.edgeFadeEnabled)
+                        }
                         .padding(.vertical, margin)
                 } else {
                     placeholder(palette)
@@ -559,6 +795,25 @@ struct TextViewerView: View {
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture(coordinateSpace: NamedCoordinateSpace.named(ReaderSurfaceCoordinateSpace.name))
                 .onEnded { handleTap($0.location, in: size) })
+    }
+
+    private var fontPinch: some Gesture {
+        MagnifyGesture()
+            .updating($pinching) { _, active, _ in active = true }
+            .onChanged { value in
+                guard settings.value.comfort.pinchFontSizeEnabled, model.canNavigate,
+                      !hasPresentation, !scrubbing, !textInteraction else { return }
+                cancelPendingTap()
+                let base = pinchBaseSize ?? settings.value.text.fontSize
+                pinchBaseSize = base
+                let size = PinchFontSizeMath.scaledFontSize(
+                    baseSize: base, magnification: Double(value.magnification),
+                    range: ViewerSettings.Text.fontSizeRange
+                )
+                guard size != settings.value.text.fontSize else { return }
+                settings.value.text.fontSize = size
+                playHaptic(.sliderChapterTick)
+            }
     }
 
     @ViewBuilder
@@ -602,9 +857,10 @@ struct TextViewerView: View {
         let aboveSafeBottom = frame.bottom + margin - frame.safeBottom
         let progressHeight = chrome.isPinned ? min(hudHeights.progress, frame.hudHeightLimit) : hudHeights.progress
         let progress = max(0, progressHeight - aboveSafeBottom)
+        let speech = chrome.isVisible ? hudHeights.speech - aboveSafeBottom : hudHeights.floating - margin
         return TextViewportCovers(
             textTop: textTop,
-            speech: model.speech.isActive ? max(0, hudHeights.speech - aboveSafeBottom) : 0,
+            speech: model.speech.isActive ? max(0, speech) : 0,
             progress: progress,
             shownBottom: model.speech.isActive ? max(0, hudHeights.bottom - aboveSafeBottom) : progress,
             shownTop: max(0, frame.safeTop + hudHeights.top - textTop)
@@ -658,6 +914,12 @@ struct TextViewerView: View {
         let shownTopCover = covers.shownTop
         let style = viewportStyle(palette, frame: frame)
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
+        let displayEffects = TextViewport.DisplayEffects(
+            highlightDialogue: settings.value.textCleanup.highlightDialogue,
+            bionicReadingEnabled: settings.value.textCleanup.bionicReadingEnabled,
+            edgeBrightnessSwipeEnabled: brightnessSwipeEnabled,
+            isSecretVault: model.selection.book.isSecretVault
+        )
         return Group {
             if vertical {
                 VerticalTextPageRepresentable(
@@ -690,7 +952,13 @@ struct TextViewerView: View {
                     onHighlight: { annotations.highlight($0, color: $1, book: model.selection.book, library: library) },
                     onNote: { annotations.draft = AnnotationDraft($0) },
                     onLookup: annotations.lookUp,
-                    onPosition: { didReportPosition($0, moved: $1, atEnd: $2, displayID: displayID) },
+                    onPosition: { offset, moved, atEnd in
+                        if let view = viewport.view as? TextViewport, view.displayID == displayID {
+                            view.setDisplayEffects(displayEffects)
+                            view.onSearchSelection = searchSelection
+                        }
+                        didReportPosition(offset, moved: moved, atEnd: atEnd, displayID: displayID)
+                    },
                     onPage: { model.didPaginate($0, displayID: displayID) },
                     onEdge: { direction, top, end in
                         guard model.displayID == displayID, !hasPresentation, !scrubbing else { return }
@@ -711,11 +979,37 @@ struct TextViewerView: View {
         }
         .id(displayID)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { TextSpokenWordRelay(model: model, handle: viewport) }
+        .background { TextViewportRelay(model: model, handle: viewport, displayEffects: displayEffects).id(displayID) }
         .overlay { TextWindowLoadingIndicator(model: model, palette: palette) }
     }
 
     private func handleTap(_ point: CGPoint, in size: CGSize) {
+        guard !pinching, !hasPresentation, !scrubbing, !textInteraction else { return }
+        guard settings.value.comfort.doubleTapForPrevious else {
+            performTap(point, in: size)
+            return
+        }
+        if let pendingTap {
+            cancelPendingTap()
+            if hypot(pendingTap.point.x - point.x, pendingTap.point.y - point.y) <= ReadingSpacing.minTouchTarget / 2 {
+                turn(-1)
+                return
+            }
+            performTap(pendingTap.point, in: size)
+        }
+        pendingTap = (point, Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            pendingTap = nil
+            performTap(point, in: size)
+        })
+    }
+
+    private func cancelPendingTap() {
+        pendingTap?.task.cancel()
+        pendingTap = nil
+    }
+
+    private func performTap(_ point: CGPoint, in size: CGSize) {
         guard !hasPresentation, !scrubbing, !textInteraction, model.loadError == nil else { return }
         let reader = settings.value.reader
         switch ReaderTapZone.classify(
@@ -742,6 +1036,7 @@ struct TextViewerView: View {
     }
 
     private func setAutoScrollEnabled(_ enable: Bool) {
+        playHaptic(.quickAction)
         guard enable else { stopAutoScroll(); return }
         guard canStartAutoScroll else { return }
         chrome.noteInteraction()
@@ -755,6 +1050,7 @@ struct TextViewerView: View {
 
     private func openRSVP() {
         chrome.noteInteraction()
+        playHaptic(.quickAction)
         guard pro.allows(.rsvp) else {
             pro.present(.rsvp)
             return
@@ -828,6 +1124,7 @@ struct TextViewerView: View {
 
     @discardableResult
     private func turn(_ step: Int) -> Bool {
+        cancelPendingTap()
         guard !hasPresentation, !scrubbing, !textInteraction else { return false }
         let continuingSpeech = model.speech.isActive
         if continuingSpeech && !model.speech.allowsManualPageTurn { return false }
@@ -852,6 +1149,7 @@ struct TextViewerView: View {
             let oldStart = continuingSpeech ? view.visibleSpeechStart() : nil
             switch view.step(step, animated: animated, revealingChrome: revealed) {
             case .moved:
+                samplingPageTurn = paged && step > 0 && !continuingSpeech
                 model.notePageTurn()
                 if continuingSpeech, let start = view.visibleSpeechStart(), start != oldStart {
                     view.setSpokenBytes(nil)
@@ -865,6 +1163,7 @@ struct TextViewerView: View {
             }
         }
         guard step < 0 ? model.canMoveBack : model.canMoveForward else { return revealed }
+        samplingPageTurn = paged && step > 0 && !continuingSpeech
         model.notePageTurn()
         if let view, paged, animated {
             viewport.outgoingPage = view.outgoingPicture(turning: step)
@@ -874,6 +1173,27 @@ struct TextViewerView: View {
         if step < 0 { model.previous(preservingSpeech: preserve, endingAt: boundary) }
         else { model.next(preservingSpeech: preserve, from: boundary) }
         return true
+    }
+
+    private func searchSelection(_ query: String) {
+        guard model.searchFileURL != nil, !hasPresentation else { return }
+        pendingSearchQuery = query
+        sheet = .search
+    }
+
+    private func updatePace(_ page: TextPagePosition?) {
+        guard pagedReading, scenePhase == .active, !hasPresentation, let page else { return }
+        guard paceAnchor?.page != page.index else { return }
+        let now = ContinuousClock().now
+        if samplingPageTurn, let anchor = paceAnchor {
+            let elapsed = anchor.time.duration(to: now).components
+            paceEstimator.recordSample(
+                deltaUnits: Double(page.index - anchor.page),
+                elapsedSeconds: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            )
+        }
+        paceAnchor = (page.index, now)
+        samplingPageTurn = false
     }
 
     private var pageTurn: ViewerSettings.ReaderBehavior.PageTransition {
@@ -926,6 +1246,9 @@ private struct TextReaderSettingsObservers: ViewModifier {
             }
             .onChange(of: settings.value.text.lineBreakMode) { _, mode in
                 model.setLineBreakMode(mode)
+            }
+            .onChange(of: TextReaderCleanup(settings.value.textCleanup)) { _, cleanup in
+                model.setCleanup(cleanup)
             }
     }
 
@@ -988,14 +1311,20 @@ private struct TextEncodingConversionRows: View {
 }
 
 @MainActor
-private struct TextSpokenWordRelay: View {
+private struct TextViewportRelay: View {
     let model: TextViewerViewModel
     let handle: TextViewportHandle
+    let displayEffects: TextViewport.DisplayEffects
 
     var body: some View {
         Color.clear
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .task(id: displayEffects) {
+                guard !Task.isCancelled, let view = handle.view as? TextViewport,
+                      view.displayID == model.displayID else { return }
+                view.setDisplayEffects(displayEffects)
+            }
             .onChange(of: model.spokenBytes, initial: true) { _, bytes in
                 handle.spokenBytes = bytes
                 guard let view = handle.view else { return }
@@ -1053,6 +1382,7 @@ private struct TextReaderHUDHeights: Equatable, Sendable {
     var bottom: CGFloat = 0
     var progress: CGFloat = 0
     var speech: CGFloat = 0
+    var floating: CGFloat = 0
 }
 
 private enum TextReaderHUDHeightKey: PreferenceKey {
@@ -1064,5 +1394,27 @@ private enum TextReaderHUDHeightKey: PreferenceKey {
         value.bottom = max(value.bottom, next.bottom)
         value.progress = max(value.progress, next.progress)
         value.speech = max(value.speech, next.speech)
+        value.floating = max(value.floating, next.floating)
+    }
+}
+
+@MainActor
+private struct TextReaderETAStatusFooter: View {
+    let model: TextViewerViewModel
+    let paged: Bool
+    let paceEstimator: ReadingPaceEstimator
+    let palette: ReaderPalette
+
+    var body: some View {
+        ReaderStatusFooter(
+            text: TextViewerView.summary(fraction: model.fraction, page: model.pagePosition, paged: paged),
+            palette: palette, etaText: etaText
+        )
+    }
+
+    private var etaText: String? {
+        guard paged, let count = model.pagePosition?.count, paceEstimator.isMeasured else { return nil }
+        let remaining = ReadingPaceEstimator.estimateRemainingUnits(progress: model.fraction, totalUnits: Double(count))
+        return paceEstimator.estimatedRemaining(units: remaining).map(ReaderETALabel.format)
     }
 }

@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import os
 import PDFKit
@@ -5,7 +6,7 @@ import SwiftUI
 import TextEngine
 import UIKit
 
-struct PDFSearchLocation: Sendable {
+struct PDFSearchLocation: Equatable, Sendable {
     let pageIndex: Int
     let range: NSRange
 }
@@ -15,13 +16,117 @@ struct PDFSearchSheet: View {
     let controller: ReaderSearchController<PDFSearchLocation>
     let fileURL: URL
     let pick: (PDFSearchLocation) -> Void
+    var recordsHistory = true
+    @ObservedObject private var history = ReaderSearchHistoryStore.shared
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                TextField("검색어", text: Binding(get: { controller.query }, set: updateQuery))
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($fieldFocused)
+                    .onSubmit { submit(controller.query) }
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    .accessibilityLabel("본문 검색어")
+                    .accessibilityHint("찾을 낱말을 입력하면 자동으로 검색해요.")
+                if recordsHistory {
+                    ReaderSearchHistoryChips(
+                        entries: history.entries, onSelect: submit, onRemove: history.remove, onClear: history.clear
+                    )
+                }
+            }
+            .padding(.horizontal, ReadingSpacing.item)
+            .padding(.vertical, ReadingSpacing.tight)
+            Divider()
+            results
+        }
+        .navigationTitle("본문 검색")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard controller.query.isEmpty else { return }
+            await Task.yield()
+            if !Task.isCancelled { fieldFocused = true }
+        }
+    }
+
+    private func updateQuery(_ query: String) {
         let url = fileURL
         let search = PDFTextSearch.shared
-        ReaderSearchSheet(controller: controller, limit: PDFTextSearch.limit) { query in
-            try await search.search(fileURL: url, query: query)
-        } pick: { pick($0) }
+        controller.update(query) { try await search.search(fileURL: url, query: $0) }
+    }
+
+    private func submit(_ query: String) {
+        recordHistory(query)
+        updateQuery(query)
+        fieldFocused = false
+    }
+
+    private func recordHistory(_ query: String) {
+        if recordsHistory { history.record(query) }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        switch controller.state {
+        case .idle:
+            ContentUnavailableView(
+                "검색어를 입력해 주세요", systemImage: "magnifyingglass",
+                description: Text("본문에서 찾을 낱말을 입력하면 결과가 표시돼요.")
+            )
+        case .searching:
+            ProgressView("검색하는 중…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("본문을 검색하는 중이에요")
+        case .results(let results):
+            if results.hits.isEmpty {
+                ContentUnavailableView(
+                    "검색 결과가 없어요", systemImage: "magnifyingglass",
+                    description: Text("다른 검색어로 다시 찾아보세요.")
+                )
+            } else {
+                if results.isTruncated {
+                    Text("검색 결과가 많아 처음 \(PDFTextSearch.limit)개만 표시해요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(ReadingSpacing.item)
+                }
+                List(results.hits) { hit in
+                    Button {
+                        recordHistory(controller.query)
+                        pick(hit.location)
+                    } label: {
+                        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                            Text(verbatim: hit.label)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(verbatim: hit.snippet)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("눌러서 해당 위치로 이동해요.")
+                }
+                .listStyle(.plain)
+                .scrollDismissesKeyboard(.interactively)
+            }
+        case .failed:
+            ContentUnavailableView(
+                "본문을 검색하지 못했어요", systemImage: "exclamationmark.magnifyingglass",
+                description: Text("잠시 뒤 다시 시도해 주세요.")
+            )
+        }
     }
 }
 

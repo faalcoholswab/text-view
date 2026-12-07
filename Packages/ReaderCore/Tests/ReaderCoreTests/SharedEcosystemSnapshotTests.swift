@@ -28,6 +28,18 @@ final class SharedEcosystemSnapshotTests: XCTestCase {
         XCTAssertEqual(disk.generatedAt, now)
     }
 
+    func testBookRemovedFromRecentsDoesNotOutrankOpenedBook() {
+        let opened = book("Opened", age: 600)
+        var removed = book("Removed", age: 0)
+        removed.lastOpenedAt = nil
+        let candidates: [SharedEcosystemSnapshot.Candidate] = [
+            .init(book: opened, progress: nil),
+            .init(book: removed, progress: ReadingProgress(bookID: removed.id, byteOffset: 3, fraction: 0.4, updatedAt: now))
+        ]
+        XCTAssertEqual(SharedEcosystemSnapshot.Candidate.mostRecentPublic(in: candidates)?.book.id, opened.id)
+        XCTAssertEqual(SharedEcosystemSnapshot.Candidate.mostRecentPublic(in: [candidates[1]])?.book.id, removed.id)
+    }
+
     func testVaultOnlyHasNoCurrentBook() {
         let vault = book("Private", age: 0, vault: true)
         let snapshot = SharedEcosystemSnapshot.build(

@@ -238,6 +238,7 @@ struct ReaderStatusFooter: View {
     let text: String
     let palette: ReaderPalette
     var backed = false
+    var etaText: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
 
@@ -257,8 +258,10 @@ struct ReaderStatusFooter: View {
             .frame(height: resolvedHeight)
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
-            .accessibilityHidden(!showsClock && !showsBattery)
+            .accessibilityHidden(!showsClock && !showsBattery && !showsETA)
     }
+
+    private var showsETA: Bool { showsProgress && etaText != nil }
 
     @ViewBuilder
     private var label: some View {
@@ -267,6 +270,12 @@ struct ReaderStatusFooter: View {
                 Text(verbatim: text)
                     .truncationMode(.middle)
                     .accessibilityHidden(true)
+                if let etaText {
+                    Text(verbatim: "· \(etaText)")
+                        .truncationMode(.tail)
+                        .layoutPriority(-1)
+                        .accessibilityLabel(Text(verbatim: etaText))
+                }
             }
             if showsClock {
                 TimelineView(.everyMinute) { context in
@@ -284,6 +293,7 @@ struct ReaderStatusFooter: View {
         .font(ReadingTypography.statusFooter)
         .monospacedDigit()
         .lineLimit(1)
+        .minimumScaleFactor(0.85)
         if !showsAnything {
             Color.clear.frame(height: resolvedHeight)
         } else if backed {

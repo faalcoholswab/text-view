@@ -108,7 +108,7 @@ final class TTSReaderController {
     @ObservationIgnored private var planner = TTSQueuePlanner(lookahead: 3)
     @ObservationIgnored private var sentences: [TTSQueuePlanner.Sentence] = []
     @ObservationIgnored private var paragraphStarts: [Int] = []
-    @ObservationIgnored private var queuedRanges: [TTSQueuePlanner.Token: NSRange] = [:]
+    @ObservationIgnored private var queuedUtterances: [TTSQueuePlanner.Token: UtteranceText] = [:]
     @ObservationIgnored private var silentSentences: Set<TTSQueuePlanner.Token> = []
     @ObservationIgnored private var sourceID: UInt64?
     @ObservationIgnored private var resumeOffset = 0
@@ -188,6 +188,13 @@ final class TTSReaderController {
     private struct SynthesisOptions: Equatable {
         let pitch: Double
         let skipped: Set<Unicode.Scalar>
+        let preprocessing: TTSSpeechPreprocessor.Options
+    }
+
+    private struct UtteranceText {
+        let text: String
+        let spokenStart: Int
+        let preprocessResult: TTSSpeechPreprocessor.Result
     }
 
     init() {
@@ -562,9 +569,20 @@ final class TTSReaderController {
     }
 
     private var synthesisOptions: SynthesisOptions {
-        let behavior = settings?.value.reader ?? ViewerSettings.ReaderBehavior()
+        let settings = settings?.value ?? ViewerSettings()
+        let behavior = settings.reader
+        let speech = settings.speech
         return SynthesisOptions(
-            pitch: effectivePitch, skipped: Set((behavior.speechSkipSymbols ? behavior.speechSkippedCharacters : "").unicodeScalars)
+            pitch: effectivePitch,
+            skipped: Set((behavior.speechSkipSymbols ? behavior.speechSkippedCharacters : "").unicodeScalars),
+            preprocessing: .init(
+                skipParentheses: speech.skipParentheses,
+                skipSquareBrackets: speech.skipSquareBrackets,
+                skipCJKBrackets: speech.skipCJKBrackets,
+                pronunciationRules: speech.pronunciationRules.map {
+                    .init(source: $0.source, spoken: $0.spoken, caseSensitive: $0.caseSensitive, isEnabled: $0.isEnabled)
+                }
+            )
         )
     }
 
@@ -614,7 +632,7 @@ final class TTSReaderController {
         while planner.sentenceIndex < planner.sentenceCount {
             for item in planner.enqueueAvailable() {
                 let offset = planner.isCurrent(item.token) ? resumeOffset : 0
-                guard let speech = Self.utteranceText(item.sentence.text, from: offset, skipped: options.skipped) else {
+                guard let speech = Self.utteranceText(item.sentence.text, from: offset, options: options) else {
                     silentSentences.insert(item.token)
                     continue
                 }
@@ -623,7 +641,7 @@ final class TTSReaderController {
                                      AVSpeechUtteranceMaximumSpeechRate)
                 utterance.pitchMultiplier = Float(options.pitch)
                 utterance.voice = voice
-                queuedRanges[item.token] = speech.range
+                queuedUtterances[item.token] = speech
                 speechDelegate.track(ObjectIdentifier(utterance), token: item.token)
                 startKeepAliveIfNeeded()
                 synthesizer.speak(utterance)
@@ -632,14 +650,16 @@ final class TTSReaderController {
             silentSentences.remove(silentHead)
             planner.didFinish(silentHead)
             resumeOffset = 0
+            cancelHighlight()
+            publishPosition(nil)
         }
         finishSegment()
     }
 
     private func invalidateQueue(at index: Int, replacingWith replacement: [TTSQueuePlanner.Sentence]? = nil) {
         planner.restart(at: index, sentences: replacement)
-        let hadUtterances = !queuedRanges.isEmpty
-        queuedRanges.removeAll()
+        let hadUtterances = !queuedUtterances.isEmpty
+        queuedUtterances.removeAll()
         silentSentences.removeAll()
         speechDelegate.forget()
         if hadUtterances { synthesizer.stopSpeaking(at: .immediate) }
@@ -738,7 +758,7 @@ final class TTSReaderController {
     }
 
     private func handleSpeechEvent(_ event: SpeechDelegate.Event, token: TTSQueuePlanner.Token) {
-        guard let utteranceRange = queuedRanges[token], token.generation == planner.generation else { return }
+        guard let utterance = queuedUtterances[token], token.generation == planner.generation else { return }
         // Some routes cancel a queued (not yet speaking) utterance before interruption-began.
         if case .cancelled = event {
             suspendedBySynthesizer = !isPaused
@@ -750,23 +770,27 @@ final class TTSReaderController {
         case .word(let range):
             let part = sentences[token.sentenceIndex]
             guard range.location >= 0, range.length > 0,
-                  range.location < utteranceRange.length else { return }
-            let offset = utteranceRange.location + range.location
-            guard offset >= resumeOffset else { return }
-            resumeOffset = offset
+                  range.location < utterance.text.utf16.count,
+                  let mapped = utterance.preprocessResult.sourceRange(forSpokenRange: .init(
+                    location: utterance.spokenStart + range.location,
+                    length: min(range.length, utterance.text.utf16.count - range.location)
+                  )) else { return }
+            let sourceLength = min(part.sourceRange.count, utterance.preprocessResult.sourceUTF16Length)
+            guard mapped.location >= resumeOffset, mapped.location < sourceLength, mapped.length > 0 else { return }
+            resumeOffset = mapped.location
             highlight(TTSReaderPosition(
                 sourceID: sourceID,
                 segmentRange: NSRange(location: part.sourceRange.lowerBound, length: part.sourceRange.count),
                 spokenRange: NSRange(
-                    location: part.sourceRange.lowerBound + offset,
-                    length: min(range.length, utteranceRange.length - range.location)
+                    location: part.sourceRange.lowerBound + mapped.location,
+                    length: min(mapped.length, sourceLength - mapped.location)
                 )
             ))
         case .cancelled:
             break
         case .finished:
             let oldParagraph = paragraphIndex
-            queuedRanges[token] = nil
+            queuedUtterances[token] = nil
             guard planner.didFinish(token) else { return }
             resumeOffset = 0
             speakIfReady()
@@ -911,7 +935,9 @@ final class TTSReaderController {
         let text = try maskDividers(rawText)
         let voiceLanguage = speechLanguage(for: text, declared: language)
         let breaks = TTSSpeechBoundary.paragraphBreaks(in: text)
+        let bracketSpans = speechBracketSpans(in: text)
         var nextBreak = 0
+        var nextBracket = 0
         var paragraphStarts: [Int] = []
         var sentences: [TTSQueuePlanner.Sentence] = []
         var start = text.startIndex
@@ -927,6 +953,14 @@ final class TTSReaderController {
                 let candidate = text[start..<limit]
                 if let boundary = candidate.lastIndex(where: \.isWhitespace) { end = text.index(after: boundary) }
             }
+            let boundaryOffset = offset - sourceOffset + text[start..<end].utf16.count
+            while nextBracket < bracketSpans.count, bracketSpans[nextBracket].upperBound <= boundaryOffset {
+                nextBracket += 1
+            }
+            if nextBracket < bracketSpans.count, bracketSpans[nextBracket].lowerBound < boundaryOffset {
+                let bracketEnd = bracketSpans[nextBracket].upperBound
+                end = String.Index(utf16Offset: bracketEnd, in: text)
+            }
             let slice = text[start..<end]
             if let first = slice.firstIndex(where: { !$0.isWhitespace }),
                let last = slice.lastIndex(where: { !$0.isWhitespace }) {
@@ -936,10 +970,11 @@ final class TTSReaderController {
                 }))
                 if containsSpeechContent(part) {
                     let location = offset + text[start..<first].utf16.count
+                    let length = text[first...last].utf16.count
                     let previousBreak = nextBreak
                     while nextBreak < breaks.count, breaks[nextBreak] <= location - sourceOffset { nextBreak += 1 }
                     if sentences.isEmpty || previousBreak != nextBreak { paragraphStarts.append(sentences.count) }
-                    sentences.append(.init(text: part, sourceRange: location..<(location + part.utf16.count)))
+                    sentences.append(.init(text: part, sourceRange: location..<(location + length)))
                 }
             }
             offset += slice.utf16.count
@@ -949,14 +984,49 @@ final class TTSReaderController {
         return (sentences, paragraphStarts, voiceLanguage)
     }
 
+    private nonisolated static func speechBracketSpans(in text: String) -> [Range<Int>] {
+        // Keep bracket spans intact across sentence boundaries so toggles can change mid-playback.
+        let scan = TTSSpeechPreprocessor.process(text, options: .init(
+            skipParentheses: true, skipSquareBrackets: true, skipCJKBrackets: true
+        ))
+        guard scan.skippedBracketCount > 0 else { return [] }
+        var spans: [Range<Int>] = []
+        var end = 0
+        for segment in scan.segments {
+            if end < segment.sourceStart { spans.append(end..<segment.sourceStart) }
+            if segment.sourceEnd - segment.sourceStart != segment.spokenEnd - segment.spokenStart {
+                spans.append(segment.sourceStart..<segment.sourceEnd)
+            }
+            end = segment.sourceEnd
+        }
+        if end < scan.sourceUTF16Length { spans.append(end..<scan.sourceUTF16Length) }
+        return spans
+    }
+
     private nonisolated static func utteranceText(
-        _ input: String, from offset: Int, skipped: Set<Unicode.Scalar>
-    ) -> (text: String, range: NSRange)? {
-        // Masking each skipped scalar by its UTF-16 width preserves highlight and resume offsets.
+        _ input: String, from offset: Int, options: SynthesisOptions
+    ) -> UtteranceText? {
+        let result = TTSSpeechPreprocessor.process(input, options: options.preprocessing)
+        let spokenLength = result.spokenText.utf16.count
+        var start = 0
+        if offset > 0 {
+            var end = spokenLength
+            while start < end {
+                let middle = start + (end - start) / 2
+                let source = result.sourceRange(forSpokenRange: .init(location: middle, length: 1))
+                if let source, source.location + source.length <= offset {
+                    start = middle + 1
+                } else {
+                    end = middle
+                }
+            }
+        }
+        guard start < spokenLength else { return nil }
+        // Mask after preprocessing so skipped symbols cannot hide bracket delimiters or break the UTF-16 map.
         var mask = String.UnicodeScalarView()
-        if !skipped.isEmpty {
-            for scalar in input.unicodeScalars {
-                if skipped.contains(scalar) {
+        if !options.skipped.isEmpty {
+            for scalar in result.spokenText.unicodeScalars {
+                if options.skipped.contains(scalar) {
                     mask.append(" ")
                     if scalar.value > 0xFFFF { mask.append(" ") }
                 } else {
@@ -964,15 +1034,14 @@ final class TTSReaderController {
                 }
             }
         }
-        let text = (skipped.isEmpty ? input : String(mask)) as NSString
-        guard offset < text.length else { return nil }
-        let start = text.rangeOfComposedCharacterSequence(at: offset).location
+        let text = (options.skipped.isEmpty ? result.spokenText : String(mask)) as NSString
+        start = text.rangeOfComposedCharacterSequence(at: start).location
         let tail = text.substring(from: start)
         guard let first = tail.firstIndex(where: { !$0.isWhitespace }),
               let last = tail.lastIndex(where: { !$0.isWhitespace }) else { return nil }
         let spoken = String(tail[first...last])
         guard containsSpeechContent(spoken) else { return nil }
-        return (spoken, NSRange(location: start + tail[..<first].utf16.count, length: spoken.utf16.count))
+        return UtteranceText(text: spoken, spokenStart: start + tail[..<first].utf16.count, preprocessResult: result)
     }
 
     private nonisolated static func containsSpeechContent(_ text: String) -> Bool {

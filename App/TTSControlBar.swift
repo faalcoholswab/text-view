@@ -2,6 +2,7 @@ import AVFoundation
 import DesignSystem
 import Foundation
 import MonetizationKit
+import ReaderCore
 import SwiftUI
 import UIKit
 
@@ -9,12 +10,26 @@ import UIKit
 struct TTSControlBar: View {
     @Bindable var reader: TTSReaderController
     let palette: ReaderPalette
+    var speech: Binding<ViewerSettings.Speech>? = nil
+    var hapticsEnabled = true
+    var onOpenPronunciation: (@MainActor () -> Void)? = nil
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var upgrade: ProFeature?
     @State private var showsPremiumGuide = false
+    @State private var showsPronunciation = false
+
+    private var pronunciationSettings: Binding<ViewerSettings.Speech>? {
+        speech ?? settings.map { store in
+            Binding(get: { store.value.speech }, set: { store.value.speech = $0 })
+        }
+    }
+
+    private func playQuickAction() {
+        ReaderHaptics.play(.quickAction, enabled: hapticsEnabled && settings?.value.comfort.hapticsEnabled != false)
+    }
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
     private var pitchPro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
@@ -31,6 +46,16 @@ struct TTSControlBar: View {
     }
 
     var body: some View {
+        if onOpenPronunciation == nil {
+            controls.sheet(isPresented: $showsPronunciation) {
+                if let pronunciationSettings { TTSPronunciationSheet(speech: pronunciationSettings) }
+            }
+        } else {
+            controls
+        }
+    }
+
+    private var controls: some View {
         VStack(spacing: 0) {
             palette.chromeBorder.frame(height: hairlineHeight)
             Group {
@@ -99,7 +124,10 @@ struct TTSControlBar: View {
                 icon: reader.isPaused ? "play.fill" : "pause.fill",
                 value: reader.isPaused ? String(localized: "일시 정지됨") : (reader.isPreparing ? String(localized: "준비 중") : String(localized: "재생 중")),
                 hint: reader.isPaused ? String(localized: "눌러서 읽어 주기를 다시 시작해요.") : String(localized: "눌러서 읽어 주기를 잠시 멈춰요."),
-                action: reader.toggle
+                action: {
+                    playQuickAction()
+                    reader.toggle()
+                }
             )
             control(
                 "읽어 주기 중지",
@@ -124,7 +152,11 @@ struct TTSControlBar: View {
     private var rateControl: some View {
         let multiplier = reader.rate.formatted(.number.precision(.fractionLength(1...2)))
         return Stepper(
-            value: Binding(get: { reader.rate }, set: { reader.setRate($0) }),
+            value: Binding(get: { reader.rate }, set: { rate in
+                guard rate != reader.rate else { return }
+                playQuickAction()
+                reader.setRate(rate)
+            }),
             in: TTSReaderController.rateRange, step: TTSReaderController.rateStep
         ) {
             Text(verbatim: "\(multiplier)×")
@@ -179,7 +211,11 @@ struct TTSControlBar: View {
     private func sleepMenu(detail: String?, value: String) -> some View {
         Menu {
             Picker("수면 타이머", selection: pro.binding(Binding(
-                get: { reader.sleepTimer }, set: { reader.setSleepTimer($0) }
+                get: { reader.sleepTimer }, set: { timer in
+                    guard timer != reader.sleepTimer else { return }
+                    playQuickAction()
+                    reader.setSleepTimer(timer)
+                }
             ), .advancedTTS) { $0 != .off }) {
                 Text("끄기").tag(TTSReaderController.SleepTimer.off)
                 ForEach(TTSReaderController.sleepDurations, id: \.self) { minutes in
@@ -233,6 +269,17 @@ struct TTSControlBar: View {
                 }
                 Button("음성 목록 새로고침", systemImage: "arrow.clockwise") {
                     reader.refreshVoices()
+                }
+            }
+            if onOpenPronunciation != nil || pronunciationSettings != nil {
+                Divider()
+                Button("발음·괄호 규칙 편집", systemImage: "text.quote") {
+                    playQuickAction()
+                    if let onOpenPronunciation {
+                        onOpenPronunciation()
+                    } else {
+                        showsPronunciation = true
+                    }
                 }
             }
         } label: {

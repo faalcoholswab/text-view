@@ -338,7 +338,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public static let letterSpacingRange: ClosedRange<Double> = -0.05...0.2
         public static let wordSpacingRange: ClosedRange<Double> = -0.1...0.5
         public static let firstLineIndentRange: ClosedRange<Double> = 0...4
-        private static let fontSizeRange: ClosedRange<Double> = 8...72
+        public static let fontSizeRange: ClosedRange<Double> = 8...72
         private static let lineHeightRange: ClosedRange<Double> = 1...3
         private static let marginRange: ClosedRange<Double> = 0...64
         private static let paragraphSpacingRange: ClosedRange<Double> = 0...32
@@ -585,6 +585,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public enum TapZoneLayout: String, Codable, CaseIterable, Sendable {
             case leftRight
             case topBottom
+            case diagonal
             case allNext
         }
         public enum ReadingGuideDimming: String, Codable, CaseIterable, Sendable { case low, medium, high }
@@ -996,6 +997,9 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     public var themePolicy: ThemePolicy
     public var darkTheme: Theme
     public var darkCustomColors: CustomThemeColors
+    public var comfort: Comfort
+    public var epubPreferences: EPUBPreferences
+    public var textCleanup: TextCleanup
 
     public static let maxUserPresets = 12
 
@@ -1005,7 +1009,8 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         customColors: CustomThemeColors = .default, userPresets: [ReadingPreset] = [], pdf: PDF = PDF(),
         speech: Speech = Speech(), autoScroll: AutoScroll = AutoScroll(), rsvp: RSVP = RSVP(),
         customThemePresets: [CustomThemePreset] = [], hardwareInput: HardwareInput = HardwareInput(),
-        themePolicy: ThemePolicy = .fixed, darkTheme: Theme = .dark, darkCustomColors: CustomThemeColors? = nil
+        themePolicy: ThemePolicy = .fixed, darkTheme: Theme = .dark, darkCustomColors: CustomThemeColors? = nil,
+        comfort: Comfort = Comfort(), epubPreferences: EPUBPreferences = EPUBPreferences(), textCleanup: TextCleanup = TextCleanup()
     ) {
         self.theme = theme
         self.themePolicy = themePolicy
@@ -1024,6 +1029,9 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         self.rsvp = rsvp
         self.customThemePresets = CustomThemePreset.normalized(customThemePresets)
         self.hardwareInput = hardwareInput
+        self.comfort = comfort
+        self.epubPreferences = epubPreferences
+        self.textCleanup = textCleanup
     }
 
     private static func normalizedPresets(_ presets: [ReadingPreset]) -> [ReadingPreset] {
@@ -1034,11 +1042,12 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case theme, readingMode, text, comic, epubRenderMode, reader, customColors, userPresets, pdf
         case speech, autoScroll, rsvp, customThemePresets, hardwareInput, themePolicy, darkTheme, darkCustomColors
+        case comfort, epubPreferences, textCleanup
     }
 
     static let layeredKeyNames: Set<String> = Set([
         CodingKeys.theme, .themePolicy, .darkTheme, .customColors, .darkCustomColors, .readingMode, .text,
-        .epubRenderMode, .comic, .pdf,
+        .epubRenderMode, .comic, .pdf, .epubPreferences, .textCleanup,
     ].map(\.stringValue))
 
     public func showsDarkChoice(systemIsDark: Bool) -> Bool {
@@ -1078,7 +1087,10 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             hardwareInput: (try? values.decodeIfPresent(HardwareInput.self, forKey: .hardwareInput)) ?? HardwareInput(),
             themePolicy: try values.enumValue(forKey: .themePolicy, default: .fixed),
             darkTheme: try values.enumValue(forKey: .darkTheme, default: .dark),
-            darkCustomColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .darkCustomColors)) ?? nil
+            darkCustomColors: (try? values.decodeIfPresent(CustomThemeColors.self, forKey: .darkCustomColors)) ?? nil,
+            comfort: (try? values.decode(Comfort.self, forKey: .comfort)) ?? Comfort(),
+            epubPreferences: (try? values.decode(EPUBPreferences.self, forKey: .epubPreferences)) ?? EPUBPreferences(),
+            textCleanup: (try? values.decode(TextCleanup.self, forKey: .textCleanup)) ?? TextCleanup()
         )
     }
 
@@ -1313,6 +1325,9 @@ extension ViewerSettings.ReaderBehavior.TapZoneLayout {
             if Self.inCenterBox(x: x, y: y) { return .toggleChrome }
             let forward = y >= 0.5
             return forward != reversed ? .next : .previous
+        case .diagonal:
+            if Self.inCenterBox(x: x, y: y) { return .toggleChrome }
+            return (x + y >= 1) != reversed ? .next : .previous
         case .allNext:
             return Self.inCenterBox(x: x, y: y) ? .toggleChrome : .next
         }

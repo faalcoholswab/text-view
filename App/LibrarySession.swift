@@ -958,6 +958,28 @@ extension LibrarySession {
         try await write { try await $0.renameCollection(id, name: name) }
     }
 
+    func updateBookMetadata(
+        id: UUID, title: String, author: String?, seriesTitle: String?, seriesIndex: Double?,
+        scope: LibraryOrganizer.Scope = .library
+    ) async throws {
+        let authorization = scope == .vaultUnlocked ? currentVaultAuthorization : nil
+        guard scope == .library || authorization != nil else { throw LibraryOrganizationError.vaultLocked }
+        _ = try await write(refresh: .catalog) {
+            try await $0.updateBookMetadata(
+                id: id, title: title, author: author, seriesTitle: seriesTitle, seriesIndex: seriesIndex,
+                authorization: authorization
+            )
+        }
+    }
+
+    func clearLastOpened(_ id: UUID) async throws {
+        try await write { try await $0.clearLastOpened(id) }
+    }
+
+    func readerHapticsEnabled() -> Bool {
+        attachedSettings?.defaultValue.comfort.hapticsEnabled ?? true
+    }
+
     func deleteCollection(_ id: UUID) async throws {
         try await write { try await $0.deleteCollection(id) }
     }

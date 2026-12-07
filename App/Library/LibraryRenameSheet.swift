@@ -1,4 +1,3 @@
-import DesignSystem
 import Foundation
 import ReaderCore
 import SwiftUI
@@ -10,67 +9,89 @@ extension LibraryView {
         let library: LibrarySession
 
         @Environment(\.dismiss) private var dismiss
+        @Environment(\.locale) private var locale
         @FocusState private var isFieldFocused: Bool
         @State private var draftTitle: String
-        @State private var validationMessage: String?
+        @State private var draftAuthor: String
+        @State private var draftSeriesTitle: String
+        @State private var draftSeriesIndex: String
+        private let initialSeriesIndexText: String
+        @State private var saveError: String?
         @State private var isSaving = false
 
         init(book: Book, library: LibrarySession) {
             self.book = book
             self.library = library
             _draftTitle = State(initialValue: book.title)
+            _draftAuthor = State(initialValue: book.author ?? "")
+            _draftSeriesTitle = State(initialValue: book.seriesTitle ?? "")
+            let seriesIndexText = book.seriesIndex.map { $0.formatted(.number.grouping(.never)) } ?? ""
+            initialSeriesIndexText = seriesIndexText
+            _draftSeriesIndex = State(initialValue: seriesIndexText)
         }
 
-        private var trimmedTitle: String {
-            draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        private func nonempty(_ value: String) -> String? {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
         }
 
-        private var isTitleEmpty: Bool {
-            trimmedTitle.isEmpty
+        private var seriesIndexText: String? { nonempty(draftSeriesIndex) }
+
+        private var seriesIndex: Double? {
+            guard let text = seriesIndexText else { return nil }
+            let normalized = text
+                .replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+                .replacingOccurrences(of: ",", with: ".")
+            guard let value = Double(normalized) ?? (try? Double(text, format: .number.grouping(.never).locale(locale))),
+                  value.isFinite, value >= 0 else { return nil }
+            return value
         }
+
+        private var isIndexInvalid: Bool { seriesIndexText != nil && seriesIndex == nil }
 
         var body: some View {
             NavigationStack {
                 Form {
                     Section {
-                        HStack(spacing: ReadingSpacing.tight) {
-                            TextField("책 제목", text: $draftTitle)
-                                .focused($isFieldFocused)
-                                .submitLabel(.done)
-                                .onSubmit { submit() }
-                                .disabled(isSaving)
+                        LabeledContent("제목") {
+                            TextField("", text: $draftTitle)
                                 .accessibilityLabel("책 제목")
-                                .accessibilityHint("서재에 표시할 새 제목을 입력해요.")
-                            if !draftTitle.isEmpty && !isSaving {
-                                Button {
-                                    draftTitle = ""
-                                    validationMessage = String(localized: "제목은 비워 둘 수 없어요.")
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(ReadingColor.muted)
-                                        .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("입력 내용 지우기")
-                            }
+                                .focused($isFieldFocused)
                         }
-                    } header: {
-                        Text("제목")
+                        LabeledContent("작가") {
+                            TextField("", text: $draftAuthor)
+                                .accessibilityLabel("작가")
+                        }
                     } footer: {
-                        if let validationMessage {
-                            Text(validationMessage)
-                                .foregroundStyle(.red)
-                        } else if isTitleEmpty {
+                        if nonempty(draftTitle) == nil {
                             Text("제목은 비워 둘 수 없어요.")
                                 .foregroundStyle(.red)
-                        } else {
-                            Text("앞뒤 공백은 저장할 때 자동으로 정리돼요.")
-                                .foregroundStyle(ReadingColor.muted)
                         }
                     }
+                    Section {
+                        LabeledContent("시리즈 제목") {
+                            TextField("", text: $draftSeriesTitle)
+                                .accessibilityLabel("시리즈 제목")
+                        }
+                        LabeledContent("권 번호") {
+                            TextField("", text: $draftSeriesIndex)
+                                .keyboardType(.decimalPad)
+                                .accessibilityLabel("권 번호")
+                        }
+                    } footer: {
+                        if isIndexInvalid {
+                            Text("권 번호는 0 이상의 숫자로 입력해 주세요.")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    if let saveError {
+                        Text(saveError)
+                            .foregroundStyle(.red)
+                    }
                 }
-                .navigationTitle("제목 수정")
+                .multilineTextAlignment(.trailing)
+                .disabled(isSaving)
+                .navigationTitle("정보 편집")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -84,44 +105,41 @@ extension LibraryView {
                         } else {
                             Button("저장") { submit() }
                                 .fontWeight(.semibold)
-                                .disabled(isTitleEmpty)
+                                .disabled(nonempty(draftTitle) == nil || isIndexInvalid)
                         }
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(isSaving)
-            .onChange(of: draftTitle) { _, _ in
-                if !isTitleEmpty { validationMessage = nil }
-            }
             .task {
                 isFieldFocused = true
             }
         }
 
         private func submit() {
-            let trimmed = trimmedTitle
-            guard !trimmed.isEmpty else {
-                validationMessage = String(localized: "제목은 비워 둘 수 없어요.")
-                return
-            }
-            guard !isSaving else { return }
-            if trimmed == book.title {
+            guard !isSaving, let title = nonempty(draftTitle), !isIndexInvalid else { return }
+            let author = nonempty(draftAuthor)
+            let seriesTitle = nonempty(draftSeriesTitle)
+            let seriesIndex = seriesIndexText == nonempty(initialSeriesIndexText) ? book.seriesIndex : self.seriesIndex
+            if title == book.title, author == book.author, seriesTitle == book.seriesTitle, seriesIndex == book.seriesIndex {
                 dismiss()
                 return
             }
             isSaving = true
-            validationMessage = nil
+            saveError = nil
             Task {
                 defer { isSaving = false }
                 do {
-                    _ = try await library.write(refresh: .catalog) { try await $0.renameBook(book.id, title: trimmed) }
+                    try await library.updateBookMetadata(
+                        id: book.id, title: title, author: author, seriesTitle: seriesTitle, seriesIndex: seriesIndex,
+                        scope: book.isSecretVault ? .vaultUnlocked : .library
+                    )
                     dismiss()
                 } catch let error as LocalizedError {
-                    validationMessage = error.errorDescription ?? String(localized: "제목을 저장하지 못했어요. 다시 시도해 주세요.")
+                    saveError = error.errorDescription ?? String(localized: "책 정보를 저장하지 못했어요. 다시 시도해 주세요.")
                 } catch {
-                    validationMessage = String(localized: "제목을 저장하지 못했어요. 다시 시도해 주세요.")
+                    saveError = String(localized: "책 정보를 저장하지 못했어요. 다시 시도해 주세요.")
                 }
             }
         }

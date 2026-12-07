@@ -12,12 +12,13 @@ struct AnnotationExport: Identifiable, Sendable {
     var id: URL { directory }
 
     enum Format: CaseIterable, Identifiable, Sendable {
-        case markdown, obsidian, readwise, json
+        case markdown, obsidian, plainText, readwise, json
         var id: Self { self }
         var label: String {
             switch self {
             case .markdown: "Markdown (.md)"
             case .obsidian: "Obsidian (.md)"
+            case .plainText: String(localized: "텍스트 (.txt)")
             case .readwise: "Readwise (.csv)"
             case .json: "JSON (.json)"
             }
@@ -25,6 +26,7 @@ struct AnnotationExport: Identifiable, Sendable {
         var fileExtension: String {
             switch self {
             case .markdown, .obsidian: "md"
+            case .plainText: "txt"
             case .readwise: "csv"
             case .json: "json"
             }
@@ -32,6 +34,7 @@ struct AnnotationExport: Identifiable, Sendable {
         var type: UTType {
             switch self {
             case .markdown, .obsidian: UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
+            case .plainText: .plainText
             case .readwise: .commaSeparatedText
             case .json: .json
             }
@@ -69,6 +72,9 @@ struct AnnotationExport: Identifiable, Sendable {
                     let name = exporting.count == 1 ? title : "\(index + 1) - \(title)"
                     return try write(Data(text.utf8), name: name)
                 }
+            case .plainText:
+                let text = AnnotationExporter.plainText(entries, books: allowed, scope: scope)
+                files = [try write(Data(text.utf8), name: "annotations")]
             case .readwise:
                 let csv = AnnotationExporter.readwiseCSV(entries, books: allowed, scope: scope)
                 files = [try write(Data(csv.utf8), name: "readwise")]

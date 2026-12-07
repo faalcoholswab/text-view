@@ -1,3 +1,4 @@
+import CoreGraphics
 import DesignSystem
 import ReaderCore
 import SwiftUI
@@ -578,7 +579,7 @@ struct ReaderTapZoneSection: View {
         let layout = store.value.reader.tapZoneLayout
         Section {
             TapZoneLayoutPicker(selection: $store.value.reader.tapZoneLayout, reversed: store.value.reader.reverseTapZones)
-            Toggle(layout == .topBottom ? "위아래 탭 반전" : "좌우 탭 반전", isOn: $store.value.reader.reverseTapZones)
+            Toggle(layout.reversalLabel, isOn: $store.value.reader.reverseTapZones)
                 .disabled(layout == .allNext)
                 .accessibilityHint("이전 쪽과 다음 쪽으로 넘기는 영역을 서로 바꿔요.")
         } header: {
@@ -600,14 +601,23 @@ private struct TapZoneLayoutPicker: View {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: ReadingSpacing.compact))
                 : AnyLayout(HStackLayout(spacing: ReadingSpacing.compact))
-            layout {
-                ForEach(ViewerSettings.ReaderBehavior.TapZoneLayout.allCases, id: \.self) { option in
-                    optionButton(option)
+            ViewThatFits(in: .horizontal) {
+                layout {
+                    options
+                }
+                VStack(spacing: ReadingSpacing.compact) {
+                    options
                 }
             }
             TapZoneLegend()
         }
         .padding(.vertical, ReadingSpacing.tight)
+    }
+
+    private var options: some View {
+        ForEach(ViewerSettings.ReaderBehavior.TapZoneLayout.allCases, id: \.self) { option in
+            optionButton(option)
+        }
     }
 
     private func optionButton(_ option: ViewerSettings.ReaderBehavior.TapZoneLayout) -> some View {
@@ -664,6 +674,10 @@ private struct TapZoneMiniMap: View {
     var body: some View {
         let layout = layout, reversed = reversed, columns = Self.columns, rows = Self.rows
         Canvas { context, size in
+            if layout == .diagonal {
+                drawDiagonal(in: context, size: size, reversed: reversed)
+                return
+            }
             let cellWidth = size.width / CGFloat(columns)
             let cellHeight = size.height / CGFloat(rows)
             for row in 0..<rows {
@@ -692,6 +706,38 @@ private struct TapZoneMiniMap: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1)
         }
     }
+
+    nonisolated private func drawDiagonal(in context: GraphicsContext, size: CGSize, reversed: Bool) {
+        let previous = TapZoneColors.color(for: reversed ? .next : .previous)
+        let next = TapZoneColors.color(for: reversed ? .previous : .next)
+        let width = size.width
+        let height = size.height
+        let x = ViewerSettings.ReaderBehavior.TapZoneLayout.centerBoxX
+        let y = ViewerSettings.ReaderBehavior.TapZoneLayout.centerBoxY
+        let center = CGRect(
+            x: width * CGFloat(x.lowerBound), y: height * CGFloat(y.lowerBound),
+            width: width * CGFloat(x.upperBound - x.lowerBound), height: height * CGFloat(y.upperBound - y.lowerBound)
+        )
+        var upper = Path()
+        upper.move(to: .zero)
+        upper.addLine(to: CGPoint(x: width, y: 0))
+        upper.addLine(to: CGPoint(x: 0, y: height))
+        upper.closeSubpath()
+        var lower = Path()
+        lower.move(to: CGPoint(x: width, y: 0))
+        lower.addLine(to: CGPoint(x: width, y: height))
+        lower.addLine(to: CGPoint(x: 0, y: height))
+        lower.closeSubpath()
+        let outside = Path {
+            $0.addRect(CGRect(origin: .zero, size: size))
+            $0.addRect(center)
+        }
+        var zones = context
+        zones.clip(to: outside, style: FillStyle(eoFill: true))
+        zones.fill(upper, with: .color(previous))
+        zones.fill(lower, with: .color(next))
+        context.fill(Path(center), with: .color(TapZoneColors.menu))
+    }
 }
 
 @MainActor
@@ -716,10 +762,19 @@ private struct TapZoneLegend: View {
 }
 
 extension ViewerSettings.ReaderBehavior.TapZoneLayout {
+    var reversalLabel: LocalizedStringKey {
+        switch self {
+        case .leftRight, .allNext: "좌우 탭 반전"
+        case .topBottom: "위아래 탭 반전"
+        case .diagonal: "대각선 탭 반전"
+        }
+    }
+
     var koreanName: String {
         switch self {
         case .leftRight: return String(localized: "좌우 나눔")
         case .topBottom: return String(localized: "위아래 나눔")
+        case .diagonal: return String(localized: "대각선")
         case .allNext: return String(localized: "다음 쪽 전용")
         }
     }
@@ -730,6 +785,8 @@ extension ViewerSettings.ReaderBehavior.TapZoneLayout {
             return String(localized: "가운데를 누르면 메뉴가 나타나거나 숨어요. 왼쪽은 이전 쪽, 오른쪽과 아래쪽은 다음 쪽이에요.")
         case .topBottom:
             return String(localized: "가운데를 누르면 메뉴가 나타나거나 숨어요. 화면 위쪽 절반은 이전 쪽, 아래쪽 절반은 다음 쪽이에요.")
+        case .diagonal:
+            return String(localized: "가운데를 누르면 메뉴가 나타나거나 숨어요. 왼쪽 위는 이전 쪽, 오른쪽 아래는 다음 쪽이에요.")
         case .allNext:
             return String(localized: "가운데를 누르면 메뉴가 나타나거나 숨어요. 나머지 어디를 눌러도 다음 쪽으로 넘어가요.")
         }

@@ -15840,6 +15840,1086 @@
         "ja": {"stringUnit": {"state": "translated", "value": "本の中の次の画像へ移動します。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "移动到书中的下一张图片。"}}
       }
+    },
+    "%@ pt": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ pt"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%@ pt"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ pt"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ pt"}}
+      }
+    },
+    "%lld/%lld권 · %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld/%lld권 · %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%lld/%lld books · %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld/%lld冊 · %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld/%lld 本 · %@"}}
+      }
+    },
+    "%lld개 목차": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld개 목차"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapters: %lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全%lld章"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共 %lld 章"}}
+      }
+    },
+    "%lld일 연속": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld일 연속"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%lld-day streak"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld日連続"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连续 %lld 天"}}
+      }
+    },
+    "1분 미만": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "1분 미만"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Less than 1 min"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1分未満"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不到 1 分钟"}}
+      }
+    },
+    "가운데를 누르면 메뉴가 나타나거나 숨어요. 왼쪽 위는 이전 쪽, 오른쪽 아래는 다음 쪽이에요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "가운데를 누르면 메뉴가 나타나거나 숨어요. 왼쪽 위는 이전 쪽, 오른쪽 아래는 다음 쪽이에요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Tap the center to show or hide the menu. Tap the upper-left for the previous page or the lower-right for the next page."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "中央をタップするとメニューの表示が切り替わります。左上は前のページ、右下は次のページです。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "轻点中央可显示或隐藏菜单，轻点左上区域可翻到上一页，轻点右下区域可翻到下一页。"}}
+      }
+    },
+    "각주": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "각주"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Footnote"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "脚注"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "脚注"}}
+      }
+    },
+    "각주 팝업": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "각주 팝업"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Footnote Pop-ups"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "脚注ポップアップ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "脚注弹窗"}}
+      }
+    },
+    "각주 팝업으로 보기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "각주 팝업으로 보기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Show Footnotes in a Pop-Up"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "脚注をポップアップで表示"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在弹窗中显示脚注"}}
+      }
+    },
+    "각주를 복사했어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "각주를 복사했어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Footnote copied"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "脚注をコピーしました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已复制脚注"}}
+      }
+    },
+    "각주의 일부만 표시됩니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "각주의 일부만 표시됩니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Only part of this footnote is shown."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "脚注の一部のみが表示されています。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅显示此脚注的部分内容。"}}
+      }
+    },
+    "검색 결과 %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 결과 %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search results %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索結果 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索结果 %@"}}
+      }
+    },
+    "검색 결과 목록": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 결과 목록"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search results list"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索結果一覧"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索结果列表"}}
+      }
+    },
+    "검색 기록에서 삭제": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 기록에서 삭제"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Remove from search history"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索履歴から削除"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从搜索记录中移除"}}
+      }
+    },
+    "검색 닫기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 닫기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Close search"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索を閉じる"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭搜索"}}
+      }
+    },
+    "검색어를 바꾸거나 지워 보세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색어를 바꾸거나 지워 보세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Try changing or clearing your search."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索語を変更するか消去してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请尝试更改或清除搜索词。"}}
+      }
+    },
+    "검성(劍聖)이 말했다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검성(劍聖)이 말했다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "The swordmaster (a legendary fighter) spoke."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "剣聖（けんせい）が語った。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "剑圣（jiàn shèng）开口了。"}}
+      }
+    },
+    "괄호 속 내용": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "괄호 속 내용"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Bracketed text"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "括弧内のテキスト"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "括号内的文字"}}
+      }
+    },
+    "권 번호": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "권 번호"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Volume Number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "巻番号"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "卷号"}}
+      }
+    },
+    "권 번호는 0 이상의 숫자로 입력해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "권 번호는 0 이상의 숫자로 입력해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter a volume number of 0 or greater."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "巻番号は0以上の数値を入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入大于或等于 0 的卷号。"}}
+      }
+    },
+    "규칙 사용": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙 사용"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enable Rule"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールを有効にする"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "启用规则"}}
+      }
+    },
+    "규칙 추가": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙 추가"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Add Rule"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールを追加"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加规则"}}
+      }
+    },
+    "규칙 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit Rule"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールを編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑规则"}}
+      }
+    },
+    "규칙은 위에서부터 적용됩니다. 화면에만 반영되며 원본 .txt 파일은 변경되지 않습니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "규칙은 위에서부터 적용됩니다. 화면에만 반영되며 원본 .txt 파일은 변경되지 않습니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Rules are applied from top to bottom. Only the displayed text changes; the original .txt file is not modified."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ルールは上から順に適用されます。表示だけが変わり、元の .txt ファイルは変更されません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "规则按从上到下的顺序应用。仅更改显示内容，不修改原始 .txt 文件。"}}
+      }
+    },
+    "글자 크기 늘리기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "글자 크기 늘리기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Increase Font Size"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "文字を大きくする"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "增大字号"}}
+      }
+    },
+    "글자 크기 줄이기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "글자 크기 줄이기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Decrease Font Size"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "文字を小さくする"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "减小字号"}}
+      }
+    },
+    "넓게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "넓게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Wide"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "広め"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "宽"}}
+      }
+    },
+    "다른 낱말로 찾아보세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다른 낱말로 찾아보세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Try a different word."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "別の言葉で検索してみてください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请尝试其他字词。"}}
+      }
+    },
+    "다시 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read Again"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "もう一度読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "再读一遍"}}
+      }
+    },
+    "다음 검색 결과": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 검색 결과"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Next search result"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次の検索結果"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一个搜索结果"}}
+      }
+    },
+    "다음 권 이어 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 권 이어 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Continue to the Next Volume"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次の巻を読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续阅读下一卷"}}
+      }
+    },
+    "다크 모드 이미지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다크 모드 이미지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Images in Dark Mode"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダークモードの画像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色模式下的图片"}}
+      }
+    },
+    "다크 이미지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다크 이미지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Images in Dark Mode"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダークモードの画像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色模式下的图片"}}
+      }
+    },
+    "대·중괄호 생략 [ ] { }": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대·중괄호 생략 [ ] { }"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skip square and curly brackets [ ] { }"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "角括弧と波括弧を省略 [ ] { }"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳过方括号和花括号 [ ] { }"}}
+      }
+    },
+    "대각선": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대각선"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Diagonal"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "対角線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "对角线"}}
+      }
+    },
+    "대각선 탭 반전": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대각선 탭 반전"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reverse diagonal tap zones"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "対角線のタップ領域を反転"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "反转对角线点击区域"}}
+      }
+    },
+    "대사 강조": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대사 강조"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Highlight Dialogue"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "会話文を強調"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "突出显示对话"}}
+      }
+    },
+    "대소문자": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대소문자"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Case sensitive"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "大文字・小文字"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "区分大小写"}}
+      }
+    },
+    "대소문자 구분": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대소문자 구분"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Match Case"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "大文字と小文字を区別"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "匹配大小写"}}
+      }
+    },
+    "대화문 앞뒤에 빈 줄": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "대화문 앞뒤에 빈 줄"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Add Blank Lines Around Dialogue"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "会話文の前後に空行を追加"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在对话前后添加空行"}}
+      }
+    },
+    "도표 반전": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "도표 반전"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Invert Diagrams"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "図表を反転"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "反转图表颜色"}}
+      }
+    },
+    "두 번 탭하여 이전 페이지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 번 탭하여 이전 페이지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Double-Tap for Previous Page"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダブルタップで前のページへ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "双击返回上一页"}}
+      }
+    },
+    "두 손가락으로 글자 크기 조절": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 손가락으로 글자 크기 조절"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Pinch to Adjust Text Size"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ピンチで文字サイズを調整"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "双指缩放调整字号"}}
+      }
+    },
+    "따뜻한 색감": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "따뜻한 색감"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Warmth"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "色の暖かさ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暖色强度"}}
+      }
+    },
+    "메모 있음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "메모 있음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "With Notes"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メモあり"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "有笔记"}}
+      }
+    },
+    "모두 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모두 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Clear all"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべて消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "全部清除"}}
+      }
+    },
+    "모든 설정 보기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 설정 보기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "View All Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての設定を表示"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查看全部设置"}}
+      }
+    },
+    "목차에서 찾기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "목차에서 찾기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search Contents"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "目次を検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索目录"}}
+      }
+    },
+    "목표 달성": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "목표 달성"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Goal reached"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "目標達成"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已达成目标"}}
+      }
+    },
+    "문단 사이 빈 줄 하나": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "문단 사이 빈 줄 하나"}},
+        "en": {"stringUnit": {"state": "translated", "value": "One Blank Line Between Paragraphs"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "段落間に空行を1行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "段落之间保留一行空行"}}
+      }
+    },
+    "미리 보기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "미리 보기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Preview"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プレビュー"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "预览"}}
+      }
+    },
+    "미리 볼 문장을 입력하세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "미리 볼 문장을 입력하세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter text to preview."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プレビューする文章を入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入要预览的文本。"}}
+      }
+    },
+    "바꿀 텍스트": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바꿀 텍스트"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Replace With"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換後のテキスト"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换为"}}
+      }
+    },
+    "바꿀 텍스트는 %lld자 이하여야 합니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바꿀 텍스트는 %lld자 이하여야 합니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Replacement text must be %lld characters or fewer."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換後のテキストは %lld 文字以内で入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换文本不能超过 %lld 个字符。"}}
+      }
+    },
+    "반복이 겹치는 정규식은 사용할 수 없습니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "반복이 겹치는 정규식은 사용할 수 없습니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This regular expression has unsafe repetition."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "繰り返しが重なる正規表現は使用できません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此正则表达式包含不安全的重复。"}}
+      }
+    },
+    "발음 규칙": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음 규칙"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Pronunciation rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音ルール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发音规则"}}
+      }
+    },
+    "발음 규칙 추가": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음 규칙 추가"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Add pronunciation rule"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音ルールを追加"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加发音规则"}}
+      }
+    },
+    "발음 규칙 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음 규칙 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit pronunciation rule"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音ルールを編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑发音规则"}}
+      }
+    },
+    "발음 규칙은 최대 %lld개까지 추가할 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음 규칙은 최대 %lld개까지 추가할 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "You can add up to %lld pronunciation rules."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音ルールは最大%lld件まで追加できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最多可添加 %lld 条发音规则。"}}
+      }
+    },
+    "발음 설정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음 설정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Pronunciation settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音設定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发音设置"}}
+      }
+    },
+    "발음·괄호 규칙 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음·괄호 규칙 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit Pronunciation & Bracket Rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音・括弧ルールを編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑发音和括号规则"}}
+      }
+    },
+    "발음을 비워 두면 원문을 읽지 않아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "발음을 비워 두면 원문을 읽지 않아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Leave the pronunciation blank to skip this text."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発音を空欄にすると、原文を読み上げません。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将发音留空，即可跳过这段原文。"}}
+      }
+    },
+    "복사": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "복사"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Copy"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コピー"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复制"}}
+      }
+    },
+    "비워 두면 일치하는 텍스트를 지웁니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "비워 두면 일치하는 텍스트를 지웁니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Leave blank to remove matching text."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "空欄にすると一致したテキストを削除します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "留空将删除匹配的文本。"}}
+      }
+    },
+    "빈 줄 모두 제거": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "빈 줄 모두 제거"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Remove All Blank Lines"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての空行を削除"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除所有空行"}}
+      }
+    },
+    "빈 줄 정리": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "빈 줄 정리"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Tidy Blank Lines"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "空行を整理"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "整理空行"}}
+      }
+    },
+    "빠른 설정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "빠른 설정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Quick Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クイック設定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "快捷设置"}}
+      }
+    },
+    "상하단 부드러운 페이드": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "상하단 부드러운 페이드"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Soft Fade at Top and Bottom"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "上下端をソフトにフェード"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "柔化上下边缘"}}
+      }
+    },
+    "서재로": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "서재로"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Back to Library"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本棚に戻る"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "返回书库"}}
+      }
+    },
+    "소괄호 생략 ( ) （ ）": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "소괄호 생략 ( ) （ ）"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skip parentheses ( ) （ ）"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "丸括弧を省略 ( ) （ ）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳过圆括号 ( ) （ ）"}}
+      }
+    },
+    "시리즈 제목": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "시리즈 제목"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Series Title"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "シリーズ名"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "系列名称"}}
+      }
+    },
+    "실제 읽히는 문장": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "실제 읽히는 문장"}},
+        "en": {"stringUnit": {"state": "translated", "value": "What will be read aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "実際に読み上げる文"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "实际朗读的文本"}}
+      }
+    },
+    "야간 어둡게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "야간 어둡게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Extra Night Dimming"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "夜間の追加減光"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间额外调暗"}}
+      }
+    },
+    "야간 어둡게 %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "야간 어둡게 %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Night dimming %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "夜間減光 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间调暗 %@"}}
+      }
+    },
+    "약 %lld분 남음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld분 남음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "About %lld min left"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld分"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 分钟"}}
+      }
+    },
+    "약 %lld시간 %lld분 남음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld시간 %lld분 남음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "About %lld hr %lld min left"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld時間%lld分"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 小时 %lld 分钟"}}
+      }
+    },
+    "약 %lld시간 남음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld시간 남음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "About %lld hr left"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 小时"}}
+      }
+    },
+    "연속 빈 줄 줄이기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "연속 빈 줄 줄이기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Collapse Consecutive Blank Lines"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "連続する空行をまとめる"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "合并连续空行"}}
+      }
+    },
+    "예: 검성(劍聖) → 검성": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "예: 검성(劍聖) → 검성"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Example: swordmaster (a legendary fighter) → swordmaster"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "例：剣聖（けんせい）→ 剣聖"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "例如：剑圣（jiàn shèng）→ 剑圣"}}
+      }
+    },
+    "완독했어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "완독했어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "You Finished the Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み終えました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "读完了"}}
+      }
+    },
+    "왼쪽 가장자리로 밝기 조절": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "왼쪽 가장자리로 밝기 조절"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Swipe Left Edge to Adjust Brightness"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "左端のスワイプで明るさを調整"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "滑动左侧边缘调节亮度"}}
+      }
+    },
+    "원문": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원문"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Original text"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "原文"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "原文"}}
+      }
+    },
+    "원문 또는 발음을 짧게 입력하세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원문 또는 발음을 짧게 입력하세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Shorten the original text or pronunciation."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "原文または発音を短くしてください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请缩短原文或发音。"}}
+      }
+    },
+    "원문 위치로 이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원문 위치로 이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Go to Original Location"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "原文の位置に移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳转到原文位置"}}
+      }
+    },
+    "원본 서식 유지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원본 서식 유지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Keep Publisher Formatting"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "出版社の書式を維持"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "保留出版方格式"}}
+      }
+    },
+    "이 책에서 찾기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책에서 찾기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search in Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本で検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在本书中搜索"}}
+      }
+    },
+    "이어 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이어 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Continue Reading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "続きを読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续阅读"}}
+      }
+    },
+    "이전 검색 결과": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이전 검색 결과"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Previous search result"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前の検索結果"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上一个搜索结果"}}
+      }
+    },
+    "인용구 복사": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "인용구 복사"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Copy Quote"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "引用をコピー"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复制引文"}}
+      }
+    },
+    "인용구를 복사했어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "인용구를 복사했어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Quote copied"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "引用をコピーしました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已复制引文"}}
+      }
+    },
+    "일치하는 목차가 없어요": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "일치하는 목차가 없어요"}},
+        "en": {"stringUnit": {"state": "translated", "value": "No matching chapters"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一致する章がありません"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有匹配的章节"}}
+      }
+    },
+    "읽기 편의": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 편의"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading Comfort"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読みやすさ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读舒适度"}}
+      }
+    },
+    "읽어 주기 제어 펼치기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 주기 제어 펼치기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Expand Read Aloud controls"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げコントロールを展開"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "展开朗读控制"}}
+      }
+    },
+    "읽을 내용 없음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽을 내용 없음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Nothing to read aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げる内容がありません"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有可朗读的内容"}}
+      }
+    },
+    "읽을 발음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽을 발음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Spoken as"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げる発音"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读为"}}
+      }
+    },
+    "읽지 않음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽지 않음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skip this text"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げない"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不朗读"}}
+      }
+    },
+    "입력한 문장의 치환 결과가 여기에 표시됩니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "입력한 문장의 치환 결과가 여기에 표시됩니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "The replaced text will appear here."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換後の文章がここに表示されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换后的文本将显示在这里。"}}
+      }
+    },
+    "작가": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "작가"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Author"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "著者"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "作者"}}
+      }
+    },
+    "장 제목 또는 번호 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 제목 또는 번호 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search by chapter title or number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章のタイトルまたは番号を検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按章节标题或编号搜索"}}
+      }
+    },
+    "저자 순": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "저자 순"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Author"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "著者順"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按作者"}}
+      }
+    },
+    "정규식": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "정규식"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Regex"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "正規表現"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正则表达式"}}
+      }
+    },
+    "정규식 문법을 확인하세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "정규식 문법을 확인하세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Check the regular expression syntax."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "正規表現の構文を確認してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查正则表达式的语法。"}}
+      }
+    },
+    "정보 편집": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "정보 편집"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Edit Book Info"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "書籍情報を編集"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑图书信息"}}
+      }
+    },
+    "제목 복사": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "제목 복사"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Copy Title"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "タイトルをコピー"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复制书名"}}
+      }
+    },
+    "좁게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "좁게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Narrow"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "狭め"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "窄"}}
+      }
+    },
+    "줄 끝 공백 제거": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "줄 끝 공백 제거"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Trim Trailing Whitespace"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "行末の空白を削除"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除行尾空白"}}
+      }
+    },
+    "지금 읽는 책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "지금 읽는 책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Currently Reading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "いま読んでいる本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在阅读"}}
+      }
+    },
+    "진행률 순": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "진행률 순"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Progress"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "進捗順"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按进度"}}
+      }
+    },
+    "집중 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "집중 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Focused Reading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "集中読書"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "专注阅读"}}
+      }
+    },
+    "찾을 텍스트": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "찾을 텍스트"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Find Text"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索するテキスト"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查找文本"}}
+      }
+    },
+    "찾을 텍스트는 %lld자 이하여야 합니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "찾을 텍스트는 %lld자 이하여야 합니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search text must be %lld characters or fewer."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索するテキストは %lld 文字以内で入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查找文本不能超过 %lld 个字符。"}}
+      }
+    },
+    "찾을 텍스트를 입력하세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "찾을 텍스트를 입력하세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter text to find."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索するテキストを入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入要查找的文本。"}}
+      }
+    },
+    "책 정보를 저장하지 못했어요. 다시 시도해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책 정보를 저장하지 못했어요. 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Could not save the book info. Try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "書籍情報を保存できませんでした。もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法保存图书信息。请重试。"}}
+      }
+    },
+    "책갈피 삭제됨": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책갈피 삭제됨"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Bookmark removed"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "しおりを削除しました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已删除书签"}}
+      }
+    },
+    "책갈피 전환": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책갈피 전환"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Toggle Bookmark"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "しおりを切り替える"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "切换书签"}}
+      }
+    },
+    "책갈피 추가됨": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책갈피 추가됨"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Bookmark added"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "しおりを追加しました"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已添加书签"}}
+      }
+    },
+    "책갈피를 해제했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책갈피를 해제했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Bookmark removed."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "しおりを外しました。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已取消书签。"}}
+      }
+    },
+    "최근 7일 하루 평균": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 7일 하루 평균"}},
+        "en": {"stringUnit": {"state": "translated", "value": "7-day daily average"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直近7日間の1日平均"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "近 7 天日均阅读"}}
+      }
+    },
+    "최근 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Recent searches"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近の検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最近搜索"}}
+      }
+    },
+    "최근 목록에서 제거": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 목록에서 제거"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Remove from Recents"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近読んだ本から削除"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从最近阅读中移除"}}
+      }
+    },
+    "최근에 읽은 책 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근에 읽은 책 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search Recently Read Books"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近読んだ本を検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索最近读过的书"}}
+      }
+    },
+    "추가 어둡게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "추가 어둡게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Extra Dimming"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "追加の減光"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "额外调暗"}}
+      }
+    },
+    "치환 결과가 비어 있습니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "치환 결과가 비어 있습니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "The replacement result is empty."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換結果は空です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换结果为空。"}}
+      }
+    },
+    "치환 규칙": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "치환 규칙"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Replacement Rules"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換ルール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换规则"}}
+      }
+    },
+    "치환 규칙을 최대 %lld개까지 추가할 수 있습니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "치환 규칙을 최대 %lld개까지 추가할 수 있습니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "You can add up to %lld replacement rules."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換ルールは最大 %lld 件まで追加できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最多可添加 %lld 条替换规则。"}}
+      }
+    },
+    "치환 전": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "치환 전"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Before replacement"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換前"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换前"}}
+      }
+    },
+    "치환 후": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "치환 후"}},
+        "en": {"stringUnit": {"state": "translated", "value": "After replacement"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換後"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换后"}}
+      }
+    },
+    "텍스트 (.txt)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "텍스트 (.txt)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text (.txt)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テキスト (.txt)"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本 (.txt)"}}
+      }
+    },
+    "텍스트 정리": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "텍스트 정리"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text Cleanup"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テキストの整形"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本整理"}}
+      }
+    },
+    "특수 괄호 생략 【 】 《 》 〈 〉": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "특수 괄호 생략 【 】 《 》 〈 〉"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skip East Asian brackets 【 】 《 》 〈 〉"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "特殊括弧を省略 【 】 《 》 〈 〉"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳过特殊括号 【 】 《 》 〈 〉"}}
+      }
+    },
+    "폴더에서 빼기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "폴더에서 빼기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Remove from Folder"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フォルダから外す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从文件夹移除"}}
+      }
+    },
+    "햅틱 피드백": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "햅틱 피드백"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Haptic Feedback"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "触覚フィードバック"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "触感反馈"}}
+      }
+    },
+    "현재 위치": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "현재 위치"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Current Chapter"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "現在の章"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "当前章节"}}
+      }
+    },
+    "화면 밝기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면 밝기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Screen Brightness"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面の明るさ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕亮度"}}
+      }
+    },
+    "화면 온기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면 온기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Screen Warmth"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面の色温度"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕暖色"}}
+      }
     }
   },
   "version": "1.0"

@@ -16,6 +16,14 @@ struct ReaderSearchResults<Location: Sendable>: Sendable {
     let isTruncated: Bool
 }
 
+enum ReaderSelectionSearch {
+    static func query(from selection: String) -> String? {
+        let term = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...80).contains(term.count), !term.contains(where: \.isNewline) else { return nil }
+        return term
+    }
+}
+
 @MainActor
 @Observable
 final class ReaderSearchController<Location: Sendable> {
@@ -84,38 +92,78 @@ final class ReaderSearchController<Location: Sendable> {
 struct ReaderSearchSheet<Location: Sendable>: View {
     let controller: ReaderSearchController<Location>
     let limit: Int
+    var keepResultsOnSelect = false
+    var onSelectMatchIndex: ((Int) -> Void)? = nil
+    var recordsHistory = false
+    var initialQuery: String? = nil
     let search: ReaderSearchController<Location>.Search
     let pick: (Location) -> Void
+    @ObservedObject private var history = ReaderSearchHistoryStore.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("검색어", text: Binding(
-                get: { controller.query },
-                set: { controller.update($0, search: search) }
-            ))
-            .textFieldStyle(.roundedBorder)
-            .submitLabel(.search)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .focused($fieldFocused)
-            .onSubmit { fieldFocused = false }
-            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            HStack(spacing: ReadingSpacing.compact) {
+                TextField("검색어", text: Binding(
+                    get: { controller.query },
+                    set: { controller.update($0, search: search) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($fieldFocused)
+                .onSubmit {
+                    if recordsHistory { history.record(controller.query) }
+                    fieldFocused = false
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .accessibilityLabel("본문 검색어")
+                .accessibilityHint("찾을 낱말을 입력하면 자동으로 검색해요.")
+                if !controller.query.isEmpty {
+                    Button {
+                        controller.reset()
+                        fieldFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(width: ReadingSpacing.minTouchTarget, height: ReadingSpacing.minTouchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("검색어 지우기")
+                }
+            }
             .padding(.horizontal, ReadingSpacing.item)
             .padding(.vertical, ReadingSpacing.tight)
-            .accessibilityLabel("본문 검색어")
-            .accessibilityHint("찾을 낱말을 입력하면 자동으로 검색해요.")
+            if recordsHistory && !history.entries.isEmpty {
+                ReaderSearchHistoryChips(
+                    entries: history.entries,
+                    onSelect: { query in
+                        history.record(query)
+                        controller.update(query, search: search)
+                        fieldFocused = false
+                    },
+                    onRemove: history.remove,
+                    onClear: history.clear
+                )
+                .padding(.horizontal, ReadingSpacing.item)
+                .padding(.bottom, ReadingSpacing.tight)
+            }
             Divider()
             results
         }
         .navigationTitle("본문 검색")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            if let initialQuery {
+                if recordsHistory { history.record(initialQuery) }
+                controller.update(initialQuery, search: search)
+                return
+            }
             await Task.yield()
-            if !Task.isCancelled { fieldFocused = true }
+            if !Task.isCancelled && controller.query.isEmpty { fieldFocused = true }
         }
-        .onDisappear { controller.reset() }
+        .onDisappear { if !keepResultsOnSelect { controller.reset() } }
     }
 
     @ViewBuilder
@@ -148,9 +196,12 @@ struct ReaderSearchSheet<Location: Sendable>: View {
                         .padding(.horizontal, ReadingSpacing.item)
                         .padding(.vertical, ReadingSpacing.tight * 2)
                 }
-                List(results.hits) { hit in
+                List(results.hits.indices, id: \.self) { index in
+                    let hit = results.hits[index]
                     Button {
-                        controller.reset()
+                        if recordsHistory { history.record(controller.query) }
+                        onSelectMatchIndex?(index)
+                        if !keepResultsOnSelect { controller.reset() }
                         pick(hit.location)
                     } label: {
                         VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
@@ -188,12 +239,20 @@ struct TextSearchSheet: View {
     let controller: ReaderSearchController<UInt64>
     let fileURL: URL
     let encoding: TextEncodingKind?
+    var keepResultsOnSelect = false
+    var onSelectMatchIndex: ((Int) -> Void)? = nil
+    var recordsHistory = true
+    var initialQuery: String? = nil
     let pick: (UInt64) -> Void
 
     var body: some View {
         let url = fileURL
         let encoding = encoding
-        ReaderSearchSheet(controller: controller, limit: TextSearchEngine.defaultMaxResults) { query in
+        ReaderSearchSheet(
+            controller: controller, limit: TextSearchEngine.defaultMaxResults,
+            keepResultsOnSelect: keepResultsOnSelect, onSelectMatchIndex: onSelectMatchIndex,
+            recordsHistory: recordsHistory, initialQuery: initialQuery
+        ) { query in
             let results = try await TextSearchEngine.search(fileURL: url, query: query, encodingOverride: encoding)
             return ReaderSearchResults(hits: results.matches.enumerated().map { index, match in
                 ReaderSearchHit(id: index, location: match.byteOffset, label: String(localized: "\(match.lineNumber)번째 줄"), snippet: match.snippet)

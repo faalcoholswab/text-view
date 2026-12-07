@@ -137,6 +137,7 @@ struct ReaderSpeechPlaybackSection: View {
     @Bindable var store: ViewerSettingsStore
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
+    @State private var showsPronunciation = false
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
@@ -171,6 +172,31 @@ struct ReaderSpeechPlaybackSection: View {
             Text("낭독 재생")
         } footer: {
             Text("손으로 페이지를 넘기면 새 페이지의 첫 문장부터 이어 읽어요.")
+        }
+        Section("괄호 속 내용") {
+            Toggle("소괄호 생략 ( ) （ ）", isOn: $store.value.speech.skipParentheses)
+            Toggle("대·중괄호 생략 [ ] { }", isOn: $store.value.speech.skipSquareBrackets)
+            Toggle("특수 괄호 생략 【 】 《 》 〈 〉", isOn: $store.value.speech.skipCJKBrackets)
+            Button {
+                showsPronunciation = true
+            } label: {
+                Label("발음·괄호 규칙 편집", systemImage: "text.quote")
+            }
+            .badge(store.value.speech.pronunciationRules.filter(\.isEnabled).count)
+            .sheet(isPresented: $showsPronunciation) {
+                TTSPronunciationSheet(speech: $store.value.speech)
+            }
+        }
+    }
+}
+
+@MainActor
+struct ReaderAutoScrollAppearanceSection: View {
+    @Bindable var store: ViewerSettingsStore
+
+    var body: some View {
+        Section("자동 스크롤") {
+            Toggle("상하단 부드러운 페이드", isOn: $store.value.autoScroll.edgeFadeEnabled)
         }
     }
 }

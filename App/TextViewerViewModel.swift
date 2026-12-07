@@ -9,6 +9,38 @@ import TextEngine
 private let viewerChunkSize = 32 * 1024
 private let exactWindowBytes: UInt64 = 64 * 1024
 
+struct TextReaderCleanup: Sendable, Equatable {
+    let options: TextDisplayTransform.Options
+    let cacheSuffix: String
+
+    init(_ cleanup: ViewerSettings.TextCleanup = .init()) {
+        let rules = cleanup.replacementRules.filter { $0.isEnabled && !$0.pattern.isEmpty }.map {
+            TextDisplayTransform.ReplacementRule(
+                pattern: $0.pattern, replacement: $0.replacement, isRegex: $0.isRegex, caseSensitive: $0.caseSensitive
+            )
+        }
+        options = TextDisplayTransform.Options(
+            blankLineMode: .init(rawValue: cleanup.blankLineMode.rawValue) ?? .original,
+            trimTrailingWhitespace: cleanup.trimTrailingWhitespace, spaceAroundDialogue: cleanup.spaceAroundDialogue,
+            replacementRules: rules
+        )
+        if options.mutatesText {
+            let settings = "\(cleanup.blankLineMode.rawValue)|\(cleanup.trimTrailingWhitespace)|\(cleanup.spaceAroundDialogue)"
+            let fields = rules.map {
+                "\(Data($0.pattern.utf8).base64EncodedString())|\(Data($0.replacement.utf8).base64EncodedString())"
+                    + "|\($0.isRegex)|\($0.caseSensitive)"
+            }
+            let bytes = Data(([settings] + fields).joined(separator: "|").utf8)
+            let digest = Data(SHA256.hash(data: bytes)).base64EncodedString()
+            cacheSuffix = "|cleanup-v1:\(digest)"
+        } else {
+            cacheSuffix = ""
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.cacheSuffix == rhs.cacheSuffix }
+}
+
 private final class TextReaderSnapshot: Sendable {
     private static let directoryName = "text-snapshots"
     private static let activeLock = NSLock()
@@ -641,6 +673,7 @@ final class TextViewerViewModel {
     @ObservationIgnored private var markedOpened = false
     @ObservationIgnored private var mode: ViewerSettings.ReadingMode = .paged
     @ObservationIgnored private var lineBreakMode: ViewerSettings.Text.LineBreakMode = .original
+    @ObservationIgnored private var cleanup = TextReaderCleanup()
     @ObservationIgnored private var detectsChapters = true
     @ObservationIgnored private var chapterKeywords = ""
     @ObservationIgnored private var automaticReflowPlan: TextReflow.Plan?
@@ -654,7 +687,7 @@ final class TextViewerViewModel {
     // A generation rejects stale pagination work even if settings cycle A → B → A.
     @ObservationIgnored private var paginationGeneration = 0
     @ObservationIgnored private var scheduledGeneration: Int?
-    @ObservationIgnored private var exactIndex: TextPaginationIndex?
+    @ObservationIgnored private var exactPagination: TextBackgroundPaginator.Result?
     @ObservationIgnored private let backgroundPaginator = TextBackgroundPaginator()
     @ObservationIgnored private var paginationDebounce: Task<Void, Never>?
     @ObservationIgnored private var windowReflow: TextReflow.Plan?
@@ -739,7 +772,7 @@ final class TextViewerViewModel {
     var canMoveForward: Bool { canNavigate && hasFollowingSection }
 
     private func exactPages(of document: TextViewerDocument) -> TextExactPages? {
-        guard mode == .paged, let exactIndex, let exact = document.exactPages,
+        guard mode == .paged, let exactIndex = exactPagination?.index, let exact = document.exactPages,
               exact.typesetting == exactIndex.fingerprint.typesetting, exact.bookPageCount == exactIndex.pageCount else {
             return nil
         }
@@ -749,6 +782,7 @@ final class TextViewerViewModel {
     func start(
         mode: ViewerSettings.ReadingMode,
         lineBreakMode: ViewerSettings.Text.LineBreakMode = .original,
+        cleanup: TextReaderCleanup = .init(),
         detectsChapters: Bool = true,
         vertical: Bool = false
     ) {
@@ -757,6 +791,7 @@ final class TextViewerViewModel {
         self.mode = mode
         verticalWriting = vertical
         self.lineBreakMode = lineBreakMode
+        self.cleanup = cleanup
         self.detectsChapters = detectsChapters
         resetContents()
         request(.initial)
@@ -810,6 +845,20 @@ final class TextViewerViewModel {
         lineBreakMode = mode
         invalidatePagination()
         request(chunks.isEmpty ? .initial : .seek(byteOffset))
+    }
+
+    func setCleanup(_ cleanup: TextReaderCleanup) {
+        guard self.cleanup != cleanup else { return }
+        self.cleanup = cleanup
+        invalidatePagination()
+        pagePosition = nil
+        guard active, fileReplacement == .idle else { return }
+        if chunks.isEmpty {
+            request(.initial)
+        } else {
+            positionTracker.pin(byteOffset)
+            request(.seek(byteOffset))
+        }
     }
 
     func chooseEncoding(_ id: String?) {
@@ -936,7 +985,7 @@ final class TextViewerViewModel {
     }
 
     private var exactNavigationIndex: TextPaginationIndex? {
-        guard mode == .paged, let exactIndex, exactIndex.pageCount > 0 else { return nil }
+        guard mode == .paged, let exactIndex = exactPagination?.index, exactIndex.pageCount > 0 else { return nil }
         return exactIndex
     }
 
@@ -973,8 +1022,15 @@ final class TextViewerViewModel {
             waiter.continuation.finish()
         }
         let showsEnd = atEnd && !hasFollowingSection
+        let landedByte: UInt64
+        if cleanup.options.mutatesText, !userMoved, let pinned = positionTracker.cursor, pinned < offset,
+           document.navigates(pinned), document.characterIndex(atOrAfter: pinned) == document.characterIndex(atOrAfter: offset) {
+            landedByte = pinned
+        } else {
+            landedByte = offset
+        }
         if let position = positionTracker.position(
-            reportedAt: offset, displayID: displayID, userMoved: userMoved,
+            reportedAt: landedByte, displayID: displayID, userMoved: userMoved,
             finishesBook: showsEnd, saved: byteOffset, fileSize: fileSize
         ) {
             setPosition(position)
@@ -992,7 +1048,7 @@ final class TextViewerViewModel {
 
     @discardableResult
     func didPaginate(_ pagination: TextWindowPagination, displayID: Int) -> TextPagePosition? {
-        guard active, self.displayID == displayID, mode == .paged else { return pagePosition }
+        guard active, !isLoading, self.displayID == displayID, mode == .paged else { return pagePosition }
         readingAnchor = pagination.anchorByte ?? pagination.pageStartByte
         if pageLayout != pagination.layout {
             pageLayout = pagination.layout
@@ -1013,7 +1069,7 @@ final class TextViewerViewModel {
             prefetchAdjacentWindowIfNeeded(localIndex: pagination.pageIndex, localCount: pagination.pageCount)
             return resolved
         }
-        if exactNavigationIndex != nil, let anchor = readingAnchor {
+        if exactNavigationIndex != nil, let anchor = positionTracker.cursor ?? readingAnchor {
             openExactWindow(at: anchor)
         }
         let windowRange = pagination.byteRange
@@ -1128,7 +1184,7 @@ final class TextViewerViewModel {
 
     private func schedulePagination() {
         let generation = paginationGeneration
-        guard active, mode == .paged, pageLayout != nil, exactIndex == nil, scheduledGeneration != generation,
+        guard active, mode == .paged, pageLayout != nil, exactPagination == nil, scheduledGeneration != generation,
               backgroundPaginator.runningGeneration != generation else { return }
         paginationDebounce?.cancel()
         scheduledGeneration = generation
@@ -1145,20 +1201,21 @@ final class TextViewerViewModel {
               let snapshot = readerSnapshot, let encoding = detectedEncoding, let reflow = windowReflow else { return }
         let job = TextBackgroundPaginator.Job(
             generation: generation, documentID: selection.id.uuidString, fileURL: snapshot.url, encoding: encoding,
-            reflow: reflow, typesetting: layout, persistsToDisk: !selection.book.isSecretVault,
+            reflow: reflow, typesetting: layout, cleanup: cleanup, persistsToDisk: !selection.book.isSecretVault,
             diskLease: paginationDiskLease,
             content: { try await snapshot.contentDigest(pace: TextBackgroundPaginator.pace) }
         )
-        backgroundPaginator.run(job) { [weak self] generation, index in
-            self?.didFinishPagination(index, generation: generation)
+        backgroundPaginator.run(job) { [weak self] generation, result in
+            self?.didFinishPagination(result, generation: generation)
         }
     }
 
-    private func didFinishPagination(_ index: TextPaginationIndex, generation: Int) {
+    private func didFinishPagination(_ result: TextBackgroundPaginator.Result, generation: Int) {
+        let index = result.index
         guard active, mode == .paged, generation == paginationGeneration, index.pageCount > 0,
               index.fingerprint.typesetting == pageLayout?.key else { return }
-        exactIndex = index
-        openExactWindow(at: readingAnchor ?? visibleOffset ?? byteOffset)
+        exactPagination = result
+        openExactWindow(at: positionTracker.cursor ?? readingAnchor ?? visibleOffset ?? byteOffset)
     }
 
     private func openExactWindow(at offset: UInt64) {
@@ -1172,7 +1229,7 @@ final class TextViewerViewModel {
         paginationDebounce = nil
         scheduledGeneration = nil
         backgroundPaginator.cancel()
-        exactIndex = nil
+        exactPagination = nil
         measuredWindowPages.removeAll()
         if let position = pagePosition, position.isExact {
             pagePosition = TextPagePosition(index: position.index, count: position.count)
@@ -1573,9 +1630,10 @@ final class TextViewerViewModel {
         let targetMode = mode
         let targetVertical = verticalWriting
         let targetLineBreakMode = lineBreakMode
-        let exactRequest: (index: TextPaginationIndex, generation: Int, wholeSpreads: Bool)? = {
-            guard case .exact = movement, let index = exactNavigationIndex else { return nil }
-            return (index, paginationGeneration, pagesPerScreen > 1)
+        let cleanupOptions = cleanup.options
+        let exactRequest: (result: TextBackgroundPaginator.Result, generation: Int, wholeSpreads: Bool)? = {
+            guard case .exact = movement, let exactPagination, exactNavigationIndex != nil else { return nil }
+            return (exactPagination, paginationGeneration, pagesPerScreen > 1)
         }()
         loadTask = Task {
             do {
@@ -1629,17 +1687,18 @@ final class TextViewerViewModel {
                 var exactOpening: UInt64?
                 var exactAnchor: UInt64?
                 if case let .exact(start, open, _, _, anchor) = movement {
-                    guard let exactRequest, exactRequest.index.fileSize == size else {
+                    guard let exactRequest, exactRequest.result.index.fileSize == size else {
                         request(.seek(byteOffset), preservingSpeech: preservingSpeech)
                         return
                     }
-                    let opening = exactRequest.index.pages[open].startByteOffset
-                    if let anchor, anchor >= opening, anchor < exactRequest.index.pages[open].endByteOffset {
+                    let checkpoint = exactRequest.result.index.pages[open]
+                    let opening = checkpoint.startByteOffset
+                    if let anchor, anchor >= opening, anchor < checkpoint.endByteOffset {
                         exactAnchor = anchor
                     }
                     (page, pageAnchors, document) = try await Self.loadExactWindow(
-                        from: loader, index: exactRequest.index, start: start, open: open, reflow: reflow,
-                        encoding: detection.encoding, wholeSpreads: exactRequest.wholeSpreads
+                        from: loader, result: exactRequest.result, start: start, open: open, reflow: reflow,
+                        cleanup: cleanupOptions, encoding: detection.encoding, wholeSpreads: exactRequest.wholeSpreads
                     )
                     try Task.checkCancellation()
                     guard exactRequest.generation == paginationGeneration else {
@@ -1655,7 +1714,8 @@ final class TextViewerViewModel {
                     page = window.chunks
                     (pageAnchors, document) = try await Self.readDisplay(
                         window, from: loader, snapshot: snapshot, contentStart: contentRange.lowerBound,
-                        reflow: reflow, encoding: detection.encoding, offsetCache: offsetCacheForSelection
+                        reflow: reflow, cleanup: cleanupOptions, encoding: detection.encoding,
+                        offsetCache: offsetCacheForSelection
                     )
                 }
                 try Task.checkCancellation()
@@ -1682,7 +1742,7 @@ final class TextViewerViewModel {
                     windowOpening = .end
                 case let .continueBackward(_, kept):
                     windowOpening = .offset(kept)
-                case .seek where offset < size && document.contains(offset):
+                case .seek where offset < size && document.navigates(offset):
                     windowOpening = .offset(offset)
                 default:
                     windowOpening = offset == size ? .end : .start
@@ -1731,6 +1791,12 @@ final class TextViewerViewModel {
                     positionTracker.publish(displayID: displayID, awaitsLanding: true)
                 }
                 if movement.followsSpeech { followSpokenWordIfNeeded() }
+            } catch TextBackgroundPaginator.CleanupReplayError.changedOutput {
+                guard !Task.isCancelled, exactRequest?.generation == paginationGeneration else { return }
+                invalidatePagination()
+                scheduledGeneration = paginationGeneration
+                pagePosition = nil
+                request(.seek(positionTracker.cursor ?? byteOffset), preservingSpeech: preservingSpeech)
             } catch is CancellationError {
             } catch LibraryStoreError.textRecoveryPending {
                 guard !Task.isCancelled else { return }
@@ -1949,9 +2015,10 @@ final class TextViewerViewModel {
     }
 
     private nonisolated static func loadExactWindow(
-        from loader: FileTextChunkLoader, index: TextPaginationIndex, start requestedStart: Int, open: Int,
-        reflow: TextReflow.Plan, encoding: TextEncodingKind, wholeSpreads: Bool
+        from loader: FileTextChunkLoader, result: TextBackgroundPaginator.Result, start requestedStart: Int, open: Int,
+        reflow: TextReflow.Plan, cleanup: TextDisplayTransform.Options, encoding: TextEncodingKind, wholeSpreads: Bool
     ) async throws -> ([TextChunk], [SourceTextAnchor], TextViewerDocument) {
+        let index = result.index
         let pages = index.pages
         var start = requestedStart
         var last = max(start, open)
@@ -1972,9 +2039,17 @@ final class TextViewerViewModel {
             guard let next = try await loader.chunk(after: tail) else { break }
             chunks.append(next)
         }
-        let window = try await TextDisplayWindow.read(
-            loader: loader, reflow: reflow, from: first, to: end, layoutPageStart: pages[last].startByteOffset
-        )
+        let window: TextDisplayWindow
+        if result.cleanupSegments.isEmpty {
+            window = try await TextDisplayWindow.read(
+                loader: loader, reflow: reflow, from: first, to: end, layoutPageStart: pages[last].startByteOffset
+            )
+        } else {
+            window = try await TextBackgroundPaginator.readCleanedWindow(
+                from: loader, reflow: reflow, options: cleanup, segments: result.cleanupSegments, bytes: first..<end,
+                layoutPageStart: pages[last].startByteOffset
+            )
+        }
         let document = TextViewerDocument(
             window: window, encoding: encoding,
             exactPages: TextExactPages(
@@ -2016,7 +2091,8 @@ final class TextViewerViewModel {
 
     private nonisolated static func readDisplay(
         _ window: LoadedWindow, from loader: FileTextChunkLoader, snapshot: TextReaderSnapshot, contentStart: UInt64,
-        reflow: TextReflow.Plan, encoding: TextEncodingKind, offsetCache: TextChunkOffsetCache?
+        reflow: TextReflow.Plan, cleanup: TextDisplayTransform.Options, encoding: TextEncodingKind,
+        offsetCache: TextChunkOffsetCache?
     ) async throws -> ([SourceTextAnchor], TextViewerDocument) {
         var display = try TextViewerDocument.provisionalWindow(
             chunks: window.chunks, snapshot: snapshot, contentStart: contentStart, fileSize: window.fileSize,
@@ -2028,7 +2104,10 @@ final class TextViewerViewModel {
                 loader: loader, reflow: reflow, from: display.firstByte, to: display.endByte
             )
         }
-        let document = TextViewerDocument(window: display, encoding: window.chunks.first?.encoding ?? encoding)
+        let document = TextViewerDocument(
+            window: display.applying(cleanup, anchorBounds: display.beginsParagraph),
+            encoding: window.chunks.first?.encoding ?? encoding
+        )
         let anchors = try SourceTextAnchors.read(window.chunks).filter {
             $0.id >= document.firstByteOffset && $0.id < document.nextWindowByteOffset
         }

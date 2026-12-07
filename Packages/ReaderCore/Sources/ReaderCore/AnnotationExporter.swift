@@ -38,6 +38,22 @@ public enum AnnotationExporter {
         return sections.joined(separator: "\n\n") + "\n"
     }
 
+    public static func plainText(
+        _ entries: [BookAnnotation], books: [Book], scope: LibraryOrganizer.Scope = .library
+    ) -> String {
+        let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let blocks = entries.compactMap { annotation -> String? in
+            guard let book = byID[annotation.bookID], scope.includes(book) else { return nil }
+            let heading = book.author.map { $0.isEmpty ? book.title : "\(book.title) — \($0)" } ?? book.title
+            var lines = [heading, "[\(annotation.color.rawValue.capitalized)] · \(location(for: annotation.anchor))"]
+            if !annotation.selectedText.isEmpty { lines.append(annotation.selectedText) }
+            if let note = annotation.noteText, !note.isEmpty { lines.append("\nNote:\n\(note)") }
+            return lines.joined(separator: "\n")
+        }
+        guard !blocks.isEmpty else { return "" }
+        return unixNewlines(blocks.joined(separator: "\n\n")) + "\n"
+    }
+
     // Readwise's importer requires an integer Location.
     public static func readwiseCSV(
         _ annotations: [BookAnnotation], books: [Book], urlsByBookID: [UUID: String] = [:],
@@ -93,9 +109,12 @@ public enum AnnotationExporter {
     private static func isoDate(_ date: Date) -> String { isoStyle.format(date) }
 
     private static func quote(_ text: String) -> String {
-        let unified = text.utf8.contains(0x0D)
+        unixNewlines(text).components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+    }
+
+    private static func unixNewlines(_ text: String) -> String {
+        text.utf8.contains(0x0D)
             ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") : text
-        return unified.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
     }
 
     private static func csvField(_ text: String) -> String {

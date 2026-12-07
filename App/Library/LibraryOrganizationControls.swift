@@ -309,6 +309,7 @@ extension LibraryView {
                 } label: {
                     Label(String(localized: "정렬 · \(sort.wrappedValue.displayTitle)"), systemImage: "arrow.up.arrow.down")
                 }
+                .disabled(organization.smart == .recent || collection != nil)
                 Toggle(isOn: pro.toggle($groupsSeries, .autoSeries)) {
                     ProMenuLabel("시리즈로 묶기", locked: !groupsSeries && pro.isLocked(.autoSeries))
                 }

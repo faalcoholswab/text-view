@@ -1,4 +1,5 @@
 import CoreText
+import CryptoKit
 import Foundation
 import ReaderCore
 import TextEngine
@@ -205,13 +206,15 @@ final class TextBackgroundPaginator {
         let encoding: TextEncodingKind
         let reflow: TextReflow.Plan
         let typesetting: TextPageTypesetting
+        let cleanup: TextReaderCleanup
         let persistsToDisk: Bool
         let diskLease: TextPaginationCache.ReaderLease?
         let content: @Sendable () async throws -> (size: UInt64, sha256: String)
 
         init(
             generation: Int, documentID: String, fileURL: URL, encoding: TextEncodingKind,
-            reflow: TextReflow.Plan, typesetting: TextPageTypesetting, persistsToDisk: Bool = true,
+            reflow: TextReflow.Plan, typesetting: TextPageTypesetting, cleanup: TextReaderCleanup,
+            persistsToDisk: Bool = true,
             diskLease: TextPaginationCache.ReaderLease? = nil,
             content: @escaping @Sendable () async throws -> (size: UInt64, sha256: String)
         ) {
@@ -221,27 +224,58 @@ final class TextBackgroundPaginator {
             self.encoding = encoding
             self.reflow = reflow
             self.typesetting = typesetting
+            self.cleanup = cleanup
             self.persistsToDisk = persistsToDisk
             self.diskLease = diskLease
             self.content = content
         }
     }
 
+    struct CleanupSegment: Sendable {
+        let bytes: Range<UInt64>
+        let previousUnit: UInt16?
+        let fingerprint: Data
+
+        static func read(
+            _ bytes: Range<UInt64>, from loader: FileTextChunkLoader, reflow: TextReflow.Plan,
+            options: TextDisplayTransform.Options
+        ) async throws -> TextDisplayWindow {
+            try await TextDisplayWindow.read(
+                loader: loader, reflow: reflow, from: bytes.lowerBound, to: bytes.upperBound
+            ).applying(options)
+        }
+
+        static func fingerprint(of window: TextDisplayWindow) -> Data {
+            var hash = SHA256()
+            window.units.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            window.offsets.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            return Data(hash.finalize())
+        }
+    }
+
+    enum CleanupReplayError: Error { case changedOutput }
+
+    struct Result: Sendable {
+        let index: TextPaginationIndex
+        var cleanupSegments: [CleanupSegment] = []
+    }
+
     private var task: Task<Void, Never>?
     private(set) var runningGeneration: Int?
     private var publication: TextPaginationCache.PublicationToken?
 
-    func run(_ job: Job, completion: @escaping @MainActor (Int, TextPaginationIndex) -> Void) {
+    func run(_ job: Job, completion: @escaping @MainActor (Int, Result) -> Void) {
         guard runningGeneration != job.generation else { return }
         cancel()
         let generation = job.generation
         runningGeneration = generation
-        let token = job.persistsToDisk
+        // The disk format stores page breaks but not the source windows needed to replay cleanup.
+        let token = job.persistsToDisk && !job.cleanup.options.mutatesText
             ? job.diskLease.flatMap { TextPaginationDiskCache.shared.publicationToken(for: $0) }
             : nil
         publication = token
         task = Task { [weak self] in
-            let worker = Task.detached(priority: .utility) { () -> TextPaginationIndex? in
+            let worker = Task.detached(priority: .utility) { () -> Result? in
                 try await Self.index(job, token: token)
             }
             let index = try? await withTaskCancellationHandler {
@@ -277,17 +311,29 @@ final class TextBackgroundPaginator {
 
     private nonisolated static func index(
         _ job: Job, token: TextPaginationCache.PublicationToken?
-    ) async throws -> TextPaginationIndex? {
+    ) async throws -> Result? {
         let content = try await job.content()
         try Task.checkCancellation()
         let fingerprint = TextPaginationFingerprint(
             documentID: job.documentID, fileSize: content.size, contentIdentity: "sha256:\(content.sha256)",
-            encodingID: job.encoding.rawValue, lineBreakMode: reflowID(job.reflow), typesetting: job.typesetting.key,
+            encodingID: job.encoding.rawValue, lineBreakMode: reflowID(job.reflow) + job.cleanup.cacheSuffix,
+            typesetting: job.typesetting.key,
             osVersionSalt: TextPaginationDiskCache.osVersionSalt
         )
+        if job.cleanup.options.mutatesText {
+            let loader = try FileTextChunkLoader(fileURL: job.fileURL, encodingOverride: job.encoding)
+            do {
+                let result = try await cleanedIndex(job, loader: loader, fingerprint: fingerprint)
+                await loader.close()
+                return result
+            } catch {
+                await loader.close()
+                throw error
+            }
+        }
         let cache = TextPaginationDiskCache.shared
         let saved = token.flatMap { cache.loadForPagination(fingerprint, token: $0) }
-        if let saved, saved.isComplete { return saved }
+        if let saved, saved.isComplete { return Result(index: saved) }
         var lastCheckpoint = saved?.pageCount ?? 0
         let index = try await TextStreamingPaginator.paginate(
             fileURL: job.fileURL, encoding: job.encoding, reflow: job.reflow, fingerprint: fingerprint,
@@ -301,7 +347,118 @@ final class TextBackgroundPaginator {
         try Task.checkCancellation()
         guard index.isComplete else { return nil }
         if let token { _ = try? cache.store(index, token: token) }
-        return index
+        return Result(index: index)
+    }
+
+    private nonisolated static func cleanedIndex(
+        _ job: Job, loader: FileTextChunkLoader, fingerprint: TextPaginationFingerprint
+    ) async throws -> Result? {
+        let size = loader.fileSize
+        let contentStart = await loader.contentRange.lowerBound
+        var index = TextPaginationIndex(fingerprint: fingerprint, fileSize: size, contentStartByteOffset: contentStart)
+        var segments: [CleanupSegment] = []
+        var sourceStart = contentStart
+        var previousUnit: UInt16?
+        var units: [UInt16] = []
+        var offsets: [UInt64] = []
+        var cursor = 0
+        var pageStart = contentStart
+        var beginsParagraph = true
+        var totalUnits = 0
+        let fitter = job.typesetting.fitter
+        let span = TextStreamingPaginator.maximumSpanUnits
+
+        func refill() async throws {
+            guard let chunk = try await loader.chunk(startingAt: sourceStart) else { throw TextLoadingError.readFailed }
+            let limit = chunk.byteRange.upperBound
+            let lineStart = chunk.lineStarts.last(where: { $0.byteOffset > sourceStart })?.byteOffset
+            let end = limit == size ? limit : lineStart ?? limit
+            let bytes = sourceStart..<end
+            let window = try await CleanupSegment.read(bytes, from: loader, reflow: job.reflow, options: job.cleanup.options)
+            units += window.units
+            offsets += window.offsets
+            segments.append(CleanupSegment(
+                bytes: bytes, previousUnit: previousUnit, fingerprint: CleanupSegment.fingerprint(of: window)
+            ))
+            previousUnit = window.units.last ?? previousUnit
+            sourceStart = end
+            try await pace(index.pageCount)
+        }
+
+        while pageStart < size {
+            try Task.checkCancellation()
+            while units.count - cursor <= span, sourceStart < size { try await refill() }
+            guard cursor < units.count else {
+                index.append(startByteOffset: pageStart, endByteOffset: size)
+                break
+            }
+            let length = try TextStreamingPaginator.pageLength(
+                in: units, from: cursor, beginsParagraph: beginsParagraph,
+                estimate: index.pageCount > 0 ? max(64, totalUnits / index.pageCount) : 1024, fitter: fitter
+            )
+            var next = cursor + length
+            while true {
+                while next < units.count, offsets[next] == offsets[next - 1] { next += 1 }
+                if next < units.count || sourceStart == size { break }
+                try await refill()
+            }
+            let end = next < units.count ? offsets[next] : size
+            index.append(startByteOffset: pageStart, endByteOffset: end)
+            totalUnits += next - cursor
+            beginsParagraph = TextStreamingPaginator.beginsParagraph(after: next, in: units)
+            pageStart = end
+            cursor = next
+            if cursor >= span {
+                units.removeFirst(cursor)
+                offsets.removeFirst(cursor)
+                cursor = 0
+            }
+            try await pace(index.pageCount)
+        }
+        index.markComplete()
+        return index.isComplete ? Result(index: index, cleanupSegments: segments) : nil
+    }
+
+    nonisolated static func readCleanedWindow(
+        from loader: FileTextChunkLoader, reflow: TextReflow.Plan, options: TextDisplayTransform.Options,
+        segments: [CleanupSegment], bytes: Range<UInt64>, layoutPageStart: UInt64
+    ) async throws -> TextDisplayWindow {
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if segments[mid].bytes.upperBound <= bytes.lowerBound { low = mid + 1 } else { high = mid }
+        }
+        var previousUnit = segments[low].previousUnit
+        var units: [UInt16] = []
+        var offsets: [UInt64] = []
+        for segment in segments[low...] {
+            let window = try await CleanupSegment.read(segment.bytes, from: loader, reflow: reflow, options: options)
+            guard CleanupSegment.fingerprint(of: window) == segment.fingerprint else {
+                throw CleanupReplayError.changedOutput
+            }
+            let first = window.offsets.firstIndex { $0 >= bytes.lowerBound } ?? window.units.count
+            if first > 0 { previousUnit = window.units[first - 1] }
+            units.append(contentsOf: window.units[first...])
+            offsets.append(contentsOf: window.offsets[first...])
+            guard let end = offsets.firstIndex(where: { $0 >= bytes.upperBound }) else { continue }
+            let start = offsets.firstIndex { $0 >= layoutPageStart } ?? end
+            if TextStreamingPaginator.beginsParagraph(after: end, in: units)
+                || TextStreamingPaginator.paragraphEnd(in: units, atOrAfter: end) != nil
+                || units.count >= start + TextStreamingPaginator.maximumSpanUnits { break }
+        }
+        let end = offsets.firstIndex { $0 >= bytes.upperBound } ?? units.count
+        let start = offsets.firstIndex { $0 >= layoutPageStart } ?? end
+        let keep = TextStreamingPaginator.layoutEnd(in: units, pageStart: start, pageEnd: end)
+        units.removeSubrange(keep...)
+        offsets.removeSubrange(keep...)
+        let beginsParagraph = previousUnit.map {
+            TextStreamingPaginator.beginsParagraph(after: 1, in: [$0, units.first ?? 0])
+        } ?? true
+        return TextDisplayWindow(
+            units: units, offsets: offsets, beginsParagraph: beginsParagraph, firstByte: bytes.lowerBound,
+            endByte: bytes.upperBound, navigableCount: end
+        )
     }
 
     nonisolated static func pace(_ step: Int) async throws {

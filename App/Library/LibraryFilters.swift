@@ -6,17 +6,39 @@ extension LibraryView {
         case recent
         case added
         case title
+        case progress
+        case author
 
         var displayTitle: String {
             switch self {
             case .recent: return String(localized: "최근 읽은 순")
             case .added: return String(localized: "추가일 순")
             case .title: return String(localized: "제목 순")
+            case .progress: return String(localized: "진행률 순")
+            case .author: return String(localized: "저자 순")
             }
         }
 
+        private static func progressRank(_ record: LibraryCatalogRow) -> (state: Int, fraction: Double) {
+            let fraction = record.savedProgress.flatMap { $0.bookID == record.id ? $0.fraction : nil } ?? 0
+            switch LibraryOrganizer.readingState(for: record.book, progress: record.savedProgress) {
+            case .reading: return (0, fraction)
+            case .finished: return (1, fraction)
+            case .unread: return (2, fraction)
+            }
+        }
+
+        private static func authorKey(_ book: Book) -> String? {
+            let author = book.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return author.isEmpty ? nil : author
+        }
+
+        @MainActor
         func ordered(_ records: [LibraryCatalogRow]) -> [LibraryCatalogRow] {
-            records.sorted { lhs, rhs in
+            let ranks = self == .progress
+                ? Dictionary(uniqueKeysWithValues: records.map { ($0.id, Self.progressRank($0)) })
+                : [:]
+            return records.sorted { lhs, rhs in
                 let left = lhs.book
                 let right = rhs.book
                 switch self {
@@ -27,6 +49,25 @@ extension LibraryView {
                 case .added:
                     break
                 case .title:
+                    let order = left.title.localizedStandardCompare(right.title)
+                    if order != .orderedSame { return order == .orderedAscending }
+                case .progress:
+                    if let leftRank = ranks[lhs.id], let rightRank = ranks[rhs.id] {
+                        if leftRank.state != rightRank.state { return leftRank.state < rightRank.state }
+                        if leftRank.fraction != rightRank.fraction { return leftRank.fraction > rightRank.fraction }
+                    }
+                    if left.lastOpenedAt != right.lastOpenedAt {
+                        return (left.lastOpenedAt ?? .distantPast) > (right.lastOpenedAt ?? .distantPast)
+                    }
+                case .author:
+                    switch (Self.authorKey(left), Self.authorKey(right)) {
+                    case let (leftAuthor?, rightAuthor?):
+                        let order = leftAuthor.localizedStandardCompare(rightAuthor)
+                        if order != .orderedSame { return order == .orderedAscending }
+                    case (.some, nil): return true
+                    case (nil, .some): return false
+                    case (nil, nil): break
+                    }
                     let order = left.title.localizedStandardCompare(right.title)
                     if order != .orderedSame { return order == .orderedAscending }
                 }
@@ -128,7 +169,7 @@ extension LibraryView {
             let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = QueryKey(
                 catalogVersion: catalog.version,
-                readingStateVersion: organization.usesReadingState ? catalog.readingStateVersion : nil,
+                readingStateVersion: organization.usesReadingState || sort == .progress ? catalog.readingStateVersion : nil,
                 searchTerm: term,
                 sort: sort,
                 storedFormat: storedFormat,

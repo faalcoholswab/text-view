@@ -34,23 +34,9 @@ struct ReadingStatsDetailView: View {
             let stats = library.map { store.displayStats(in: $0) } ?? store.publicStats
             let summary = stats.summary(now: context.date, calendar: calendar)
             List {
-                Section("요약") {
-                    ReadingStatsMetrics(summary: summary)
-                        .padding(.vertical, ReadingSpacing.tight)
-                }
                 Section {
-                    let today = summary.todaySeconds
                     let goal = store.dailyGoalMinutes
-                    let progress = min(today, Double(goal * 60))
-                    ProgressView(value: progress, total: Double(goal * 60)) {
-                        Text("오늘 읽은 시간")
-                    } currentValueLabel: {
-                        Text(today >= Double(goal * 60)
-                             ? String(localized: "목표 달성 · \(readingDuration(today))")
-                             : String(localized: "\(readingDuration(today)) / \(goal)분"))
-                            .monospacedDigit()
-                    }
-                    .accessibilityValue("\(readingDuration(today)), 목표 \(goal)분")
+                    ReadingStatsGoalProgress(seconds: summary.todaySeconds, goalMinutes: goal)
                     Stepper(value: Binding(
                         get: { store.dailyGoalMinutes }, set: { store.setDailyGoal(minutes: $0) }
                     ), in: ReadingStatsStore.dailyGoalRange, step: 5) {
@@ -60,6 +46,10 @@ struct ReadingStatsDetailView: View {
                     Text("하루 목표")
                 } footer: {
                     Text("마지막 조작 뒤 2분까지만 읽기 시간을 기록해요. 하루 기록이 60초에 이르면 그날을 연속 읽기에 반영해요.")
+                }
+                Section("요약") {
+                    ReadingStatsMetrics(summary: summary)
+                        .padding(.vertical, ReadingSpacing.tight)
                 }
                 Section("최근 7일 기록") {
                     let today = calendar.startOfDay(for: context.date)
@@ -94,6 +84,54 @@ struct ReadingStatsDetailView: View {
     }
 }
 
+private struct ReadingStatsGoalProgress: View {
+    let seconds: Double
+    let goalMinutes: Int
+
+    var body: some View {
+        let target = Double(goalMinutes * 60)
+        let achieved = seconds >= target
+        let duration = readingDuration(seconds)
+        let progress = String(localized: "\(duration) / \(goalMinutes)분")
+        VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
+            Text(progress)
+                .font(ReadingTypography.heading.monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true)
+            ProgressView(value: min(seconds, target), total: target)
+                .progressViewStyle(.linear)
+                .tint(ReadingColor.accent)
+            if achieved {
+                ReadingStatsBadge(title: Text("목표 달성"), systemImage: "checkmark.seal.fill")
+            }
+        }
+        .padding(.vertical, ReadingSpacing.tight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("오늘 읽은 시간"))
+        .accessibilityValue(achieved ? Text("목표 달성 · \(progress)") : Text(progress))
+    }
+}
+
+private struct ReadingStatsBadge: View {
+    let title: Text
+    let systemImage: String
+
+    var body: some View {
+        Label {
+            title.monospacedDigit()
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(ReadingColor.accent)
+                .accessibilityHidden(true)
+        }
+        .font(ReadingTypography.label.weight(.semibold))
+        .foregroundStyle(ReadingColor.text)
+        .padding(.horizontal, ReadingSpacing.compact)
+        .padding(.vertical, ReadingSpacing.tight)
+        .background(ReadingColor.panel, in: Capsule())
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct ReadingStatsMetrics: View {
     let summary: ReadingStatsSummary
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -102,13 +140,16 @@ private struct ReadingStatsMetrics: View {
     var body: some View {
         let column: GridItem.Size = dynamicTypeSize.isAccessibilitySize
             ? .flexible(minimum: 0) : .adaptive(minimum: metricWidth)
-        LazyVGrid(columns: [GridItem(column, spacing: ReadingSpacing.item, alignment: .topLeading)],
-                  alignment: .leading, spacing: ReadingSpacing.item) {
-            metric("오늘 읽은 시간", value: readingDuration(summary.todaySeconds))
-            metric("최근 7일 읽은 시간", value: readingDuration(summary.last7DaysSeconds))
-            metric("누적 읽기 시간", value: readingDuration(summary.totalSeconds))
-            metric("완독 권수", value: String(localized: "\(summary.finishedBookCount)권"))
-            metric("연속 읽기 일수", value: String(localized: "\(summary.currentStreakDays)일"))
+        VStack(alignment: .leading, spacing: ReadingSpacing.item) {
+            ReadingStatsBadge(title: Text("\(summary.currentStreakDays)일 연속"), systemImage: "flame.fill")
+            LazyVGrid(columns: [GridItem(column, spacing: ReadingSpacing.item, alignment: .topLeading)],
+                      alignment: .leading, spacing: ReadingSpacing.item) {
+                metric("오늘 읽은 시간", value: readingDuration(summary.todaySeconds))
+                metric("최근 7일 읽은 시간", value: readingDuration(summary.last7DaysSeconds))
+                metric("최근 7일 하루 평균", value: readingDuration(summary.last7DaysSeconds / 7))
+                metric("누적 읽기 시간", value: readingDuration(summary.totalSeconds))
+                metric("완독 권수", value: String(localized: "\(summary.finishedBookCount)권"))
+            }
         }
     }
 

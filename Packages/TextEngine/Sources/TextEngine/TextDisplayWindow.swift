@@ -19,7 +19,19 @@ public struct TextDisplayWindow: Sendable, Equatable {
         self.beginsParagraph = beginsParagraph
         self.firstByte = firstByte
         self.endByte = endByte
-        self.navigableCount = min(navigableCount ?? units.count, units.count)
+        self.navigableCount = min(max(0, navigableCount ?? units.count), units.count)
+    }
+
+    public func applying(_ options: TextDisplayTransform.Options, anchorBounds: Bool = true) -> TextDisplayWindow {
+        guard options.mutatesText else { return self }
+        let mapped = TextDisplayTransform.apply(
+            units: units, byteOffsets: offsets, navigableCount: navigableCount, fallbackByte: firstByte,
+            anchorBounds: anchorBounds, options: options
+        )
+        return TextDisplayWindow(
+            units: mapped.units, offsets: mapped.offsets, beginsParagraph: beginsParagraph,
+            firstByte: firstByte, endByte: endByte, navigableCount: mapped.navigableCount
+        )
     }
 
     public func navigates(_ offset: UInt64) -> Bool {

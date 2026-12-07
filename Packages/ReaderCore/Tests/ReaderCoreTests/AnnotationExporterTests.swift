@@ -63,6 +63,50 @@ final class AnnotationExporterTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("> [!quote] **[Blue]** · Page 2\n> Selection\n>\n> **Note:** Note\n> After\n"))
     }
 
+    func testPlainTextIncludesNotesOnlyWhenPresentAndNormalizesLineEndings() {
+        let book = book("Novel", author: "An Author")
+        let note = annotation(book, anchor: .pdfPage(pageIndex: 2, snippet: ""), text: "First\r\nSecond",
+                              note: "Line one\rLine two", kind: .note)
+        let highlight = annotation(book, anchor: .epubChapter(chapterIndex: 1, startOffset: 4, endOffset: 5),
+                                   text: "Highlight", note: "")
+        XCTAssertEqual(
+            AnnotationExporter.plainText([note, highlight], books: [book]),
+            "Novel — An Author\n[Blue] · Page 3\nFirst\nSecond\n\nNote:\nLine one\nLine two\n\n"
+                + "Novel — An Author\n[Blue] · Chapter 2, offsets 4–5\nHighlight\n"
+        )
+    }
+
+    func testPlainTextPreservesCallerSortOrderAcrossBooks() {
+        let first = book("First book")
+        let second = book("Second book")
+        let early = annotation(first, anchor: .textByteRange(start: 1, end: 2), text: "Early passage")
+        let middle = annotation(second, anchor: .textByteRange(start: 2, end: 3), text: "Middle passage")
+        let late = annotation(first, anchor: .textByteRange(start: 3, end: 4), text: "Late passage")
+        let text = AnnotationExporter.plainText([late, middle, early], books: [first, second])
+        XCTAssertEqual(
+            text.components(separatedBy: "\n\n").map { $0.split(separator: "\n").last },
+            ["Late passage", "Middle passage", "Early passage"]
+        )
+    }
+
+    func testPlainTextExportsOnlyAuthorizedBooksAndTheirNotes() {
+        let normal = book("Public title")
+        let secret = book("Private title", author: "Private author", secret: true)
+        let unknown = book("Unknown title")
+        let anchor = AnnotationAnchor.textByteRange(start: 0, end: 1)
+        let visible = annotation(normal, anchor: anchor, text: "Public passage")
+        let hidden = annotation(secret, anchor: anchor, text: "Private passage", note: "Private note", kind: .note)
+        let orphan = annotation(unknown, anchor: anchor, text: "Unknown passage")
+        let values = [visible, hidden, orphan]
+        let books = [normal, secret]
+        XCTAssertEqual(AnnotationExporter.plainText(values, books: books), "Public title\n[Blue] · Bytes 0–1\nPublic passage\n")
+        XCTAssertEqual(
+            AnnotationExporter.plainText(values, books: books, scope: .vaultUnlocked),
+            "Private title — Private author\n[Blue] · Bytes 0–1\nPrivate passage\n\nNote:\nPrivate note\n"
+        )
+        XCTAssertEqual(AnnotationExporter.plainText([hidden, orphan], books: books), "")
+    }
+
     func testStructuredJSONRoundTripsCompleteAnnotationValuesAndOrder() throws {
         let book = book("A Book")
         let values = [

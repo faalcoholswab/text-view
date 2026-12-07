@@ -20,6 +20,7 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
     let format: BookFormat
     private let documentFields: DocumentFields
     private let hasDocumentFields: Bool
+    @State private var showsReplacementRules = false
 
     init(
         store: ViewerSettingsStore, showsReadingMode: Bool = true, format: BookFormat = .plainText,
@@ -59,8 +60,70 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
             TextWritingDirectionSection(store: store)
         }
         formatLayout
+        comfort
+        if isTextual || format == .pdf {
+            ReaderAutoScrollAppearanceSection(store: store)
+        }
+        if format == .plainText {
+            textCleanup
+        }
         if isTextual {
             ReaderTypographyFields(store: store, part: .advanced, includesTXTChapterRules: format == .plainText)
+        }
+    }
+
+    private var comfort: some View {
+        Section("읽기 편의") {
+            comfortSlider("따뜻한 색감", value: $store.value.comfort.warmthIntensity,
+                          range: ViewerSettings.Comfort.warmthIntensityRange)
+            comfortSlider("야간 어둡게", value: $store.value.comfort.extraDimOpacity,
+                          range: ViewerSettings.Comfort.extraDimOpacityRange)
+            Toggle("왼쪽 가장자리로 밝기 조절", isOn: $store.value.comfort.edgeBrightnessSwipeEnabled)
+            if isTextual {
+                Toggle("두 손가락으로 글자 크기 조절", isOn: $store.value.comfort.pinchFontSizeEnabled)
+                Toggle("두 번 탭하여 이전 페이지", isOn: $store.value.comfort.doubleTapForPrevious)
+            }
+            Toggle("햅틱 피드백", isOn: $store.value.comfort.hapticsEnabled)
+        }
+    }
+
+    private func comfortSlider(_ title: LocalizedStringKey, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            LabeledContent {
+                Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+            } label: {
+                Text(title)
+            }
+            .accessibilityHidden(true)
+            Slider(value: value, in: range) { Text(title) }
+                .labelsHidden()
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(value.wrappedValue, format: .percent.precision(.fractionLength(0))))
+        }
+    }
+
+    private var textCleanup: some View {
+        Section("텍스트 정리") {
+            Picker("빈 줄 정리", selection: $store.value.textCleanup.blankLineMode) {
+                Text("원본").tag(ViewerSettings.BlankLineMode.original)
+                Text("연속 빈 줄 줄이기").tag(ViewerSettings.BlankLineMode.collapseExcess)
+                Text("문단 사이 빈 줄 하나").tag(ViewerSettings.BlankLineMode.singleBetweenParagraphs)
+                Text("빈 줄 모두 제거").tag(ViewerSettings.BlankLineMode.stripAll)
+            }
+            Toggle("줄 끝 공백 제거", isOn: $store.value.textCleanup.trimTrailingWhitespace)
+            Toggle("대화문 앞뒤에 빈 줄", isOn: $store.value.textCleanup.spaceAroundDialogue)
+            Toggle("대사 강조", isOn: $store.value.textCleanup.highlightDialogue)
+            Toggle("집중 읽기", isOn: $store.value.textCleanup.bionicReadingEnabled)
+            Button {
+                showsReplacementRules = true
+            } label: {
+                Label("치환 규칙", systemImage: "text.badge.checkmark")
+            }
+            .badge(store.value.textCleanup.replacementRules.filter(\.isEnabled).count)
+            .sheet(isPresented: $showsReplacementRules) {
+                TextReplacementRulesSheet(rules: $store.value.textCleanup.replacementRules)
+            }
         }
     }
 
@@ -1469,6 +1532,13 @@ struct EPUBRenderModeSection: View {
                 ForEach(EPUBRenderMode.allCases, id: \.self) { mode in
                     Text(mode.koreanName).tag(mode)
                 }
+            }
+            Toggle("원본 서식 유지", isOn: $store.value.epubPreferences.respectPublisherStyle)
+            Toggle("각주 팝업으로 보기", isOn: $store.value.epubPreferences.footnotePopupEnabled)
+            Picker("다크 모드 이미지", selection: $store.value.epubPreferences.darkModeImageMode) {
+                Text("원본").tag(ViewerSettings.EPUBDarkImageMode.original)
+                Text("어둡게").tag(ViewerSettings.EPUBDarkImageMode.dimmed)
+                Text("도표 반전").tag(ViewerSettings.EPUBDarkImageMode.invertDiagrams)
             }
         } header: {
             Text("전자책 표시")

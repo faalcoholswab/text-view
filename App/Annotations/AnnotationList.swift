@@ -1,7 +1,9 @@
+import DesignSystem
 import Foundation
 import MonetizationKit
 import ReaderCore
 import SwiftUI
+import UIKit
 
 @MainActor
 struct AnnotationList: View {
@@ -12,14 +14,36 @@ struct AnnotationList: View {
     let onJump: (BookAnnotation) -> Void
     @State private var query = ""
     @State private var color: HighlightColor?
-    @State private var kind: BookAnnotation.Kind?
+    @State private var quickFilter: QuickFilter = .all
+    @StateObject private var toast = ReaderToastController()
     @State private var edit: AnnotationDraft?
     @State private var export: AnnotationExport?
     @State private var exportDirectory: URL?
     @State private var exportTask: Task<Void, Never>?
     @State private var exportError: String?
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
+    @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @State private var upgrade: ProFeature?
+
+    private enum QuickFilter: CaseIterable {
+        case all, notes, highlights
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .all: "전체"
+            case .notes: "메모 있음"
+            case .highlights: "형광펜"
+            }
+        }
+
+        func includes(_ entry: BookAnnotation) -> Bool {
+            switch self {
+            case .all: true
+            case .notes: entry.noteText?.contains(where: { !$0.isWhitespace }) == true
+            case .highlights: entry.kind == .highlight
+            }
+        }
+    }
 
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
@@ -31,16 +55,21 @@ struct AnnotationList: View {
     }
     private var filter: AnnotationSearchFilter {
         AnnotationSearchFilter(
-            query: query, color: color, kind: kind, bookID: book?.id, sortOrder: book == nil ? .newest : .position
+            query: query, color: color, bookID: book?.id, sortOrder: book == nil ? .newest : .position
         )
     }
 
     var body: some View {
         let visibleBooks = books
-        let rows = canSeeScope ? filter.apply(to: model.entries, books: visibleBooks, scope: scope) : []
+        let rows = canSeeScope
+            ? filter.apply(to: model.entries.filter(quickFilter.includes), books: visibleBooks, scope: scope)
+            : []
         let titles = Dictionary(uniqueKeysWithValues: visibleBooks.map { ($0.id, $0.title) })
         let visibleIDs = Set(titles.keys)
         titledList(rows, titles: titles)
+            .overlay {
+                if canSeeScope { ReaderToastOverlay(controller: toast) }
+            }
             .searchable(text: $query, prompt: "구절 또는 메모 검색")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -76,11 +105,46 @@ struct AnnotationList: View {
     @ViewBuilder
     private func titledList(_ rows: [BookAnnotation], titles: [UUID: String]) -> some View {
         if showsNavigationTitle {
-            list(rows, titles: titles)
+            filteredList(rows, titles: titles)
                 .navigationTitle("형광펜·메모")
                 .navigationBarTitleDisplayMode(.inline)
         } else {
+            filteredList(rows, titles: titles)
+        }
+    }
+
+    private func filteredList(_ rows: [BookAnnotation], titles: [UUID: String]) -> some View {
+        VStack(spacing: 0) {
+            if canSeeScope && model.loaded {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: ReadingSpacing.compact) { filterPills }
+                    VStack(alignment: .leading, spacing: 0) { filterPills }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, ReadingSpacing.gutter)
+            }
             list(rows, titles: titles)
+        }
+    }
+
+    private var filterPills: some View {
+        ForEach(QuickFilter.allCases, id: \.self) { option in
+            let selected = quickFilter == option
+            Button {
+                quickFilter = option
+            } label: {
+                Text(option.title)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, ReadingSpacing.item)
+                    .padding(.vertical, ReadingSpacing.tight)
+                    .background(selected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.10),
+                                in: Capsule())
+                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 
@@ -105,13 +169,26 @@ struct AnnotationList: View {
             }
         } else {
             List(rows) { entry in
-                Button {
-                    onJump(entry)
-                } label: {
-                    row(entry, title: book == nil ? titles[entry.bookID] : nil)
+                HStack(spacing: ReadingSpacing.compact) {
+                    Button {
+                        onJump(entry)
+                    } label: {
+                        row(entry, title: book == nil ? titles[entry.bookID] : nil)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("책에서 이 구절을 열어요.")
+                    .accessibilityAction(named: Text("인용구 복사")) { copy(entry) }
+
+                    Button {
+                        copy(entry)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("인용구 복사")
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("책에서 이 구절을 열어요.")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button { edit = AnnotationDraft(entry) } label: {
                         Label("편집", systemImage: "square.and.pencil")
@@ -119,6 +196,7 @@ struct AnnotationList: View {
                     .tint(.accentColor)
                 }
                 .contextMenu {
+                    Button("인용구 복사", systemImage: "doc.on.doc") { copy(entry) }
                     Button("편집 또는 삭제", systemImage: "square.and.pencil") {
                         edit = AnnotationDraft(entry)
                     }
@@ -127,6 +205,19 @@ struct AnnotationList: View {
             }
             .listStyle(.plain)
         }
+    }
+
+    private func copy(_ entry: BookAnnotation) {
+        guard canSeeScope, books.contains(where: { $0.id == entry.bookID }) else { return }
+        let text: String
+        if let note = entry.noteText, note.contains(where: { !$0.isWhitespace }) {
+            text = entry.selectedText + "\n\n" + note
+        } else {
+            text = entry.selectedText
+        }
+        ReaderClipboard.copy(text, isSensitive: scope != .library)
+        toast.show(String(localized: "인용구를 복사했어요"), systemImage: "doc.on.doc")
+        ReaderHaptics.play(.quickAction, enabled: settings?.value.comfort.hapticsEnabled ?? true)
     }
 
     private func row(_ entry: BookAnnotation, title: String?) -> some View {
@@ -160,16 +251,11 @@ struct AnnotationList: View {
                 Text("모든 색상").tag(HighlightColor?.none)
                 ForEach(HighlightColor.allCases) { Text($0.annotationLabel).tag(Optional($0)) }
             }
-            Picker("종류", selection: $kind) {
-                Text("모든 종류").tag(BookAnnotation.Kind?.none)
-                Text("형광펜").tag(Optional(BookAnnotation.Kind.highlight))
-                Text("메모").tag(Optional(BookAnnotation.Kind.note))
-            }
         } label: {
-            Label("필터", systemImage: color == nil && kind == nil ? "line.3.horizontal.decrease.circle"
+            Label("필터", systemImage: color == nil ? "line.3.horizontal.decrease.circle"
                   : "line.3.horizontal.decrease.circle.fill")
         }
-        .accessibilityValue(color == nil && kind == nil ? "해제됨" : "적용 중")
+        .accessibilityValue(color == nil ? "해제됨" : "적용 중")
     }
 
     private func exportMenu(enabled: Bool) -> some View {
@@ -206,6 +292,7 @@ struct AnnotationList: View {
 
     private func makeExport(_ format: AnnotationExport.Format) {
         let activeFilter = filter
+        let activeQuickFilter = quickFilter
         let activeScope = scope
         let bookID = book?.id
         exportTask = Task {
@@ -213,7 +300,8 @@ struct AnnotationList: View {
             do {
                 let fresh = try await library.annotations(bookID: bookID, scope: activeScope)
                 let visibleBooks = books
-                let entries = activeFilter.apply(to: fresh, books: visibleBooks, scope: activeScope)
+                let entries = activeFilter.apply(to: fresh.filter(activeQuickFilter.includes),
+                                                 books: visibleBooks, scope: activeScope)
                 guard canSeeScope, !entries.isEmpty else { return }
                 let output = try await Task.detached(priority: .userInitiated) {
                     try AnnotationExport.create(format, books: visibleBooks, entries: entries, scope: activeScope)

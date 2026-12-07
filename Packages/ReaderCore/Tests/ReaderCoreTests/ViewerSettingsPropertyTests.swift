@@ -134,7 +134,7 @@ final class ViewerSettingsPropertyTests: XCTestCase {
     }
 
     func testTapReversalPreservesChromeAndDedicatedNextZones() throws {
-        let coordinates = [-1.0, 0, 0.22, 0.33, 0.5, 0.67, 0.78, 1, 2, .nan, .infinity]
+        let coordinates = [-1.0, 0, 0.22, 0.30, 0.33, 0.5, 0.67, 0.70, 0.78, 1, 2, .nan, .infinity]
         for layout in ViewerSettings.ReaderBehavior.TapZoneLayout.allCases {
             for x in coordinates {
                 for y in coordinates {
@@ -144,6 +144,12 @@ final class ViewerSettingsPropertyTests: XCTestCase {
                     let cx = x.isFinite ? min(max(x, 0), 1) : 0.5
                     let cy = y.isFinite ? min(max(y, 0), 1) : 0.5
                     try requireReaderProperty(normal == layout.action(x: cx, y: cy, reversed: false), label)
+                    if layout == .diagonal {
+                        let sharesCenter = layout.action(x: cx, y: cy, reversed: true) == .toggleChrome
+                        let topBottomCenter = ViewerSettings.ReaderBehavior.TapZoneLayout.topBottom
+                            .action(x: cx, y: cy, reversed: false) == .toggleChrome
+                        try requireReaderProperty(sharesCenter == topBottomCenter, "diagonal center: \(label)")
+                    }
                     if layout == .allNext || (layout == .leftRight && cy >= 0.78) || normal == .toggleChrome {
                         try requireReaderProperty(reversed == normal, label)
                     } else {

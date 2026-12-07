@@ -27,7 +27,8 @@ struct EPUBPageTurn: Equatable {
 
     func layoutObject(_ style: EPUBReaderStyle) -> [String: Any] {
         style.layout.object.merging([
-            "spreadMinimumWidth": spreadMinimumWidth, "spreadSide": spreadSide, "curl": curl
+            "spreadMinimumWidth": spreadMinimumWidth, "spreadSide": spreadSide, "curl": curl,
+            "footnotePopupEnabled": style.footnotePopupEnabled
         ]) { $1 }
     }
 }
@@ -88,6 +89,7 @@ enum EPUBBridgeScript {
       const XHTML = 'http://www.w3.org/1999/xhtml';
       const SVG = 'http://www.w3.org/2000/svg';
       const XLINK = 'http://www.w3.org/1999/xlink';
+      const OPS = 'http://www.idpf.org/2007/ops';
       // The same element classes as ArchiveKit's EPUBTextExtractor, which builds the search index.
       const SKIPPED = new Set(['script', 'style', 'head', 'template', 'noscript', 'iframe', 'title', 'object',
         'embed', 'audio', 'video', 'canvas', 'select', 'button', 'math']);
@@ -749,7 +751,7 @@ enum EPUBBridgeScript {
           const next = currentPage + step;
           if (next >= 0 && next < pageCount) {
             acceptManualMove();
-            post({ type: 'pageTurn', token });
+            post({ type: 'pageTurn', token, step });
             const move = () => {
               // Hit-test the destination before the body is translated for the visual slide.
               showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
@@ -764,7 +766,7 @@ enum EPUBBridgeScript {
           const max = maxScroll();
           if (step > 0 ? distance < max - 0.5 : distance > 0.5) {
             acceptManualMove();
-            post({ type: 'pageTurn', token });
+            post({ type: 'pageTurn', token, step });
             manualScrolling = true;
             speechInput = inputSerial;
             userUntil = Date.now() + 900;
@@ -787,9 +789,8 @@ enum EPUBBridgeScript {
 
       // The same zones as ReaderCore's TapZoneLayout.action. leftRight: the bottom strip and right
       // side turn forward, the left side back, the middle toggles the reader controls. topBottom:
-      // outside the center box the upper half turns back, the lower half forward. allNext:
-      // everything outside the center box turns forward. `reversed` swaps back and forward,
-      // except for the bottom strip and allNext.
+      // outside the center box, the upper half turns back. diagonal splits on x + y.
+      // `reversed` swaps back and forward except for the bottom strip and allNext.
       function zoneAt(x, y) {
         const finite = (value) => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
         const nx = finite(x / pageWidth());
@@ -799,6 +800,9 @@ enum EPUBBridgeScript {
           case 'topBottom':
             if (center) { return 0; }
             return (ny < 0.5) !== !!layout.reversed ? -1 : 1;
+          case 'diagonal':
+            if (center) { return 0; }
+            return (nx + ny < 1) !== !!layout.reversed ? -1 : 1;
           case 'allNext':
             return center ? 0 : 1;
           default:
@@ -1392,7 +1396,10 @@ enum EPUBBridgeScript {
       // Pages are columns: the shown screen's first one, how many there are and how many a screen
       // shows. A standalone SVG chapter in paged mode is one page.
       const pageReport = () => {
-        if (!layout.paged) { return { pageIndex: 0, pageCount: 0, screenColumns: 1 }; }
+        if (!layout.paged) {
+          const readingScreens = Math.ceil(maxScroll() / Math.max(1, scrollSpan())) + 1;
+          return { pageIndex: 0, pageCount: 0, screenColumns: 1, readingScreens };
+        }
         if (!isPaged()) { return { pageIndex: 0, pageCount: 1, screenColumns: 1 }; }
         return { pageIndex: currentPage * screenColumns, pageCount: columnCount, screenColumns };
       };
@@ -1660,6 +1667,119 @@ enum EPUBBridgeScript {
         const origin = node?.nodeType === 1 ? node : node?.parentElement;
         return origin?.closest('a, button, input, textarea, select, label, summary, video, audio, [contenteditable]');
       };
+
+      const hasToken = (value, token) => (value || '').toLowerCase().split(/\s+/).includes(token);
+      const hasEPUBType = (element, token) => hasToken(element.getAttribute('epub:type'), token) ||
+        hasToken(element.getAttributeNS(OPS, 'type'), token);
+      const hasRole = (element, token) => hasToken(element.getAttribute('role'), token);
+      const linkClasses = (element) => (element.getAttribute('class') || '').toLowerCase();
+      const isBacklink = (element) => hasEPUBType(element, 'backlink') || hasRole(element, 'doc-backlink') ||
+        linkClasses(element).includes('backlink');
+      const cleanFootnoteLine = (text) => text.replace(/[↩↑][\uFE0E\uFE0F]?/gu, '')
+        .replace(/(^|\s)\^+(?=\s|$)/gu, '$1').trim().replace(/\s+/gu, ' ');
+      const noteContainers = 'p, li, aside, dd';
+      const fallbackNoteContainers = 'div, section';
+      const noteDefinitions = `a, ${noteContainers}, ${fallbackNoteContainers}`.split(', ')
+        .flatMap(name => [`${name}[id]`, `${name}[name]`]).join(', ');
+
+      function footnoteContainer(target) {
+        if (target.localName?.toLowerCase() !== 'a') { return target; }
+        const parent = target.parentElement;
+        const narrow = parent?.closest(noteContainers);
+        if (narrow) { return narrow; }
+        const broad = parent?.closest(fallbackNoteContainers);
+        if (!broad) { return target; }
+        for (const candidate of broad.querySelectorAll(noteDefinitions)) {
+          if (!candidate.contains(target) && !target.contains(candidate)) { return target; }
+        }
+        return broad;
+      }
+
+      function footnoteText(target) {
+        const root = target.cloneNode(true);
+        const paragraphs = [];
+        let parts = [];
+        const finishParagraph = () => {
+          const line = cleanFootnoteLine(parts.join(''));
+          if (line) { paragraphs.push(line); }
+          parts = [];
+        };
+        for (let node = root; node;) {
+          const name = node.localName?.toLowerCase();
+          const ignored = name === 'script' || name === 'style' || (name === 'a' && isBacklink(node));
+          if (!ignored) {
+            if (node.nodeType === 3 || node.nodeType === 4) { parts.push(node.nodeValue); }
+            if (BLOCKS.has(name) || name === 'br') { finishParagraph(); }
+            if (node.firstChild) { node = node.firstChild; continue; }
+          }
+          while (node !== root && !node.nextSibling) {
+            node = node.parentNode;
+            if (BLOCKS.has(node.localName?.toLowerCase())) { finishParagraph(); }
+          }
+          node = node === root ? null : node.nextSibling;
+        }
+        finishParagraph();
+        return paragraphs.join('\n\n');
+      }
+
+      function footnoteLink(link) {
+        const href = link.getAttribute('href')?.trim() || '';
+        const hash = href.indexOf('#');
+        if (hash < 0 || hash === href.length - 1 || /^[a-z][a-z\d+.-]*:|^\/\/|[\\\u0000-\u001f\u007f]/i.test(href) ||
+            isBacklink(link)) { return null; }
+        for (let ancestor = link.parentElement; ancestor; ancestor = ancestor.parentElement) {
+          if (hasRole(ancestor, 'doc-toc') ||
+              (ancestor.localName?.toLowerCase() === 'nav' && hasEPUBType(ancestor, 'toc'))) { return null; }
+        }
+        let fragment;
+        let destination;
+        const current = new URL(document.URL);
+        try {
+          fragment = decodeURIComponent(href.slice(hash + 1));
+          destination = new URL(href, current);
+        } catch { return null; }
+        if (destination.protocol !== current.protocol || destination.host !== current.host) { return null; }
+        const marked = hasEPUBType(link, 'noteref') || hasRole(link, 'doc-noteref') ||
+          /noteref|footnote|endnote|fnref/.test(linkClasses(link));
+        const superscript = hash === 0 && (link.closest('sup') || link.querySelector('sup'));
+        if (!marked && !superscript && !/^(?:fn|footnote|note|endnote|nt|n)[-_]?[0-9]+$/i.test(fragment)) { return null; }
+        const label = cleanFootnoteLine(link.textContent);
+        const sameFile = destination.pathname === current.pathname;
+        if (!sameFile) { return { href, label, bodyText: '', isTruncated: false, needsCrossChapterLookup: true }; }
+        const target = document.getElementById(fragment) || document.getElementsByName(fragment)[0];
+        if (!target) { return null; }
+        const text = footnoteText(footnoteContainer(target));
+        if (!text) { return null; }
+        let bodyText = '';
+        let count = 0;
+        for (const { segment } of new Intl.Segmenter().segment(text)) {
+          if (count === 1800) { break; }
+          bodyText += segment;
+          count += 1;
+        }
+        return { href, label, bodyText, isTruncated: bodyText.length < text.length, needsCrossChapterLookup: false };
+      }
+
+      function openFootnote(event) {
+        if (layout.footnotePopupEnabled === false || event.defaultPrevented || !event.isTrusted ||
+            event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) { return false; }
+        const handlers = window.webkit?.messageHandlers;
+        if (!handlers?.footnoteActivated && !handlers?.linkActivated) { return false; }
+        const origin = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+        const link = origin?.closest('a[href]');
+        if (!link || hasSelection()) { return false; }
+        const payload = footnoteLink(link);
+        if (!payload) { return false; }
+        for (const [handler, message] of [
+          [handlers.footnoteActivated, { ...payload, token }],
+          [handlers.linkActivated, { href: payload.href }]
+        ]) {
+          if (!handler) { continue; }
+          try { handler.postMessage(message); return true; } catch {}
+        }
+        return false;
+      }
+
       document.addEventListener('touchstart', (event) => {
         cancelLongPress();
         // New input: a click a finished long press may have left behind is no longer pending.
@@ -1761,6 +1881,11 @@ enum EPUBBridgeScript {
         suppressedClick = null;
         if (pending && Date.now() < pending.until && event.target && pending.target &&
             (event.target === pending.target || (pending.target.contains && pending.target.contains(event.target)))) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (openFootnote(event)) {
           event.preventDefault();
           event.stopPropagation();
           return;

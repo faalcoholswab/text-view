@@ -24,7 +24,9 @@ public struct SharedEcosystemSnapshot: Codable, Equatable, Sendable {
         }
 
         public static func mostRecentPublic(in candidates: [Self]) -> Self? {
-            candidates.lazy.filter { !$0.book.isSecretVault }.max { lhs, rhs in
+            let visible = candidates.filter { !$0.book.isSecretVault }
+            let opened = visible.filter { $0.book.lastOpenedAt != nil }
+            return (opened.isEmpty ? visible : opened).max { lhs, rhs in
                 if lhs.activity != rhs.activity { return lhs.activity < rhs.activity }
                 if lhs.book.addedAt != rhs.book.addedAt { return lhs.book.addedAt < rhs.book.addedAt }
                 return lhs.book.id.uuidString < rhs.book.id.uuidString

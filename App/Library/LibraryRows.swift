@@ -6,11 +6,12 @@ import UIKit
 
 extension LibraryView {
     @MainActor
-    struct LibraryRows<OrganizationHeader: View, GridOrganizationHeader: View>: View {
+    struct LibraryRows<OrganizationHeader: View, GridOrganizationHeader: View, BookOrganizationActions: View>: View {
         let displayMode: LibraryDisplayMode
         let recordCount: Int
         let visible: [LibraryCatalogRow]
         let seriesRows: [SeriesRow]?
+        @Binding var collapsedSeries: Set<String>
         let formatCounts: [FormatCount]
         let activeFormat: BookFormat?
         let search: String
@@ -29,12 +30,16 @@ extension LibraryView {
         let onPickFiles: () -> Void
         let onClearSearch: () -> Void
         let onClearFormatFilter: () -> Void
+        let canActOnBook: (Book) -> Bool
+        let organizationActions: (Book) -> BookOrganizationActions
         let organizationHeader: OrganizationHeader
         let gridOrganizationHeader: GridOrganizationHeader
         let scope: LibraryOrganizer.Scope
         let hasOrganizationFilter: Bool
 
         @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.locale) private var locale
 
         private var gridColumns: [GridItem] {
             let minimum: CGFloat = dynamicTypeSize.isAccessibilitySize ? 148 : 106
@@ -144,18 +149,17 @@ extension LibraryView {
             ForEach(chunks) { chunk in
                 VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
                     if let title = chunk.title {
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(ReadingColor.text)
+                        seriesHeader(id: chunk.id, title: title, volumes: chunk.records)
                             .padding(.horizontal, ReadingSpacing.gutter)
-                            .accessibilityAddTraits(.isHeader)
                     }
-                    LazyVGrid(columns: gridColumns, spacing: 18) {
-                        ForEach(chunk.records, id: \.id) { record in
-                            bookGridItem(for: record)
+                    if chunk.title == nil || !collapsedSeries.contains(chunk.id) {
+                        LazyVGrid(columns: gridColumns, spacing: 18) {
+                            ForEach(chunk.records, id: \.id) { record in
+                                bookGridItem(for: record)
+                            }
                         }
+                        .padding(.horizontal, ReadingSpacing.gutter)
                     }
-                    .padding(.horizontal, ReadingSpacing.gutter)
                 }
             }
         }
@@ -182,9 +186,9 @@ extension LibraryView {
                 switch group {
                 case let .standalone(record):
                     standaloneBuffer.append(record)
-                case let .series(id, title, volumes):
+                case let .series(_, title, volumes):
                     flushStandalone()
-                    chunks.append(GridChunk(id: "series-\(id)", title: title, records: volumes))
+                    chunks.append(GridChunk(id: group.id, title: title, records: volumes))
                 }
             }
             flushStandalone()
@@ -195,19 +199,34 @@ extension LibraryView {
             let isSelected = isSelecting && selectedBookIDs.contains(record.id)
             return bookGridCard(for: record, isSelected: isSelected)
                 .contextMenu {
-                    if !isSelecting {
-                        Button {
-                            onRename(record.book)
-                        } label: {
-                            Label("제목 수정", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            onRemove([record.id])
-                        } label: {
-                            Label("삭제", systemImage: "trash")
-                        }
-                    }
+                    if !isSelecting { bookContextActions(record.book) }
                 }
+        }
+
+        @ViewBuilder
+        private func bookContextActions(_ book: Book) -> some View {
+            copyTitleButton(book)
+            editMetadataButton(book)
+            organizationActions(book)
+            deleteBookButton(book)
+        }
+
+        private func copyTitleButton(_ book: Book) -> some View {
+            Button("제목 복사", systemImage: "doc.on.doc") {
+                guard canActOnBook(book) else { return }
+                ReaderClipboard.copy(book.title, isSensitive: book.isSecretVault)
+            }
+        }
+
+        private func editMetadataButton(_ book: Book) -> some View {
+            Button("정보 편집", systemImage: "pencil") { onRename(book) }
+        }
+
+        private func deleteBookButton(_ book: Book, role: ButtonRole? = .destructive) -> some View {
+            Button("삭제", systemImage: "trash", role: role) {
+                guard canActOnBook(book) else { return }
+                onRemove([book.id])
+            }
         }
 
         @ViewBuilder
@@ -238,7 +257,7 @@ extension LibraryView {
                     isSelected: false,
                     open: onOpen
                 )
-                .accessibilityAction(named: Text("제목 수정")) {
+                .accessibilityAction(named: Text("정보 편집")) {
                     onRename(record.book)
                 }
                 .accessibilityAction(named: Text("삭제")) {
@@ -255,15 +274,53 @@ extension LibraryView {
                     bookRow(for: record)
                 case let .series(_, title, volumes):
                     Section {
-                        ForEach(volumes, id: \.id) { volume in
-                            bookRow(for: volume)
+                        seriesHeader(id: group.id, title: title, volumes: volumes)
+                            .listRowSeparator(.hidden)
+                        if !collapsedSeries.contains(group.id) {
+                            ForEach(volumes, id: \.id) { volume in
+                                bookRow(for: volume)
+                            }
                         }
-                    } header: {
-                        Text(title)
-                            .accessibilityAddTraits(.isHeader)
                     }
                 }
             }
+        }
+
+        private func seriesHeader(id: String, title: String, volumes: [LibraryCatalogRow]) -> some View {
+            let collapsed = collapsedSeries.contains(id)
+            let fractions = volumes.map { $0.selection.progress?.fraction ?? 0 }
+            let finished = fractions.filter { $0 >= LibraryOrganizer.finishedFraction }.count
+            let progress = fractions.reduce(0, +) / Double(volumes.count)
+            let percentage = progress.formatted(.percent.precision(.fractionLength(0)).locale(locale))
+            return Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    if collapsedSeries.remove(id) == nil { collapsedSeries.insert(id) }
+                }
+            } label: {
+                HStack(spacing: ReadingSpacing.item) {
+                    VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(ReadingColor.text)
+                        Text("\(finished)/\(volumes.count)권 · \(percentage)")
+                            .font(ReadingTypography.label.monospacedDigit())
+                            .foregroundStyle(ReadingColor.muted)
+                        BookProgressTrack(fraction: progress)
+                            .frame(maxWidth: 160)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(ReadingColor.muted)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .padding(.vertical, ReadingSpacing.tight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(Text(collapsed ? "접힘" : "펼쳐짐"))
         }
 
         @ViewBuilder
@@ -340,34 +397,17 @@ extension LibraryView {
             let isSelected = isSelecting && selectedBookIDs.contains(record.id)
             return bookRowContent(for: record, isSelected: isSelected)
                 .listRowBackground(isSelected ? ReadingColor.accent.opacity(0.08) : nil)
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    if !isSelecting { copyTitleButton(record.book).tint(.accentColor) }
+                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     if !isSelecting {
-                        Button(role: .destructive) {
-                            onRemove([record.id])
-                        } label: {
-                            Label("삭제", systemImage: "trash")
-                        }
-                        Button {
-                            onRename(record.book)
-                        } label: {
-                            Label("제목 수정", systemImage: "pencil")
-                        }
-                        .tint(.accentColor)
+                        deleteBookButton(record.book, role: nil).tint(.red)
+                        editMetadataButton(record.book).tint(.accentColor)
                     }
                 }
                 .contextMenu {
-                    if !isSelecting {
-                        Button {
-                            onRename(record.book)
-                        } label: {
-                            Label("제목 수정", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            onRemove([record.id])
-                        } label: {
-                            Label("삭제", systemImage: "trash")
-                        }
-                    }
+                    if !isSelecting { bookContextActions(record.book) }
                 }
         }
 
@@ -399,7 +439,7 @@ extension LibraryView {
                     isSelected: false,
                     open: onOpen
                 )
-                .accessibilityAction(named: Text("제목 수정")) {
+                .accessibilityAction(named: Text("정보 편집")) {
                     onRename(record.book)
                 }
                 .accessibilityAction(named: Text("삭제")) {
@@ -584,7 +624,7 @@ private struct MissingBookRow: View {
                 VStack(alignment: .leading, spacing: ReadingSpacing.tight + 2) {
                     missingSummary
                         .accessibilityElement(children: .combine)
-                        .accessibilityAction(named: Text("제목 수정"), onRename)
+                        .accessibilityAction(named: Text("정보 편집"), onRename)
                         .accessibilityAction(named: Text("삭제"), onRemove)
 
                     Button(action: onReimport) {
@@ -855,7 +895,7 @@ private struct MissingBookGridCard: View {
                     .foregroundStyle(ReadingColor.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .accessibilityAction(named: Text("제목 수정"), onRename)
+                    .accessibilityAction(named: Text("정보 편집"), onRename)
                     .accessibilityAction(named: Text("삭제"), onRemove)
 
                 Button(action: onReimport) {

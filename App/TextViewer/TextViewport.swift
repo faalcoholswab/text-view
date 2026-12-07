@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import ReaderCore
 import TextEngine
@@ -5,6 +6,15 @@ import UIKit
 
 @MainActor
 final class TextViewport: UITextView, UITextViewDelegate {
+    struct DisplayEffects: Equatable {
+        var highlightDialogue = false
+        var bionicReadingEnabled = false
+        var edgeBrightnessSwipeEnabled = false
+        var isSecretVault = false
+
+        var hasTextStyling: Bool { highlightDialogue || bionicReadingEnabled }
+    }
+
     private enum InitialPosition { case start, end, character(Int) }
     private struct ScrollGeometry: Equatable {
         let viewportSize: CGSize
@@ -27,6 +37,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private let pageLayout: PageLayoutManager
     let displayID: Int
     private var style: TextViewportStyle?
+    private var displayEffects = DisplayEffects()
     private var document: TextViewerDocument?
     private var paged = false
     private var pendingPosition: InitialPosition?
@@ -94,6 +105,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     var onHighlight: ((ReaderAnnotationSelection, HighlightColor) -> Void)?
     var onNote: ((ReaderAnnotationSelection) -> Void)?
     var onLookup: ((String) -> Void)?
+    var onSearchSelection: ((String) -> Void)?
 
     var hasTextInteraction: Bool {
         selectedRange.length > 0 || editMenuPresented || companion?.hasTextInteraction == true
@@ -163,6 +175,16 @@ final class TextViewport: UITextView, UITextViewDelegate {
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         if gesture is UITapGestureRecognizer, gesture !== readerTap, !hasTextInteraction { return false }
+        if gesture === panGestureRecognizer, displayEffects.edgeBrightnessSwipeEnabled {
+            let velocity = panGestureRecognizer.velocity(in: self)
+            let origin = gesture.location(in: self).x - bounds.minX - panGestureRecognizer.translation(in: self).x
+            if abs(velocity.y) > abs(velocity.x) * 1.5,
+               EdgeSwipeBrightnessMath.isInLeftEdgeZone(
+                   x: Double(origin), width: Double(bounds.width), edgeFraction: EdgeSwipeBrightnessMath.defaultEdgeFraction
+               ) {
+                return false
+            }
+        }
         return super.gestureRecognizerShouldBegin(gesture)
     }
 
@@ -217,12 +239,23 @@ final class TextViewport: UITextView, UITextViewDelegate {
         reportPosition()
     }
 
+    func setDisplayEffects(_ effects: DisplayEffects) {
+        let needsStyling = effects.highlightDialogue != displayEffects.highlightDialogue
+            || effects.bionicReadingEnabled != displayEffects.bionicReadingEnabled
+        displayEffects = effects
+        companion?.displayEffects = effects
+        guard needsStyling, let document, let style else { return }
+        self.style = nil
+        configure(document, style: style, opening: .start, arrival: 0, announcesArrival: false)
+    }
+
     func configure(
         _ document: TextViewerDocument, style: TextViewportStyle, opening: TextOpening, arrival: Int,
         announcesArrival: Bool
     ) {
         guard self.style != style else { return }
-        if let current = self.style, self.document != nil, current.hasSameLayout(as: style) {
+        if let current = self.style, self.document != nil, current.hasSameLayout(as: style),
+           !displayEffects.hasTextStyling {
             applyColors(style)
             companion?.applyColors(style)
             return
@@ -263,7 +296,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         stopPagination()
         pager = nil
         if !style.paged {
-            if let preparedText, preparedText.typesetting == TextPageTypesetting(
+            if !displayEffects.hasTextStyling, let preparedText, preparedText.typesetting == TextPageTypesetting(
                 style: style, vertical: false, pageSize: preparedText.typesetting.pageSize
             ) {
                 if preparedText.color != style.text { pageLayout.overrideTextColor = style.text }
@@ -286,6 +319,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
                     unindented.firstLineHeadIndent = 0
                     readerStorage.addAttribute(.paragraphStyle, value: unindented, range: continuation)
                 }
+                applyDisplayStyling(to: readerStorage, style: style)
                 readerStorage.endEditing()
             }
             updateAnnotationPaint()
@@ -294,6 +328,60 @@ final class TextViewport: UITextView, UITextViewDelegate {
         textRevision += 1
         pageGeometry = nil
         setNeedsLayout()
+    }
+
+    private func applyDisplayStyling(to attributed: NSMutableAttributedString, style: TextViewportStyle) {
+        guard displayEffects.hasTextStyling, attributed.length > 0 else { return }
+        let output = TextDisplayTransform.apply(to: attributed.string, options: .init(
+            highlightDialogue: displayEffects.highlightDialogue,
+            bionicReadingEnabled: displayEffects.bionicReadingEnabled
+        ))
+
+        func safeRange(_ span: TextDisplayTransform.UTF16Span) -> NSRange? {
+            guard span.location >= 0, span.location < attributed.length, span.length > 0,
+                  span.length <= attributed.length - span.location else { return nil }
+            return NSRange(location: span.location, length: span.length)
+        }
+
+        if !output.dialogueSpans.isEmpty {
+            let color = dialogueColor(style)
+            for span in output.dialogueSpans {
+                guard let range = safeRange(span) else { continue }
+                attributed.addAttribute(.foregroundColor, value: color, range: range)
+            }
+        }
+
+        if !output.bionicBoldSpans.isEmpty {
+            let font = attributed.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+            let boldFont = paged ? nil : font.flatMap { font -> UIFont? in
+                let traits = font.fontDescriptor.symbolicTraits.union(.traitBold)
+                guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return nil }
+                let bold = UIFont(descriptor: descriptor, size: font.pointSize)
+                return bold.familyName == font.familyName ? bold : nil
+            }
+            for span in output.bionicBoldSpans {
+                guard let range = safeRange(span) else { continue }
+                if let boldFont {
+                    attributed.addAttribute(.font, value: boldFont, range: range)
+                } else {
+                    // The exact page index uses the original font's glyph advances.
+                    attributed.addAttribute(.strokeWidth, value: -2.0, range: range)
+                }
+            }
+        }
+    }
+
+    private func dialogueColor(_ style: TextViewportStyle) -> UIColor {
+        let text = style.text.resolvedColor(with: traitCollection)
+        let accent = style.tint.resolvedColor(with: traitCollection)
+        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        var (tintRed, tintGreen, tintBlue): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+        guard text.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              accent.getRed(&tintRed, green: &tintGreen, blue: &tintBlue, alpha: nil) else { return text }
+        return UIColor(
+            red: red * 0.7 + tintRed * 0.3, green: green * 0.7 + tintGreen * 0.3,
+            blue: blue * 0.7 + tintBlue * 0.3, alpha: alpha
+        )
     }
 
     private func applyColors(_ style: TextViewportStyle) {
@@ -599,10 +687,13 @@ final class TextViewport: UITextView, UITextViewDelegate {
             setSpeechHighlight(nil)
             storageHoldsWindow = false
             storageBase = range.location
+            readerStorage.beginEditing()
             readerStorage.setAttributedString(pager.typesetting.attributedString(
                 pager.text(pager.layoutRange(pageIndex)), beginsParagraph: pager.beginsParagraph(at: range.location),
                 color: style.text
             ))
+            applyDisplayStyling(to: readerStorage, style: style)
+            readerStorage.endEditing()
             pageLayout.overrideTextColor = nil
         }
         shownPage = range
@@ -678,6 +769,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private func makeCompanion() -> TextViewport {
         let view = TextViewport(displayID: displayID)
         view.leader = self
+        view.displayEffects = displayEffects
         view.paged = true
         view.isScrollEnabled = true
         view.panGestureRecognizer.isEnabled = false
@@ -693,6 +785,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         view.onHighlight = { [weak self] in self?.onHighlight?($0, $1) }
         view.onNote = { [weak self] in self?.onNote?($0) }
         view.onLookup = { [weak self] in self?.onLookup?($0) }
+        view.onSearchSelection = { [weak self] in self?.onSearchSelection?($0) }
         view.setAnnotations(annotations)
         shareObstructions(with: view)
         addSubview(view)
@@ -1144,6 +1237,14 @@ final class TextViewport: UITextView, UITextViewDelegate {
             self?.onLookup?(text)
         }
         var actions: [UIMenuElement] = [lookup]
+        if onSearchSelection != nil, let query = ReaderSelectionSearch.query(from: text) {
+            actions.append(UIAction(
+                title: String(localized: "이 책에서 찾기"), image: UIImage(systemName: "magnifyingglass")
+            ) { [weak self] _ in
+                self?.selectedRange = NSRange(location: local.location, length: 0)
+                self?.onSearchSelection?(query)
+            })
+        }
         let windowRange = NSRange(location: storageBase + local.location, length: local.length)
         if let bytes = document?.annotationBytes(for: windowRange) {
             let selection = ReaderAnnotationSelection(
@@ -1162,6 +1263,15 @@ final class TextViewport: UITextView, UITextViewDelegate {
             }, at: 1)
         }
         return UIMenu(children: actions + suggestedActions)
+    }
+
+    override func copy(_ sender: Any?) {
+        let range = NSIntersectionRange(selectedRange, NSRange(location: 0, length: textStorage.length))
+        guard displayEffects.isSecretVault, range.length > 0 else {
+            super.copy(sender)
+            return
+        }
+        ReaderClipboard.copy(textStorage.mutableString.substring(with: range), isSensitive: true)
     }
 
     override var accessibilityValue: String? {

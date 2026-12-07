@@ -39,6 +39,13 @@ struct EPUBSearchGroup: Identifiable {
     var results: [EPUBSearchResult]
 }
 
+struct EPUBFootnotePresentation: Identifiable {
+    let id = UUID()
+    let preview: EPUBFootnotePreview
+    let url: URL
+    let sourceChapter: Int
+}
+
 struct EPUBVectorImage {
     let url: URL
     let server: EPUBContentServer
@@ -106,6 +113,7 @@ struct EPUBOpenedBook: Sendable {
     let chapterByteOffsets: [UInt64]
     let totalChapterBytes: UInt64
     let sectionStarts: [Int]
+    let chapterStarts: [Double]
     let prePaginated: Set<Int>
 
     var chapterCount: Int { server.chapterCount }
@@ -120,6 +128,7 @@ struct EPUBOpenedBook: Sendable {
         self.toc = toc
         self.fileSize = fileSize
         let count = server.chapterCount
+        chapterStarts = (0..<count).map { Double($0) / Double(count) }
         let resolvedSizes: [UInt64]
         if chapterSizes.count == count {
             resolvedSizes = chapterSizes.map { max(1, $0) }
@@ -192,8 +201,10 @@ final class EPUBViewerViewModel {
     private(set) var cacheGeneration = 0
     private(set) var searchQuery = ""
     private(set) var searchGroups: [EPUBSearchGroup] = []
+    private(set) var inlineSearch = ReaderInlineSearchState()
     private(set) var isSearching = false
     private(set) var searchMessage: String?
+    var activeFootnote: EPUBFootnotePresentation?
     private(set) var zoom: EPUBZoomItem?
     private(set) var textFallbackOffered = false
     private(set) var showsRawMarkdown = false
@@ -235,6 +246,8 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var rawMarkdownTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchResults: [EPUBSearchResult] = []
+    @ObservationIgnored private var footnoteTask: Task<Void, Never>?
     @ObservationIgnored private var zoomTask: Task<Void, Never>?
     @ObservationIgnored private var zoomCatalogTask: Task<Void, Never>?
     @ObservationIgnored private var zoomPageTasks: [Int: Task<Void, Never>] = [:]
@@ -252,7 +265,9 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var visibleText = ""
     @ObservationIgnored private var processRetries = 0
     @ObservationIgnored private var pageLayoutKey: EPUBPageLayoutKey?
-    @ObservationIgnored private var measuredChapterPages: [Int: Int] = [:]
+    private var measuredChapterPages: [Int: Int] = [:]
+    private var readingPace = ReadingPaceEstimator(unit: .pages)
+    @ObservationIgnored private var paceSampleStart: TimeInterval?
 
     init(selection: ReadingSelection, library: LibrarySession) {
         session = PageReaderSession(selection: selection, library: library)
@@ -313,6 +328,13 @@ final class EPUBViewerViewModel {
         return resolveBookPage(
             chapter: target.chapterIndex, localPageIndex: localIndex, chapterProgress: target.chapterProgress
         )
+    }
+
+    func estimatedReadingETA(for target: EPUBLocation) -> ReadingETADuration? {
+        guard !measuredChapterPages.isEmpty,
+              let position = resolveBookPage(chapter: target.chapterIndex, localPageIndex: nil,
+                                             chapterProgress: target.chapterProgress) else { return nil }
+        return readingPace.estimatedRemaining(units: Double(position.count - position.index - 1))
     }
 
     private func resolveBookPage(chapter: Int, localPageIndex: Int?, chapterProgress: Double) -> EPUBPageState? {
@@ -416,9 +438,21 @@ final class EPUBViewerViewModel {
         jumpReturn.willJump(from: location, at: ProcessInfo.processInfo.systemUptime)
     }
 
-    func didTurnPage() {
+    func didTurnPage(step: Int) {
         guard canNavigate else { return }
+        cancelFootnoteLookup()
         jumpReturn.didTurnPage()
+        guard !speech.isActive, !hasAutoScroll else { resetReadingPaceSample(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if step > 0, let start = paceSampleStart {
+            let units = page.count > 0 ? min(page.perScreen, page.count - page.index) : 1
+            readingPace.recordSample(deltaUnits: Double(units), elapsedSeconds: now - start)
+        }
+        paceSampleStart = now
+    }
+
+    func resetReadingPaceSample() {
+        paceSampleStart = nil
     }
 
     func go(toBookFraction fraction: Double) {
@@ -708,7 +742,7 @@ final class EPUBViewerViewModel {
         guard canNavigate else { return false }
         if chapterStatus == .loading { return true }
         guard let chapter = step < 0 ? previousChapter : nextChapter else { return false }
-        jumpReturn.didTurnPage()
+        didTurnPage(step: step)
         if speech.isActive, speech.allowsManualPageTurn {
             restartSpeechOnChapter(chapter, progress: step < 0 ? 1 : 0)
         } else {
@@ -909,12 +943,70 @@ final class EPUBViewerViewModel {
         reloadChapter()
     }
 
+    func activateFootnote(
+        href: String, url: URL, fragment: String, chapter: Int, label: String, bodyText: String,
+        isTruncated: Bool, needsCrossChapterLookup: Bool
+    ) {
+        guard canNavigate, let server = book?.server, let token = display?.token else { return }
+        linkTask?.cancel()
+        cancelFootnoteLookup()
+        if !needsCrossChapterLookup {
+            guard !bodyText.isEmpty else { followLink(url, from: chapter); return }
+            presentFootnote(
+                EPUBFootnotePreview(id: url.fragment ?? fragment, label: label, bodyText: bodyText,
+                                    isTruncated: isTruncated, sourceHref: href),
+                url: url, from: chapter
+            )
+            return
+        }
+        guard case let .epub(package) = server.content, server.chapterPaths.indices.contains(chapter) else {
+            followLink(url, from: chapter)
+            return
+        }
+        let basePath = server.chapterPaths[chapter]
+        let worker = Task.detached(priority: .userInitiated) { () throws -> EPUBFootnotePreview? in
+            try Task.checkCancellation()
+            let path = try href.hasPrefix("/")
+                ? package.resolve(String(href.dropFirst()), relativeTo: "")
+                : package.resolve(href, relativeTo: basePath)
+            guard let mime = package.mimeType(atPath: path),
+                  ["application/xhtml+xml", "text/html"].contains(EPUBServePolicy.baseType(mime)) else { return nil }
+            let resource = try package.resource(atPath: path, maxBytes: 2 * 1_024 * 1_024)
+            try Task.checkCancellation()
+            return EPUBFootnoteExtractor.extract(fragmentID: fragment, fromHTML: resource.data, sourceHref: href, label: label)
+        }
+        footnoteTask = Task { [weak self] in
+            let preview = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled, canNavigate, display?.token == token else { return }
+            footnoteTask = nil
+            if let preview {
+                presentFootnote(preview, url: url, from: chapter)
+            } else {
+                followLink(url, from: chapter)
+            }
+        }
+    }
+
+    private func presentFootnote(_ preview: EPUBFootnotePreview, url: URL, from chapter: Int) {
+        activeFootnote = EPUBFootnotePresentation(preview: preview, url: url, sourceChapter: chapter)
+    }
+
+    private func cancelFootnoteLookup() {
+        footnoteTask?.cancel()
+        footnoteTask = nil
+    }
+
     func followLink(_ url: URL, from chapter: Int?) {
         guard canNavigate, let server = book?.server else { return }
         guard url.scheme?.lowercased() == EPUBContentServer.scheme else {
             session.notice = String(localized: "책 밖의 주소로 연결되는 링크는 열지 않아요.")
             return
         }
+        cancelFootnoteLookup()
         linkTask?.cancel()
         linkTask = Task {
             let target = await Task.detached(priority: .userInitiated) {
@@ -932,6 +1024,7 @@ final class EPUBViewerViewModel {
 
     func didMoveManually(token: Int, moveToken: Int) {
         guard canNavigate, display?.token == token else { return }
+        cancelFootnoteLookup()
         manualMoveToken = moveToken
         interruptAutoScrollDwell()
         if speech.isActive, speech.allowsManualPageTurn, let book, let chapter = shownChapter,
@@ -978,6 +1071,9 @@ final class EPUBViewerViewModel {
         if ready {
             outgoingSample = nil
             confirmedToken = token
+            if paceSampleStart == nil, !speech.isActive, !hasAutoScroll {
+                paceSampleStart = ProcessInfo.processInfo.systemUptime
+            }
             finishSpeechDisplay(token, ready: true)
             if chapterStatus != .shown { chapterStatus = .shown }
             resumeAutoScrollAfterChapter(speed: autoScroll.pointsPerSecond)
@@ -1016,17 +1112,18 @@ final class EPUBViewerViewModel {
         session.locationDidChange(reported, chapterCount: chapterCount)
     }
 
-    func didReportPages(token: Int, index: Int, count: Int, perScreen: Int = 1, layoutKey: EPUBPageLayoutKey? = nil) {
+    func didReportPages(
+        token: Int, index: Int, count: Int, perScreen: Int = 1, readingScreens: Int = 0, layoutKey: EPUBPageLayoutKey? = nil
+    ) {
         guard canNavigate, let display, display.token == token else { return }
         if let layoutKey, pageLayoutKey != layoutKey {
             pageLayoutKey = layoutKey
             measuredChapterPages.removeAll()
         }
         let total = max(count, 0)
-        if total > 0 {
-            measuredChapterPages[display.chapterIndex] = total
-        } else if layoutKey?.paged == false {
-            measuredChapterPages.removeAll()
+        let units = isPagedMode ? total : readingScreens
+        if units > 0, measuredChapterPages[display.chapterIndex] != units {
+            measuredChapterPages[display.chapterIndex] = units
         }
         if isPagedMode {
             stopAutoScroll()
@@ -1150,11 +1247,14 @@ final class EPUBViewerViewModel {
 
     func search(_ query: String) {
         searchTask?.cancel()
+        searchTask = nil
         searchToken += 1
         let token = searchToken
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchQuery = trimmed
         searchGroups = []
+        searchResults = []
+        inlineSearch.dismiss(clearQuery: true)
         searchMessage = nil
         guard canNavigate, !trimmed.isEmpty, let server = book?.server else {
             isSearching = false
@@ -1171,6 +1271,7 @@ final class EPUBViewerViewModel {
                     worker.cancel()
                 }
                 guard !Task.isCancelled, token == searchToken else { return }
+                searchResults = results
                 searchGroups = Self.grouped(results, titles: titles)
                 isSearching = false
                 if results.isEmpty {
@@ -1186,15 +1287,24 @@ final class EPUBViewerViewModel {
         }
     }
 
-    func cancelSearch() {
-        searchTask?.cancel()
-        searchTask = nil
-        searchToken += 1
-        isSearching = false
+    func open(_ result: EPUBSearchResult) {
+        guard let index = searchResults.firstIndex(where: { $0.id == result.id }) else { return }
+        inlineSearch.activate(query: searchQuery, totalMatches: searchResults.count, selectedIndex: index)
+        openSearchMatch(result)
     }
 
-    func open(_ result: EPUBSearchResult) {
-        let truncated = searchGroups.reduce(0) { $0 + $1.results.count } >= EPUBSearchEngine.defaultMaxResults
+    func stepSearch(_ step: Int) {
+        guard canNavigate, let index = step < 0 ? inlineSearch.stepPrevious() : inlineSearch.stepNext(),
+              searchResults.indices.contains(index) else { return }
+        openSearchMatch(searchResults[index])
+    }
+
+    func clearSearch() {
+        search("")
+    }
+
+    private func openSearchMatch(_ result: EPUBSearchResult) {
+        let truncated = searchResults.count >= EPUBSearchEngine.defaultMaxResults
             && searchGroups.last?.id == result.chapterIndex
         let expected = truncated ? nil : searchGroups.first { $0.id == result.chapterIndex }?.results.count
         noteJump()
@@ -1463,7 +1573,9 @@ final class EPUBViewerViewModel {
         openTask?.cancel()
         openTask = nil
         cancelPrefetch()
-        cancelSearch()
+        clearSearch()
+        cancelFootnoteLookup()
+        activeFootnote = nil
         linkTask?.cancel()
         linkTask = nil
         dismissZoom()
@@ -1471,13 +1583,16 @@ final class EPUBViewerViewModel {
         book = nil
         display = nil
         pendingSeek = nil
-        searchGroups = []
         pageLayoutKey = nil
         measuredChapterPages.removeAll()
+        readingPace = ReadingPaceEstimator(unit: .pages)
+        resetReadingPaceSample()
         cacheGeneration += 1
     }
 
     private func request(_ chapter: Int, _ target: EPUBScrollTarget, recoveringProcess: Bool = false, preservingSpeech: Bool = false) {
+        cancelFootnoteLookup()
+        resetReadingPaceSample()
         if !recoveringProcess { processRetries = 0 }
         pendingSeek = nil
         finishWaiter(&manualMoveWaiter, token: display?.token ?? -1, ok: false)

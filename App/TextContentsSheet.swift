@@ -1,4 +1,5 @@
 import DesignSystem
+import Foundation
 import SwiftUI
 import TextEngine
 
@@ -12,13 +13,21 @@ struct TextContentsSheet: View {
     let jump: (UInt64) -> Void
     @Environment(ViewerSettingsStore.self) private var settings
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsRules = false
     @State private var positionedAtCurrentChapter = false
+    @State private var query = ""
+    @State private var pendingCurrentScroll = false
+    @FocusState private var searchFocused: Bool
 
     private enum RowID { static let rules = "textChapterRules" }
 
-    private var currentChapter: UInt64? {
-        guard case .ready(let rows) = contents else { return nil }
+    private var chapters: [TextChapter] {
+        guard case .ready(let rows) = contents else { return [] }
+        return rows
+    }
+
+    private func currentChapter(in rows: [TextChapter]) -> UInt64? {
         var low = rows.startIndex
         var high = rows.endIndex
         while low < high {
@@ -29,20 +38,36 @@ struct TextContentsSheet: View {
     }
 
     var body: some View {
-        let current = currentChapter
+        let rows = chapters
+        let current = currentChapter(in: rows)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isFiltering = !term.isEmpty
+        let visible = isFiltering ? matchingChapters(rows, term: term) : rows
         ScrollViewReader { proxy in
-            List {
-                if showsRules {
-                    rulesEditor.id(RowID.rules)
-                    rulesScopeRow
+            VStack(spacing: 0) {
+                if !rows.isEmpty {
+                    contentsControls(total: rows.count, visible: isFiltering ? visible.count : nil,
+                                     current: current, proxy: proxy)
                 }
-                ruleStatusRows
-                contentsRows(current: current)
+                List {
+                    if showsRules {
+                        rulesEditor.id(RowID.rules)
+                        rulesScopeRow
+                    }
+                    ruleStatusRows
+                    contentsRows(visible, current: current)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
             .onChange(of: current, initial: true) { _, current in
-                guard !showsRules, !positionedAtCurrentChapter, let current else { return }
+                guard !isFiltering, !showsRules, !positionedAtCurrentChapter, let current else { return }
                 positionedAtCurrentChapter = true
                 proxy.scrollTo(current, anchor: .center)
+            }
+            .onChange(of: isFiltering) { _, filtering in
+                guard !filtering, pendingCurrentScroll else { return }
+                pendingCurrentScroll = false
+                if let current { scrollToCurrent(current, proxy: proxy) }
             }
             .onChange(of: showsRules) { _, shown in
                 if shown { proxy.scrollTo(RowID.rules, anchor: .top) }
@@ -54,6 +79,95 @@ struct TextContentsSheet: View {
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
                     .accessibilityValue(showsRules ? "펼쳐짐" : "접힘")
             }
+        }
+    }
+
+    private func matchingChapters(_ rows: [TextChapter], term: String) -> [TextChapter] {
+        let number = Int(term.folding(options: .widthInsensitive, locale: .current))
+        return rows.enumerated().compactMap { index, row in
+            index + 1 == number ||
+                row.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                locale: .current) != nil ? row : nil
+        }
+    }
+
+    private func contentsControls(total: Int, visible: Int?, current: UInt64?, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+            HStack(spacing: ReadingSpacing.compact) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("장 제목 또는 번호 검색", text: $query)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("검색어 지우기")
+                }
+            }
+            .padding(.horizontal, ReadingSpacing.item)
+            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: ReadingSpacing.item))
+
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    contentsCount(total: total, visible: visible)
+                    Spacer(minLength: ReadingSpacing.item)
+                    currentLocationButton(current, isFiltering: visible != nil, proxy: proxy)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    contentsCount(total: total, visible: visible)
+                    currentLocationButton(current, isFiltering: visible != nil, proxy: proxy)
+                }
+            }
+        }
+        .padding(.horizontal, ReadingSpacing.gutter)
+    }
+
+    private func contentsCount(total: Int, visible: Int?) -> some View {
+        Group {
+            if let visible {
+                Text("\(visible.formatted()) / \(total.formatted())")
+            } else {
+                Text("\(total)개 목차")
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+
+    @ViewBuilder
+    private func currentLocationButton(_ current: UInt64?, isFiltering: Bool, proxy: ScrollViewProxy) -> some View {
+        if let current {
+            Button {
+                searchFocused = false
+                if isFiltering {
+                    pendingCurrentScroll = true
+                    query = ""
+                } else {
+                    scrollToCurrent(current, proxy: proxy)
+                }
+            } label: {
+                Label("현재 위치", systemImage: "location")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
+
+    private func scrollToCurrent(_ current: UInt64, proxy: ScrollViewProxy) {
+        positionedAtCurrentChapter = true
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            proxy.scrollTo(current, anchor: .center)
         }
     }
 
@@ -116,16 +230,20 @@ struct TextContentsSheet: View {
     }
 
     @ViewBuilder
-    private func contentsRows(current: UInt64?) -> some View {
+    private func contentsRows(_ visible: [TextChapter], current: UInt64?) -> some View {
         switch contents {
         case .loading:
             ProgressView("목차를 찾는 중…")
                 .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
                 .listRowSeparator(.hidden)
         case .ready(let rows) where !rows.isEmpty:
-            ForEach(rows) { row in
-                chapterRow(row, isCurrent: row.id == current)
-                    .id(row.id)
+            if visible.isEmpty {
+                emptyState("일치하는 목차가 없어요", "검색어를 바꾸거나 지워 보세요.")
+            } else {
+                ForEach(visible) { row in
+                    chapterRow(row, isCurrent: row.id == current)
+                        .id(row.id)
+                }
             }
         case .ready:
             emptyState("목차가 없어요", "장 제목을 찾지 못했어요. 감지 규칙을 추가해 보세요.")
@@ -156,7 +274,8 @@ struct TextContentsSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if isCurrent {
-                    Image(systemName: "book")
+                    Image(systemName: "circle.fill")
+                        .font(.caption2)
                         .foregroundStyle(ReadingColor.accent)
                         .accessibilityHidden(true)
                 }

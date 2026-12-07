@@ -20,7 +20,9 @@ struct EPUBViewerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
     @State private var sheet: Sheet?
+    @State private var pendingSearchQuery: String?
     @State private var sheetVisible = false
+    @State private var opensFullSettings = false
     @State private var zoomVisible = false
     @State private var keyFocusRevision = 0
     @State private var nativeKeyFocus = ReaderNativeKeyFocus()
@@ -29,6 +31,10 @@ struct EPUBViewerView: View {
     @State private var showLoadingIndicator = false
     @State private var speechBarHeight: CGFloat = 0
     @State private var bookmarks: [Bookmark] = []
+    @State private var pendingBookmark: ReaderBookmarkIntent?
+    @StateObject private var toast = ReaderToastController()
+    @GestureState private var pinching = false
+    @State private var pinchBaseSize: Double?
     @State private var annotations = ReaderAnnotations()
     @State private var annotationSelection: ReaderAnnotationSelection?
     @State private var clearSelectionRevision = 0
@@ -41,7 +47,7 @@ struct EPUBViewerView: View {
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
-        case navigation, search, settings
+        case navigation, search, quickSettings, settings, pronunciation
         var id: String { rawValue }
     }
 
@@ -70,9 +76,10 @@ struct EPUBViewerView: View {
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
             .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
             .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
-            .readerBookmarks(library: library, bookID: model.selection.id) { bookmarks = $0 }
+            .readerBookmarks(library: library, bookID: model.selection.id, publish: updateBookmarks)
             .readerAnnotationActions(annotations, book: model.selection.book, library: library)
             .opensReaderAnnotation(bookID: model.selection.id, when: model.canJumpToSavedLocation) { model.go(to: $0) }
+            .readerEndOfBookDetails(model.selection.book) { model.go(chapter: 0, target: .progress(0)) }
             .onChange(of: needsChrome) { _, needed in
                 if needed { chrome.show() }
             }
@@ -106,7 +113,16 @@ struct EPUBViewerView: View {
         .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
         .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .inactive || phase == .background { model.flushProgress() }
+            if phase != .active { model.resetReadingPaceSample(); model.flushProgress() }
+        }
+        .onChange(of: paceSamplingBlocked) { _, blocked in
+            if blocked { model.resetReadingPaceSample() }
+        }
+        .onChange(of: model.session.notice) { _, notice in
+            if notice != nil { pendingBookmark = nil }
+        }
+        .onChange(of: model.activeFootnote?.id) { _, id in
+            if id != nil { playHaptic(.quickAction) }
         }
         .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
             model.setAutoScrollSuspended(suspended)
@@ -122,30 +138,69 @@ struct EPUBViewerView: View {
         }
         .onDisappear { rsvpTask?.cancel(); model.close() }
         .sheet(item: $sheet, onDismiss: {
+            pendingSearchQuery = nil
             sheetVisible = false
             keyFocusRevision += 1
+            if opensFullSettings {
+                opensFullSettings = false
+                sheet = .settings
+            }
         }) { presentation in
             Group {
-                switch presentation {
-                case .navigation:
-                    navigationSheet
-                case .search:
-                    EPUBSearchPanel(model: model) { result in
-                        sheet = nil
-                        model.open(result)
+                if presentation == .quickSettings {
+                    ReaderQuickSettingsSheet(
+                        settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+                        mode: .epub, onOpenAllSettings: {
+                            opensFullSettings = true
+                            sheet = nil
+                        }, onInteraction: { chrome.noteInteraction() }
+                    )
+                } else if presentation == .pronunciation {
+                    TTSPronunciationSheet(speech: Binding(
+                        get: { settings.value.speech }, set: { settings.value.speech = $0 }
+                    ))
+                } else {
+                    Group {
+                        switch presentation {
+                        case .navigation: navigationSheet
+                        case .search:
+                            EPUBSearchPanel(
+                                model: model, recordsHistory: !model.selection.book.isSecretVault,
+                                initialQuery: pendingSearchQuery
+                            ) { result in
+                                model.open(result)
+                                sheet = nil
+                            }
+                            .navigationTitle("본문 검색")
+                        case .settings: settingsSheet
+                        case .quickSettings, .pronunciation: EmptyView()
+                        }
                     }
-                    .navigationTitle("본문 검색")
-                case .settings:
-                    settingsSheet
+                    .readerSheetChrome { sheet = nil }
                 }
             }
-            .readerSheetChrome { sheet = nil }
             .onAppear { sheetVisible = true }
+        }
+        .sheet(
+            item: Binding(get: { model.activeFootnote }, set: { model.activeFootnote = $0 }),
+            onDismiss: { keyFocusRevision += 1 }
+        ) { footnote in
+            EPUBFootnoteSheet(
+                preview: footnote.preview, palette: palette, isSensitive: model.selection.book.isSecretVault,
+                onCopy: {
+                    toast.show(String(localized: "각주를 복사했어요"), systemImage: "doc.on.doc")
+                    playHaptic(.success)
+                }, onJumpToTarget: {
+                    model.activeFootnote = nil
+                    model.followLink(footnote.url, from: footnote.sourceChapter)
+                }
+            )
+            .overlay { ReaderToastOverlay(controller: toast) }
         }
         .alert(
             isMissingPremiumVoiceAlert ? LocalizedStringKey("프리미엄 음성 필요") : LocalizedStringKey("읽기 기록"),
             isPresented: Binding(
-            get: { model.session.notice != nil && sheet == nil && !showsTranslation },
+            get: { model.session.notice != nil && sheet == nil && model.activeFootnote == nil && !showsTranslation },
             set: {
                 if !$0 {
                     model.session.notice = nil
@@ -205,8 +260,9 @@ struct EPUBViewerView: View {
                 return true
             },
             addBookmark: {
-                guard !presentationActive, model.canNavigate, model.chapterStatus == .shown else { return false }
-                model.addBookmark()
+                guard !presentationActive, canToggleBookmark else { return false }
+                let intent = ReaderBookmarkIntent(position: model.location.packed, bookmarks: bookmarks)
+                if !intent.isRemoval { toggleBookmark(intent) }
                 return true
             },
             rightToLeft: { rightToLeft },
@@ -271,7 +327,7 @@ struct EPUBViewerView: View {
     private var hasOtherPresentation: Bool {
         sheet != nil || sheetVisible || model.zoom != nil || zoomVisible
             || rsvpSession != nil || model.session.notice != nil || annotations.hasPresentation || showsTranslation
-            || upgrade != nil
+            || upgrade != nil || model.activeFootnote != nil
     }
 
     private var chromeBlocked: Bool {
@@ -279,6 +335,8 @@ struct EPUBViewerView: View {
     }
 
     private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
+    private var showsFullChrome: Bool { chrome.isVisible && !model.hidesChromeForAutoScroll }
+    private var paceSamplingBlocked: Bool { presentationActive || scrubbing || model.speech.isActive || model.hasAutoScroll }
     private var autoScrollSuspended: Bool {
         chrome.isMoreMenuPresented || autoScrollStartBlocked
     }
@@ -314,6 +372,26 @@ struct EPUBViewerView: View {
                         onTap: { handleSurfaceTap($0, viewport: viewport, safeTop: safe.top) }
                     )
                     .ttsDimOverlay(active: model.speech.isSpeaking && settings.value.reader.speechDimScreen)
+                    .overlay { ReaderComfortOverlay(comfort: settings.value.comfort) }
+                    .modifier(ReaderEdgeBrightnessGestureModifier(
+                        extraDimOpacity: Binding(
+                            get: { settings.value.comfort.extraDimOpacity },
+                            set: { settings.value.comfort.extraDimOpacity = $0 }
+                        ),
+                        enabled: settings.value.comfort.edgeBrightnessSwipeEnabled && settings.value.readingMode == .paged
+                            && canAdjustReadingSurface && !pinching
+                    ))
+                    .simultaneousGesture(fontPinch, including: fontPinchEnabled ? .all : .none)
+                    .overlay(alignment: .top) {
+                        if fontPinchEnabled, pinching, pinchBaseSize != nil {
+                            let size = settings.value.text.fontSize.formatted(.number.precision(.fractionLength(0...1)))
+                            ReaderFloatingMetricHUD(systemImage: "textformat.size", label: String(localized: "\(size) pt"))
+                                .padding(ReadingSpacing.gutter)
+                        }
+                    }
+                    .onChange(of: pinching) { _, active in
+                        if !active { pinchBaseSize = nil }
+                    }
                     .readerKeyCommands(
                         enabled: pageKeysEnabled && (!model.speech.isActive || model.speech.allowsManualPageTurn),
                         focusRevision: keyFocusRevision,
@@ -329,12 +407,36 @@ struct EPUBViewerView: View {
                     edgeStrips(top: topInset, bottom: bottomInset, viewport: viewport, safeTop: safe.top)
                 }
                 chromeLayer(palette, safeBottom: safe.bottom)
+                ReaderToastOverlay(controller: toast)
             }
         }
         .ignoresSafeArea(.keyboard)
         .onPreferenceChange(EPUBSpeechBarHeightKey.self) { [height = $speechBarHeight] in
             height.wrappedValue = $0
         }
+    }
+
+    private var canAdjustReadingSurface: Bool {
+        model.canNavigate && model.chapterStatus == .shown && !presentationActive && !scrubbing && annotationSelection == nil
+    }
+
+    private var fontPinchEnabled: Bool { settings.value.comfort.pinchFontSizeEnabled && canAdjustReadingSurface }
+
+    private var fontPinch: some Gesture {
+        MagnifyGesture()
+            .updating($pinching) { _, active, _ in active = true }
+            .onChanged { value in
+                guard fontPinchEnabled else { return }
+                let current = settings.value.text.fontSize
+                let base = pinchBaseSize ?? current
+                pinchBaseSize = base
+                let size = PinchFontSizeMath.scaledFontSize(
+                    baseSize: base, magnification: Double(value.magnification), range: ViewerSettings.Text.fontSizeRange
+                )
+                guard size != current else { return }
+                settings.value.text.fontSize = size
+                playHaptic(.sliderChapterTick)
+            }
     }
 
     private func edgeStrips(top: CGFloat, bottom: CGFloat, viewport: CGRect, safeTop: CGFloat) -> some View {
@@ -386,37 +488,48 @@ struct EPUBViewerView: View {
     private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if chrome.isVisible && !model.hidesChromeForAutoScroll && model.book != nil && !model.showsRawMarkdown {
+            if !scrubbing && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown {
+                floatingControls(palette)
+            }
+            if showsFullChrome && model.book != nil && !model.showsRawMarkdown {
                 EPUBReaderProgressControls(
                     model: model, paged: settings.value.readingMode == .paged,
                     showsQuickNavigation: settings.value.reader.showQuickNavigationButtons,
-                    bookmarks: bookmarks, palette: palette, scrubbing: $scrubbing,
+                    bookmarks: bookmarks, palette: palette, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                    scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() }
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
-            if model.speech.isActive {
-                TTSControlBar(reader: model.speech, palette: palette)
+            if model.speech.isActive && showsFullChrome {
+                TTSControlBar(reader: model.speech, palette: palette, onOpenPronunciation: { sheet = .pronunciation })
                     .background {
                         GeometryReader { proxy in
                             Color.clear.preference(key: EPUBSpeechBarHeightKey.self, value: proxy.size.height)
                         }
                     }
             }
-        }
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .top) {
-            topBar(palette)
-                .readerTopBarVisibility(chrome.isVisible && !model.hidesChromeForAutoScroll)
-        }
-        .overlay(alignment: .bottom) {
             if model.autoScroll.isActive {
                 SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) {
                     settings.value.autoScroll.pointsPerSecond = $0
                 }
-                .padding(.horizontal, ReadingSpacing.compact)
-                .padding(.bottom, ReadingSpacing.compact)
-            } else if settings.value.reader.showStatusFooter && !chrome.isVisible && !model.speech.isActive
+                .padding(ReadingSpacing.compact)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .top) {
+            VStack(alignment: .trailing, spacing: 0) {
+                topBar(palette).readerTopBarVisibility(showsFullChrome)
+                if showsFullChrome {
+                    bookmarkCorner(palette)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if !showsFullChrome { bookmarkCorner(palette) }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !model.autoScroll.isActive && settings.value.reader.showStatusFooter && !chrome.isVisible && !model.speech.isActive
                         && model.book != nil && !model.showsRawMarkdown {
                 EPUBReaderStatusFooter(model: model, palette: palette)
                     .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
@@ -425,6 +538,46 @@ struct EPUBViewerView: View {
                     .transition(.opacity)
             }
         }
+    }
+
+    private func floatingControls(_ palette: ReaderPalette) -> some View {
+        VStack(spacing: ReadingSpacing.compact) {
+            if model.inlineSearch.isPresented {
+                ReaderInlineSearchBar(
+                    state: model.inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                    onPrevious: { model.stepSearch(-1) }, onNext: { model.stepSearch(1) },
+                    onOpenResults: { sheet = .search }, onClose: {
+                        clearAnnotationSelection()
+                        model.clearSearch()
+                    }
+                )
+            }
+            if !showsFullChrome && model.speech.isActive {
+                TTSMiniPlayerPill(
+                    isPaused: model.speech.isPaused, rate: model.speech.rate, sleepDeadline: model.speech.sleepDeadline,
+                    palette: palette, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+                    onTogglePlayback: model.speech.toggle,
+                    onCycleRate: {
+                        let next = model.speech.rate + TTSReaderController.rateStep
+                        let range = TTSReaderController.rateRange
+                        model.speech.setRate(next > range.upperBound ? range.lowerBound : next)
+                    },
+                    onExpand: { chrome.show() }, onStop: model.speech.stop
+                )
+            }
+            if let direction = model.jumpReturnDirection {
+                ReaderJumpReturnButton(direction: direction, palette: palette) {
+                    chrome.noteInteraction()
+                    model.returnFromJump()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, ReadingSpacing.item)
+        .padding(.bottom, model.inlineSearch.isPresented || model.speech.isActive || model.jumpReturnDirection != nil
+                 ? ReadingSpacing.compact : 0)
+        .padding(.bottom, !chrome.isVisible && !model.speech.isActive && !model.autoScroll.isActive
+                 && settings.value.reader.showStatusFooter ? ReaderStatusFooter.height(for: dynamicTypeSize) : 0)
     }
 
     private var readAloudAccessibilityValue: String {
@@ -492,15 +645,52 @@ struct EPUBViewerView: View {
     }
 
     private var bookmarkToggle: ReaderBookmarkToggle {
-        ReaderBookmarkToggle(position: model.location.packed, bookmarks: bookmarks, isEnabled: canStartRSVP) { intent in
-            guard canStartRSVP,
-                  let action = intent.revalidated(currentPosition: model.location.packed, bookmarks: bookmarks) else { return }
-            chrome.noteInteraction()
-            switch action {
-            case .add: model.addBookmark()
-            case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
+        ReaderBookmarkToggle(
+            position: model.location.packed, bookmarks: bookmarks, isEnabled: canToggleBookmark, perform: toggleBookmark
+        )
+    }
+
+    private var canToggleBookmark: Bool { library.canWrite && canStartRSVP && pendingBookmark == nil }
+
+    @ViewBuilder
+    private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
+        if canStartRSVP && !model.showsRawMarkdown {
+            let intent = ReaderBookmarkIntent(position: model.location.packed, bookmarks: bookmarks)
+            ReaderBookmarkCornerTarget(isBookmarked: intent.isRemoval, accentColor: palette.accent) {
+                toggleBookmark(intent)
             }
+            .disabled(!canToggleBookmark || presentationActive)
         }
+    }
+
+    private func toggleBookmark(_ intent: ReaderBookmarkIntent) {
+        guard canToggleBookmark,
+              let action = intent.revalidated(currentPosition: model.location.packed, bookmarks: bookmarks) else { return }
+        pendingBookmark = action
+        chrome.noteInteraction()
+        playHaptic(.bookmarkToggled)
+        switch action {
+        case .add: model.addBookmark()
+        case let .remove(bookmarkID): model.session.deleteBookmark(bookmarkID)
+        }
+    }
+
+    private func updateBookmarks(_ values: [Bookmark]) {
+        bookmarks = values
+        guard let pendingBookmark else { return }
+        switch pendingBookmark {
+        case let .add(position):
+            guard values.contains(where: { $0.byteOffset == position }) else { return }
+            toast.show(String(localized: "책갈피 추가됨"), systemImage: "bookmark.fill")
+        case let .remove(id):
+            guard !values.contains(where: { $0.id == id }) else { return }
+            toast.show(String(localized: "책갈피 삭제됨"), systemImage: "bookmark")
+        }
+        self.pendingBookmark = nil
+    }
+
+    private func playHaptic(_ event: ReaderHaptics.Event) {
+        ReaderHaptics.play(event, enabled: settings.value.comfort.hapticsEnabled)
     }
 
     private var readAloudAction: ReaderMenuAction {
@@ -552,7 +742,7 @@ struct EPUBViewerView: View {
                 readAloudButton
             }
             Button {
-                sheet = .settings
+                sheet = .quickSettings
             } label: {
                 ReaderTopBarIcon(title: "보기 설정", systemImage: "textformat.size")
             }
@@ -606,9 +796,14 @@ struct EPUBViewerView: View {
             }
             .frame(maxHeight: .infinity)
         } else if let book = model.book {
+            let preferences = settings.value.epubPreferences
             EPUBWebView(
                 model: model, server: book.server,
-                style: EPUBReaderStyle(settings: settings.value, textScale: textScale, reduceMotion: reduceMotion),
+                style: EPUBReaderStyle(
+                    settings: settings.value, textScale: textScale, reduceMotion: reduceMotion,
+                    respectPublisherStyle: preferences.respectPublisherStyle, darkModeImageMode: preferences.darkModeImageMode,
+                    footnotePopupEnabled: preferences.footnotePopupEnabled
+                ),
                 pageTurn: EPUBPageTurn(
                     settings: settings.value, textScale: textScale, allowsSpread: pro.allows(.twoPageSpread),
                     reduceMotion: reduceMotion
@@ -627,6 +822,12 @@ struct EPUBViewerView: View {
             .allowsHitTesting(!model.showsRawMarkdown && (!model.speech.isActive || model.speech.allowsManualPageTurn))
             .accessibilityHidden(model.showsRawMarkdown)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask {
+                Rectangle().autoScrollEdgeFade(
+                    isActive: showsAutoScroll && model.autoScroll.isActive && !model.autoScroll.isPaused
+                        && settings.value.autoScroll.edgeFadeEnabled
+                )
+            }
             .overlay {
                 if model.speech.isActive && !model.speech.allowsManualPageTurn && !model.showsRawMarkdown {
                     Color.clear.contentShape(Rectangle())
@@ -639,22 +840,39 @@ struct EPUBViewerView: View {
             }
             .overlay(alignment: .bottom) {
                 if let selection = annotationSelection, !model.speech.isActive, !presentationActive, !model.showsRawMarkdown {
-                    AnnotationSelectionMenu(
-                        canAnnotate: library.canWrite,
-                        highlight: { color in
-                            clearAnnotationSelection()
-                            annotations.highlight(selection, color: color, book: model.selection.book, library: library)
-                        },
-                        note: {
-                            clearAnnotationSelection()
-                            annotations.draft = AnnotationDraft(selection)
-                        },
-                        lookup: {
-                            clearAnnotationSelection()
-                            annotations.lookUp(selection.text)
-                        },
-                        cancel: clearAnnotationSelection
-                    )
+                    HStack(spacing: 0) {
+                        AnnotationSelectionMenu(
+                            canAnnotate: library.canWrite,
+                            highlight: { color in
+                                clearAnnotationSelection()
+                                annotations.highlight(selection, color: color, book: model.selection.book, library: library)
+                            },
+                            note: {
+                                clearAnnotationSelection()
+                                annotations.draft = AnnotationDraft(selection)
+                            },
+                            lookup: {
+                                clearAnnotationSelection()
+                                annotations.lookUp(selection.text)
+                            },
+                            cancel: clearAnnotationSelection
+                        )
+                        if model.canNavigate, let query = ReaderSelectionSearch.query(from: selection.text) {
+                            Button {
+                                clearAnnotationSelection()
+                                pendingSearchQuery = query
+                                sheet = .search
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .foregroundStyle(.primary)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.trailing, 8)
+                            .accessibilityLabel("이 책에서 찾기")
+                        }
+                    }
                 }
             }
             .overlay {
@@ -750,6 +968,7 @@ private struct EPUBReaderProgressControls: View {
     let showsQuickNavigation: Bool
     let bookmarks: [Bookmark]
     let palette: ReaderPalette
+    let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -757,12 +976,12 @@ private struct EPUBReaderProgressControls: View {
 
     var body: some View {
         let count = model.book?.chapterCount ?? 0
-        let position = positionDescription(count: count)
+        let position = positionDescription(count: count, previewFraction: scrubbing ? scrubFraction : nil)
         let quick = quickNavigationShown
         return VStack(spacing: 2) {
             HStack(spacing: ReadingSpacing.compact) {
                 if quick { quickJumpButton(step: -1, palette: palette) }
-                bookSlider(position)
+                bookSlider(position, count: count)
                 if quick { quickJumpButton(step: 1, palette: palette) }
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
@@ -772,10 +991,6 @@ private struct EPUBReaderProgressControls: View {
         .padding(.vertical, ReadingSpacing.tight)
         .foregroundStyle(palette.text)
         .readerHUDSurface(palette, edge: .bottom, speechActive: model.speech.isActive)
-        .readerJumpReturn(model.jumpReturnDirection, palette: palette) {
-            noteInteraction()
-            model.returnFromJump()
-        }
         .onDisappear { scrubbing = false }
     }
 
@@ -790,17 +1005,17 @@ private struct EPUBReaderProgressControls: View {
         let spoken: String
     }
 
-    private func positionDescription(count: Int) -> PositionDescription {
+    private func positionDescription(count: Int, previewFraction: Double?) -> PositionDescription {
         let chapter: Int
         let bookPage: EPUBPageState?
         let fraction: Double
         let title: String
-        if scrubbing {
-            let target = EPUBLocation(bookFraction: scrubFraction, chapterCount: count)
+        if let previewFraction {
+            let target = EPUBLocation(bookFraction: previewFraction, chapterCount: count)
             let titles = model.book?.server.chapterTitles ?? []
             chapter = target.chapterIndex
             bookPage = model.estimatedBookPage(for: target)
-            fraction = scrubFraction
+            fraction = previewFraction
             title = titles.indices.contains(chapter) ? titles[chapter] : ""
         } else {
             chapter = model.shownChapter ?? 0
@@ -825,8 +1040,8 @@ private struct EPUBReaderProgressControls: View {
         )
     }
 
-    private func bookSlider(_ position: PositionDescription) -> some View {
-        Slider(
+    private func bookSlider(_ position: PositionDescription, count: Int) -> some View {
+        ReaderScrubberBar(
             value: Binding(
                 get: { scrubbing ? scrubFraction : model.bookFraction },
                 set: { value in
@@ -838,11 +1053,25 @@ private struct EPUBReaderProgressControls: View {
                     }
                 }
             ),
-            in: 0...1,
+            chapterStarts: model.book?.chapterStarts ?? [],
+            accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: hapticsEnabled,
+            previewTitle: { fraction in
+                let chapter = EPUBLocation(bookFraction: fraction, chapterCount: count).chapterIndex
+                return model.book?.server.chapterTitles[chapter]
+            },
+            previewDetail: { positionDescription(count: count, previewFraction: $0).metrics },
+            previewETA: { fraction in
+                model.estimatedReadingETA(for: EPUBLocation(bookFraction: fraction, chapterCount: count))
+                    .map(ReaderETALabel.format)
+            },
             onEditingChanged: { editing in
-                if editing { scrubFraction = model.bookFraction }
+                if editing {
+                    scrubFraction = model.bookFraction
+                } else if scrubbing {
+                    model.go(toBookFraction: scrubFraction)
+                    noteInteraction()
+                }
                 scrubbing = editing
-                if !editing { model.go(toBookFraction: scrubFraction) }
             }
         )
         .frame(minHeight: ReadingSpacing.minTouchTarget)
@@ -918,7 +1147,14 @@ private struct EPUBReaderStatusFooter: View {
     let palette: ReaderPalette
 
     var body: some View {
-        ReaderStatusFooter(text: text, palette: palette)
+        ReaderStatusFooter(text: text, palette: palette, etaText: etaText)
+    }
+
+    private var etaText: String? {
+        guard let chapter = model.shownChapter else { return nil }
+        let progress = min(max(model.chapterProgress, 0), 1)
+        return model.estimatedReadingETA(for: EPUBLocation(chapterIndex: chapter, chapterProgress: progress))
+            .map(ReaderETALabel.format)
     }
 
     private var text: String {
@@ -951,12 +1187,73 @@ private struct EPUBContentsList: View {
     let currentChapter: Int?
     let jump: (EPUBTOCRow) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var query = ""
 
     var body: some View {
+        let canFilter = rows.count >= 8
+        let term = canFilter ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let visibleRows = term.isEmpty ? rows : matchingRows(term)
+        VStack(spacing: 0) {
+            if canFilter { contentsFilter }
+            contentsList(visibleRows)
+                .scrollDismissesKeyboard(.interactively)
+                .overlay {
+                    if rows.isEmpty {
+                        EmptyState(
+                            title: "목차가 없어요",
+                            message: "이 책에는 목차 정보가 들어 있지 않아요.",
+                            systemImage: "list.bullet.indent"
+                        )
+                        .padding(ReadingSpacing.gutter)
+                        .allowsHitTesting(false)
+                    } else if visibleRows.isEmpty {
+                        ContentUnavailableView("검색 결과가 없어요", systemImage: "magnifyingglass")
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+
+    private var contentsFilter: some View {
+        HStack(spacing: ReadingSpacing.compact) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("장 제목 또는 번호 검색", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("검색어 지우기")
+            }
+        }
+        .padding(.horizontal, ReadingSpacing.item)
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: ReadingSpacing.item))
+        .padding(.horizontal, ReadingSpacing.gutter)
+        .padding(.bottom, ReadingSpacing.compact)
+    }
+
+    private func matchingRows(_ term: String) -> [EPUBTOCRow] {
+        let number = Int(term.folding(options: .widthInsensitive, locale: .current))
+        return rows.filter { row in
+            if let number, let chapter = row.chapterIndex, chapter + 1 == number { return true }
+            return row.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                   locale: .current) != nil
+        }
+    }
+
+    private func contentsList(_ visibleRows: [EPUBTOCRow]) -> some View {
         let maxDepth = dynamicTypeSize.isAccessibilitySize ? 3 : 6
         let indentStep = dynamicTypeSize.isAccessibilitySize ? ReadingSpacing.tight * 2 : ReadingSpacing.item
-        ScrollViewReader { proxy in
-            List(rows) { row in
+        return ScrollViewReader { proxy in
+            List(visibleRows) { row in
                 let isCurrent = row.chapterIndex != nil && row.chapterIndex == currentChapter
                 Button {
                     jump(row)
@@ -986,20 +1283,9 @@ private struct EPUBContentsList: View {
                 .id(row.id)
             }
             .onAppear {
-                if let current = rows.first(where: { $0.chapterIndex != nil && $0.chapterIndex == currentChapter }) {
+                if let current = visibleRows.first(where: { $0.chapterIndex != nil && $0.chapterIndex == currentChapter }) {
                     proxy.scrollTo(current.id, anchor: .center)
                 }
-            }
-        }
-        .overlay {
-            if rows.isEmpty {
-                EmptyState(
-                    title: "목차가 없어요",
-                    message: "이 책에는 목차 정보가 들어 있지 않아요.",
-                    systemImage: "list.bullet.indent"
-                )
-                .padding(ReadingSpacing.gutter)
-                .allowsHitTesting(false)
             }
         }
     }
@@ -1016,12 +1302,21 @@ private struct EPUBSpeechBarHeightKey: PreferenceKey {
 @MainActor
 private struct EPUBSearchPanel: View {
     let model: EPUBViewerViewModel
+    var recordsHistory = true
+    var initialQuery: String? = nil
     let open: (EPUBSearchResult) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
+    @ObservedObject private var history = ReaderSearchHistoryStore.shared
+    private var hasHistory: Bool { recordsHistory && !history.entries.isEmpty }
 
     var body: some View {
         List {
+            if hasHistory {
+                ReaderSearchHistoryChips(
+                    entries: history.entries, onSelect: submit, onRemove: history.remove, onClear: history.clear
+                )
+            }
             if model.isSearching {
                 HStack(spacing: ReadingSpacing.item) {
                     ProgressView()
@@ -1059,7 +1354,7 @@ private struct EPUBSearchPanel: View {
             }
         }
         .overlay {
-            if model.searchGroups.isEmpty && !model.isSearching && model.searchMessage == nil {
+            if !hasHistory && model.searchGroups.isEmpty && !model.isSearching && model.searchMessage == nil {
                 EmptyState(
                     title: "본문 검색",
                     message: "찾을 낱말을 입력하고 키보드의 검색 버튼을 눌러 주세요.",
@@ -1070,9 +1365,22 @@ private struct EPUBSearchPanel: View {
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "찾을 낱말")
-        .onSubmit(of: .search) { model.search(query) }
-        .onAppear { query = model.searchQuery }
-        .onDisappear { model.cancelSearch() }
+        .onSubmit(of: .search) { submit(query) }
+        .onAppear {
+            if let initialQuery {
+                submit(initialQuery)
+            } else {
+                query = model.searchQuery
+            }
+        }
+    }
+
+    private func submit(_ value: String) {
+        query = value
+        if recordsHistory { history.record(value) }
+        if value.trimmingCharacters(in: .whitespacesAndNewlines) != model.searchQuery || model.searchGroups.isEmpty {
+            model.search(value)
+        }
     }
 
     private func highlighted(_ snippet: String) -> AttributedString {
