@@ -99,6 +99,13 @@ final class ReaderCommandCenter {
     func perform(_ command: ReaderRemoteCommand, source: ReaderCommandSource) -> ReaderCommandOutcome {
         guard let registration = active, let handler = registration.handler else { return .noActiveReader }
         guard !registration.isLocked() else { return .unavailable }
+        if source == .bonjourRemote {
+            let external = statusForExternalConsumer()
+            guard external.hasActiveReader,
+                  ReaderCommandPolicy.allows(isExternalRemote: true, isRedacted: external.isRedacted) else {
+                return .unavailable
+            }
+        }
         if let feature = Self.proFeature(for: source), !ProAccessSnapshot.shared.allowsInOpenReader(feature) {
             return .unavailable
         }

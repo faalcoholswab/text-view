@@ -54,10 +54,14 @@ struct RemoteServerEditorSheet: View {
                 if proposed != kind, let feature = serverDecision(for: proposed).requiredFeature {
                     pro.present(feature)
                 } else {
-                    kind = proposed
+                    updateEndpoint(kind: proposed, address: address)
                 }
             }
         )
+    }
+
+    private var addressInput: Binding<String> {
+        Binding(get: { address }, set: { updateEndpoint(kind: kind, address: $0) })
     }
 
     private struct EndpointOrigin: Equatable {
@@ -145,10 +149,6 @@ struct RemoteServerEditorSheet: View {
             guard server.allowsUnencryptedCredentials, server.endpoint.scheme?.lowercased() == "http" else { return nil }
             return EndpointSignature(kind: server.kind, address: server.endpoint.absoluteString)
         })
-    }
-
-    private var savedOrigin: EndpointOrigin? {
-        editing.flatMap { EndpointOrigin(url: $0.endpoint) }
     }
 
     private var isCredentialBlocked: Bool {
@@ -255,7 +255,6 @@ struct RemoteServerEditorSheet: View {
                 await loadExistingCredential()
             }
             .onChange(of: endpointSignature) { _, _ in
-                dropInheritedCredentialIfOriginChanged()
                 if plaintextConsentEndpoint != plaintextEndpoint { plaintextConsentEndpoint = nil }
                 if kind != .smb { smbBrowser.stop() }
             }
@@ -307,7 +306,7 @@ struct RemoteServerEditorSheet: View {
                     .foregroundStyle(ReadingColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
-                TextField("서버 주소", text: $address, prompt: Text(kind.addressPlaceholder))
+                TextField("서버 주소", text: addressInput, prompt: Text(kind.addressPlaceholder))
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
@@ -388,7 +387,7 @@ struct RemoteServerEditorSheet: View {
         ForEach(smbBrowser.services) { service in
             Button {
                 smbBrowser.pick(service) { serviceName, url in
-                    self.address = url.absoluteString + "/"
+                    updateEndpoint(kind: kind, address: url.absoluteString + "/")
                     if self.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.name = serviceName }
                 }
             } label: {
@@ -571,10 +570,7 @@ struct RemoteServerEditorSheet: View {
 
     private func clearUnreadCredentialButton(allowWrap: Bool) -> some View {
         Button(role: .destructive) {
-            username = ""
-            password = ""
-            kavitaAPIKey = ""
-            inheritedOrigin = nil
+            clearCredentialFields()
             originChangedNotice = nil
             credentialState = .ready
         } label: {
@@ -695,16 +691,11 @@ struct RemoteServerEditorSheet: View {
         do {
             if let existing = try await servers.credential(for: editing) {
                 guard !Task.isCancelled else { return }
-                let origin = savedOrigin
-                if let origin, EndpointOrigin.parse(address) != origin || kind != editing.kind {
-                    username = ""
-                    password = ""
-                    kavitaAPIKey = ""
-                    inheritedOrigin = nil
-                    originChangedNotice = String(localized: "서버 주소가 바뀌어 기존 로그인 정보를 비웠어요. 새 주소의 로그인 정보를 다시 입력해 주세요.")
-                } else {
-                    if editing.kind == .kavita && existing.username.isEmpty {
-                        kavitaUsesAPIKey = true
+                if let origin = EndpointOrigin(url: editing.endpoint), EndpointOrigin.parse(address) == origin,
+                   kind == editing.kind {
+                    clearCredentialFields()
+                    kavitaUsesAPIKey = editing.kind == .kavita && existing.username.isEmpty
+                    if kavitaUsesAPIKey {
                         kavitaAPIKey = existing.password
                     } else {
                         username = existing.username
@@ -712,6 +703,8 @@ struct RemoteServerEditorSheet: View {
                     }
                     inheritedOrigin = origin
                     originChangedNotice = nil
+                } else {
+                    clearCredentialsForOriginChange()
                 }
                 credentialState = .ready
             } else {
@@ -726,15 +719,24 @@ struct RemoteServerEditorSheet: View {
         }
     }
 
-    private func dropInheritedCredentialIfOriginChanged() {
-        guard let inheritedOrigin else { return }
-        if EndpointOrigin.parse(address) != inheritedOrigin || kind != editing?.kind {
-            username = ""
-            password = ""
-            kavitaAPIKey = ""
-            self.inheritedOrigin = nil
-            originChangedNotice = String(localized: "서버 주소가 바뀌어 기존 로그인 정보를 비웠어요. 새 주소의 로그인 정보를 다시 입력해 주세요.")
+    private func updateEndpoint(kind: RemoteServer.Kind, address: String) {
+        if let inheritedOrigin, EndpointOrigin.parse(address) != inheritedOrigin || kind != editing?.kind {
+            clearCredentialsForOriginChange()
         }
+        self.kind = kind
+        self.address = address
+    }
+
+    private func clearCredentialFields() {
+        username = ""
+        password = ""
+        kavitaAPIKey = ""
+        inheritedOrigin = nil
+    }
+
+    private func clearCredentialsForOriginChange() {
+        clearCredentialFields()
+        originChangedNotice = String(localized: "서버 주소가 바뀌어 기존 로그인 정보를 비웠어요. 새 주소의 로그인 정보를 다시 입력해 주세요.")
     }
 
     private func cancelTest() {
@@ -760,11 +762,7 @@ struct RemoteServerEditorSheet: View {
         }
 
         if let inheritedOrigin, EndpointOrigin(url: url) != inheritedOrigin || kind != editing?.kind {
-            username = ""
-            password = ""
-            kavitaAPIKey = ""
-            self.inheritedOrigin = nil
-            originChangedNotice = String(localized: "서버 주소가 바뀌어 기존 로그인 정보를 비웠어요. 새 주소의 로그인 정보를 다시 입력해 주세요.")
+            clearCredentialsForOriginChange()
         }
 
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)

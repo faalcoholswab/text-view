@@ -6,6 +6,24 @@ import ReaderCore
 #endif
 @preconcurrency import WatchConnectivity
 
+#if !canImport(ReaderCore)
+private struct WatchSnapshotArbiter {
+    private(set) var contextEpoch: UInt64 = 0
+    private var hasQueuedProgressRefresh = false
+
+    mutating func receivedContext() { contextEpoch &+= 1 }
+
+    func acceptsReply(sentAt epoch: UInt64) -> Bool { epoch == contextEpoch }
+
+    mutating func queueProgressRefresh() { hasQueuedProgressRefresh = true }
+
+    mutating func takeQueuedProgressRefresh() -> Bool {
+        defer { hasQueuedProgressRefresh = false }
+        return hasQueuedProgressRefresh
+    }
+}
+#endif
+
 @MainActor
 @Observable
 final class WatchReaderClient: NSObject, WCSessionDelegate {
@@ -14,6 +32,7 @@ final class WatchReaderClient: NSObject, WCSessionDelegate {
     private(set) var isSending = false
     private(set) var feedback: String?
     @ObservationIgnored private var session: WCSession?
+    @ObservationIgnored private var arbiter = WatchSnapshotArbiter()
 
     func start() {
         guard session == nil, WCSession.isSupported() else { return }
@@ -24,30 +43,52 @@ final class WatchReaderClient: NSObject, WCSessionDelegate {
     }
 
     func send(_ command: WatchCommand) {
-        guard let session, session.activationState == .activated, session.isReachable, !isSending,
+        send(command, preservingFeedback: false)
+    }
+
+    private func send(_ command: WatchCommand, preservingFeedback: Bool) {
+        if isSending {
+            if command == .requestProgress { arbiter.queueProgressRefresh() }
+            return
+        }
+        guard let session, session.activationState == .activated, session.isReachable,
               let data = try? WatchCompanionMessage.command(command).encode() else { return }
+        let epoch = arbiter.contextEpoch
         isSending = true
-        feedback = nil
+        if !preservingFeedback { feedback = nil }
         session.sendMessageData(data) { [weak self] reply in
             let message = try? WatchCompanionMessage(data: reply)
             Task { @MainActor in
                 guard let self else { return }
-                self.isSending = false
-                self.receive(message)
+                defer { self.finishSending() }
+                guard case let .progress(progress, outcome) = message else { return }
+                if self.arbiter.acceptsReply(sentAt: epoch) { self.snapshot = progress }
+                if outcome != nil || !preservingFeedback { self.applyFeedback(outcome) }
             }
         } errorHandler: { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.isSending = false
-                self.feedback = "iPhone에 연결하지 못했어요."
+                if !preservingFeedback || self.feedback == nil {
+                    self.feedback = "iPhone에 연결하지 못했어요."
+                }
                 self.isReachable = self.session?.isReachable == true
+                self.finishSending()
             }
         }
     }
 
-    private func receive(_ message: WatchCompanionMessage?) {
-        guard case let .progress(progress, outcome) = message else { return }
+    private func finishSending() {
+        isSending = false
+        if arbiter.takeQueuedProgressRefresh() { send(.requestProgress, preservingFeedback: true) }
+    }
+
+    private func receiveContext(_ message: WatchCompanionMessage?) {
+        guard case let .progress(progress, _) = message else { return }
+        arbiter.receivedContext()
         snapshot = progress
+    }
+
+    private func applyFeedback(_ outcome: ReaderCommandOutcome?) {
         switch outcome {
         case .noActiveReader: feedback = "iPhone에서 책을 열어 주세요."
         case .unavailable: feedback = "지금은 이 동작을 할 수 없어요."
@@ -62,7 +103,7 @@ final class WatchReaderClient: NSObject, WCSessionDelegate {
         let context = try? WatchCompanionMessage(dictionary: session.receivedApplicationContext)
         let reachable = session.isReachable
         Task { @MainActor in
-            receive(context)
+            receiveContext(context)
             isReachable = reachable
             if reachable { send(.requestProgress) }
         }
@@ -78,6 +119,6 @@ final class WatchReaderClient: NSObject, WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         let message = try? WatchCompanionMessage(dictionary: applicationContext)
-        Task { @MainActor in receive(message) }
+        Task { @MainActor in receiveContext(message) }
     }
 }

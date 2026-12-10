@@ -2,6 +2,7 @@ import CoreML
 import Foundation
 import Observation
 import UniformTypeIdentifiers
+import Vision
 
 enum OnDemandMLModelKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case panelSegmentation, superResolution
@@ -40,6 +41,7 @@ struct OnDemandMLModel: Codable, Hashable, Identifiable, Sendable {
 
 enum OnDemandMLModelError: LocalizedError {
     case unsupportedFile, storageUnavailable, compileFailed, needsImageInput, invalidSuperResolution
+    case deleteFailed, manifestWriteFailed
 
     var errorDescription: String? {
         switch self {
@@ -48,6 +50,8 @@ enum OnDemandMLModelError: LocalizedError {
         case .compileFailed: return String(localized: "모델을 이 기기에서 쓸 수 있게 변환하지 못했어요. 파일이 손상되었거나 지원하지 않는 형식이에요.")
         case .needsImageInput: return String(localized: "이미지를 입력으로 받는 모델이 아니에요.")
         case .invalidSuperResolution: return String(localized: "선명화 모델은 고정 크기 이미지를 받아 정수 배율로 키운 이미지를 내야 해요.")
+        case .deleteFailed: return String(localized: "삭제하지 못했어요. 다시 시도해 주세요.")
+        case .manifestWriteFailed: return String(localized: "저장하지 못했어요. 다시 시도해 주세요.")
         }
     }
 }
@@ -91,9 +95,10 @@ final class OnDemandMLModelStore {
     private(set) var models: [OnDemandMLModel] = []
     private(set) var importingKind: OnDemandMLModelKind?
     var lastError: String?
+    @ObservationIgnored private var manifestLoaded = false
 
     private init() {
-        models = (try? Self.readManifest()) ?? []
+        _ = loadManifestIfNeeded()
     }
 
     var totalBytes: Int64 { models.reduce(0) { $0 + $1.byteCount } }
@@ -110,7 +115,7 @@ final class OnDemandMLModelStore {
     }
 
     func importModel(from url: URL, kind: OnDemandMLModelKind) async {
-        guard importingKind == nil else { return }
+        guard importingKind == nil, loadManifestIfNeeded() else { return }
         importingKind = kind
         lastError = nil
         defer { importingKind = nil }
@@ -120,9 +125,7 @@ final class OnDemandMLModelStore {
             do {
                 try Self.writeManifest(updated)
             } catch {
-                if let directory = try? Self.modelDirectory(for: model.id) {
-                    try? FileManager.default.removeItem(at: directory)
-                }
+                try? Self.removeModelDirectory(for: model.id)
                 throw error
             }
             models = updated
@@ -132,10 +135,40 @@ final class OnDemandMLModelStore {
     }
 
     func delete(_ model: OnDemandMLModel) {
-        models.removeAll { $0.id == model.id }
-        try? Self.writeManifest(models)
-        if let directory = try? Self.modelDirectory(for: model.id) { try? FileManager.default.removeItem(at: directory) }
-        Task { await OnDemandMLModelLoader.shared.evict(model.id) }
+        guard loadManifestIfNeeded(), models.contains(where: { $0.id == model.id }) else { return }
+        let directory: URL
+        let staged: URL?
+        do {
+            directory = try Self.modelDirectory(for: model.id)
+            staged = try Self.stageModelRemoval(from: directory, id: model.id)
+        } catch {
+            lastError = OnDemandMLModelError.deleteFailed.errorDescription
+            return
+        }
+        let updated = models.filter { $0.id != model.id }
+        do {
+            try Self.writeManifest(updated)
+            models = updated
+            lastError = nil
+            Task { await OnDemandMLModelLoader.shared.evict(model.id) }
+            if let staged { try? FileManager.default.removeItem(at: staged) }
+        } catch {
+            if let staged { try? FileManager.default.moveItem(at: staged, to: directory) }
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func loadManifestIfNeeded() -> Bool {
+        guard !manifestLoaded else { return true }
+        do {
+            models = try Self.readManifest()
+            manifestLoaded = true
+            lastError = nil
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
     }
 
     nonisolated static func rootDirectory() throws -> URL {
@@ -154,6 +187,23 @@ final class OnDemandMLModelStore {
         try rootDirectory().appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
+    private nonisolated static func stageModelRemoval(from directory: URL, id: UUID) throws -> URL? {
+        guard try LibraryPaths.itemExists(directory) else { return nil }
+        let staged = directory.deletingLastPathComponent()
+            .appendingPathComponent(".\(id.uuidString).deleting-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.moveItem(at: directory, to: staged)
+        return staged
+    }
+
+    private nonisolated static func removeModelDirectory(for id: UUID) throws {
+        let directory = try modelDirectory(for: id)
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch let error as NSError where isMissingFile(error) {
+            if try LibraryPaths.itemExists(directory) { throw error }
+        }
+    }
+
     nonisolated static func compiledURL(for id: UUID) throws -> URL {
         try modelDirectory(for: id).appendingPathComponent("Model.mlmodelc", isDirectory: true)
     }
@@ -163,15 +213,44 @@ final class OnDemandMLModelStore {
     }
 
     private nonisolated static func readManifest() throws -> [OnDemandMLModel] {
-        let data = try Data(contentsOf: manifestURL())
-        let models = try JSONDecoder().decode([OnDemandMLModel].self, from: data)
-        return models.filter { model in
-            (try? compiledURL(for: model.id)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let url = try manifestURL()
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as NSError where isMissingFile(error) {
+            return []
+        }
+        let models: [OnDemandMLModel]
+        do {
+            models = try JSONDecoder().decode([OnDemandMLModel].self, from: data)
+        } catch is DecodingError {
+            try quarantineCorruptManifest(at: url)
+            return []
+        }
+        return try models.filter { model in
+            try LibraryPaths.itemExists(compiledURL(for: model.id))
         }
     }
 
+    private nonisolated static func quarantineCorruptManifest(at url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        let backup = directory.appendingPathComponent("models.json.corrupt")
+        let staged = directory.appendingPathComponent("models.json.corrupt-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: url, to: staged)
+        _ = try? FileManager.default.replaceItemAt(backup, withItemAt: staged)
+    }
+
+    private nonisolated static func isMissingFile(_ error: NSError) -> Bool {
+        LibraryPaths.isMissing(error) ||
+            (error.domain == NSPOSIXErrorDomain && error.code == Int(POSIXErrorCode.ENOENT.rawValue))
+    }
+
     private nonisolated static func writeManifest(_ models: [OnDemandMLModel]) throws {
-        try JSONEncoder().encode(models).write(to: manifestURL(), options: .atomic)
+        do {
+            try JSONEncoder().encode(models).write(to: manifestURL(), options: .atomic)
+        } catch {
+            throw OnDemandMLModelError.manifestWriteFailed
+        }
     }
 
     private nonisolated static func install(from source: URL, kind: OnDemandMLModelKind) async throws -> OnDemandMLModel {
@@ -211,7 +290,7 @@ final class OnDemandMLModelStore {
                 id: id, kind: kind, displayName: source.deletingPathExtension().lastPathComponent,
                 byteCount: directorySize(destination), importedAt: Date()
             )
-            try describe(model.modelDescription, kind: kind, into: &info)
+            try describe(model, kind: kind, into: &info)
             return info
         } catch {
             try? files.removeItem(at: directory)
@@ -219,10 +298,18 @@ final class OnDemandMLModelStore {
         }
     }
 
-    private nonisolated static func describe(_ description: MLModelDescription, kind: OnDemandMLModelKind, into info: inout OnDemandMLModel) throws {
+    private nonisolated static func describe(_ model: MLModel, kind: OnDemandMLModelKind, into info: inout OnDemandMLModel) throws {
+        let description = model.modelDescription
         let imageInputs = description.inputDescriptionsByName.filter { $0.value.type == .image }
         guard let input = imageInputs.min(by: { $0.key < $1.key }) else { throw OnDemandMLModelError.needsImageInput }
-        guard kind == .superResolution else { return }
+        if kind == .panelSegmentation {
+            let hasSpatialOutput = description.outputDescriptionsByName.values.contains {
+                $0.type == .image || $0.type == .multiArray
+            }
+            guard hasSpatialOutput else { throw OnDemandMLModelError.compileFailed }
+            do { _ = try VNCoreMLModel(for: model) } catch { throw OnDemandMLModelError.compileFailed }
+            return
+        }
         guard imageInputs.count == 1, description.inputDescriptionsByName.count == 1,
               let inputConstraint = input.value.imageConstraint,
               let output = description.outputDescriptionsByName.filter({ $0.value.type == .image }).min(by: { $0.key < $1.key }),

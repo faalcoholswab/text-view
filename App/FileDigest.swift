@@ -37,14 +37,14 @@ struct FileIdentity: Equatable, Sendable {
 }
 
 enum FileDigest {
-    static func sha256(at url: URL, byteCount: UInt64) throws -> Data? {
+    static func sha256(at url: URL, byteCount: UInt64, allowCancellation: Bool = true) throws -> Data? {
         guard let before = try FileIdentity(of: url), before.size == byteCount else { return nil }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var remaining = byteCount
         var hash = SHA256()
         while true {
-            try Task.checkCancellation()
+            if allowCancellation { try Task.checkCancellation() }
             guard let block = try handle.read(upToCount: 256 * 1024), !block.isEmpty else { break }
             let count = UInt64(block.count)
             guard count <= remaining else { return nil }

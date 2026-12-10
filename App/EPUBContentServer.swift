@@ -255,11 +255,11 @@ final class EPUBContentServer: Sendable {
         return components.url
     }
 
-    func serve(_ url: URL) async throws -> EPUBServedResource {
+    func serve(_ url: URL, isDocument: Bool = true) async throws -> EPUBServedResource {
         try Task.checkCancellation()
         guard let parts = Self.parts(of: url) else { throw EPUBServeError.notFound }
         if parts.host == textHost {
-            guard let index = Int(parts.encodedPath), chapterTitles.indices.contains(index) else {
+            guard isDocument, let index = Int(parts.encodedPath), chapterTitles.indices.contains(index) else {
                 throw EPUBServeError.notFound
             }
             return try await preparedChapter(index, mode: .textOnly)
@@ -273,7 +273,7 @@ final class EPUBContentServer: Sendable {
         case let .epub(package):
             let path = try package.resolve(parts.encodedPath, relativeTo: "")
             if let chapter = Self.chapterQuery(of: url) {
-                guard Self.chapter(chapter, of: package, isAt: path) else { throw EPUBServeError.notFound }
+                guard isDocument, Self.chapter(chapter, of: package, isAt: path) else { throw EPUBServeError.notFound }
                 return try await preparedChapter(chapter, mode: .richWithImages)
             }
             if let cached = subresources.resource(forPath: path) { return cached }

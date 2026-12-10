@@ -385,7 +385,9 @@ private final class WiFiTransferConnection: TransferConnection, @unchecked Senda
         do {
             if case let .complete(head, bodyPrefix)? = try activityParser?.append(data) {
                 activityParser = nil
-                headerDeadline = nil
+                if head.method != "POST" || head.path != "/api/auth" {
+                    headerDeadline = nil
+                }
                 // A prefix can arrive before authentication; only a router body read proves token acceptance.
                 if head.method == "POST", head.path == "/api/upload" {
                     uploadBodyBytes = bodyPrefix.count

@@ -691,8 +691,9 @@ final class CloudSyncCoordinator {
                 deferred = true
                 break
             }
-            guard let digest = book.contentSHA256 else { continue }
-            let name = CloudSyncBookKey.assetFileName(contentSHA256: digest, fileExtension: (book.relativePath as NSString).pathExtension)
+            guard let digest = book.contentSHA256,
+                  let name = CloudSyncBookKey.assetFileName(contentSHA256: digest, fileExtension: (book.relativePath as NSString).pathExtension)
+            else { continue }
             guard !session.knownUploads.contains(name) else { continue }
             let id = book.id
             let key = CloudSyncBookKey.make(contentSHA256: digest, bookID: id)

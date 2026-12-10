@@ -144,6 +144,14 @@
         "ja": {"stringUnit": {"state": "translated", "value": "送信できるファイルは128 MBまでです。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "可发送最大 128 MB 的文件。"}}
       }
+    },
+    "실패한 항목 다시 시도": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "실패한 항목 다시 시도"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Retry Failed Items"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "失敗した項目を再試行"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试失败项目"}}
+      }
     }
   },
   "version": "1.0"

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import ReaderCore
 import SwiftUI
@@ -32,6 +33,12 @@ private final class ShareScreenModel {
     private(set) var state: State = .ready
     private weak var context: NSExtensionContext?
     private let writer: ShareInboxWriter?
+    private var retryProviders: [NSItemProvider] = []
+    private var total = 0
+    private var saved = 0
+    private var permanentError: String?
+
+    var canRetry: Bool { !retryProviders.isEmpty }
 
     init(context: NSExtensionContext?) {
         self.context = context
@@ -50,26 +57,58 @@ private final class ShareScreenModel {
             state = .finished(String(localized: "공유할 파일이나 링크를 한 번에 8개까지 선택해 주세요."))
             return
         }
+        total = inputs.count
+        await stage(inputs, using: writer)
+    }
+
+    func retry() async {
+        guard case .finished = state, canRetry, let writer else { return }
+        await stage(retryProviders, using: writer)
+    }
+
+    private func stage(_ inputs: [NSItemProvider], using writer: ShareInboxWriter) async {
         state = .saving
-        var saved = 0
-        var firstError: String?
+        retryProviders = []
+        var retryError: String?
         for provider in inputs {
             do {
                 try await writer.stage(provider)
                 saved += 1
             } catch {
-                if firstError == nil {
-                    firstError = (error as? ShareInboxWriter.Failure)?.message ?? String(localized: "공유 항목을 저장하지 못했어요.")
+                let message = (error as? ShareInboxWriter.Failure)?.message ?? String(localized: "공유 항목을 저장하지 못했어요.")
+                if Self.isRetryable(error) {
+                    retryProviders.append(provider)
+                    if retryError == nil { retryError = message }
+                } else if permanentError == nil {
+                    permanentError = message
                 }
             }
         }
+        let firstError = retryError ?? permanentError
         let nextStep = String(localized: "Text View를 열면 서재에 추가돼요.")
-        if saved == inputs.count {
+        if saved == total {
             state = .finished(String(localized: "\(saved)개를 보냈어요. \(nextStep)"))
         } else if saved > 0 {
-            state = .finished(String(localized: "\(saved)개를 보냈어요. \(nextStep)\n나머지 \(inputs.count - saved)개: \(firstError ?? "")"))
+            state = .finished(String(localized: "\(saved)개를 보냈어요. \(nextStep)\n나머지 \(total - saved)개: \(firstError ?? "")"))
         } else {
             state = .finished(firstError ?? String(localized: "공유할 항목을 찾지 못했어요."))
+        }
+    }
+
+    private static func isRetryable(_ error: Error) -> Bool {
+        if let failure = error as? ShareInboxWriter.Failure {
+            switch failure {
+            case .fileTooLarge, .unsupported: return false
+            case .inboxFull, .busy, .storage: return true
+            }
+        }
+        if let code = (error as? CocoaError)?.code, code == .fileWriteOutOfSpace || code == .fileLocking {
+            return true
+        }
+        let underlyingError = (error as NSError).userInfo[NSUnderlyingErrorKey]
+        switch ((error as? POSIXError) ?? (underlyingError as? POSIXError))?.code {
+        case .ENOSPC, .EDQUOT, .EBUSY, .EAGAIN, .EINTR, .EIO, .EMFILE, .ENFILE: return true
+        default: return false
         }
     }
 
@@ -97,8 +136,13 @@ private struct ShareScreen: View {
                     ProgressView("공유 항목을 저장하고 있어요…")
                 case let .finished(message):
                     Text(message).fixedSize(horizontal: false, vertical: true)
+                    if model.canRetry {
+                        Button("실패한 항목 다시 시도") { Task { await model.retry() } }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                    }
                     Button("닫기") { model.finish() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .controlSize(.large)
                 }
             }

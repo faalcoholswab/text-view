@@ -52,13 +52,17 @@ struct PrivacyLockAttempts: Codable, Sendable {
 
     private var duration: UInt64 {
         guard failures >= 5 else { return 0 }
-        return UInt64(min(900, 30 * (1 << (failures - 5)))) * Self.second
+        let step = min(failures - 5, 5)
+        return UInt64(min(900, 30 * (1 << step))) * Self.second
     }
 
     private mutating func arm(at now: PrivacyLockClockReading) {
-        cooldown = duration == 0 ? nil : Cooldown(
-            startedAt: now.uptime, deadline: now.uptime + duration, bootID: now.bootID
-        )
+        guard duration > 0 else {
+            cooldown = nil
+            return
+        }
+        let (deadline, overflow) = now.uptime.addingReportingOverflow(duration)
+        cooldown = overflow ? nil : Cooldown(startedAt: now.uptime, deadline: deadline, bootID: now.bootID)
     }
 
     private func validDeadline(at now: PrivacyLockClockReading) -> UInt64? {

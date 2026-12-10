@@ -108,7 +108,7 @@ final class EPUBSchemeHandler: NSObject, WKURLSchemeHandler {
                         charset: nil, reservation: reservation
                     ))
                 } else {
-                    result = .success(try await server.serve(url))
+                    result = .success(try await server.serve(url, isDocument: isDocument))
                 }
             } catch {
                 result = .failure(error)

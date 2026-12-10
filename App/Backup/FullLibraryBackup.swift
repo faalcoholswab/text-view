@@ -98,16 +98,56 @@ final class BackupWorkspace: Sendable {
     private let registeredRestore: String?
 
     private static let activeRestores = OSAllocatedUnfairLock(initialState: Set<String>())
+    private static let temporaryPrefix = "BackupWorkspace-"
+    private static let archiveName = "TextView-백업.tvbackup"
+    fileprivate static let sourceCopyName = "source.part"
 
     static func isActiveRestore(_ directory: URL) -> Bool {
         let name = directory.lastPathComponent
         return activeRestores.withLock { $0.contains(name) }
     }
 
+    static func removeLeftovers(createdBefore processStart: Date) {
+        FileManager.default.removeTemporaryItems(createdBefore: processStart) { item in
+            let name = item.lastPathComponent
+            if name.hasPrefix(temporaryPrefix) {
+                let suffix = String(name.dropFirst(temporaryPrefix.count))
+                guard UUID(uuidString: suffix) != nil,
+                      let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                      values.isDirectory == true, values.isSymbolicLink != true else { return false }
+                return !BackupPublication.hasJournal(in: item)
+            }
+            return UUID(uuidString: name) != nil && holdsOnlyLegacyArtifacts(item)
+        }
+    }
+
+    private static func holdsOnlyLegacyArtifacts(_ directory: URL) -> Bool {
+        guard let dirValues = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              dirValues.isDirectory == true, dirValues.isSymbolicLink != true,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                  at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+              ) else { return false }
+        let names = entries.map(\.lastPathComponent)
+        return names.contains(where: isLegacyArtifact)
+            && entries.allSatisfy { entry in
+                let name = entry.lastPathComponent
+                guard name == sourceCopyName || isLegacyArtifact(name),
+                      let values = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+                    return false
+                }
+                return values.isRegularFile == true && values.isSymbolicLink != true
+            }
+    }
+
+    private static func isLegacyArtifact(_ entry: String) -> Bool {
+        entry == archiveName || (entry.hasPrefix(".archivekit-") && entry.hasSuffix(".tmp")
+            && UUID(uuidString: String(entry.dropFirst(12).dropLast(4))) != nil)
+    }
+
     init(forRestore: Bool = false) throws {
         let parent = forRestore ? try Self.restoreRoot(create: true)
             : FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        let name = UUID().uuidString
+        let name = forRestore ? UUID().uuidString : Self.temporaryPrefix + UUID().uuidString
         let url = parent.appendingPathComponent(name, isDirectory: true)
         // Registered before the folder exists, so a concurrent cleanup can never see it unowned.
         if forRestore { _ = Self.activeRestores.withLock { $0.insert(name) } }
@@ -149,7 +189,21 @@ final class BackupWorkspace: Sendable {
         return root
     }
 
-    var archive: URL { directory.appendingPathComponent("TextView-백업.tvbackup") }
+    var archive: URL { directory.appendingPathComponent(Self.archiveName) }
+}
+
+extension FileManager {
+    func removeTemporaryItems(createdBefore cutoff: Date, where isLeftover: (URL) -> Bool) {
+        let keys: Set<URLResourceKey> = [.creationDateKey, .isSymbolicLinkKey]
+        guard let items = try? contentsOfDirectory(at: temporaryDirectory, includingPropertiesForKeys: Array(keys)) else {
+            return
+        }
+        for item in items {
+            guard let values = try? item.resourceValues(forKeys: keys), values.isSymbolicLink != true,
+                  let created = values.creationDate, created < cutoff, isLeftover(item) else { continue }
+            try? removeItem(at: item)
+        }
+    }
 }
 
 struct FullBackupPlan: Sendable {
@@ -227,7 +281,7 @@ enum FullLibraryBackup {
         }
         var snapshot = plan.snapshot
         let writer = try ZipArchiveWriter(destinationURL: workspace.archive)
-        let copy = workspace.directory.appendingPathComponent("source.part")
+        let copy = workspace.directory.appendingPathComponent(BackupWorkspace.sourceCopyName)
         let total = plan.estimatedBytes
         var completed: UInt64 = 0
         var missing: [LibraryBackupSnapshot.MissingBookFile] = []
@@ -518,15 +572,15 @@ enum FullLibraryBackup {
         _ sources: [FullBackupPlan.Source], authorization: VaultAuthorization? = nil
     ) async throws -> [UUID: LocalFileCheck] {
         guard !sources.isEmpty else { return [:] }
-        return try await ImportContentValidator.offWriter {
+        let (checks, includesVaultCopy) = try await ImportContentValidator.offWriter {
             var checks: [UUID: LocalFileCheck] = [:]
+            var includesVaultCopy = false
             for source in sources {
                 try Task.checkCancellation()
                 let book = source.book
-                if book.isSecretVault {
-                    guard let authorization else { continue }
-                    try authorization.check()
-                }
+                let vaultAuthorization = book.isSecretVault ? authorization : nil
+                if book.isSecretVault, vaultAuthorization == nil { continue }
+                try vaultAuthorization?.check()
                 guard let lease = try? BookFileAccess.open(book, bookmarkData: source.bookmarkData, allowDownload: false).lease
                 else { continue }
                 let hashed: (FileIdentity, Data)? = try? CoordinatedFileRead.read(lease.url) { url, _ -> (FileIdentity, Data)? in
@@ -537,13 +591,19 @@ enum FullLibraryBackup {
                     return (before, digest)
                 }
                 try Task.checkCancellation()
+                try vaultAuthorization?.check()
                 guard let hashed else { continue }
                 checks[book.id] = LocalFileCheck(
                     identity: hashed.0, digest: hashed.1, bookmarkData: source.bookmarkData, lease: lease
                 )
+                if book.isSecretVault { includesVaultCopy = true }
             }
-            return checks
+            return (checks, includesVaultCopy)
         }
+        guard includesVaultCopy, let authorization else { return checks }
+        var authorizedChecks: [UUID: LocalFileCheck] = [:]
+        try authorization.withAuthorization { authorizedChecks = checks }
+        return authorizedChecks
     }
 
     private static func memberPath(for id: UUID, extension suffix: String) -> String {

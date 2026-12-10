@@ -65,11 +65,14 @@ struct WiFiTransferView: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("전송 오류: \(error)")
                     } else {
+                        let transmissionState = model.isRunning
+                            ? String(localized: "전송 켜짐")
+                            : String(localized: "전송 꺼짐")
                         Text(model.status)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityLabel("전송 상태")
-                            .accessibilityValue("\(model.isRunning ? "전송 켜짐" : "전송 꺼짐"), \(model.status)")
+                            .accessibilityValue("\(transmissionState), \(model.status)")
                     }
                 } footer: {
                     Text("다른 앱으로 전환하거나 이 화면을 닫으면 Wi-Fi 전송이 자동으로 중지돼요.")

@@ -128,7 +128,16 @@ final class RemoteServerStore {
         guard let server = try readFile().first(where: { origin.matches($0) }) else {
             throw RemoteLibraryError.unknownServer(origin.item.serverID)
         }
-        return (server, try server.credentialID.flatMap { try RemoteCredentialStore.read($0) })
+        let credential: RemoteCredential?
+        if let credentialID = server.credentialID {
+            guard let stored = try RemoteCredentialStore.read(credentialID) else {
+                throw RemoteLibraryError.authenticationFailed
+            }
+            credential = stored
+        } else {
+            credential = nil
+        }
+        return (server, credential)
     }
 
     private func load() async throws {

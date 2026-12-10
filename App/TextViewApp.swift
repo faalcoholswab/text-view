@@ -16,6 +16,7 @@ struct TextViewApp: App {
     @State private var cloudSync = CloudSyncCoordinator()
     @State private var proAccess = ProAccessStore()
     private let settings = ViewerSettingsStore()
+    private let processStart = Date()
 
     init() {
         AppGroupContainer.prepareSnapshot()
@@ -32,10 +33,13 @@ struct TextViewApp: App {
                 root.task {
                     if !didCleanRemoteLeftovers {
                         didCleanRemoteLeftovers = true
+                        let processStart = self.processStart
                         Task.detached(priority: .utility) {
                             RemoteImportService.removeLeftovers()
                             TextViewerViewModel.removeSnapshotLeftovers()
                             FileImportService.removeDeliveryLeftovers()
+                            BackupWorkspace.removeLeftovers(createdBefore: processStart)
+                            AnnotationExport.removeLeftovers(createdBefore: processStart)
                         }
                     }
                     library.attachPersistence(settings: settings, readingStats: readingStats)

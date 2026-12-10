@@ -20,8 +20,7 @@ final class LibrarySession {
     @ObservationIgnored private var attemptedCatalogRevision = 0
     @ObservationIgnored private var needsFullCatalog = false
     @ObservationIgnored private var pendingCatalogBooks = Set<UUID>()
-    @ObservationIgnored private var readerWrites: [UUID: PendingReaderWrite] = [:]
-    @ObservationIgnored private var failedReaderPositions = Set<UUID>()
+    @ObservationIgnored private var readerWrites = ReaderWriteQueueState<Task<Void, Never>>()
     @ObservationIgnored private var saveAssertions: [UUID: ReaderBackgroundSave] = [:]
     @ObservationIgnored private var readerCompletion: ReaderCompletion?
     private(set) var catalogVersion = 0
@@ -57,11 +56,6 @@ final class LibrarySession {
     @ObservationIgnored private weak var attachedSettings: ViewerSettingsStore?
     @ObservationIgnored private var layerSync: Task<Void, Never>?
     @ObservationIgnored private weak var attachedReadingStats: ReadingStatsStore?
-
-    private struct PendingReaderWrite {
-        let token: UUID
-        let task: Task<Void, Never>
-    }
 
     private enum ReaderWrite {
         case progress(ReadingProgress)
@@ -275,6 +269,7 @@ final class LibrarySession {
         await drainReaderWrites(for: id)
         try Task.checkCancellation()
         let actor = try await store()
+        await actor.reconcileTextReplacement(for: id)
         if syncRemoteProgress {
             await RemoteProgressSyncService.shared.pullOnOpen(id, store: actor)
         }
@@ -333,7 +328,7 @@ final class LibrarySession {
         for id: UUID, retries: Int, write: ReaderWrite, onFailure: @escaping @MainActor () -> Void
     ) {
         guard canWrite else {
-            if case .progress = write { failedReaderPositions.insert(id) }
+            if case .progress = write { readerWrites.recordPositionFailure(for: id) }
             onFailure()
             return
         }
@@ -350,15 +345,15 @@ final class LibrarySession {
         for id: UUID, retries: Int, onFailure: @escaping @MainActor () -> Void,
         write: @escaping @MainActor () async -> ReaderWrite?
     ) {
-        let predecessor = readerWrites[id]?.task
         let token = UUID()
-        let task = Task {
-            await predecessor?.value
-            defer { finishReaderWrite(id, token: token) }
-            guard let write = await write() else { return }
-            await performReaderWrite(id, token: token, retries: retries, write: write, onFailure: onFailure)
+        readerWrites.enqueue(for: id, token: token) { predecessor in
+            Task {
+                await predecessor?.value
+                defer { finishReaderWrite(id, token: token) }
+                guard let write = await write() else { return }
+                await performReaderWrite(id, token: token, retries: retries, write: write, onFailure: onFailure)
+            }
         }
-        readerWrites[id] = PendingReaderWrite(token: token, task: task)
     }
 
     private func performReaderWrite(
@@ -374,7 +369,7 @@ final class LibrarySession {
                     let checkCompletion = readerCompletion?.bookID == id && readerCompletion?.reported == false
                         && readerCompletion?.completesAtShownEnd == false && progress.fraction >= 0.98
                     let finishedAt = try await actor.updateProgress(progress, checkingCompletion: checkCompletion)
-                    failedReaderPositions.remove(id)
+                    readerWrites.clearPositionFailure(for: id)
                     if let finishedAt { reportReaderCompletion(for: id, at: finishedAt) }
                 case let .other(operation):
                     try await operation(actor)
@@ -382,20 +377,20 @@ final class LibrarySession {
                 return
             } catch {
                 Self.logger.error("Reader write failed: \(String(describing: error), privacy: .private)")
-                guard attempt < retries, readerWrites[id]?.token == token else {
-                    if case .progress = write { failedReaderPositions.insert(id) }
-                    onFailure()
-                    return
+                if readerWrites.canRetry(token, for: id, attempt: attempt, retries: retries) {
+                    attempt += 1
+                    try? await Task.sleep(for: .milliseconds(200 * attempt))
+                    continue
                 }
-                attempt += 1
-                try? await Task.sleep(for: .milliseconds(200 * attempt))
+                if case .progress = write { readerWrites.recordPositionFailure(for: id) }
+                onFailure()
+                return
             }
         }
     }
 
     private func finishReaderWrite(_ id: UUID, token: UUID) {
-        if readerWrites[id]?.token == token {
-            readerWrites[id] = nil
+        if readerWrites.finish(for: id, token: token) {
             saveAssertions.removeValue(forKey: id)?.end()
         }
     }
@@ -446,14 +441,13 @@ final class LibrarySession {
     }
 
     func acknowledgeReaderSaveFailure(for id: UUID) {
-        failedReaderPositions.remove(id)
+        readerWrites.clearPositionFailure(for: id)
     }
 
-    enum ReaderPositionSaveState { case pending, failed, saved }
+    typealias ReaderPositionSaveState = ReaderWriteQueueState<Task<Void, Never>>.SaveState
 
     func readerPositionSaveState(for id: UUID) -> ReaderPositionSaveState {
-        if readerWrites[id] != nil { return .pending }
-        return failedReaderPositions.contains(id) ? .failed : .saved
+        readerWrites.saveState(for: id)
     }
 
     func refreshReaderCatalog(for id: UUID) async {
@@ -753,7 +747,7 @@ final class LibrarySession {
                 try await writer.reconcileBackupPublications()
                 backupPublicationRecoveryPending = false
                 backupPublicationRecoveryError = nil
-                let reconciled = await writer.reconcileImports()
+                let reconciled = try await FileImportService.reconcileImports(in: writer)
                 await writer.reconcileTextReplacements()
                 applyInventory(inventory.updated(by: reconciled))
                 if reconciled != nil { lastInventoryScan = ContinuousClock().now }
@@ -1008,6 +1002,7 @@ extension LibrarySession {
                 ? (summary.deletedCount == ids.count ? ids : [])
                 : Set(ids.filter { catalogRowsByID[$0] == nil })
             if !deleted.isEmpty {
+                SharedWebLinkOriginStore.remove(deleted)
                 attachedSettings?.forgetBooks(deleted)
                 TextChapterBookRules.shared.forgetBooks(deleted)
                 try? await PDFOCRReflowService.shared.evictThrowing(bookIDs: deleted)

@@ -292,7 +292,7 @@ private struct CloudBookAssetRowView: View {
 
     private var detail: String {
         let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: row.fileSizeBytes), countStyle: .file)
-        let status = row.isInLibrary ? String(localized: "서재에 있음") : row.state.koreanName
+        let status = row.isInLibrary ? String(localized: "서재에 있음") : row.state.localizedName
         return "\(row.format.localizedDisplayName) · \(size) · \(status)"
     }
 }

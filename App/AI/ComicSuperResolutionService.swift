@@ -75,6 +75,8 @@ final class ComicSuperResolutionService {
     private(set) var memoryPressure = false
     @ObservationIgnored private var memory: [String: SRImage] = [:]
     @ObservationIgnored private var memoryOrder: [String] = []
+    @ObservationIgnored private var cacheGeneration: UInt64 = 0
+    @ObservationIgnored private var memoryGeneration: UInt64 = 0
     @ObservationIgnored private var cooldown: Task<Void, Never>?
     @ObservationIgnored private var tokens: [NSObjectProtocol] = []
     @ObservationIgnored private let limiter = AILaneLimiter(
@@ -124,6 +126,8 @@ final class ComicSuperResolutionService {
     func enhance(_ request: ComicSRRequest) async -> ComicSROutcome {
         guard isEnabled, request.outputWidth > 0, request.outputHeight > 0 else { return .failed }
         guard case let .run(lanes) = gate else { return .paused }
+        let generation = cacheGeneration
+        let memGeneration = memoryGeneration
         let loaded: LoadedMLModel?
         if hasModel {
             loaded = await OnDemandMLModelStore.shared.loadedModel(.superResolution)
@@ -135,8 +139,9 @@ final class ComicSuperResolutionService {
         ])
         if let cached = cachedImage(key) { return .enhanced(cached) }
         let usesDisk = loaded != nil
-        if usesDisk, let book = request.diskBook, let stored = await ComicSRDiskCache.shared.image(for: key, book: book) {
-            remember(stored, for: key)
+        if usesDisk, let book = request.diskBook,
+           let stored = await ComicSRDiskCache.shared.image(for: key, book: book, generation: generation) {
+            if cacheGeneration == generation, memoryGeneration == memGeneration { remember(stored, for: key) }
             return .enhanced(stored)
         }
         await limiter.setLanes(lanes)
@@ -163,21 +168,25 @@ final class ComicSuperResolutionService {
         activeJobs -= 1
         await limiter.release()
         guard !Task.isCancelled else { return .failed }
-        if case let .enhanced(result) = outcome {
+        if cacheGeneration == generation, memoryGeneration == memGeneration, case let .enhanced(result) = outcome {
             remember(result, for: key)
             if usesDisk, let book = request.diskBook {
-                Task.detached(priority: .background) { await ComicSRDiskCache.shared.store(result, for: key, book: book) }
+                Task.detached(priority: .background) {
+                    await ComicSRDiskCache.shared.store(result, for: key, book: book, generation: generation)
+                }
             }
         }
         return outcome
     }
 
     func clearCaches() async throws {
+        cacheGeneration += 1
         clearMemory()
-        try await ComicSRDiskCache.shared.clear()
+        try await ComicSRDiskCache.shared.clear(generation: cacheGeneration)
     }
 
     func clearMemory() {
+        memoryGeneration += 1
         memory.removeAll()
         memoryOrder.removeAll()
     }
@@ -335,6 +344,7 @@ actor ComicSRDiskCache {
     static let shared = ComicSRDiskCache()
 
     private let policy = AIDiskCachePolicy.superResolution
+    private var cacheGeneration: UInt64 = 0
 
     nonisolated static func directory() -> URL? {
         _ = legacyCleanup
@@ -352,8 +362,9 @@ actor ComicSRDiskCache {
         if let directory = cacheURL() { try? AIPersistenceGuard.removeLegacyFiles(in: directory) }
     }()
 
-    func image(for key: String, book: UUID) -> SRImage? {
-        guard let url = Self.directory()?.appendingPathComponent(AIPersistenceGuard.fileName(key + ".jpg", book: book)),
+    func image(for key: String, book: UUID, generation: UInt64) -> SRImage? {
+        guard generation == cacheGeneration,
+              let url = Self.directory()?.appendingPathComponent(AIPersistenceGuard.fileName(key + ".jpg", book: book)),
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         else { return nil }
@@ -361,8 +372,9 @@ actor ComicSRDiskCache {
         return SRImage(image: image)
     }
 
-    func store(_ image: SRImage, for key: String, book: UUID) {
-        guard AIPersistenceGuard.allowsDisk(for: book), let directory = Self.directory() else { return }
+    func store(_ image: SRImage, for key: String, book: UUID, generation: UInt64) {
+        guard generation == cacheGeneration, AIPersistenceGuard.allowsDisk(for: book),
+              let directory = Self.directory() else { return }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil
@@ -376,7 +388,8 @@ actor ComicSRDiskCache {
         AIPersistenceGuard.write(data as Data, to: directory.appendingPathComponent(name), book: book)
     }
 
-    func clear() throws {
+    func clear(generation: UInt64) throws {
+        cacheGeneration = max(cacheGeneration, generation)
         guard let directory = Self.cacheURL() else { throw CocoaError(.fileReadUnknown) }
         try AIPersistenceGuard.removeIfPresent(directory)
     }

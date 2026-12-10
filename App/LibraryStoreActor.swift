@@ -143,7 +143,7 @@ actor LibraryStoreActor {
             initialInventory = LibraryInventory(unfinishedImports: true)
         }
         discardUnjournaledTextPreparations()
-        reconcileTextReplacements()
+        await reconcileTextReplacements()
         return (initialInventory, publicationReady)
     }
 
@@ -710,36 +710,31 @@ actor LibraryStoreActor {
     }
 
     func readingSelection(_ id: UUID) throws -> ReadingSelection {
-        let book = try recordedProgressBook(id, replayingReplacement: true)
+        let book = try recordedProgressBook(id)
         return ReadingSelection(book: book.snapshot, progress: book.progress)
     }
 
-    func recordedProgressBook(_ id: UUID, replayingReplacement: Bool) throws -> BookRecord {
-        let book = try lookup(id)
-        if let backups = pendingTextReplacement(id) {
-            guard replayingReplacement, let journal = backups.journal(bookID: id.uuidString) else {
-                throw LibraryStoreError.textRecoveryPending
-            }
-            reconcile(journal, backups: backups) { book }
-            try requireRecordedTextFile(id)
-        }
-        guard let book else { throw LibraryStoreError.bookNotFound }
-        return book
-    }
-
-    private func pendingTextReplacement(_ id: UUID) -> TextUTF8BackupStore? {
-        guard let backups = try? TextConversionPaths.store(create: false), backups.hasJournal(bookID: id.uuidString)
-        else { return nil }
-        return backups
+    func recordedProgressBook(_ id: UUID, replayingReplacement _: Bool = false) throws -> BookRecord {
+        try requireRecordedTextFile(id)
+        return try require(id)
     }
 
     private func requireRecordedTextFile(_ id: UUID) throws {
-        if pendingTextReplacement(id) != nil { throw LibraryStoreError.textRecoveryPending }
+        let hasJournal: Bool
+        do {
+            hasJournal = try TextConversionPaths.store(create: false).journalExists(bookID: id.uuidString)
+        } catch let error as NSError where LibraryPaths.isMissing(error)
+            || (error.domain == NSPOSIXErrorDomain && error.code == Int(POSIXErrorCode.ENOENT.rawValue)) {
+            return
+        } catch {
+            throw LibraryStoreError.textRecoveryPending
+        }
+        if hasJournal { throw LibraryStoreError.textRecoveryPending }
     }
 
     func updateProgress(_ progress: ReadingProgress, checkingCompletion: Bool) throws -> Date? {
         try Task.checkCancellation()
-        let book = try recordedProgressBook(progress.bookID, replayingReplacement: checkingCompletion)
+        let book = try recordedProgressBook(progress.bookID)
         return try updateProgress(progress, on: book, checkingCompletion: checkingCompletion)
     }
 
@@ -1004,23 +999,29 @@ actor LibraryStoreActor {
         }
     }
 
-    func reconcileTextReplacements() {
+    func reconcileTextReplacements() async {
         guard let backups = try? TextConversionPaths.store(create: false) else { return }
         for journal in backups.journals() {
-            reconcile(journal, backups: backups) {
-                try UUID(uuidString: journal.bookID).flatMap { try lookup($0) }
-            }
+            await reconcile(journal, backups: backups)
         }
     }
 
-    private func reconcile(_ journal: TextConversionJournal, backups: TextUTF8BackupStore, findBook: () throws -> BookRecord?) {
+    func reconcileTextReplacement(for id: UUID) async {
+        guard let backups = try? TextConversionPaths.store(create: false),
+              let journal = backups.journal(bookID: id.uuidString) else { return }
+        await reconcile(journal, backups: backups)
+    }
+
+    private func reconcile(_ journal: TextConversionJournal, backups: TextUTF8BackupStore) async {
         do {
+            try Task.checkCancellation()
+            guard backups.journal(bookID: journal.bookID) == journal else { return }
             let library = try LibraryPaths.directory(create: false)
             guard let staging = journal.stagingURL(in: library) else {
                 Self.logger.error("A TXT replacement journal names no valid file; it and its backup are kept.")
                 return
             }
-            guard let book = try findBook() else {
+            guard let id = UUID(uuidString: journal.bookID), let book = try lookup(id) else {
                 try TextUTF8BackupStore.removeFile(staging)
                 try backups.discardPreparation(bookID: journal.bookID)
                 try backups.removeJournal(bookID: journal.bookID)
@@ -1031,35 +1032,57 @@ actor LibraryStoreActor {
                 Self.logger.error("A TXT replacement journal names another file; it and its backup are kept.")
                 return
             }
-            func hexDigest(_ count: UInt64) throws -> String? {
-                try FileDigest.sha256(at: file, byteCount: count).map { $0.map { String(format: "%02x", $0) }.joined() }
-            }
-            var fileDigest = try hexDigest(journal.toByteCount)
-            if fileDigest == nil, journal.fromByteCount != journal.toByteCount { fileDigest = try hexDigest(journal.fromByteCount) }
             let recorded = book.lastTextReplacementID == journal.transactionID
-            switch journal.resolve(fileSHA256: fileDigest, recordApplied: recorded) {
-            case .apply:
+            let backup = backups.backupURL(for: journal.bookID)
+            let verified = try await ImportContentValidator.offWriter {
+                () -> (FileIdentity, TextConversionJournal.Resolution, (TextOffsetRemapper, FileIdentity)?) in
+                let (identity, resolution) = try CoordinatedFileRead.read(file) { input, _ in
+                    guard LibraryPaths.isSameLocation(input, file), let identity = try FileIdentity(of: input),
+                          identity.size == journal.toByteCount || identity.size == journal.fromByteCount,
+                          let digest = try FileDigest.sha256(at: input, byteCount: identity.size),
+                          try FileIdentity(of: input) == identity else { throw LibraryStoreError.textRecoveryPending }
+                    return (identity, journal.resolve(
+                        fileSHA256: digest.map { String(format: "%02x", $0) }.joined(), recordApplied: recorded
+                    ))
+                }
+                guard resolution == .apply else { return (identity, resolution, nil) }
+                guard let backupIdentity = try FileIdentity(of: backup) else { throw LibraryStoreError.textRecoveryPending }
                 let remapper = try backups.verifiedRemapper(for: journal)
-                let plan = try remapPlan(for: book) { offsets in
-                    try journal.kind == .convert
-                        ? remapper.utf8Offsets(forSourceOffsets: offsets)
-                        : remapper.sourceOffsets(forUTF8Offsets: offsets)
-                }
-                try apply(plan, journal: journal, to: book)
-                try finish(journal, file: file, backups: backups)
-            case .alreadyApplied:
-                try finish(journal, file: file, backups: backups)
-            case .abandon:
-                try TextUTF8Converter.removeStaging(for: file, transactionID: journal.transactionID)
-                if journal.kind == .convert {
-                    try backups.discardPreparation(bookID: journal.bookID)
-                } else {
-                    try backups.removePreparedCopies(bookID: journal.bookID)
-                }
-                try backups.removeJournal(bookID: journal.bookID)
-            case .conflict:
-                Self.logger.error("A TXT file replacement is unresolved; its journal and backup are kept.")
+                guard try FileIdentity(of: backup) == backupIdentity else { throw LibraryStoreError.textRecoveryPending }
+                return (identity, resolution, (remapper, backupIdentity))
             }
+            try Task.checkCancellation()
+            guard backups.journal(bookID: journal.bookID) == journal, let current = try lookup(id),
+                  (current.lastTextReplacementID == journal.transactionID) == recorded,
+                  LibraryPaths.isSameLocation(try BookFileAccess.managedURL(for: current.snapshot), file) else { return }
+            let (identity, resolution, verifiedBackup) = verified
+            try withVerifiedIdentity(at: file, expected: identity, bookID: id) { _ in
+                switch resolution {
+                case .apply:
+                    guard let (remapper, backupIdentity) = verifiedBackup,
+                          try FileIdentity(of: backup) == backupIdentity else { throw LibraryStoreError.textRecoveryPending }
+                    let plan = try remapPlan(for: current) { offsets in
+                        try journal.kind == .convert
+                            ? remapper.utf8Offsets(forSourceOffsets: offsets)
+                            : remapper.sourceOffsets(forUTF8Offsets: offsets)
+                    }
+                    try apply(plan, journal: journal, to: current)
+                    try finish(journal, file: file, backups: backups)
+                case .alreadyApplied:
+                    try finish(journal, file: file, backups: backups)
+                case .abandon:
+                    try TextUTF8Converter.removeStaging(for: file, transactionID: journal.transactionID)
+                    if journal.kind == .convert {
+                        try backups.discardPreparation(bookID: journal.bookID)
+                    } else {
+                        try backups.removePreparedCopies(bookID: journal.bookID)
+                    }
+                    try backups.removeJournal(bookID: journal.bookID)
+                case .conflict:
+                    Self.logger.error("A TXT file replacement is unresolved; its journal and backup are kept.")
+                }
+            }
+        } catch is CancellationError {
         } catch {
             Self.logger.error("A TXT file replacement could not be reconciled: \(String(describing: error), privacy: .private)")
         }
@@ -1512,7 +1535,7 @@ extension LibraryStoreActor {
         if changed { try save() }
     }
 
-    func reconcileVaultTransfers() throws {
+    func reconcileVaultTransfers(allowCancellation: Bool = true) throws {
         let journalURL = try vaultJournalURL()
         guard try LibraryPaths.itemExists(journalURL) else { return }
         let ids = try JSONDecoder().decode([UUID].self, from: Data(contentsOf: journalURL))
@@ -1527,17 +1550,31 @@ extension LibraryStoreActor {
                       for: Self.vaultDestination(for: book, intoVault: !book.isSecretVault)
                   ) else { continue }
             do {
+                try removeOwnedVaultMoveCopies(for: id)
                 let alternateCopy = try FileIdentity(of: alternate)
                 let step = try VaultTransferRecoveryStep(
                     inVault: book.isSecretVault, fileExists: LibraryPaths.regularSize(destination) != nil,
                     alternateExists: alternateCopy != nil,
-                    alternateDuplicatesFile: { try Self.hasSameContent(alternate, destination) }
+                    alternateDuplicatesFile: { try Self.hasSameContent(alternate, destination, allowCancellation: allowCancellation) }
                 )
                 switch step {
-                case .retire, .protect:
+                case .retire:
                     break
+                case .protect:
+                    if !book.isSecretVault, let alternateCopy, let original = try FileIdentity(of: destination),
+                       try Self.hasSameContent(destination, alternate, allowCancellation: allowCancellation) {
+                        try withVerifiedIdentity(at: alternate, expected: alternateCopy, bookID: id, access: .delete) {
+                            guard try FileIdentity(of: destination) == original else {
+                                throw LibraryOrganizationError.vaultTransferPending
+                            }
+                            try FileManager.default.removeItem(at: $0)
+                        }
+                    }
                 case .moveIntoPlace:
-                    try Self.moveVaultFile(alternate, to: destination)
+                    try moveVaultFile(
+                        alternate, to: destination, bookID: id, intoVault: book.isSecretVault,
+                        allowCancellation: allowCancellation
+                    )
                 case .removeExposedCopy:
                     guard let alternateCopy else { throw LibraryOrganizationError.vaultTransferPending }
                     try withVerifiedIdentity(at: alternate, expected: alternateCopy, bookID: id, access: .delete) {
@@ -1561,6 +1598,7 @@ extension LibraryStoreActor {
         do {
             if remaining.isEmpty {
                 try FileManager.default.removeItem(at: journalURL)
+                if let copiesURL = try? vaultCopiesURL() { try? FileManager.default.removeItem(at: copiesURL) }
             } else if remaining.count != ids.count {
                 try JSONEncoder().encode(remaining).write(
                     to: journalURL, options: [.atomic, .completeFileProtection]
@@ -1580,7 +1618,9 @@ extension LibraryStoreActor {
             let book = record.snapshot
             let file = try BookFileAccess.managedURL(for: book)
             let exposed = try BookFileAccess.managedURL(for: Self.vaultDestination(for: book, intoVault: false))
-            guard try !LibraryPaths.itemExists(exposed), try Self.hasVaultProtection(file) else { return false }
+            guard try !LibraryPaths.itemExists(exposed),
+                  try !LibraryPaths.itemExists(Self.vaultMoveCopy(nextTo: exposed)),
+                  try Self.hasVaultProtection(file) else { return false }
             guard book.format == .plainText else { return true }
             let backup = try TextConversionPaths.store(create: false).backupURL(for: book.id.uuidString)
             return try LibraryPaths.regularSize(backup) == nil || Self.hasVaultProtection(backup)
@@ -1589,10 +1629,10 @@ extension LibraryStoreActor {
         }
     }
 
-    private static func hasSameContent(_ lhs: URL, _ rhs: URL) throws -> Bool {
+    private static func hasSameContent(_ lhs: URL, _ rhs: URL, allowCancellation: Bool = true) throws -> Bool {
         guard let size = try LibraryPaths.regularSize(lhs), try LibraryPaths.regularSize(rhs) == size,
-              let digest = try FileDigest.sha256(at: lhs, byteCount: size) else { return false }
-        return try FileDigest.sha256(at: rhs, byteCount: size) == digest
+              let digest = try FileDigest.sha256(at: lhs, byteCount: size, allowCancellation: allowCancellation) else { return false }
+        return try FileDigest.sha256(at: rhs, byteCount: size, allowCancellation: allowCancellation) == digest
     }
 
     private static func hasVaultProtection(_ url: URL) throws -> Bool {
@@ -1638,7 +1678,7 @@ extension LibraryStoreActor {
                     }
                     try Self.setVaultProtection(at: item.source, inVault: true)
                 }
-                try Self.moveVaultFile(item.source, to: item.target)
+                try moveVaultFile(item.source, to: item.target, bookID: item.book.id, intoVault: intoVault)
                 try Self.setVaultProtection(at: item.target, inVault: intoVault)
                 try Self.protectOriginalTextBackup(for: item.book, inVault: intoVault)
             }
@@ -1649,7 +1689,7 @@ extension LibraryStoreActor {
             try authorization.withAuthorization { try self.save() }
         } catch {
             modelContext.rollback()
-            do { try reconcileVaultTransfers() }
+            do { try reconcileVaultTransfers(allowCancellation: false) }
             catch {
                 Self.logger.error("Vault transfer recovery is still pending.")
                 throw LibraryOrganizationError.vaultTransferPending
@@ -1665,9 +1705,166 @@ extension LibraryStoreActor {
         try LibraryPaths.secretDirectory(create: false).appendingPathComponent(".transfer.json")
     }
 
-    private static func moveVaultFile(_ source: URL, to target: URL) throws {
-        guard Darwin.renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+    private struct OwnedVaultMoveCopy: Codable, Equatable {
+        let path: String
+        let device: Int32
+        let inode: UInt64
+    }
+
+    private func vaultCopiesURL() throws -> URL {
+        try LibraryPaths.secretDirectory(create: false).appendingPathComponent(".transfer-copies.json")
+    }
+
+    private func readOwnedVaultMoveCopies() throws -> [String: [OwnedVaultMoveCopy]] {
+        let url = try vaultCopiesURL()
+        guard try LibraryPaths.itemExists(url) else { return [:] }
+        return try JSONDecoder().decode([String: [OwnedVaultMoveCopy]].self, from: Data(contentsOf: url))
+    }
+
+    private func writeOwnedVaultMoveCopies(_ map: [String: [OwnedVaultMoveCopy]]) throws {
+        let url = try vaultCopiesURL()
+        if map.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as NSError where LibraryPaths.isMissing(error)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(POSIXErrorCode.ENOENT.rawValue)) {
+                return
+            }
+            return
+        }
+        try JSONEncoder().encode(map).write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    private func recordOwnedVaultMoveCopy(_ copy: OwnedVaultMoveCopy, for bookID: UUID) throws {
+        var map = try readOwnedVaultMoveCopies()
+        var list = map[bookID.uuidString] ?? []
+        if !list.contains(copy) { list.append(copy) }
+        map[bookID.uuidString] = list
+        try writeOwnedVaultMoveCopies(map)
+    }
+
+    private func removeOwnedVaultMoveCopyRecord(_ copy: OwnedVaultMoveCopy, for bookID: UUID) throws {
+        var map = try readOwnedVaultMoveCopies()
+        guard var list = map[bookID.uuidString] else { return }
+        list.removeAll { $0 == copy }
+        map[bookID.uuidString] = list.isEmpty ? nil : list
+        try writeOwnedVaultMoveCopies(map)
+    }
+
+    private func removeOwnedVaultMoveCopies(for bookID: UUID) throws {
+        var map = try readOwnedVaultMoveCopies()
+        guard let list = map[bookID.uuidString], !list.isEmpty else { return }
+        for entry in list {
+            try Self.unlinkOwnedVaultMoveCopy(entry)
+        }
+        map[bookID.uuidString] = nil
+        try writeOwnedVaultMoveCopies(map)
+    }
+
+    private static func unlinkOwnedVaultMoveCopy(_ copy: OwnedVaultMoveCopy) throws {
+        var attributes = stat()
+        guard Darwin.lstat(copy.path, &attributes) == 0 else {
+            let code = errno
+            if code == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        guard (attributes.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              attributes.st_dev == copy.device, attributes.st_ino == copy.inode else { return }
+        guard Darwin.unlink(copy.path) == 0 || errno == ENOENT else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private static func vaultMoveCopy(nextTo target: URL) -> URL {
+        target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).vault-transfer")
+    }
+
+    private func moveVaultFile(
+        _ source: URL, to target: URL, bookID: UUID, intoVault: Bool, allowCancellation: Bool = true
+    ) throws {
+        if Darwin.renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return }
+        let code = errno
+        guard code == EXDEV || code == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+
+        let conflict = LibraryOrganizationError.vaultTransferPending
+        guard let original = try FileIdentity(of: source),
+              let expected = try FileDigest.sha256(at: source, byteCount: original.size, allowCancellation: allowCancellation) else {
+            throw conflict
+        }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let copy = Self.vaultMoveCopy(nextTo: target)
+        let fd = Darwin.open(copy.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var created = stat()
+        guard Darwin.fstat(fd, &created) == 0 else {
+            let statError = errno
+            Darwin.close(fd)
+            throw POSIXError(POSIXErrorCode(rawValue: statError) ?? .EIO)
+        }
+        let owned = OwnedVaultMoveCopy(path: copy.path, device: created.st_dev, inode: created.st_ino)
+        let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var ownsCopy = true
+        defer {
+            if ownsCopy {
+                if (try? Self.unlinkOwnedVaultMoveCopy(owned)) != nil {
+                    try? removeOwnedVaultMoveCopyRecord(owned, for: bookID)
+                }
+            } else {
+                try? removeOwnedVaultMoveCopyRecord(owned, for: bookID)
+            }
+        }
+        try recordOwnedVaultMoveCopy(owned, for: bookID)
+        do {
+            try Self.setVaultProtection(at: copy, inVault: true)
+            var remaining = original.size
+            while let block = try input.read(upToCount: 256 * 1024), !block.isEmpty {
+                if allowCancellation { try Task.checkCancellation() }
+                let count = UInt64(block.count)
+                guard count <= remaining else { throw conflict }
+                try output.write(contentsOf: block)
+                remaining -= count
+            }
+            guard remaining == 0 else { throw conflict }
+            try output.synchronize()
+            try output.close()
+        } catch {
+            try? output.close()
+            throw error
+        }
+        guard let copied = try FileIdentity(of: copy),
+              try FileDigest.sha256(at: copy, byteCount: original.size, allowCancellation: allowCancellation) == expected,
+              try FileIdentity(of: copy) == copied else { throw conflict }
+
+        try withVerifiedIdentity(at: source, expected: original, bookID: bookID, access: .delete) { file in
+            guard try FileIdentity(of: copy) == copied else { throw conflict }
+            if Darwin.renamex_np(copy.path, target.path, UInt32(RENAME_EXCL)) == 0 {
+                ownsCopy = false
+            } else {
+                let code = errno
+                guard code == EXDEV || code == ENOTSUP else {
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                }
+                guard Darwin.link(copy.path, target.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            do {
+                if ownsCopy {
+                    try Self.unlinkOwnedVaultMoveCopy(owned)
+                    ownsCopy = false
+                }
+                try Self.setVaultProtection(at: target, inVault: intoVault)
+                guard let current = try FileIdentity(of: target), copied.matchesAfterRename(current),
+                      try FileIdentity(of: file) == original else { throw conflict }
+                try FileManager.default.removeItem(at: file)
+            } catch {
+                if (try? FileIdentity(of: file)) == original,
+                   let current = try? FileIdentity(of: target), copied.matchesAfterRename(current) {
+                    try? FileManager.default.removeItem(at: target)
+                }
+                throw error
+            }
         }
     }
 

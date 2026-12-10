@@ -116,11 +116,11 @@ actor ICloudDriveAssetService {
     }
 
     func upload(_ book: Book, stillPublic: @Sendable () async -> Bool) async throws -> CloudDriveUploadResult {
-        guard !book.isSecretVault, book.storageMode == .copied, let digest = book.contentSHA256 else { return .unavailable }
+        guard !book.isSecretVault, book.storageMode == .copied, let digest = book.contentSHA256,
+              let name = CloudSyncBookKey.assetFileName(
+                  contentSHA256: digest, fileExtension: (book.relativePath as NSString).pathExtension
+              ) else { return .unavailable }
         let folder = try directory()
-        let name = CloudSyncBookKey.assetFileName(
-            contentSHA256: digest, fileExtension: (book.relativePath as NSString).pathExtension
-        )
         guard status(of: name, in: folder).state == .localOnly else { return .alreadyPresent }
         let source = try BookFileAccess.managedURL(for: book)
         let manager = FileManager.default
@@ -129,6 +129,11 @@ actor ICloudDriveAssetService {
         defer { try? manager.removeItem(at: staging) }
         let copy = staging.appendingPathComponent(name)
         try manager.copyItem(at: source, to: copy)
+        guard let identity = try FileIdentity(of: copy),
+              let actual = try FileDigest.sha256(at: copy, byteCount: identity.size),
+              actual.map({ String(format: "%02x", $0) }).joined() == digest.lowercased() else {
+            return .unavailable
+        }
         guard await stillPublic() else { return .unavailable }
         let target = try directory().appendingPathComponent(name)
         guard status(of: name, in: folder).state == .localOnly else { return .alreadyPresent }

@@ -88,17 +88,23 @@ enum LibraryPaths {
     }
 }
 
-extension BookFormat {
-    static let importableExtensions = Self.allCases.flatMap(\.fileExtensions)
-
-    init?(importableExtension name: String) {
-        guard Self.importableExtensions.contains(name), let format = BookFormat(fileExtension: name) else { return nil }
-        self = format
+private extension ImportFormatResolution.Failure {
+    var importError: FileImportError {
+        switch self {
+        case .unknownType: return .unknownType
+        case .unsupported: return .unsupported
+        case let .formatMismatch(expected): return .formatMismatch(expected: expected)
+        }
     }
+}
 
-    func acceptsStoredExtension(_ name: String) -> Bool {
-        let stored = BookFormat(importableExtension: name)
-        return stored == self || (self == .plainText && stored == .markdown)
+private extension ImportFormatResolution.ArchiveKind {
+    init(signature: ArchiveFormat) {
+        switch signature {
+        case .zip: self = .zip
+        case .rar4, .rar5: self = .rar
+        case .sevenZip: self = .sevenZip
+        }
     }
 }
 
@@ -512,6 +518,19 @@ enum FileImportService {
         }
     }
 
+    static func finishDelivery(_ delivery: DeliveredFile) async {
+        await removeInboxCopy(delivery.inbox)
+        discardDelivery(delivery)
+    }
+
+    private static func removeInboxCopy(_ inbox: InboxDelivery?) async {
+        guard let inbox else { return }
+        await Task.detached(priority: .utility) {
+            do { try inbox.removeIfUnchanged() }
+            catch { logger.error("Could not remove the delivered Inbox copy.") }
+        }.value
+    }
+
     static func removeDeliveryLeftovers() {
         DeliveryStaging.removeLeftovers(olderThan: 3_600)
     }
@@ -527,23 +546,18 @@ enum FileImportService {
         return "\(delivery.displayName): \(reason)\(note)"
     }
 
-    fileprivate static func importExtension(for displayName: String, declaredType: String?) -> (name: String, inferred: Bool)? {
-        let own = (displayName as NSString).pathExtension.lowercased()
-        if BookFormat(importableExtension: own) != nil { return (own, false) }
-        guard let declaredType, let type = UTType(declaredType) else { return nil }
-        if let preferred = type.preferredFilenameExtension?.lowercased(), BookFormat(importableExtension: preferred) != nil {
-            return (preferred, true)
+    private static func importExtension(for displayName: String, declaredType: String?) -> ImportFormatResolution.Hint? {
+        ImportFormatResolution.hint(for: displayName) {
+            guard let declaredType, let type = UTType(declaredType) else { return nil }
+            if let preferred = type.preferredFilenameExtension?.lowercased(), BookFormat(importableExtension: preferred) != nil {
+                return preferred
+            }
+            if let declared = BookDocumentTypes.preferredExtension(for: type) { return declared }
+            let ordered = ["epub", "docx", "cbz", "cbr", "cb7", "pdf", "html", "fb2", "mobi", "azw3", "md", "txt", "zip", "rar", "7z"]
+            return ordered.first { candidate in
+                UTType(filenameExtension: candidate).map { type.conforms(to: $0) } ?? false
+            }
         }
-        if let declared = BookDocumentTypes.preferredExtension(for: type) { return (declared, true) }
-        let ordered = ["epub", "docx", "cbz", "cbr", "cb7", "pdf", "html", "fb2", "mobi", "azw3", "md", "txt", "zip", "rar", "7z"]
-        return ordered.first { candidate in
-            UTType(filenameExtension: candidate).map { type.conforms(to: $0) } ?? false
-        }.map { ($0, true) }
-    }
-
-    private static func unsupportedError(for displayName: String) -> FileImportError {
-        let own = (displayName as NSString).pathExtension.lowercased()
-        return own.isEmpty ? .unknownType : .unsupported
     }
 
     static func discardPickerCopy(_ source: URL) {
@@ -581,9 +595,23 @@ enum FileImportService {
 
     static func importFile(_ url: URL, origin: Origin, replacing id: UUID?, into store: LibraryStoreActor) async throws -> Book {
         let inbox = origin == .openURL ? InboxDelivery.identify(url) : nil
-        return try await importSource(
-            url, displayName: url.lastPathComponent, declaredType: nil, inbox: inbox, replacing: id, into: store
-        ).book
+        do {
+            let outcome = try await importSource(
+                url, displayName: url.lastPathComponent, declaredType: nil, replacing: id, into: store
+            )
+            await removeInboxCopy(inbox)
+            return outcome.book
+        } catch {
+            let code = (error as? FileImportError)?.errorCode ?? .unknown
+            if code.openURLInboxDisposition == .remove { await removeInboxCopy(inbox) }
+            throw error
+        }
+    }
+
+    static func reconcileImports(in store: LibraryStoreActor) async throws -> LibraryInventory? {
+        try await commitGate.run {
+            await store.reconcileImports()
+        }
     }
 
     static func importDelivered(
@@ -619,7 +647,7 @@ enum FileImportService {
         }
         return try await importSource(
             delivery.file, displayName: delivery.displayName, declaredType: delivery.declaredType,
-            inbox: delivery.inbox, replacing: id, into: store
+            replacing: id, into: store
         )
     }
 
@@ -657,9 +685,6 @@ enum FileImportService {
                     let declaredType = (try? input.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier
                     let hint = importExtension(for: delivery.displayName, declaredType: declaredType)
                     let resolved = try resolveFormat(input, displayName: delivery.displayName, hint: hint, expected: expectedFormat)
-                    if let expectedFormat, expectedFormat != resolved.format {
-                        throw FileImportError.formatMismatch(expected: expectedFormat)
-                    }
                     let changed = FileImportError.failed(stage: .validate, detail: ImportFailureDetail(
                         "확인하는 동안 원본이 바뀌었어요. 다시 선택해 주세요."
                     ))
@@ -676,7 +701,7 @@ enum FileImportService {
                 throw readFailure(error, source: delivery.file, download: download, refusal: refusal, mode: .linked)
             }
         }
-        if resolved.format == .markdown || (resolved.inferred && resolved.format == .plainText) {
+        if resolved.checksInferredText {
             try await ImportContentValidator.validateInferredText(verified.file)
         }
         let series = FilenameSeriesParser.parse(delivery.displayName)
@@ -692,7 +717,7 @@ enum FileImportService {
     }
 
     private static func importSource(
-        _ source: URL, displayName: String, declaredType: String?, inbox: InboxDelivery?, replacing id: UUID?,
+        _ source: URL, displayName: String, declaredType: String?, replacing id: UUID?,
         into store: LibraryStoreActor
     ) async throws -> Outcome {
         let expected: BookFormat?
@@ -713,42 +738,37 @@ enum FileImportService {
                 throw error
             }
         }
-        let outcome = try await commitGate.run {
+        return try await commitGate.run {
             try await commit(staged, replacing: id, into: store)
         }
-        if let inbox {
-            await Task.detached(priority: .utility) {
-                do { try inbox.removeIfUnchanged() }
-                catch { logger.error("Could not remove the delivered Inbox copy.") }
-            }.value
-        }
-        return outcome
     }
 
-    // Journaling before deduplication would let replay install a second copy.
     private static func commit(_ staged: StagedImport, replacing id: UUID?, into store: LibraryStoreActor) async throws -> Outcome {
         do {
-            if id == nil {
-                let match = try await duplicate(
-                    size: staged.content.identity.size, format: staged.journal.book.format,
-                    digest: staged.content.digest, mode: .copied, in: store
-                )
-                if let existing = match {
-                    await Task.detached(priority: .utility) { staged.journal.discard() }.value
-                    return Outcome(book: existing, reused: true)
+            let result = try await ImportCommitPolicy.commit(
+                replacing: id != nil,
+                duplicate: {
+                    try await duplicate(
+                        size: staged.content.identity.size, format: staged.journal.book.format,
+                        digest: staged.content.digest, mode: .copied, in: store
+                    )
+                },
+                admit: {
+                    try await admitNewBook(
+                        extensionName: staged.journal.extensionName, linked: false, size: staged.content.identity.size,
+                        format: staged.journal.book.format, digest: staged.content.digest, in: store
+                    )
+                },
+                checkCancellation: { try Task.checkCancellation() },
+                persistJournal: { try await ImportContentValidator.offWriter { try persistJournal(staged.journal) } },
+                install: {
+                    try await store.commitImport(staged.journal, verified: staged.content)
                 }
-                if let existing = try await admitNewBook(
-                    extensionName: staged.journal.extensionName, linked: false, size: staged.content.identity.size,
-                    format: staged.journal.book.format, digest: staged.content.digest, in: store
-                ) {
-                    await Task.detached(priority: .utility) { staged.journal.discard() }.value
-                    return Outcome(book: existing, reused: true)
-                }
+            )
+            if result.reused {
+                await Task.detached(priority: .utility) { staged.journal.discard() }.value
             }
-            try Task.checkCancellation()
-            try await ImportContentValidator.offWriter { try persistJournal(staged.journal) }
-            let book = try await store.commitImport(staged.journal, verified: staged.content)
-            return Outcome(book: book, reused: false)
+            return Outcome(book: result.book, reused: result.reused)
         } catch FileImportError.recoveryConflict(let conflictID) {
             throw FileImportError.recoveryConflict(conflictID)
         } catch {
@@ -878,14 +898,12 @@ enum FileImportService {
                 let size = try deliveredSize(input)
                 let copyFormat: BookFormat
                 do {
-                    let signature = try ArchiveFormatDetector.detect(fileURL: input)
-                    if signature == nil, hint == nil { throw unsupportedError(for: displayName) }
-                    let hinted = hint.flatMap { BookFormat(importableExtension: $0.name) }
-                    if signature == nil {
-                        copyFormat = expectedFormat == .plainText && hinted == .markdown ? .plainText : hinted ?? .comicArchive
-                    } else {
-                        copyFormat = signature == .zip && hinted == .docx ? .docx : .comicArchive
+                    let signature = try ArchiveFormatDetector.detect(fileURL: input).map(ImportFormatResolution.ArchiveKind.init(signature:))
+                    guard let format = ImportFormatResolution.copyFormat(signature: signature, hint: hint, expected: expectedFormat)
+                    else {
+                        throw ImportFormatResolution.unsupportedFailure(for: displayName).importError
                     }
+                    copyFormat = format
                 } catch ArchiveOpenError.unreadableFile {
                     copyFormat = .comicArchive
                 }
@@ -899,13 +917,10 @@ enum FileImportService {
         let changed = FileImportError.failed(stage: .validate, detail: ImportFailureDetail(
             "확인하는 동안 임시 사본이 바뀌었어요. 다시 가져와 주세요."
         ))
-        let resolved: (name: String, format: BookFormat, inferred: Bool)
+        let resolved: ImportFormatResolution
         let content: ImportContentValidator.VerifiedContent
         do {
             resolved = try resolveFormat(stagedFile, displayName: displayName, hint: hint, expected: expectedFormat)
-            if let expectedFormat, expectedFormat != resolved.format {
-                throw FileImportError.formatMismatch(expected: expectedFormat)
-            }
             content = try ImportContentValidator.verifyStaged(stagedFile, format: resolved.format, changed: changed)
         } catch is CancellationError {
             throw CancellationError()
@@ -922,31 +937,42 @@ enum FileImportService {
             size: content.identity.size, sha256: content.digest, addedAt: Date(), effectiveFormat: resolved.format
         )
         keep = true
-        return StagedImport(
-            journal: journal, content: content,
-            checksInferredText: resolved.format == .markdown || (resolved.inferred && resolved.format == .plainText)
-        )
+        return StagedImport(journal: journal, content: content, checksInferredText: resolved.checksInferredText)
     }
 
     private static func resolveFormat(
-        _ input: URL, displayName: String, hint: (name: String, inferred: Bool)?, expected: BookFormat?
-    ) throws -> (name: String, format: BookFormat, inferred: Bool) {
-        let format = try ArchiveFormatDetector.detect(fileURL: input)
-        let hintedFormat = hint.flatMap { BookFormat(importableExtension: $0.name) }
-        let hasSuffix = !(displayName as NSString).pathExtension.isEmpty
-        var isZIP = format == .zip
-        if isZIP || (format == nil && (hintedFormat == .epub || hintedFormat == .comicArchive || hintedFormat == .docx)) {
+        _ input: URL, displayName: String, hint: ImportFormatResolution.Hint?, expected: BookFormat?
+    ) throws -> ImportFormatResolution {
+        let signature = try ArchiveFormatDetector.detect(fileURL: input)
+            .map(ImportFormatResolution.ArchiveKind.init(signature:))
+        var archive = signature
+        if ImportFormatResolution.shouldProbeZIP(signature: signature, hint: hint) {
             do {
-                let isEPUB = try ArchiveFormatDetector.isEPUB(fileURL: input)
-                isZIP = true
-                if isEPUB { return ("epub", .epub, hint?.name == "epub" ? hint?.inferred == true : !hasSuffix) }
-                if (try? DOCXParser.isDOCX(fileURL: input)) == true {
-                    return ("docx", .docx, hint?.name == "docx" ? hint?.inferred == true : !hasSuffix)
+                if try ArchiveFormatDetector.isEPUB(fileURL: input) {
+                    archive = .epub
+                } else {
+                    let isDOCX: Bool
+                    do {
+                        isDOCX = try DOCXParser.isDOCX(fileURL: input)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch ArchiveOpenError.unreadableFile {
+                        throw ArchiveOpenError.unreadableFile
+                    } catch {
+                        isDOCX = false
+                    }
+                    if isDOCX {
+                        archive = .docx
+                    } else {
+                        if hint?.format == .docx { throw FileImportError.damagedDocument(.docx) }
+                        archive = .zip
+                    }
                 }
-                if hintedFormat == .docx { throw FileImportError.damagedDocument(.docx) }
-            } catch ArchiveOpenError.notZipArchive where format == nil {
+            } catch ArchiveOpenError.notZipArchive where signature == nil {
+            } catch ArchiveOpenError.unreadableFile {
+                throw FileImportError.couldNotCopy
             } catch {
-                switch hintedFormat {
+                switch hint?.format {
                 case .epub: throw FileImportError.epubError(for: error)
                 case .docx: throw FileImportError.convertedBookError(for: error, format: .docx)
                 case .none, .plainText?, .pdf?, .comicArchive?, .html?, .markdown?, .fb2?, .mobi?:
@@ -954,24 +980,11 @@ enum FileImportService {
                 }
             }
         }
-        let suffixes: [String]
-        switch format {
-        case .rar4, .rar5: suffixes = ["cbr", "rar"]
-        case .sevenZip: suffixes = ["cb7", "7z"]
-        default: suffixes = isZIP ? ["cbz", "zip"] : []
+        do {
+            return try ImportFormatResolution.resolve(displayName: displayName, hint: hint, archive: archive, expected: expected)
+        } catch let failure as ImportFormatResolution.Failure {
+            throw failure.importError
         }
-        if let preferred = suffixes.first {
-            if let hint, suffixes.contains(hint.name) { return (hint.name, .comicArchive, hint.inferred) }
-            return (preferred, .comicArchive, !hasSuffix)
-        }
-        guard let hint, let hintedFormat else {
-            throw unsupportedError(for: displayName)
-        }
-        // Legacy Markdown replacements must preserve plain-text byte offsets.
-        if expected == .plainText, expected?.acceptsStoredExtension(hint.name) == true {
-            return (hint.name, .plainText, hint.inferred)
-        }
-        return (hint.name, hintedFormat, hint.inferred)
     }
 
     private static func deliveredSize(_ input: URL) throws -> UInt64 {
@@ -1056,7 +1069,8 @@ enum FileImportService {
             try FileManager.default.startDownloadingUbiquitousItem(at: source)
             return DownloadRequest(evicted: true)
         } catch {
-            logger.error("Could not start the iCloud download: \(ImportFailureDetail.summary(error), privacy: .public)")
+            let diagnostic = error as NSError
+            logger.error("Could not start the iCloud download (\(diagnostic.domain, privacy: .public) \(diagnostic.code, privacy: .public)): \(ImportFailureDetail.summary(error), privacy: .private)")
             return DownloadRequest(evicted: true, startError: error)
         }
     }

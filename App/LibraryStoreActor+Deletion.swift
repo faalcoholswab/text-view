@@ -35,6 +35,7 @@ extension LibraryStoreActor {
     @discardableResult
     func reconcileDeletionCleanup() -> DeletionLeftovers {
         var leftovers = DeletionLeftovers()
+        Self.moveLegacyVaultQuarantine()
         if Self.hasQuarantinedDeletionJournals() { leftovers.hasUnknownPending = true }
         for vault in [false, true] {
             let url: URL
@@ -170,28 +171,57 @@ extension LibraryStoreActor {
         ).resolvingSymlinksInPath().standardizedFileURL
     }
 
-    private static func deletionQuarantineDirectory(create: Bool) throws -> URL {
-        let directory = try applicationSupport(create: create)
-            .appendingPathComponent("LibraryDeletionCleanup.unreadable", isDirectory: true)
-        if create { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    private static func deletionQuarantineDirectory(vault: Bool, create: Bool) throws -> URL {
+        let directory = try vault
+            ? LibraryPaths.secretDirectory(create: create).appendingPathComponent(".deletions.unreadable", isDirectory: true)
+            : applicationSupport(create: create).appendingPathComponent("LibraryDeletionCleanup.unreadable", isDirectory: true)
+        if create {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: vault ? [.protectionKey: FileProtectionType.complete] : nil
+            )
+        }
         return directory
     }
 
     private static func quarantineDeletionJournal(at url: URL, vault: Bool) throws {
-        let directory = try deletionQuarantineDirectory(create: true)
+        let directory = try deletionQuarantineDirectory(vault: vault, create: true)
         let name = "\(vault ? "vault" : "public")-\(UUID().uuidString).json"
         try FileManager.default.moveItem(at: url, to: directory.appendingPathComponent(name))
         deletionLogger.error("Set aside an unreadable deleted-book cleanup journal.")
     }
 
+    private static func moveLegacyVaultQuarantine() {
+        let manager = FileManager.default
+        guard let source = try? deletionQuarantineDirectory(vault: false, create: false),
+              let names = try? manager.contentsOfDirectory(atPath: source.path) else { return }
+        let legacy = names.filter {
+            $0.hasPrefix("vault-") && $0.hasSuffix(".json") && UUID(uuidString: String($0.dropFirst(6).dropLast(5))) != nil
+        }
+        guard !legacy.isEmpty, let target = try? deletionQuarantineDirectory(vault: true, create: true) else { return }
+        for name in legacy {
+            let file = source.appendingPathComponent(name)
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            do {
+                try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+                try manager.moveItem(at: file, to: target.appendingPathComponent(name))
+            } catch {
+                deletionLogger.error("A set-aside vault cleanup journal could not be moved into the vault yet.")
+            }
+        }
+    }
+
     private static func hasQuarantinedDeletionJournals() -> Bool {
-        do {
-            let directory = try deletionQuarantineDirectory(create: false)
-            return !(try FileManager.default.contentsOfDirectory(atPath: directory.path)).isEmpty
-        } catch let error as NSError where LibraryPaths.isMissing(error) {
-            return false
-        } catch {
-            return true
+        [false, true].contains { vault in
+            do {
+                let directory = try deletionQuarantineDirectory(vault: vault, create: false)
+                return !(try FileManager.default.contentsOfDirectory(atPath: directory.path)).isEmpty
+            } catch let error as NSError where LibraryPaths.isMissing(error) {
+                return false
+            } catch {
+                return true
+            }
         }
     }
 

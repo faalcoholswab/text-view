@@ -35,10 +35,18 @@ actor RemoteOriginStore {
     private var quarantinedPairs: [(rawKeyData: Data, uuid: UUID?, rawValueData: Data)] = []
     private var pendingVaultRemovals: Set<UUID> = []
 
-    func origin(for id: UUID) throws -> Origin? { try load()[id] }
+    func origin(for id: UUID) throws -> Origin? {
+        let removals = try loadPendingVaultRemovals()
+        guard !removals.contains(id) else { return nil }
+        return try load()[id]
+    }
 
     func pendingIDs() throws -> [UUID] {
-        try load().compactMap { $0.value.pendingAt == nil ? nil : $0.key }
+        let removals = try loadPendingVaultRemovals()
+        return try load().compactMap { entry in
+            guard entry.value.pendingAt != nil, !removals.contains(entry.key) else { return nil }
+            return entry.key
+        }
     }
 
     func record(_ origin: Origin, for id: UUID) throws -> Bool {

@@ -534,7 +534,7 @@ extension LibraryView {
                     chip(
                         title: String(localized: "전체"),
                         count: totalCount,
-                        accessibilityTitle: "전체 형식",
+                        accessibilityTitle: String(localized: "전체 형식"),
                         isSelected: activeFormat == nil
                     ) {
                         onSelect(nil)
@@ -901,7 +901,8 @@ private struct MissingBookGridCard: View {
                 Button(action: onReimport) {
                     Text(isBusy ? "처리 중…" : "다시 가져오기")
                         .font(.caption.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

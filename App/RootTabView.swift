@@ -227,7 +227,9 @@ struct RootTabView: View {
                 catch { return }
                 if importConfirmation?.id == id { importConfirmation = nil }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .modifier(ReaderSceneSaveModifier(flush: {
+                reading?.model.flushProgress()
+            }, onSceneChange: { phase in
                 updateReadingActivity()
                 if phase == .active {
                     foregroundInventoryPending = true
@@ -255,10 +257,8 @@ struct RootTabView: View {
                     relockVault()
                     readingStats.flush(protectInBackground: true)
                 }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            }, onWillResignActive: {
                 let bookID = presentedBookID
-                reading?.model.flushProgress()
                 if let bookID, reading?.isSecretVault == false, AppGroupContainer.url != nil {
                     library.assertBackgroundTime(for: bookID)
                     Task {
@@ -268,7 +268,7 @@ struct RootTabView: View {
                     }
                 }
                 relockVault()
-            }
+            }))
             .onChange(of: privacyLock.isEnabled) { _, enabled in if !enabled { relockVault() } }
             .onChange(of: privacyLock.isLocked) { _, locked in if locked { relockVault() } }
             .onChange(of: readerCanAccrueTime) { _, _ in updateReadingActivity() }
@@ -759,12 +759,12 @@ struct RootTabView: View {
                 let items = incoming.take()
                 if items.count == 1, let item = items.first,
                    let reason = FileImportService.unsupportedReason(for: item.file) {
-                    _ = await incoming.finish(item, error: FileImportError.unsupported)
+                    _ = await incoming.finish(item, result: .failure(FileImportError.unsupported))
                     notice = "\(item.file.displayName): \(reason)"
                     continue
                 }
-                let report = await importFiles(items.map(\.file), into: store, showsProgress: false) { index, error in
-                    await incoming.finish(items[index], error: error)
+                let report = await importFiles(items.map(\.file), into: store, showsProgress: false) { index, result in
+                    await incoming.finish(items[index], result: result)
                 }
                 if !report.added.isEmpty {
                     await library.refreshInventory()
@@ -786,7 +786,7 @@ struct RootTabView: View {
 
     private func importFiles(
         _ files: [DeliveredFile], into store: LibraryStoreActor, showsProgress: Bool,
-        finished: (Int, Error?) async -> String?
+        finished: (Int, Result<FileImportService.Outcome, Error>) async -> String?
     ) async -> ImportReport {
         var report = ImportReport()
         for (index, file) in files.enumerated() {
@@ -795,10 +795,10 @@ struct RootTabView: View {
                 let outcome = try await FileImportService.importDelivered(file, into: store)
                 report.added.append(outcome.book)
                 if outcome.reused { report.reused += 1 }
-                _ = await finished(index, nil)
+                _ = await finished(index, .success(outcome))
             } catch {
                 let reason = FileImportService.failureReport(for: file, error: error)
-                let handling = (await finished(index, error)).map { "\n\($0)" } ?? ""
+                let handling = (await finished(index, .failure(error))).map { "\n\($0)" } ?? ""
                 report.errors.append(reason + handling)
                 report.proFeature = report.proFeature ?? ProImportUpgrade.feature(of: error)
                 if file.isLinkedOriginal {
@@ -929,6 +929,7 @@ struct RootTabView: View {
         if selection.book.format == .html, selection.book.fileSizeBytes <= UInt64(SharedInboxFormat.maximumWebBookmarkBytes),
            let file = try? BookFileAccess.managedURL(for: selection.book),
            let data = SharedEcosystemStore.readRegularFile(file, maximumBytes: SharedInboxFormat.maximumWebBookmarkBytes),
+           SharedWebLinkOriginStore.matches(selection.id, data: data),
            let url = SharedInboxManifest.webBookmarkURL(in: data) {
             cancelShortcutSpeech(for: selection.id)
             webBookmark = WebBookmark(book: selection.book, url: url)
@@ -980,7 +981,7 @@ struct RootTabView: View {
             library.observeReaderCompletion(for: selection.id, onFinish: { [weak stats] id, date in
                 stats?.markFinished(bookID: id, at: date, isPrivate: isPrivate)
             }, onReachEnd: { [weak navigation] in
-                navigation?.offersNext = true
+                navigation?.showsCompletion = true
             })
             let presentation = ReaderPresentation(
                 model: model, obstruction: ReaderObstruction(), isSecretVault: isPrivate,
@@ -1000,14 +1001,14 @@ struct RootTabView: View {
     private func readerWithBookNavigation(_ presentation: ReaderPresentation) -> some View {
         if let navigation = presentation.bookNavigation {
             let neighbors = library.readerBookNeighbors(for: navigation.bookID, isSecretVault: presentation.isSecretVault)
-            let offersNext = navigation.offersNext && neighbors.next != nil && reading?.id == presentation.id
+            let showsCompletion = navigation.showsCompletion && reading?.id == presentation.id
                 && scenePhase == .active && !privacyLock.isLocked && !savingReaderSwitch
                 && !presentation.obstruction.isPresented && notice == nil
             librarySearchReader(presentation)
-                .readerBookNavigation(neighbors: neighbors, offersNext: Binding(
-                    get: { offersNext },
-                    set: { if !$0 { navigation.offersNext = false } }
-                )) { book in
+                .readerBookNavigation(neighbors: neighbors, showsCompletion: Binding(
+                    get: { showsCompletion },
+                    set: { if !$0 { navigation.showsCompletion = false } }
+                ), onReturnToLibrary: { tab = .library }) { book in
                     openReaderNeighbor(book, from: presentation, bookID: navigation.bookID)
                 }
         } else {
@@ -1290,9 +1291,26 @@ final class IncomingDocuments {
         return items
     }
 
-    func finish(_ item: Item, error: Error?) async -> String? {
+    func finish(_ item: Item, result: Result<FileImportService.Outcome, Error>) async -> String? {
+        let error: Error?
+        switch result {
+        case let .success(outcome):
+            error = nil
+            if let delivery = item.sharedDelivery {
+                AppGroupContainer.recordWebLinkOrigin(delivery, outcome: outcome)
+            }
+        case let .failure(failure):
+            error = failure
+        }
         let succeeded = error == nil
-        if item.sharedDelivery == nil { FileImportService.discardDelivery(item.file) }
+        if item.sharedDelivery == nil {
+            let permanentlyRejected = (error as? FileImportError)?.errorCode.isPermanentInboxRejection == true
+            if succeeded || permanentlyRejected {
+                await FileImportService.finishDelivery(item.file)
+            } else {
+                FileImportService.discardDelivery(item.file)
+            }
+        }
         if succeeded {
             update(item, to: .succeeded(Date()))
         } else if let key = item.key, recent[key]?.item == item.id {
@@ -1300,10 +1318,10 @@ final class IncomingDocuments {
         }
         item.completion?(succeeded)
         guard let delivery = item.sharedDelivery else { return nil }
-        let result = await AppGroupContainer.finishInboxDelivery(delivery, file: item.file, error: error)
+        let finished = await AppGroupContainer.finishInboxDelivery(delivery, file: item.file, error: error)
         sharedInFlight.remove(delivery.manifest.id)
-        updatePausedShares(result.paused)
-        return result.message
+        updatePausedShares(finished.paused)
+        return finished.message
     }
 
     private func update(_ item: Item, to phase: Phase) {

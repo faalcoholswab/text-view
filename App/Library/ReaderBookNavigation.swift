@@ -9,7 +9,7 @@ import UIKit
 @Observable
 final class ReaderBookNavigationState {
     let bookID: UUID
-    var offersNext = false
+    var showsCompletion = false
 
     init(bookID: UUID) { self.bookID = bookID }
 }
@@ -17,9 +17,10 @@ final class ReaderBookNavigationState {
 @MainActor
 private struct ReaderBookNavigationModifier: ViewModifier {
     let neighbors: BookNeighbors
-    @Binding var offersNext: Bool
+    @Binding var showsCompletion: Bool
     let bookTitle: String?
     let onRestart: (@MainActor () -> Void)?
+    let onReturnToLibrary: @MainActor () -> Void
     let open: @MainActor (Book) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
@@ -28,7 +29,7 @@ private struct ReaderBookNavigationModifier: ViewModifier {
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @State private var details: ReaderEndOfBookDetails?
     @State private var celebrated = false
-    @State private var cover: UIImage?
+    @State private var cover: (bookID: UUID, image: UIImage)?
 
     private var currentTitle: String {
         if let title = bookTitle ?? details?.title { return title }
@@ -59,39 +60,43 @@ private struct ReaderBookNavigationModifier: ViewModifier {
             .environment(\.readerBookActions, actions)
             .onPreferenceChange(ReaderEndOfBookDetailsKey.self) { details = $0 }
             .overlay(alignment: .bottom) {
-                if offersNext, let next = neighbors.next {
+                if showsCompletion {
+                    let next = neighbors.next
                     ReaderEndOfBookCard(
-                        bookTitle: currentTitle, nextBookTitle: next.title, nextBookCover: cover,
+                        bookTitle: currentTitle, nextBookTitle: next?.title,
+                        nextBookCover: cover?.bookID == next?.id ? cover?.image : nil,
                         palette: settings?.value.palette,
                         onOpenNextBook: {
-                            offersNext = false
+                            guard let next else { return }
+                            showsCompletion = false
                             open(next)
                         },
                         onRestart: {
-                            offersNext = false
+                            showsCompletion = false
                             (onRestart ?? details?.restart)?()
                         },
                         onReturnToLibrary: {
-                            offersNext = false
+                            showsCompletion = false
+                            onReturnToLibrary()
                             dismiss()
                         },
-                        onDismiss: { offersNext = false }
+                        onDismiss: { showsCompletion = false }
                     )
                     .padding(ReadingSpacing.gutter)
-                    .task(id: next.id) {
+                    .task(id: next?.id) {
                         cover = nil
-                        guard !next.isSecretVault, let revision = CoverStore.revision(for: next.id) else { return }
+                        guard let next, !next.isSecretVault, let revision = CoverStore.revision(for: next.id) else { return }
                         let pixels = CoverStore.bucketedMaxPixels(for: CGSize(width: 36, height: 48), scale: displayScale)
                         let store = next.storageMode == .linked ? try? await library?.store() : nil
                         let thumbnail = await CoverStore.loadAsync(for: next, store: store, revision: revision, maxPixels: pixels)
                         guard !Task.isCancelled, CoverStore.revision(for: next.id) == revision else { return }
-                        cover = thumbnail.map { UIImage(cgImage: $0.image) }
+                        cover = thumbnail.map { (next.id, UIImage(cgImage: $0.image)) }
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: offersNext)
-            .onChange(of: offersNext, initial: true) { _, offered in
-                guard offered, neighbors.next != nil, !celebrated else { return }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsCompletion)
+            .onChange(of: showsCompletion, initial: true) { _, offered in
+                guard offered, !celebrated else { return }
                 celebrated = true
                 ReaderHaptics.play(.success, enabled: settings?.value.comfort.hapticsEnabled ?? true)
             }
@@ -130,11 +135,13 @@ extension EnvironmentValues {
 extension View {
     @MainActor
     func readerBookNavigation(
-        neighbors: BookNeighbors, offersNext: Binding<Bool>, bookTitle: String? = nil,
-        onRestart: (@MainActor () -> Void)? = nil, open: @escaping @MainActor (Book) -> Void
+        neighbors: BookNeighbors, showsCompletion: Binding<Bool>, bookTitle: String? = nil,
+        onRestart: (@MainActor () -> Void)? = nil, onReturnToLibrary: @escaping @MainActor () -> Void,
+        open: @escaping @MainActor (Book) -> Void
     ) -> some View {
         modifier(ReaderBookNavigationModifier(
-            neighbors: neighbors, offersNext: offersNext, bookTitle: bookTitle, onRestart: onRestart, open: open
+            neighbors: neighbors, showsCompletion: showsCompletion, bookTitle: bookTitle,
+            onRestart: onRestart, onReturnToLibrary: onReturnToLibrary, open: open
         ))
     }
 

@@ -258,6 +258,31 @@ struct RemoteDirectoryView: View {
 
     private func listingList(_ listing: RemoteListing) -> some View {
         List {
+            if let query = activeSearchQuery, let failure = searchFailure {
+                Section {
+                    VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                        Label {
+                            Text(failure.message)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: failure.systemImage)
+                                .accessibilityHidden(true)
+                        }
+                        .font(ReadingTypography.label)
+                        .foregroundStyle(ReadingColor.text)
+
+                        Button {
+                            guard activeSearchQuery == query, !isSearching,
+                                  let searchID = baseListing?.search else { return }
+                            startSearchRefresh(query, using: searchID)
+                        } label: {
+                            Text("다시 시도")
+                                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
             connectionNotices(for: listing)
             if !library.canWrite {
                 Section {
@@ -377,7 +402,7 @@ struct RemoteDirectoryView: View {
             await refreshCurrent()
         }
         .overlay {
-            if listing.items.isEmpty && listing.nextPage == nil && !server.usesInsecureTransport {
+            if listing.items.isEmpty && listing.nextPage == nil && !server.usesInsecureTransport && searchFailure == nil {
                 EmptyState(
                     title: activeSearchQuery != nil ? "검색 결과가 없어요" : "비어 있는 폴더예요",
                     message: activeSearchQuery != nil
@@ -737,42 +762,17 @@ struct RemoteDirectoryView: View {
     }
 
     private func refreshCurrent() async {
-        cancelPagination()
-
         if let query = activeSearchQuery, let searchID = baseListing?.search {
-            searchTask?.cancel()
-            searchTask = nil
-            let token = UUID()
-            searchOperationToken = token
-            searchRefreshToken = token
-            isRefreshing = true
-            isSearching = true
-            searchFailure = nil
-            defer {
-                if searchRefreshToken == token { releaseSearchRefresh() }
-                if searchOperationToken == token { isSearching = false }
-            }
-            do {
-                let remoteLibrary = try await servers.makeLibrary(for: server)
-                let listing = try await remoteLibrary.search(query, using: searchID, on: server)
-                guard searchOperationToken == token, !Task.isCancelled else { return }
-                activeLibrary = remoteLibrary
-                searchListing = listing
-                searchListingRevision = UUID()
-                cancelPagination()
-                searchFailure = nil
-            } catch {
-                guard searchOperationToken == token,
-                      !Task.isCancelled,
-                      !(error is CancellationError),
-                      !Self.isURLCancelled(error) else {
-                    return
-                }
-                searchFailure = LoadFailure.from(error)
+            let task = startSearchRefresh(query, using: searchID)
+            await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
             }
             return
         }
 
+        cancelPagination()
         let token = UUID()
         loadOperationToken = token
         isRefreshing = true
@@ -805,6 +805,44 @@ struct RemoteDirectoryView: View {
                 )
             }
         }
+    }
+
+    @discardableResult
+    private func startSearchRefresh(_ query: String, using searchID: RemoteItem.ID) -> Task<Void, Never> {
+        cancelPagination(clearError: false)
+        searchTask?.cancel()
+        let token = UUID()
+        searchOperationToken = token
+        searchRefreshToken = token
+        isRefreshing = true
+        isSearching = true
+        searchFailure = nil
+        let task = Task {
+            defer {
+                if searchRefreshToken == token { releaseSearchRefresh() }
+                if searchOperationToken == token {
+                    isSearching = false
+                    searchTask = nil
+                }
+            }
+            do {
+                let remoteLibrary = try await servers.makeLibrary(for: server)
+                let listing = try await remoteLibrary.search(query, using: searchID, on: server)
+                guard searchOperationToken == token, !Task.isCancelled else { return }
+                activeLibrary = remoteLibrary
+                searchListing = listing
+                searchListingRevision = UUID()
+                cancelPagination()
+            } catch {
+                guard searchOperationToken == token,
+                      !Task.isCancelled,
+                      !(error is CancellationError),
+                      !Self.isURLCancelled(error) else { return }
+                searchFailure = LoadFailure.from(error)
+            }
+        }
+        searchTask = task
+        return task
     }
 
     private func submitSearch() {
@@ -1046,12 +1084,12 @@ struct RemoteDirectoryView: View {
         activeDownload = nil
     }
 
-    private func cancelPagination() {
+    private func cancelPagination(clearError: Bool = true) {
         paginationOperationToken = UUID()
         paginationTask?.cancel()
         paginationTask = nil
         isLoadingNextPage = false
-        nextPageError = nil
+        if clearError { nextPageError = nil }
     }
 
     private func cancelBrowsingTasks() {

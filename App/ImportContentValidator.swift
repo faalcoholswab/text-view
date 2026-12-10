@@ -29,6 +29,7 @@ extension FileImportError {
         case let archiveError as ArchiveOpenError:
             switch archiveError {
             case .encryptedArchive: return Self.drmProtectedEPUB
+            case .unreadableFile: return Self.couldNotCopy
             case .entryCountLimitExceeded, .totalUncompressedLimitExceeded, .pathByteLimitExceeded,
                  .pathComponentLimitExceeded, .indexNameByteLimitExceeded, .entryTooLarge, .compressionRatioExceeded:
                 return Self.epubLimitExceeded
@@ -322,6 +323,8 @@ struct ComicArchive: Sendable {
             switch error {
             case .encryptedArchive:
                 return FileImportError.encryptedArchive
+            case .unreadableFile:
+                return FileImportError.couldNotCopy
             case .unsupportedArchive, .unsupportedEntryExtraField, .unsupportedEntryType:
                 return FileImportError.unsupportedArchive
             case .entryCountLimitExceeded, .totalUncompressedLimitExceeded, .entryTooLarge, .compressionRatioExceeded,

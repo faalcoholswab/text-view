@@ -34,8 +34,9 @@ struct ShareInboxWriter: Sendable {
             guard let type else { throw Failure.unsupported }
             let suffix = type.preferredFilenameExtension
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { file, _ in
+                provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { file, error in
                     continuation.resume(with: Result {
+                        if let error { throw error }
                         guard let file else { throw Failure.unsupported }
                         // The provider deletes the temporary file when this callback returns.
                         try stageFile(file, suggested: suggested, preferredSuffix: suffix)
@@ -48,8 +49,9 @@ struct ShareInboxWriter: Sendable {
     @MainActor
     private func stageURL(from provider: NSItemProvider, type: UTType, suggested: String?) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, error in
                 continuation.resume(with: Result {
+                    if let error { throw error }
                     guard let url = item as? URL else { throw Failure.unsupported }
                     if url.isFileURL {
                         try stageFile(url, suggested: suggested, preferredSuffix: nil)

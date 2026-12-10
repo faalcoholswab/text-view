@@ -643,9 +643,10 @@ extension LibraryView {
         where allowed: (UUID?) -> Bool, pick: @escaping (UUID?) -> Void
     ) -> some View {
         if allowed(nil) { Button("서재 홈") { pick(nil) } }
+        let tree = folderTree
         ForEach(library.folders
             .filter { allowed($0.id) }
-            .map { FolderDestination(id: $0.id, path: folderTree.breadcrumb(for: $0.id).map(\.name).joined(separator: " / ")) }
+            .map { FolderDestination(id: $0.id, path: tree.breadcrumb(for: $0.id).map(\.name).joined(separator: " / ")) }
             .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }) { destination in
             Button(destination.path) { pick(destination.id) }
         }

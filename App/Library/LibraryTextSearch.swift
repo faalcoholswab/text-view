@@ -50,7 +50,9 @@ enum LibraryTextSearch {
                                 label: String(localized: "\(match.lineNumber)번째 줄"), snippet: match.snippet)
             }
         case .html:
-            if let data = SharedEcosystemStore.readRegularFile(url, maximumBytes: SharedInboxFormat.maximumWebBookmarkBytes),
+            if size <= UInt64(SharedInboxFormat.maximumWebBookmarkBytes),
+               let data = SharedEcosystemStore.readRegularFile(url, maximumBytes: SharedInboxFormat.maximumWebBookmarkBytes),
+               await SharedWebLinkOriginStore.matches(book.id, data: data),
                SharedInboxManifest.webBookmarkURL(in: data) != nil { return [] }
             let markup = try await HTMLBookDocument.decode(url, encodingOverride: encoding, beforeChunk: checkpoint)
             try await checkpoint()

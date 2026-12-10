@@ -183,7 +183,7 @@ private struct BackTapSettingsSection: View {
             .proUpgradeSheet($upgrade)
             Picker("감도", selection: $store.value.hardwareInput.backTapSensitivity) {
                 ForEach(BackTapSensitivity.allCases, id: \.self) { sensitivity in
-                    Text(sensitivity.koreanName).tag(sensitivity)
+                    Text(sensitivity.localizedName).tag(sensitivity)
                 }
             }
             .disabled(!available || !store.value.hardwareInput.backTapEnabled)
