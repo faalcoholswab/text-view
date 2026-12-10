@@ -59,6 +59,13 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(html.contains("<blockquote>\n<p>quoted <strong>text</strong>\nlazy line</p>\n<blockquote>\n<p>nested</p>"), html)
     }
 
+    func testBlockProbesPreserveSpaceAndTabRules() throws {
+        let html = try body("   ## Heading ### \t\n\n# Hash\t##\n\n#\tprose\n\n"
+            + "> Title\n> \t---\t\n\n  * * *\n\n*\t* *\n\nOrdinary prose\n---prose\n")
+        XCTAssertEqual(html, "<h2 id=\"heading\">Heading</h2>\n<h1 id=\"hash-\">Hash\t##</h1>\n<p>#\tprose</p>\n"
+            + "<blockquote>\n<h2 id=\"title\">Title</h2>\n</blockquote>\n<hr/>\n<p>*\t* *</p>\n<p>Ordinary prose\n---prose</p>\n")
+    }
+
     func testTextSearchChaptersKeepRenderedTextButOmitInlineImagePayloads() throws {
         let next = try MarkdownRenderer.chapterSource("""
         # First
@@ -126,6 +133,17 @@ final class MarkdownRendererTests: XCTestCase {
         let html = try body("**bold** *it* _under_ ***both*** ~~gone~~ `a < b` snake_case_word  \nnext\\\nlast")
         XCTAssertEqual(html, "<p><strong>bold</strong> <em>it</em> <em>under</em> <em><strong>both</strong></em> <del>gone</del> "
             + "<code>a &lt; b</code> snake_case_word<br/>\nnext<br/>\nlast</p>\n")
+    }
+
+    func testDenseEmphasisNestingAndWorkBudget() throws {
+        let dense = Array(repeating: "*x*", count: 110).joined(separator: " ")
+        let resolved = Array(repeating: "<em>x</em>", count: 110).joined(separator: " ")
+        let nested = "**a *b* c** [***d***](https://example.com) *left and right_"
+        XCTAssertEqual(try body("\(dense)\n\n\(nested)"), "<p>\(resolved)</p>\n"
+            + "<p><strong>a <em>b</em> c</strong> <a href=\"https://example.com\"><em><strong>d</strong></em></a>"
+            + " *left and right_</p>\n")
+        let exhausted = dense + " *x*"
+        XCTAssertEqual(try body(exhausted), "<p>\(exhausted)</p>\n")
     }
 
     func testReferenceLinksAutolinksAndInternalAnchors() throws {

@@ -19,6 +19,24 @@ final class TextDisplayTransformTests: XCTestCase {
         XCTAssertEqual(output.skippedInvalidRules, 0)
     }
 
+    func testIdentityCapturePreservesEveryUTF16CursorIncludingLayoutContext() {
+        let input = "한글🔥e\u{301}"
+        let offsets: [UInt64] = [11, 14, 17, 17, 21, 22]
+        let options = Transform.Options(replacementRules: [Rule(pattern: ".+", replacement: "$0", isRegex: true)])
+        for count in [4, offsets.count] {
+            let end = count == offsets.count ? 24 : offsets[count]
+            let source = TextDisplayWindow(
+                units: Array(input.utf16), offsets: offsets, beginsParagraph: true, firstByte: 11,
+                endByte: end, navigableCount: count
+            )
+            let output = source.applying(options)
+            XCTAssertEqual(output.units, Array(input.utf16))
+            XCTAssertEqual(output.offsets, offsets)
+            XCTAssertEqual(output.navigableCount, count)
+            XCTAssertEqual((0...count).map { output.sourceByte(atCursor: $0) }, Array(offsets.prefix(count)) + [end])
+        }
+    }
+
     func testMappedWindowKeepsNarrationAndDialogueAtTheirOriginalBytes() {
         let input = "가 \t\r\n“🔥”　\r\n끝"
         let source = TextDisplayWindow(
@@ -244,6 +262,37 @@ final class TextDisplayTransformTests: XCTestCase {
         let output = Transform.apply(to: "(+ 가", options: options)
         XCTAssertEqual(output.text, "! 가")
         XCTAssertEqual(output.skippedInvalidRules, 2)
+        XCTAssertEqual(output.appliedReplacementCount, 1)
+    }
+
+    func testRuleUTF16LimitsRejectOverlongSingleGraphemesAndAcceptCombiningTextAtTheLimits() {
+        let combining = "\u{301}"
+        let longPattern = "e" + String(repeating: combining, count: 800)
+        let longReplacement = "e" + String(repeating: combining, count: 1_600)
+        let rejected = [
+            Rule(pattern: longPattern, replacement: "!", isRegex: true),
+            Rule(pattern: "a", replacement: longReplacement, isRegex: true),
+        ]
+        XCTAssertThrowsError(try Transform.validate(rejected[0]).get()) { error in
+            XCTAssertEqual(error as? Transform.RuleValidationError, .patternUTF16TooLong(max: 800))
+        }
+        XCTAssertThrowsError(try Transform.validate(rejected[1]).get()) { error in
+            XCTAssertEqual(error as? Transform.RuleValidationError, .replacementTooLong(max: 1_600))
+        }
+        let rejectedOutput = Transform.apply(
+            to: longPattern + "a", options: .init(replacementRules: rejected)
+        )
+        XCTAssertEqual(Array(rejectedOutput.text.utf16), Array((longPattern + "a").utf16))
+        XCTAssertEqual(rejectedOutput.skippedInvalidRules, 2)
+        XCTAssertEqual(rejectedOutput.appliedReplacementCount, 0)
+
+        let pattern = String(repeating: "한\u{301}\u{302}\u{303}", count: 200)
+        let replacement = String(repeating: "🔥\u{301}\u{302}", count: 400)
+        let valid = Rule(pattern: pattern, replacement: replacement, isRegex: true)
+        if case .failure(let error) = Transform.validate(valid) { XCTFail("Rejected bounded rule: \(error)") }
+        let output = Transform.apply(to: pattern, options: .init(replacementRules: [valid]))
+        XCTAssertEqual(Array(output.text.utf16), Array(replacement.utf16))
+        XCTAssertEqual(output.skippedInvalidRules, 0)
         XCTAssertEqual(output.appliedReplacementCount, 1)
     }
 

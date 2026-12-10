@@ -8,9 +8,11 @@ public enum ReaderJumpDirection: Sendable, Equatable {
 public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Sendable {
     public static var browsingInterval: TimeInterval { 120 }
     public static var pageTurnLimit: Int { 3 }
+    public static var maxHistory: Int { 5 }
 
     public private(set) var location: Location?
     public private(set) var direction: ReaderJumpDirection = .back
+    public private(set) var history: [Location] = []
     private var lastJump: TimeInterval?
     private var pageTurns = 0
 
@@ -18,8 +20,14 @@ public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Senda
 
     public var isAvailable: Bool { location != nil }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.location == rhs.location && lhs.direction == rhs.direction
+            && lhs.lastJump == rhs.lastJump && lhs.pageTurns == rhs.pageTurns
+    }
+
     // Pass monotonic time, e.g. `ProcessInfo.systemUptime`.
     public mutating func willJump(from origin: Location, at time: TimeInterval) {
+        recordHistory(origin)
         let browsing = direction == .back && location != nil && lastJump.map {
             time >= $0 && time - $0 < Self.browsingInterval
         } == true
@@ -33,28 +41,52 @@ public struct ReaderJumpReturn<Location: Equatable & Sendable>: Equatable, Senda
 
     public mutating func didTurnPage(_ count: Int = 1) {
         guard location != nil, count > 0 else { return }
-        pageTurns += count
-        if pageTurns >= Self.pageTurnLimit {
-            clear()
+        if count >= Self.pageTurnLimit - pageTurns {
+            resetReturn()
+        } else {
+            pageTurns += count
         }
     }
 
     public mutating func take(current: Location) -> Location? {
         guard let target = location else { return nil }
         guard target != current else {
-            clear()
+            resetReturn()
             return nil
         }
-        location = current
-        direction = direction == .back ? .forward : .back
-        lastJump = nil
-        pageTurns = 0
+        resetReturn(to: current, direction: direction == .back ? .forward : .back)
         return target
     }
 
+    public mutating func takeHistory(at index: Int, current: Location) -> Location? {
+        guard history.indices.contains(index) else { return nil }
+        let target = history[index]
+        guard target != current else { return nil }
+        recordHistory(current)
+        resetReturn(to: current, direction: .forward)
+        return target
+    }
+
+    public mutating func clearHistory() {
+        history.removeAll()
+    }
+
     public mutating func clear() {
-        location = nil
-        direction = .back
+        resetReturn()
+        clearHistory()
+    }
+
+    private mutating func recordHistory(_ origin: Location) {
+        history.removeAll { $0 == origin }
+        history.insert(origin, at: 0)
+        if history.count > Self.maxHistory {
+            history.removeLast()
+        }
+    }
+
+    private mutating func resetReturn(to location: Location? = nil, direction: ReaderJumpDirection = .back) {
+        self.location = location
+        self.direction = direction
         lastJump = nil
         pageTurns = 0
     }

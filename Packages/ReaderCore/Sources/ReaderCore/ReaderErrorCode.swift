@@ -70,19 +70,5 @@ public enum ReaderErrorCode: String, Codable, CaseIterable, Sendable, Hashable {
         }
     }
 
-    public var isPermanentInboxRejection: Bool {
-        switch self {
-        case .importUnsupported, .importUnknownType, .importFolderUnsupported, .importEmptyFile, .importUnsupportedArchive,
-             .importComicWithoutImages, .importComicImagesUnreadable, .importDamagedArchive, .importArchiveLimitExceeded,
-             .importEncryptedArchive, .importComicPageTooLarge, .importDamagedPDF, .importPasswordProtectedPDF, .importEmptyPDF,
-             .importDamagedEPUB, .importDRMProtectedEPUB, .importEPUBLimitExceeded, .importHTMLTooLarge, .importDamagedDocument,
-             .importDRMProtectedDocument, .importMarkdownTooLarge, .importDocumentLimitExceeded, .importUnsupportedDocument,
-             .importFormatMismatch:
-            return true
-        default:
-            return false
-        }
-    }
-
     public var isCancellation: Bool { self == .cancelled }
 }

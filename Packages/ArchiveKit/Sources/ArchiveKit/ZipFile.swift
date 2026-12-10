@@ -62,6 +62,7 @@ final class ZipFile: RandomAccessByteSource {
 struct ZipInput: Sendable {
     private let source: any RandomAccessByteSource
     let byteCount: UInt64
+    var isRemote: Bool { source is RemoteRandomAccessByteSource }
 
     init(_ source: any RandomAccessByteSource) {
         self.source = source

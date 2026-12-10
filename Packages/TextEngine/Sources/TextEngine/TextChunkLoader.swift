@@ -180,19 +180,25 @@ public actor FileTextChunkLoader {
 
     // A bounded CP949 seek may guess the pairing phase until a byte below 0x41.
     public func chunk(at offset: UInt64) throws -> TextChunk {
+        try chunk(at: offset, includeLineStarts: true)
+    }
+
+    func chunk(at offset: UInt64, includeLineStarts: Bool) throws -> TextChunk {
         try requireOpen()
-        guard !contentRange.isEmpty else { return try forward(from: (contentRange.lowerBound, true)).chunk }
+        guard !contentRange.isEmpty else {
+            return try forward(from: (contentRange.lowerBound, true), includeLineStarts: includeLineStarts).chunk
+        }
         let requested = min(max(offset, contentRange.lowerBound), fileSize - 1)
-        return try forward(from: alignedBoundary(atOrBefore: requested)).chunk
+        return try forward(from: alignedBoundary(atOrBefore: requested), includeLineStarts: includeLineStarts).chunk
     }
 
     public func chunk(after chunk: TextChunk) throws -> TextChunk? {
         try self.chunk(after: chunk, mappingOffsets: false)?.chunk
     }
 
-    func chunk(after chunk: TextChunk, mappingOffsets: Bool) throws -> ChunkRead? {
+    func chunk(after chunk: TextChunk, mappingOffsets: Bool, includeLineStarts: Bool = true) throws -> ChunkRead? {
         guard let boundary = try nextBoundary(after: chunk) else { return nil }
-        let read = try forward(from: boundary, mappingOffsets: mappingOffsets)
+        let read = try forward(from: boundary, mappingOffsets: mappingOffsets, includeLineStarts: includeLineStarts)
         return (read.chunk, read.offsets)
     }
 
@@ -225,7 +231,9 @@ public actor FileTextChunkLoader {
         try read(at: 0, count: detection.bomLength)
     }
 
-    func chunkWithSourceBytes(after chunk: TextChunk?) throws -> (chunk: TextChunk, sourceBytes: ArraySlice<UInt8>)? {
+    func chunkWithSourceBytes(
+        after chunk: TextChunk?, includeLineStarts: Bool = true
+    ) throws -> (chunk: TextChunk, sourceBytes: ArraySlice<UInt8>)? {
         let boundary: Boundary?
         if let chunk {
             boundary = try nextBoundary(after: chunk)
@@ -234,7 +242,7 @@ public actor FileTextChunkLoader {
             boundary = (contentRange.lowerBound, true)
         }
         guard let boundary, boundary.offset < fileSize else { return nil }
-        let read = try forward(from: boundary, includingSourceBytes: true)
+        let read = try forward(from: boundary, includingSourceBytes: true, includeLineStarts: includeLineStarts)
         return (read.chunk, read.sourceBytes)
     }
 
@@ -284,6 +292,57 @@ public actor FileTextChunkLoader {
         return try decoded(bytes[...], in: range, key: key)
     }
 
+    func preservedBreakBefore(_ end: UInt64) throws -> Bool {
+        try requireOpen()
+        let start = contentRange.lowerBound
+        guard end >= start, end <= fileSize else { throw TextLoadingError.readFailed }
+        guard end > start else { return true }
+        let width: Int
+        switch encoding {
+        case .utf8, .windows1252: width = 1
+        case .utf16LE, .utf16BE: width = 2
+        case .utf32LE, .utf32BE: width = 4
+        case .cp949, .shiftJIS, .eucJP, .gb18030, .big5: width = 0
+        }
+        let distance = end - start
+        let canProbe = width > 0 && distance.isMultiple(of: UInt64(width))
+        let previous: UInt32
+        if canProbe {
+            let count = encoding == .utf8 ? Int(min(distance, 3)) : width
+            previous = try paragraphProbeUnit(at: end - UInt64(count), count: count)
+        } else {
+            guard let last = try chunk(endingAt: end)?.text.utf16.last else { return true }
+            previous = UInt32(last)
+        }
+        switch previous {
+        case 0x0A, 0x2029: return true
+        case 0x0D:
+            if canProbe, fileSize - end >= UInt64(width) {
+                return try paragraphProbeUnit(at: end, count: width) != 0x0A
+            }
+            return try chunk(startingAt: end)?.text.utf16.first != 0x0A
+        default: return false
+        }
+    }
+
+    private func paragraphProbeUnit(at offset: UInt64, count: Int) throws -> UInt32 {
+        let bytes = try read(at: offset, count: count)
+        switch encoding {
+        case .utf8:
+            if count == 3, bytes[0] == 0xE2, bytes[1] == 0x80, bytes[2] == 0xA9 { return 0x2029 }
+            return UInt32(bytes[count - 1])
+        case .windows1252:
+            return UInt32(bytes[0])
+        case .utf16LE, .utf16BE:
+            return UInt32(TextBoundaries.utf16Unit(bytes, at: 0, littleEndian: encoding == .utf16LE))
+        case .utf32LE, .utf32BE:
+            let unit = bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+            return encoding == .utf32LE ? UInt32(littleEndian: unit) : UInt32(bigEndian: unit)
+        default:
+            preconditionFailure("Expected a directly readable encoding")
+        }
+    }
+
     public func setEncodingOverride(_ kind: TextEncodingKind?) throws {
         let handle = try requireOpen()
         detection = try Self.probe(handle, size: fileSize, encodingOverride: kind)
@@ -312,7 +371,8 @@ public actor FileTextChunkLoader {
     }
 
     private func forward(
-        from boundary: Boundary, mappingOffsets: Bool = false, includingSourceBytes: Bool = false
+        from boundary: Boundary, mappingOffsets: Bool = false, includingSourceBytes: Bool = false,
+        includeLineStarts: Bool = true
     ) throws -> ForwardRead {
         let start = boundary.offset
         let key = includingSourceBytes ? nil : cacheKey(.forward(start: start, chunkSize: chunkSize))
@@ -340,7 +400,7 @@ public actor FileTextChunkLoader {
         let isProven = encoding.hasLegacyMultibyteUnits && (boundary.isProven
             || payload.contains { TextBoundaries.isLegacySeekAnchor($0, encoding: encoding) })
         let chunk = try decoded(
-            payload, in: range, key: key, legacyEndProof: isProven ? snapshotID : nil,
+            payload, in: range, key: key, includeLineStarts: includeLineStarts, legacyEndProof: isProven ? snapshotID : nil,
             needsStartAlignment: encoding == .cp949 && !boundary.isProven
         )
         if isProven { recordCheckpoint(range.upperBound) }
@@ -348,12 +408,14 @@ public actor FileTextChunkLoader {
     }
 
     private func decoded(
-        _ bytes: ArraySlice<UInt8>, in range: Range<UInt64>, key: TextChunkCache.Key?,
+        _ bytes: ArraySlice<UInt8>, in range: Range<UInt64>, key: TextChunkCache.Key?, includeLineStarts: Bool = true,
         legacyEndProof: UUID? = nil, needsStartAlignment: Bool = false
     ) throws -> TextChunk {
         try Task.checkCancellation()
         let text = try TextDecoder.decode(bytes, as: encoding)
-        let lineStarts = TextLineStart.collect(in: bytes, decoded: text, encoding: encoding, startingAt: range.lowerBound)
+        let lineStarts = includeLineStarts || key != nil
+            ? TextLineStart.collect(in: bytes, decoded: text, encoding: encoding, startingAt: range.lowerBound)
+            : []
         try Task.checkCancellation()
         let chunk = TextChunk(
             byteRange: range, text: text, encoding: encoding, lineStarts: lineStarts,

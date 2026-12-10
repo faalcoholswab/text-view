@@ -58,4 +58,20 @@ final class TextReflowTests: XCTestCase {
         XCTAssertEqual(offsets, [3, 3, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 23, 24])
         XCTAssertEqual(displayedUnits.count, offsets.count)
     }
+
+    func testJoinOmitsSpaceBetweenUnspacedCJKScalarsButKeepsHangulAndLatinSpaces() {
+        func joined(_ source: String) -> String {
+            var units = Array(source.utf16)
+            var offsets = units.indices.map(UInt64.init)
+            TextReflow.apply(.removeBreaks, units: &units, byteOffsets: &offsets)
+            XCTAssertEqual(units.count, offsets.count)
+            return String(decoding: units, as: UTF16.self)
+        }
+        XCTAssertEqual(joined("漢字\n世界"), "漢字世界")
+        XCTAssertEqual(joined("ひらがな、\nカタカナ"), "ひらがな、カタカナ")
+        XCTAssertEqual(joined("𠀀\n𠀁"), "𠀀𠀁")
+        XCTAssertEqual(joined("안녕\n하세요"), "안녕 하세요")
+        XCTAssertEqual(joined("hello\nworld"), "hello world")
+        XCTAssertEqual(joined("漢字\nword"), "漢字 word")
+    }
 }

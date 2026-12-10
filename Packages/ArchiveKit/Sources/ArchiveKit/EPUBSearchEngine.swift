@@ -20,13 +20,24 @@ public enum EPUBSearchEngine {
     public static let defaultMaxResults = 500
     static let snippetContext = 40
 
+    struct PreparedChapter: Sendable {
+        let text: String
+        let foldedText: String
+
+        init(_ plainText: String) throws {
+            let text = try EPUBSearchEngine.cancellablyNormalized(plainText)
+            self.text = text
+            foldedText = try EPUBSearchEngine.folded(text)
+        }
+    }
+
     public static func search(
         _ query: String, in package: EPUBPackage, maxResults: Int = defaultMaxResults
     ) throws -> [EPUBSearchResult] {
         try search(
             query, chapterCount: package.chapters.count,
             chapterTitle: { package.chapters[$0].title ?? "\($0 + 1)장" },
-            chapterText: { try package.chapterText(at: $0) },
+            preparedChapter: { try package.preparedSearchChapter(at: $0) },
             maxResults: maxResults
         )
     }
@@ -38,7 +49,9 @@ public enum EPUBSearchEngine {
         try await search(
             query, chapterCount: package.chapters.count,
             chapterTitle: { package.chapters[$0].title ?? "\($0 + 1)장" },
-            chapterText: { try package.chapterText(at: $0) },
+            preparedChapter: { index in
+                try drainingAutoreleasePool { try package.preparedSearchChapter(at: index) }
+            },
             maxResults: maxResults, beforeChapter: beforeChapter
         )
     }
@@ -47,12 +60,20 @@ public enum EPUBSearchEngine {
         _ query: String, chapterCount: Int, chapterTitle: (Int) -> String,
         chapterText: (Int) throws -> String, maxResults: Int = defaultMaxResults
     ) throws -> [EPUBSearchResult] {
+        try search(query, chapterCount: chapterCount, chapterTitle: chapterTitle,
+                   preparedChapter: { try PreparedChapter(chapterText($0)) }, maxResults: maxResults)
+    }
+
+    private static func search(
+        _ query: String, chapterCount: Int, chapterTitle: (Int) -> String,
+        preparedChapter: (Int) throws -> PreparedChapter, maxResults: Int
+    ) throws -> [EPUBSearchResult] {
         let needle = try folded(needleText(query))
         guard !needle.isEmpty, maxResults > 0 else { return [] }
         var results: [EPUBSearchResult] = []
         for chapter in 0..<max(0, chapterCount) {
             try scanChapter(chapter, for: needle, into: &results, limit: maxResults,
-                            chapterTitle: chapterTitle, chapterText: chapterText)
+                            chapterTitle: chapterTitle, preparedChapter: preparedChapter)
             if results.count == maxResults { break }
         }
         try Task.checkCancellation()
@@ -64,15 +85,27 @@ public enum EPUBSearchEngine {
         chapterText: (Int) async throws -> String, maxResults: Int,
         beforeChapter: (Int) async throws -> Void
     ) async throws -> [EPUBSearchResult] {
+        try await search(query, chapterCount: chapterCount, chapterTitle: chapterTitle, preparedChapter: {
+            let text = try await chapterText($0)
+            try Task.checkCancellation()
+            return try drainingAutoreleasePool { try PreparedChapter(text) }
+        }, maxResults: maxResults, beforeChapter: beforeChapter)
+    }
+
+    private static func search(
+        _ query: String, chapterCount: Int, chapterTitle: (Int) -> String,
+        preparedChapter: (Int) async throws -> PreparedChapter, maxResults: Int,
+        beforeChapter: (Int) async throws -> Void
+    ) async throws -> [EPUBSearchResult] {
         let needle = try folded(needleText(query))
         guard !needle.isEmpty, maxResults > 0 else { return [] }
         var results: [EPUBSearchResult] = []
         for chapter in 0..<max(0, chapterCount) {
             try Task.checkCancellation()
             try await beforeChapter(chapter)
-            let text = try await chapterText(chapter)
+            let prepared = try await preparedChapter(chapter)
             try scanChapter(chapter, for: needle, into: &results, limit: maxResults,
-                            chapterTitle: chapterTitle, chapterText: { _ in text })
+                            chapterTitle: chapterTitle, preparedChapter: { _ in prepared })
             if results.count == maxResults { break }
         }
         try Task.checkCancellation()
@@ -91,8 +124,8 @@ public enum EPUBSearchEngine {
             try await beforeChapter(index)
             guard let chapter = try await source.next() else { break }
             try scanChapter(index, for: needle, into: &results, limit: maxResults,
-                            chapterTitle: { _ in chapter.title }, chapterText: { _ in
-                try EPUBTextExtractor.plainText(fromMarkup: chapter.body, maxCharacters: .max)
+                            chapterTitle: { _ in chapter.title }, preparedChapter: { _ in
+                try PreparedChapter(EPUBTextExtractor.plainText(fromMarkup: chapter.body, maxCharacters: .max))
             })
             index += 1
         }
@@ -102,14 +135,15 @@ public enum EPUBSearchEngine {
 
     private static func scanChapter(
         _ chapter: Int, for needle: String, into results: inout [EPUBSearchResult], limit: Int,
-        chapterTitle: (Int) -> String, chapterText: (Int) throws -> String
+        chapterTitle: (Int) -> String, preparedChapter: (Int) throws -> PreparedChapter
     ) throws {
         try Task.checkCancellation()
         // Drain Foundation's temporary text bridges at the end of each chapter.
         try drainingAutoreleasePool {
-            let text = try cancellablyNormalized(try chapterText(chapter))
+            let prepared = try preparedChapter(chapter)
+            let text = prepared.text
             let source = text as NSString
-            let haystack = try folded(text) as NSString
+            let haystack = prepared.foldedText as NSString
             try Task.checkCancellation()
             var title: String?
             var occurrence = 0

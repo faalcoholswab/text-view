@@ -45,6 +45,7 @@ public struct ProAccessState: Sendable, Hashable {
     public private(set) var cachedAccess: CachedAccess?
     public private(set) var now: Date
     private var subscriptionStatusesAreStale = false
+    private var subscriptionStatusesVerifiedAt: Date?
 
     public init(
         runtime: RuntimeMode = .undetermined, freePreviewRequested: Bool = false, cachedAccess: CachedAccess? = nil,
@@ -91,6 +92,7 @@ public struct ProAccessState: Sendable, Hashable {
                 phase = .idle
                 inputs = nil
                 subscriptionStatusesAreStale = false
+                subscriptionStatusesVerifiedAt = nil
             }
         case let .freePreviewChanged(enabled):
             freePreviewRequested = enabled
@@ -102,6 +104,7 @@ public struct ProAccessState: Sendable, Hashable {
         case let .entitlementsLoaded(newInputs, date):
             guard runtime.isEnforced else { return }
             subscriptionStatusesAreStale = newInputs.subscriptionStatusLookupFailed
+            subscriptionStatusesVerifiedAt = newInputs.subscriptionStatusLookupFailed ? nil : max(now, date)
             var merged = newInputs
             if newInputs.subscriptionStatusLookupFailed, let previous = inputs {
                 merged.subscriptionStatuses = previous.subscriptionStatuses
@@ -130,6 +133,7 @@ public struct ProAccessState: Sendable, Hashable {
         case let .loadFailed(date):
             guard runtime.isEnforced else { return }
             subscriptionStatusesAreStale = true
+            subscriptionStatusesVerifiedAt = nil
             phase = inputs == nil ? .failed : .loaded
             now = max(now, date)
         case let .clockAdvanced(date):
@@ -184,7 +188,8 @@ public struct ProAccessState: Sendable, Hashable {
     }
 
     private func resolve(_ inputs: EntitlementInputs) -> EntitlementStatus {
-        EntitlementResolver.resolve(inputs, now: now, subscriptionStatusesAreStale: subscriptionStatusesAreStale)
+        let stale = subscriptionStatusesAreStale || (subscriptionStatusesVerifiedAt.map { now > $0 } ?? false)
+        return EntitlementResolver.resolve(inputs, now: now, subscriptionStatusesAreStale: stale)
     }
 
     private func isDefinitive(_ inputs: EntitlementInputs) -> Bool {
@@ -240,7 +245,7 @@ public struct ProAccessState: Sendable, Hashable {
         if hasTemporaryAccess, let expiry = cachedAccess?.validUntil { dates.append(expiry) }
         if runtime.isEnforced, let inputs {
             if let date = EntitlementResolver.nextReevaluationDate(inputs, now: now) { dates.append(date) }
-            if subscriptionStatusesAreStale, let date = cacheToPersist?.validUntil, date > now { dates.append(date) }
+            if let date = cacheToPersist?.validUntil, date > now { dates.append(date) }
         }
         return dates.min()
     }

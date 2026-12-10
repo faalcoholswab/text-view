@@ -186,8 +186,97 @@ final class ProAccessStateTests: XCTestCase {
         state.apply(.entitlementsLoaded(billingRetryInputs(), at: deadline + day))
         XCTAssertTrue(state.isProActive, "a fresh verified status still grants while StoreKit reports billing retry")
         XCTAssertEqual(state.cacheToPersist, cache, "a fresh read does not move the deadline either")
+        state.apply(.clockAdvanced(deadline + day + 1))
+        XCTAssertEqual(state.status, .free(.expired(deadline)))
         state.apply(.loadFailed(at: deadline + 2 * day))
         XCTAssertFalse(state.isProActive)
+    }
+
+    func testRefreshAfterTheBillingRetryDeadlineExpiresOnceClockAdvancesWithoutFreshConfirmation() throws {
+        let deadline = now + 59 * day
+        var state = run([.enforcementEstablished(billingRetryInputs(), at: now)])
+        let fire = try XCTUnwrap(state.nextReevaluationDate)
+        XCTAssertEqual(fire, deadline)
+
+        state.apply(.clockAdvanced(fire + 1))
+        XCTAssertEqual(state.status, .free(.expired(deadline)))
+        state.apply(.loadingStarted)
+        state.apply(.entitlementsLoaded(billingRetryInputs(), at: fire + 1))
+        XCTAssertTrue(state.isProActive)
+        XCTAssertNil(state.nextReevaluationDate)
+        state.apply(.clockAdvanced(fire + 2))
+        XCTAssertEqual(state.status, .free(.expired(deadline)))
+        XCTAssertFalse(state.isProActive)
+    }
+
+    func testBillingRetryReceivedOnceExpiresAtItsDeadlineWithoutAFailedLookup() {
+        let deadline = now + 59 * day
+        var state = run([.runtimeResolved(.enforced), .entitlementsLoaded(billingRetryInputs(), at: now)])
+        XCTAssertTrue(state.isProActive)
+        XCTAssertEqual(state.nextReevaluationDate, deadline)
+
+        state.apply(.clockAdvanced(deadline - 1))
+        XCTAssertTrue(state.isProActive)
+        XCTAssertEqual(state.nextReevaluationDate, deadline)
+
+        state.apply(.clockAdvanced(deadline))
+        XCTAssertEqual(state.status, .free(.expired(deadline)))
+        XCTAssertFalse(state.isProActive)
+        XCTAssertNil(state.nextReevaluationDate)
+        XCTAssertFalse(ProAccessState.reduce(state, .clockAdvanced(deadline + day)).isProActive)
+    }
+
+    func testRetainedAndRelaunchedStatesWithoutFreshEvidenceAgreeAfterTheBillingRetryDeadline() {
+        let deadline = now + 59 * day
+        let hour: TimeInterval = 3_600
+        let retry = billingRetryInputs()
+        var revoked = retry.subscriptionStatuses[0].transaction
+        revoked.revocationDate = now
+        let failed = EntitlementInputs(subscriptionStatusLookupFailed: true)
+        let retryCache = CachedAccess(isPro: true, validUntil: deadline, product: .annual)
+        let steps: [(name: String, event: (Date) -> ProAccessEvent)] = [
+            ("fresh", { .entitlementsLoaded(retry, at: $0) }),
+            ("failedLookup", { .entitlementsLoaded(failed, at: $0) }),
+            ("loadFailed", { .loadFailed(at: $0) }),
+            ("clock", { .clockAdvanced($0) }),
+            ("cacheRestore", { _ in .cacheRestored(retryCache) }),
+            ("revoke", { _ in .transactionRevoked(revoked) }),
+        ]
+        func persisting(_ state: ProAccessState, _ event: ProAccessEvent) -> ProAccessState {
+            var next = ProAccessState.reduce(state, event)
+            if let cache = next.cacheToPersist, cache != next.cachedAccess { next.apply(.cacheRestored(cache)) }
+            return next
+        }
+        var sequences: [[Int]] = []
+        var frontier: [[Int]] = [[]]
+        for _ in 1...4 {
+            frontier = frontier.flatMap { prefix in steps.indices.map { prefix + [$0] } }
+            sequences += frontier
+        }
+        for start in [now, deadline - 4 * hour, deadline + day] {
+            for sequence in sequences {
+                var retained = ProAccessState(runtime: .enforced, now: start)
+                var last = start
+                for (offset, index) in sequence.enumerated() {
+                    last = start + Double(offset) * hour
+                    retained = persisting(retained, steps[index].event(last))
+                }
+                for final in [deadline, deadline + 2 * day] where final > last {
+                    let label = "\(sequence.map { steps[$0].name }) from \(start) checked at \(final)"
+                    let advanced = persisting(retained, .clockAdvanced(final))
+                    let relaunched = ProAccessState(runtime: .enforced, cachedAccess: advanced.cachedAccess, now: final)
+                    XCTAssertFalse(advanced.isProActive, label)
+                    XCTAssertEqual(advanced.isProActive, relaunched.isProActive, label)
+                    let trailingEvents: [ProAccessEvent] = [
+                        .loadFailed(at: final), .entitlementsLoaded(failed, at: final),
+                    ]
+                    for trailing in trailingEvents {
+                        XCTAssertFalse(persisting(advanced, trailing).isProActive, label)
+                        XCTAssertFalse(persisting(relaunched, trailing).isProActive, label)
+                    }
+                }
+            }
+        }
     }
 
     func testVerifiedRenewalReplacesBillingRetryCacheEvenWhenStatusRefreshFails() throws {

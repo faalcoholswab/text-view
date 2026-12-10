@@ -257,7 +257,7 @@ private struct DOCXConverter {
 
     private mutating func chapterPlan(_ body: MarkupElement) throws -> ([Block], [Int?], [Range<Int>]) {
         var blocks: [Block] = []
-        collectBlocks(body, depth: 0, into: &blocks)
+        collectBlocks(body, into: &blocks)
         guard !blocks.isEmpty else { throw ConvertedBookError.empty }
         let levels = blocks.map { block -> Int? in
             if case let .paragraph(_, info) = block { return info.headingLevel }
@@ -347,22 +347,35 @@ private struct DOCXConverter {
         return (title, authors, language)
     }
 
-    private mutating func collectBlocks(_ container: MarkupElement, depth: Int, into blocks: inout [Block]) {
-        guard depth < limits.maxDepth else { return }
-        for element in container.childElements {
+    private func collectBlocks(_ container: MarkupElement, into blocks: inout [Block]) {
+        Self.forEachUnwrappedChild(of: container, remainingDepth: limits.maxDepth) { element in
             switch element.localName {
             case "p":
                 let info = paragraphInfo(element, ordinal: blocks.count)
-                guard info.headingLevel != nil || info.list != nil || hasContent(element, depth: 0) else { continue }
+                guard info.headingLevel != nil || info.list != nil || hasContent(element, depth: 0) else { return }
                 blocks.append(.paragraph(element, info))
             case "tbl":
                 blocks.append(.table(element))
-            case "sdt":
-                if let content = element.firstChild("sdtcontent") { collectBlocks(content, depth: depth + 1, into: &blocks) }
-            case "customxml", "ins", "smarttag":
-                collectBlocks(element, depth: depth + 1, into: &blocks)
             default:
-                continue
+                break
+            }
+        }
+    }
+
+    private static func forEachUnwrappedChild(
+        of container: MarkupElement, remainingDepth: Int, _ visit: (MarkupElement) -> Void
+    ) {
+        guard remainingDepth > 0 else { return }
+        for case let .element(element) in container.children {
+            switch element.localName {
+            case "sdt":
+                if let content = element.firstChild("sdtcontent") {
+                    forEachUnwrappedChild(of: content, remainingDepth: remainingDepth - 1, visit)
+                }
+            case "sdtcontent", "customxml", "ins", "smarttag", "moveto":
+                forEachUnwrappedChild(of: element, remainingDepth: remainingDepth - 1, visit)
+            default:
+                visit(element)
             }
         }
     }
@@ -414,7 +427,7 @@ private struct DOCXConverter {
             switch child.localName {
             case "t": if child.textContent.contains(where: { !$0.isWhitespace }) { return true }
             case "drawing", "pict", "object": return true
-            case "del", "ppr", "rpr", "instrtext": continue
+            case "del", "movefrom", "ppr", "rpr", "instrtext": continue
             default: if hasContent(child, depth: depth + 1) { return true }
             }
         }
@@ -482,19 +495,21 @@ private struct DOCXConverter {
 
     private mutating func renderTable(_ table: MarkupElement, depth: Int, into html: inout String) {
         guard depth < 16 else { return }
+        let maxDepth = limits.maxDepth
         html += "<table>"
-        for row in table.childElements where row.localName == "tr" {
+        Self.forEachUnwrappedChild(of: table, remainingDepth: maxDepth) { row in
+            guard row.localName == "tr" else { return }
             html += "<tr>"
-            for cell in row.childElements where cell.localName == "tc" || cell.localName == "sdt" {
-                let cellElement = cell.localName == "sdt" ? (cell.firstChild("sdtcontent")?.firstChild("tc") ?? cell) : cell
-                let properties = cellElement.firstChild("tcpr")
+            Self.forEachUnwrappedChild(of: row, remainingDepth: maxDepth) { cell in
+                guard cell.localName == "tc" else { return }
+                let properties = cell.firstChild("tcpr")
                 let span = properties?.firstChild("gridspan")?.attribute("val").flatMap { Int($0) } ?? 1
                 html += span > 1 && span <= 1_000 ? "<td colspan=\"\(span)\">" : "<td>"
-                for child in cellElement.childElements {
+                Self.forEachUnwrappedChild(of: cell, remainingDepth: maxDepth) { child in
                     switch child.localName {
                     case "p": renderParagraph(child, info: Paragraph(headingLevel: nil, list: nil, anchor: nil), into: &html)
                     case "tbl": renderTable(child, depth: depth + 1, into: &html)
-                    default: continue
+                    default: break
                     }
                 }
                 html += "</td>"
@@ -522,7 +537,7 @@ private struct DOCXConverter {
         for child in container.childElements {
             switch child.localName {
             case "r":
-                renderRun(child, field: &field, into: &html)
+                renderRun(child, depth: depth, field: &field, into: &html)
             case "hyperlink":
                 if let href = hyperlinkHref(child) {
                     html += "<a href=\"\(XHTMLText.escape(href))\">"
@@ -535,7 +550,7 @@ private struct DOCXConverter {
                 if let name = ConvertedHTMLSerializer.identifier(child.attribute("name")), name != "_GoBack" {
                     html += "<a id=\"\(XHTMLText.escape(name))\"></a>"
                 }
-            case "ins", "smarttag", "customxml", "fldsimple", "dir", "bdo":
+            case "ins", "moveto", "smarttag", "customxml", "fldsimple", "dir", "bdo":
                 renderInline(child, depth: depth + 1, field: &field, into: &html)
             case "sdt":
                 if let content = child.firstChild("sdtcontent") { renderInline(content, depth: depth + 1, field: &field, into: &html) }
@@ -545,7 +560,7 @@ private struct DOCXConverter {
         }
     }
 
-    private mutating func renderRun(_ run: MarkupElement, field: inout FieldState, into html: inout String) {
+    private mutating func renderRun(_ run: MarkupElement, depth: Int, field: inout FieldState, into html: inout String) {
         let format = Self.format(run.firstChild("rpr"))
         var text = ""
         func flushText() {
@@ -574,6 +589,16 @@ private struct DOCXConverter {
             case "br", "cr":
                 flushText()
                 if child.attribute("type") != "page", child.attribute("type") != "column" { html += "<br/>" }
+            case "ruby":
+                guard field.hidesCode == 0, let base = child.firstChild("rubybase") else { continue }
+                flushText()
+                html += "<ruby>"
+                renderInline(base, depth: depth + 1, into: &html)
+                html += "<rt>"
+                if let reading = child.firstChild("rt") {
+                    renderInline(reading, depth: depth + 1, into: &html)
+                }
+                html += "</rt></ruby>"
             case "drawing", "pict", "object":
                 flushText()
                 for tag in imageTags(child) { html += tag }

@@ -171,8 +171,10 @@ struct MDInlineParser {
     func parse(_ text: String) -> [MDInline] {
         var scanner = InlineScanner(parser: self, scalars: Array(text.unicodeScalars))
         guard scanner.scan() else { return [.text(text)] }
-        let result = Self.resolveEmphasis(scanner.pieces[...], budget: &scanner.budget)
-        return scanner.budget.exhausted ? [.text(text)] : Self.inlines(result[...])
+        guard let result = Self.resolveEmphasis(scanner.pieces[...], budget: &scanner.budget), !scanner.budget.exhausted else {
+            return [.text(text)]
+        }
+        return Self.inlines(result[...])
     }
 
     private struct InlineScanner {
@@ -380,7 +382,7 @@ struct MDInlineParser {
             pieces.append(.inline(.text("]")))
             return index + 1
         }
-        let resolved = Self.resolveEmphasis(pieces[(opener + 1)...], budget: &budget)
+        guard let resolved = Self.resolveEmphasis(pieces[(opener + 1)...], budget: &budget) else { return end }
         let depth = 1 + (resolved.lazy.map(\.depth).max() ?? 0)
         guard !budget.exhausted, budget.wrap(depth: depth) else { return end }
         let children = Self.inlines(resolved[...])
@@ -559,54 +561,51 @@ struct MDInlineParser {
             || CharacterSet.symbols.contains(scalar)
     }
 
-    private static func resolveEmphasis(_ input: ArraySlice<Piece>, budget: inout InlineBudget) -> [Piece] {
-        var items = Array(input)
-        var closerIndex = 0
-        while closerIndex < items.count {
-            guard case let .delimiter(closer) = items[closerIndex], closer.canClose else {
-                closerIndex += 1
-                continue
-            }
-            var openerIndex: Int?
-            var search = closerIndex - 1
-            while search >= 0 {
-                guard budget.emphasisWork > 0 else { budget.exhausted = true; return items }
-                budget.emphasisWork -= 1
-                if case let .delimiter(opener) = items[search], opener.character == closer.character, opener.canOpen {
-                    if closer.character == "~" {
-                        if opener.count == closer.count { openerIndex = search; break }
-                    } else {
-                        let ruleOfThree = (opener.canClose || closer.canOpen) && (opener.count + closer.count) % 3 == 0
-                            && !(opener.count % 3 == 0 && closer.count % 3 == 0)
-                        if !ruleOfThree { openerIndex = search; break }
+    private static func resolveEmphasis(_ input: ArraySlice<Piece>, budget: inout InlineBudget) -> [Piece]? {
+        var processed: [Piece] = []
+        processed.reserveCapacity(input.count)
+        scan: for index in input.indices {
+            var piece = input[index]
+            while case let .delimiter(closer) = piece, closer.canClose {
+                var openerIndex: Int?
+                var search = processed.count - 1
+                while search >= 0 {
+                    guard budget.emphasisWork > 0 else { budget.exhausted = true; return nil }
+                    budget.emphasisWork -= 1
+                    if case let .delimiter(opener) = processed[search], opener.character == closer.character, opener.canOpen {
+                        if closer.character == "~" {
+                            if opener.count == closer.count { openerIndex = search; break }
+                        } else {
+                            let ruleOfThree = (opener.canClose || closer.canOpen) && (opener.count + closer.count) % 3 == 0
+                                && !(opener.count % 3 == 0 && closer.count % 3 == 0)
+                            if !ruleOfThree { openerIndex = search; break }
+                        }
                     }
+                    search -= 1
                 }
-                search -= 1
+                guard let openerIndex, case var .delimiter(opener) = processed[openerIndex] else { break }
+                var remaining = closer
+                let used = closer.character == "~" ? closer.count : (opener.count >= 2 && closer.count >= 2 ? 2 : 1)
+                let range = (openerIndex + 1)..<processed.count
+                // The work budget still includes the closer and the unprocessed suffix.
+                let cost = processed.count - openerIndex + (input.endIndex - index)
+                guard budget.emphasisWork >= cost else { budget.exhausted = true; return nil }
+                budget.emphasisWork -= cost
+                let depth = 1 + (processed[range].lazy.map(\.depth).max() ?? 0)
+                guard budget.wrap(depth: depth) else { return nil }
+                let inner = inlines(processed[range])
+                let node: MDInline = closer.character == "~" ? .strike(inner) : (used == 2 ? .strong(inner) : .emphasis(inner))
+                opener.count -= used
+                remaining.count -= used
+                processed.removeSubrange(openerIndex...)
+                if opener.count > 0 { processed.append(.delimiter(opener)) }
+                processed.append(.inline(node, depth: depth))
+                guard remaining.count > 0 else { continue scan }
+                piece = .delimiter(remaining)
             }
-            guard let openerIndex, case var .delimiter(opener) = items[openerIndex] else {
-                closerIndex += 1
-                continue
-            }
-            var remaining = closer
-            let used = closer.character == "~" ? closer.count : (opener.count >= 2 && closer.count >= 2 ? 2 : 1)
-            let range = (openerIndex + 1)..<closerIndex
-            let cost = items.count - openerIndex
-            guard budget.emphasisWork >= cost else { budget.exhausted = true; return items }
-            budget.emphasisWork -= cost
-            let depth = 1 + (items[range].lazy.map(\.depth).max() ?? 0)
-            guard budget.wrap(depth: depth) else { return items }
-            let inner = inlines(items[range])
-            let node: MDInline = closer.character == "~" ? .strike(inner) : (used == 2 ? .strong(inner) : .emphasis(inner))
-            opener.count -= used
-            remaining.count -= used
-            var replacement: [Piece] = []
-            if opener.count > 0 { replacement.append(.delimiter(opener)) }
-            replacement.append(.inline(node, depth: depth))
-            if remaining.count > 0 { replacement.append(.delimiter(remaining)) }
-            items.replaceSubrange(openerIndex...closerIndex, with: replacement)
-            closerIndex = openerIndex + replacement.count - (remaining.count > 0 ? 1 : 0)
+            processed.append(piece)
         }
-        return items
+        return processed
     }
 
     private static func inlines(_ pieces: ArraySlice<Piece>) -> [MDInline] {

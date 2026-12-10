@@ -90,7 +90,7 @@ final class ZipMediumRegressionTests: XCTestCase {
         }
 
         let shortReadZIP = try ZipFixture.make([page], comment: malformedDirectory)
-        let shortRead = ByteSource(shortReadZIP, shortReadAt: commentOffset + 46)
+        let shortRead = ByteSource(shortReadZIP, shortReadAt: commentOffset)
         XCTAssertThrowsError(try ZipArchiveReader(source: shortRead, limits: .comicBook)) {
             XCTAssertEqual($0 as? ArchiveOpenError, .corruptedArchive)
         }

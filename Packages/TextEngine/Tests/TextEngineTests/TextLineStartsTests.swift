@@ -1,6 +1,6 @@
 import Foundation
-import TextEngine
 import XCTest
+@testable import TextEngine
 
 final class TextLineStartsTests: XCTestCase {
     func testUTF8MultibyteCRLFAnchorsComeFromOpenSnapshotAndSurviveCacheHit() async throws {
@@ -58,6 +58,36 @@ final class TextLineStartsTests: XCTestCase {
             let chunk = try await loader.chunk(at: 0)
             XCTAssertEqual(chunk.text, text)
             assertStarts(chunk, bytes: [0])
+        }
+    }
+
+    func testSequentialReadsOmitLineStartsOnlyForUncachedChunks() async throws {
+        let bytes = [0xEF, 0xBB, 0xBF] + Array("a\n한b\r\nc".utf8)
+        let url = try temporaryFile(Data(bytes))
+        let caches: [TextChunkCache?] = [nil, TextChunkCache()]
+        for cache in caches {
+            let loader = try FileTextChunkLoader(fileURL: url, chunkSize: 6, cache: cache)
+            let initial = try await loader.chunk(at: 0, includeLineStarts: false)
+            let indexed = try await loader.chunk(at: 0)
+            XCTAssertEqual(initial.byteRange, indexed.byteRange)
+            XCTAssertEqual(initial.text, indexed.text)
+            XCTAssertEqual(initial.lineStarts.map(\.byteOffset), cache == nil ? [] : [3, 5])
+            XCTAssertEqual(indexed.lineStarts.map(\.byteOffset), [3, 5])
+
+            let read = try await loader.chunk(after: initial, mappingOffsets: true, includeLineStarts: false)
+            let next = try XCTUnwrap(read)
+            XCTAssertEqual(next.chunk.byteRange, 9..<12)
+            XCTAssertEqual(next.offsets, [9, 10, 11])
+            XCTAssertEqual(next.chunk.lineStarts.map(\.byteOffset), cache == nil ? [] : [9, 11])
+
+            let sourceRead = try await loader.chunkWithSourceBytes(after: initial, includeLineStarts: false)
+            let source = try XCTUnwrap(sourceRead)
+            XCTAssertEqual(source.chunk.byteRange, next.chunk.byteRange)
+            XCTAssertEqual(Array(source.sourceBytes), Array(bytes[9...]))
+            XCTAssertTrue(source.chunk.lineStarts.isEmpty)
+
+            let indexedNext = try await loader.chunk(after: indexed)
+            XCTAssertEqual(indexedNext?.lineStarts.map(\.byteOffset), [9, 11])
         }
     }
 

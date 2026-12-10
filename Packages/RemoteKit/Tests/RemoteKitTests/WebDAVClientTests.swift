@@ -104,6 +104,23 @@ final class WebDAVClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.first?.url.absoluteString, "https://dav.example.test/files/%EC%86%8C%EC%84%A4/")
     }
 
+    func testPropfindRedirectListsChildrenOfTheRedirectedDirectory() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/files")
+        let body = Self.multistatus("D", [
+            Self.response("D", href: "book.epub", collection: false, length: 3),
+        ])
+        let transport = MockHTTPTransport(replies: [
+            .status(307, headers: ["location": "/files/shelf/"]),
+            .text(207, body),
+        ])
+        let listing = try await WebDAVClient(transport: transport, credential: nil).list(nil, on: server)
+
+        XCTAssertEqual(listing.items.map(\.id.key), ["/files/shelf/book.epub"])
+        XCTAssertEqual(transport.requests.map(\.method), ["PROPFIND", "PROPFIND"])
+        XCTAssertEqual(transport.requests.map(\.url.absoluteString),
+                       ["https://dav.example.test/files/", "https://dav.example.test/files/shelf/"])
+    }
+
     func testUnsafeXMLIsRejected() async throws {
         let server = try makeServer(.webDAV, "https://dav.example.test/files")
         let documents = [

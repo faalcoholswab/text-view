@@ -1,6 +1,11 @@
 import Foundation
 import XCTest
 @testable import TextEngine
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 final class TextUTF8ConverterTests: XCTestCase {
     private static func hex(_ text: String) -> [UInt8] { text.split(separator: " ").map { UInt8($0, radix: 16)! } }
@@ -110,6 +115,31 @@ final class TextUTF8ConverterTests: XCTestCase {
         let remapper = TextOffsetRemapper(map: result.offsetMap, sourceFileURL: source, encoding: .utf16LE)
         XCTAssertEqual(try remapper.utf8Offsets(forSourceOffsets: [0, 1, 2, 4]), [0, 0, 0, 3])
         XCTAssertEqual(try remapper.sourceOffset(forUTF8Offset: 0), 2)
+    }
+
+    func testExplicitUTF16PreservesTheNULAfterAnAmbiguousBOM() async throws {
+        let directory = try temporaryDirectory()
+        let source = directory.appendingPathComponent("source")
+        let destination = directory.appendingPathComponent("utf8")
+        try Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00]).write(to: source)
+        let narrow = try await TextUTF8Converter.convert(
+            sourceURL: source, encoding: .utf16LE, destinationURL: destination, chunkSize: 1
+        )
+        XCTAssertEqual(try Data(contentsOf: destination), Data([0x00, 0x41]))
+        let remapper = TextOffsetRemapper(map: narrow.offsetMap, sourceFileURL: source, encoding: .utf16LE)
+        XCTAssertEqual(try remapper.utf8Offsets(forSourceOffsets: [0, 1, 2, 3, 4, 5, 6]), [0, 0, 0, 0, 1, 1, 2])
+        XCTAssertEqual(try remapper.sourceOffsets(forUTF8Offsets: [0, 1, 2]), [2, 4, 6])
+
+        try Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00]).write(to: source)
+        for override: TextEncodingKind? in [.utf32LE, nil] {
+            let wide = try await TextUTF8Converter.convert(
+                sourceURL: source, encoding: override, destinationURL: destination, chunkSize: 1
+            )
+            XCTAssertEqual(wide.sourceEncoding, .utf32LE)
+            XCTAssertEqual(try Data(contentsOf: destination), Data([0x41]))
+            let remapper = TextOffsetRemapper(map: wide.offsetMap, sourceFileURL: source, encoding: .utf32LE)
+            XCTAssertEqual(try remapper.sourceOffsets(forUTF8Offsets: [0, 1]), [4, 8])
+        }
     }
 
     func testAlreadyUTF8IsRefusedWithoutLeavingABackup() async throws {
@@ -300,11 +330,16 @@ final class TextUTF8ConverterTests: XCTestCase {
         XCTAssertEqual(store.journals(), [journal])
         XCTAssertEqual(store.journal(bookID: "B2")?.transactionID, journal.transactionID)
         XCTAssertTrue(store.hasJournal(bookID: "B2"))
+        XCTAssertTrue(try store.journalExists(bookID: "B2"))
         XCTAssertNil(store.journal(bookID: "B3"))
         try store.removeJournal(bookID: "B2")
         try store.removeJournal(bookID: "B2")
         XCTAssertEqual(store.journals(), [])
         XCTAssertFalse(store.hasJournal(bookID: "B2"))
+        XCTAssertFalse(try store.journalExists(bookID: "B2"))
+        let fileAsDir = store.directory.appendingPathComponent("not-a-dir")
+        try Data("x".utf8).write(to: fileAsDir)
+        XCTAssertThrowsError(try TextUTF8BackupStore(directory: fileAsDir).journalExists(bookID: "B2"))
     }
 
     func testConversionIsBoundToTheShownRevision() async throws {
@@ -367,6 +402,47 @@ final class TextUTF8ConverterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data(line.utf8))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: books.path), ["book.txt"], "no staged copy is left")
         XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.convertedFileURL.path))
+    }
+
+    func testCommitHoldsTheLiveLockAndRefusesAnAtomicSaveAfterDigestVerification() async throws {
+        let directory = try temporaryDirectory()
+        let file = directory.appendingPathComponent("book")
+        let original = Data([0xFF, 0xFE, 0x41, 0x00])
+        let edit = Data([0xFF, 0xFE, 0x42, 0x00])
+        try original.write(to: file)
+        let store = TextUTF8BackupStore(directory: directory.appendingPathComponent("Backups"))
+        let prepared = try await TextUTF8Converter.prepareConversion(
+            of: file, bookID: "concurrent", encoding: .utf16LE, originalPreferredEncodingID: nil, store: store
+        )
+        let info = prepared.info
+        let transaction = UUID()
+        XCTAssertThrowsError(try TextUTF8Converter.replaceVerified(
+            file, holding: (info.sourceByteCount, info.sourceSHA256), with: prepared.convertedFileURL,
+            holding: (info.utf8ByteCount, info.utf8SHA256), transactionID: transaction
+        ) {
+            let saved = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                defer { saved.signal() }
+                do {
+                    let writer = try FileHandle(forWritingTo: file)
+                    defer { try? writer.close() }
+                    let lockResult = flock(writer.fileDescriptor, LOCK_EX | LOCK_NB)
+                    let lockError = errno
+                    XCTAssertEqual(lockResult, -1)
+                    XCTAssertEqual(lockError, EWOULDBLOCK)
+                    try edit.write(to: file, options: .atomic)
+                } catch {
+                    XCTFail("Concurrent save failed: \(error)")
+                }
+            }
+            guard saved.wait(timeout: .now() + 5) == .success else { throw POSIXError(.ETIMEDOUT) }
+        }) {
+            XCTAssertEqual($0 as? TextUTF8ConversionError, .sourceChanged)
+        }
+        XCTAssertEqual(try Data(contentsOf: file), edit)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: TextUTF8Converter.stagingURL(for: file, transactionID: transaction).path
+        ))
     }
 
     func testReplayBindsTheBackupToTheJournalsFiles() async throws {

@@ -249,6 +249,48 @@ final class TextChunkLoaderTests: XCTestCase {
         }
     }
 
+    func testPreservedParagraphSeekMatchesDecodedChunks() async throws {
+        let text = "한\nA\rB\r\nC\u{0085}D\u{2028}E\u{2029}F😀\r"
+        let unicode: [(TextEncodingKind, String.Encoding, [UInt8])] = [
+            (.utf8, .utf8, [0xEF, 0xBB, 0xBF]),
+            (.utf16LE, .utf16LittleEndian, [0xFF, 0xFE]),
+            (.utf16BE, .utf16BigEndian, [0xFE, 0xFF]),
+            (.utf32LE, .utf32LittleEndian, [0xFF, 0xFE, 0, 0]),
+            (.utf32BE, .utf32BigEndian, [0, 0, 0xFE, 0xFF]),
+        ]
+        var fixtures = try unicode.map { kind, encoding, bom in
+            (kind, bom + Array(try XCTUnwrap(text.data(using: encoding))))
+        }
+        fixtures += [
+            (.utf8, [0xFF, 0x0A, 0xA9, 0xE2, 0x80]),
+            (.windows1252, [0x41, 0x85, 0x0A, 0x0D, 0x0A, 0x0D, 0x42]),
+            (.cp949, [0x8C, 0x63, 0xC1, 0x64, 0x0D, 0x0A, 0xC7, 0x0D, 0x41, 0x81]),
+        ]
+        for (encoding, bytes) in fixtures {
+            let url = try temporaryFile(bytes)
+            for size in [1, FileTextChunkLoader.defaultChunkSize] {
+                let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: encoding, chunkSize: size)
+                let start = await loader.contentRange.lowerBound
+                for position in start...loader.fileSize {
+                    let previous = try await loader.chunk(endingAt: position)?.text.utf16.last
+                    let begins: Bool
+                    switch previous {
+                    case nil, 0x0A?, 0x2029?: begins = true
+                    case 0x0D?: begins = try await loader.chunk(startingAt: position)?.text.utf16.first != 0x0A
+                    default: begins = false
+                    }
+                    let before = await loader.bytesRead
+                    let seek = try await TextDisplayStream.open(loader: loader, reflow: .preserve, at: position)
+                    XCTAssertEqual(seek.beginsParagraph, begins, "\(encoding), chunk size \(size), byte \(position)")
+                    if encoding == .utf8 {
+                        let after = await loader.bytesRead
+                        XCTAssertLessThanOrEqual(after - before, 4)
+                    }
+                }
+            }
+        }
+    }
+
     func testChunkStartingAtKeepsPhaseOfLongCP949RunWithoutLineBreaks() async throws {
         let bytes = [UInt8](repeating: 0xB0, count: 300_000)
         let url = try temporaryFile(bytes)

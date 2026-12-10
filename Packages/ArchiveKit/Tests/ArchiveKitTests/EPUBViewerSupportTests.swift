@@ -41,6 +41,58 @@ final class EPUBViewerSupportTests: XCTestCase {
         XCTAssertFalse(try wellFormed(wide), "over the tree budget")
     }
 
+    func testWellFormedXMLChecksCharactersInTextAndAttributes() throws {
+        for character in ["\u{0}", "\u{1}", "\u{8}", "\u{B}", "\u{C}", "\u{E}", "\u{1F}", "\u{FFFE}", "\u{FFFF}"] {
+            for text in [
+                "<r>\(character)</r>",
+                "<r a='\(character)'/>",
+                "<r><![CDATA[\(character)]]></r>",
+                "<r><!-- \(character) --></r>",
+                "<r><?pi \(character)?></r>",
+            ] {
+                XCTAssertFalse(try wellFormed(text), text.debugDescription)
+            }
+        }
+        for reference in ["&#1;", "&#xB;", "&#xC;", "&#xFFFE;"] {
+            XCTAssertFalse(try wellFormed("<r>\(reference)</r>"), reference)
+            XCTAssertFalse(try wellFormed("<r a='\(reference)'/>"), reference)
+        }
+        XCTAssertTrue(try wellFormed("<r a='\t\n\r한글😀'>\t\n\r한글😀\u{FFFD}\u{10FFFF}</r>"))
+    }
+
+    func testWellFormedXMLRequiresLowercaseDeclarationAtStart() throws {
+        let declaration = "<?xml version=\"1.0\"?>"
+        XCTAssertTrue(try wellFormed(declaration + "<r/>"))
+        XCTAssertTrue(try wellFormed("\u{FEFF}\(declaration)<r/>"))
+        XCTAssertTrue(try wellFormed("<?xml-stylesheet href='style.css'?><r/>"))
+        for text in [
+            "\n\(declaration)<r/>",
+            "\u{FEFF}\n\(declaration)<r/>",
+            "<!-- comment -->\(declaration)<r/>",
+            "<r>\(declaration)</r>",
+            "\(declaration)\(declaration)<r/>",
+            "<?XML version=\"1.0\"?><r/>",
+            "<r><?XmL?></r>",
+            "<!DOCTYPE r [\(declaration)]><r/>",
+        ] {
+            XCTAssertFalse(try wellFormed(text), text.debugDescription)
+        }
+    }
+
+    func testWellFormedXMLChecksCommentsAndCharacterDataTerminators() throws {
+        for text in [
+            "<r><!-- a -- b --></r>",
+            "<r><!---></r>",
+            "<r><!-- a ---></r>",
+            "<!DOCTYPE r [<!-- a -- b -->]><r/>",
+            "<r>a ]]> b</r>",
+        ] {
+            XCTAssertFalse(try wellFormed(text), text)
+        }
+        XCTAssertTrue(try wellFormed("<!-- single-hyphen --><r a=']]>'><!---->a ]]&gt; b<![CDATA[< &]]></r>"))
+        XCTAssertEqual(try EPUBTextExtractor.plainText(fromMarkup: "<r>a ]]> b<!-- a -- b --></r>"), "a ]]> b")
+    }
+
     func testWellFormedXMLRejectsDuplicateAndNonXMLAttributes() throws {
         XCTAssertTrue(try wellFormed("<p xmlns:x='u' a='1' x:a='2' b=\"&amp;&#60;\"/>"))
         for text in [
@@ -56,6 +108,7 @@ final class EPUBViewerSupportTests: XCTestCase {
         let many = (0..<300).map { "a\($0)='v'" }.joined(separator: " ")
         XCTAssertTrue(try wellFormed("<p \(many)/>"))
         XCTAssertFalse(try wellFormed("<p \(many) a299='w'/>"), "duplicates past the kept-attribute cap still count")
+        XCTAssertFalse(try wellFormed("<p \(many) invalid='\u{B}'/>"))
     }
 
     func testWellFormedXMLEntityReferencesFollowTheDoctype() throws {

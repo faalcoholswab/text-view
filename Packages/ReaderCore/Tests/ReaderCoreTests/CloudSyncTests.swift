@@ -78,6 +78,66 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(CloudSyncConflictResolver.resolve(local: newer, remote: older), .keepLocal(newer))
     }
 
+    private func positionOnly(_ fraction: Double, at offset: TimeInterval, device: String) throws -> CloudSyncEnvelope {
+        let date = base.addingTimeInterval(offset)
+        return try CloudSyncEnvelope.make(
+            .readingProgress, key: bookKey,
+            payload: CloudReadingProgressPayload(bookKey: bookKey, byteOffset: UInt64(fraction * 1000), fraction: fraction, updatedAt: date),
+            updatedAt: date, deviceID: device, bookKey: bookKey
+        )
+    }
+
+    func testPositionWithoutCandidatesJoinsTheMergeFromEitherSide() throws {
+        let older = try progress(0.9, at: 0, device: "A")
+        for (offset, fraction, expected) in [(30.0, 0.2, 0.2), (3.0, 0.2, 0.9), (3.0, 0.95, 0.95)] {
+            let label = "\(fraction) at +\(offset)s"
+            let newer = try positionOnly(fraction, at: offset, device: "B")
+            let forward = CloudSyncConflictResolver.preferred(older, newer)
+            XCTAssertEqual(CloudSyncConflictResolver.preferred(newer, older), forward, label)
+            XCTAssertEqual(try winner(forward), expected, label)
+            var olderFirst = CloudSyncJournal()
+            olderFirst.receive(older)
+            olderFirst.receive(newer)
+            var newerFirst = CloudSyncJournal()
+            newerFirst.receive(newer)
+            newerFirst.receive(older)
+            XCTAssertEqual(olderFirst.mirror[progressID]?.envelope, forward, label)
+            XCTAssertEqual(newerFirst.mirror[progressID]?.envelope, forward, label)
+        }
+
+        var journal = CloudSyncJournal()
+        journal.receive(try positionOnly(0.2, at: 30, device: "B"))
+        let local = try localProgress(0.9, at: 0)
+        journal.captureLocalChanges(
+            [local], scope: .complete([.readingProgress]), availableBookKeys: [bookKey], deviceID: "A", now: base
+        )
+        XCTAssertEqual(try winner(journal.batchEnvelope(for: progressID, now: base)), 0.2)
+        XCTAssertEqual(journal.applyRequests(availableBookKeys: [bookKey]).map(\.envelope.recordID), [progressID])
+    }
+
+    func testPositionsBeforeADeletionStayDeletedInEveryMergeOrder() throws {
+        let before = try progress(0.9, at: 0, device: "A")
+        let deletion = before.tombstone(at: base.addingTimeInterval(2), deviceID: "A")
+        let after = try positionOnly(0.1, at: 4, device: "B")
+        let records = [before, deletion, after]
+        var results = Set<CloudSyncEnvelope>()
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let folded = order.dropFirst().reduce(records[order[0]]) { CloudSyncConflictResolver.preferred($0, records[$1]) }
+            var journal = CloudSyncJournal()
+            for index in order { journal.receive(records[index]) }
+            XCTAssertEqual(try winner(folded), 0.1, "order \(order)")
+            XCTAssertEqual(journal.mirror[progressID]?.envelope, folded, "order \(order)")
+            results.insert(folded)
+        }
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(CloudSyncConflictResolver.preferred(before, deletion), deletion)
+
+        let legacy = Data(#"{"bookKey":"k","byteOffset":5,"candidates":[],"fraction":0.5,"updatedAt":0}"#.utf8)
+        let decoded = try CloudSyncCoding.decode(CloudReadingProgressPayload.self, from: legacy)
+        XCTAssertNil(decoded.deletedThrough)
+        XCTAssertEqual(try CloudSyncCoding.encode(decoded), legacy)
+    }
+
     func testFurtherProgressWinsWithinFiveSeconds() throws {
         let further = try progress(0.6, at: 0, device: "A")
         let later = try progress(0.4, at: 5, device: "B")
@@ -449,6 +509,51 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(journal.receive(remote), .revoked)
         XCTAssertEqual(journal.pendingAssetRemovals, [digest + ".txt"])
         XCTAssertTrue(journal.isDeleteDue(remote.recordID, now: base))
+    }
+
+    func testOnlyHexDigestsAndSanitizedExtensionsBecomeAssetRemovals() throws {
+        func removals(digest: String, fileExtension: String = "epub") throws -> (received: Set<String>, retracted: Set<String>) {
+            let book = Book(title: "남의 것", format: .epub, relativePath: "Library/o.epub", fileSizeBytes: 1, addedAt: base)
+            let key = CloudSyncBookKey.make(contentSHA256: digest, bookID: book.id)
+            var payload = CloudBookMetaPayload(book: book, bookKey: key)
+            payload.contentSHA256 = digest
+            payload.fileExtension = fileExtension
+            let remote = try CloudSyncEnvelope.make(.bookMeta, key: key, payload: payload, updatedAt: base, deviceID: "B", bookKey: key)
+
+            var hidden = CloudSyncJournal()
+            hidden.captureLocalChanges([], scope: .complete([]), availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base)
+            XCTAssertEqual(hidden.receive(remote), .revoked)
+            XCTAssertTrue(hidden.isDeleteDue(remote.recordID, now: base))
+
+            var shared = CloudSyncJournal()
+            shared.receive(remote)
+            let withdrawal = shared.captureLocalChanges(
+                [], scope: .complete([]), availableBookKeys: [], hiddenBookKeys: [key], deviceID: "A", now: base
+            )
+            XCTAssertEqual(withdrawal.deletes, [remote.recordID])
+            return (hidden.pendingAssetRemovals, shared.pendingAssetRemovals)
+        }
+
+        let hex63 = String(repeating: "a", count: 63)
+        let malformed = [
+            "", ".", "..", "/", hex63, hex63 + "a0", hex63 + "/", "../" + String(repeating: "a", count: 61),
+            "/" + hex63, hex63 + "\n", hex63 + "\u{0}", String(repeating: "g", count: 64),
+            String(repeating: "\u{FF10}", count: 64), "../../Documents/Library",
+        ]
+        for digest in malformed {
+            XCTAssertNil(CloudSyncBookKey.assetFileName(contentSHA256: digest, fileExtension: "epub"), digest.debugDescription)
+            let observed = try removals(digest: digest)
+            XCTAssertTrue(observed.received.isEmpty, digest.debugDescription)
+            XCTAssertTrue(observed.retracted.isEmpty, digest.debugDescription)
+        }
+
+        let digest = String(repeating: "AB", count: 32)
+        let expected: Set<String> = [digest.lowercased() + ".epub"]
+        for fileExtension in ["EPUB", "../e/p.u\u{0}b", "\u{0D4E}/e\u{0D4E}.pub"] {
+            let observed = try removals(digest: digest, fileExtension: fileExtension)
+            XCTAssertEqual(observed.received, expected, fileExtension.debugDescription)
+            XCTAssertEqual(observed.retracted, expected, fileExtension.debugDescription)
+        }
     }
 
     func testRecordsOfOtherSchemaVersionsAreIgnored() throws {

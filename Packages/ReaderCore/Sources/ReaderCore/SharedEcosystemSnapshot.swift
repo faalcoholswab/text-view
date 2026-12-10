@@ -89,7 +89,7 @@ public enum SharedEcosystemStore {
         guard data.count <= maximumSnapshotBytes else { throw FormatError.invalidSnapshot }
         let snapshot = try JSONDecoder().decode(SharedEcosystemSnapshot.self, from: data)
         guard snapshot.version == version, snapshot.generatedAt.timeIntervalSinceReferenceDate.isFinite,
-              (0...1_440).contains(snapshot.todayReadingMinutes), snapshot.streakDays >= 0,
+              (0...Int(DailyReadingLog.maxSeconds / 60)).contains(snapshot.todayReadingMinutes), snapshot.streakDays >= 0,
               snapshot.dailyGoalMinutes >= 0, (0...1).contains(snapshot.goalProgress) else {
             throw FormatError.invalidSnapshot
         }
@@ -125,27 +125,38 @@ public struct EcosystemReadingActivity: Equatable, Sendable {
     public let streakDays: Int
 
     public init(todaySeconds: Double = 0, streakDays: Int = 0) {
-        self.todaySeconds = todaySeconds.isFinite ? min(86_400, max(0, todaySeconds)) : 0
+        self.todaySeconds = todaySeconds.isFinite ? min(DailyReadingLog.maxSeconds, max(0, todaySeconds)) : 0
         self.streakDays = max(0, streakDays)
     }
 
     public init(publicTimeIn document: CloudReadingStatsState, now: Date, calendar: Calendar) {
         var seconds: [String: Double] = [:]
+        var maxSourceByDay: [String: Double] = [:]
+        func add(_ amount: Double, for day: String) {
+            guard amount > 0 else { return }
+            seconds[day, default: 0] += amount
+            maxSourceByDay[day] = max(maxSourceByDay[day] ?? 0, amount)
+        }
         for log in document.local.logs {
             let day = log.day.key
-            seconds[day] = max(0, log.seconds - (document.privateSecondsByDay[day] ?? 0))
+            add(max(0, log.seconds - (document.privateSecondsByDay[day] ?? 0)), for: day)
         }
         for log in document.restoredPublicStats?.logs ?? [] {
-            seconds[log.day.key, default: 0] += log.seconds
+            add(log.seconds, for: log.day.key)
         }
         for (id, contribution) in document.remote {
             let baseline = document.remoteBaseline[id]?.secondsByDay ?? [:]
             for (day, total) in contribution.secondsByDay {
-                seconds[day, default: 0] += max(0, total - (baseline[day] ?? 0))
+                add(max(0, total - (baseline[day] ?? 0)), for: day)
             }
         }
+        let todayDay = ReadingDay(date: now, calendar: calendar)
         func time(on date: Date) -> Double { seconds[ReadingDay(date: date, calendar: calendar).key] ?? 0 }
-        let today = time(on: now)
+        let todayLimit = min(
+            DailyReadingLog.maxSeconds,
+            max(DailyReadingLog.limit(for: todayDay, in: calendar), maxSourceByDay[todayDay.key] ?? 0)
+        )
+        let today = min(todayLimit, time(on: now))
         var date = now
         if today < ReadingStats.minimumStreakSeconds,
            let yesterday = calendar.date(byAdding: .day, value: -1, to: date) { date = yesterday }

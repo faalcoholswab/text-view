@@ -5,7 +5,7 @@ public final class RemoteHTTPConsent: @unchecked Sendable {
     public static let shared = RemoteHTTPConsent()
 
     private enum Entry {
-        case saved(RemoteEndpointBinding, allowsCredentials: Bool)
+        case saved(RemoteEndpointBinding, credentialID: UUID?, allowsCredentials: Bool)
         case deleted
     }
 
@@ -21,6 +21,7 @@ public final class RemoteHTTPConsent: @unchecked Sendable {
         for id in removedIDs { entries[id] = .deleted }
         for server in servers {
             entries[server.id] = .saved(RemoteEndpointBinding(server),
+                                        credentialID: server.credentialID,
                                         allowsCredentials: server.allowsUnencryptedCredentials)
         }
     }
@@ -31,8 +32,9 @@ public final class RemoteHTTPConsent: @unchecked Sendable {
         defer { lock.unlock() }
         switch entries[server.id] {
         case nil: return true
-        case let .saved(endpoint, allowsCredentials):
-            return allowsCredentials && (try? endpoint.require(server, credential: nil)) != nil
+        case let .saved(endpoint, credentialID, allowsCredentials):
+            return allowsCredentials && credentialID == server.credentialID
+                && (try? endpoint.require(server, credential: nil)) != nil
         case .deleted: return false
         }
     }

@@ -36,15 +36,20 @@ public struct RemoteHTTPRequest: Sendable, Hashable, CustomStringConvertible, Cu
                 bodyFileURL: URL? = nil, timeout: TimeInterval = 30) {
         self.method = method
         self.url = url
-        self.headerFields = Dictionary(headerFields.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { $1 })
+        self.headerFields = Dictionary(headerFields.map { (Self.headerKey($0.key), $0.value) }, uniquingKeysWith: { $1 })
         self.body = body
         self.bodyFileURL = bodyFileURL
         self.timeout = timeout
     }
 
     public subscript(header name: String) -> String? {
-        get { headerFields[name.lowercased()] }
-        set { headerFields[name.lowercased()] = newValue }
+        get { headerFields[Self.headerKey(name)] }
+        set { headerFields[Self.headerKey(name)] = newValue }
+    }
+
+    private static func headerKey(_ name: String) -> String {
+        guard name.utf8.allSatisfy({ $0 < 0x80 }) else { return name }
+        return name.lowercased()
     }
 }
 

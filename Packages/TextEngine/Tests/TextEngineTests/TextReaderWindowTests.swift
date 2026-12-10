@@ -90,6 +90,23 @@ final class TextReaderWindowTests: XCTestCase {
         XCTAssertTrue(window.offsets[..<window.navigableCount].allSatisfy { $0 < last.endByteOffset })
     }
 
+    func testEmptyBookAndFullyRemovedTextReturnEndByteForAnyCursor() async throws {
+        let emptyLoader = try FileTextChunkLoader(fileURL: file(""), encodingOverride: .utf8)
+        let empty = try await TextDisplayWindow.read(loader: emptyLoader, reflow: .preserve, from: 0, to: 0)
+        await emptyLoader.close()
+
+        let loader = try FileTextChunkLoader(fileURL: file("한🔥"), encodingOverride: .utf8, chunkSize: 2)
+        let source = try await TextDisplayWindow.read(loader: loader, reflow: .preserve, from: 0, to: 7)
+        await loader.close()
+        let removed = source.applying(.init(replacementRules: [.init(pattern: ".+", replacement: "", isRegex: true)]))
+        XCTAssertEqual(removed.units, [])
+        XCTAssertEqual(removed.navigableCount, 0)
+        for cursor in [-1, 0, 1] {
+            XCTAssertEqual(empty.sourceByte(atCursor: cursor), 0)
+            XCTAssertEqual(removed.sourceByte(atCursor: cursor), 7)
+        }
+    }
+
     func testProvisionalAndIndexedWindowsJoinTheSameWay() async throws {
         let text = sample()
         let url = try file(text)

@@ -39,9 +39,12 @@ extension OPDSParser {
         return formatOrder.flatMap { ext in (byFormat[ext] ?? []).filter { seen.insert($0.url).inserted } }
     }
 
+    private static let maxResolvedURLBytes = 8_192
+
     static func resolvedURL(_ href: String, baseURL: URL) -> URL? {
         guard let href = nonempty(href), !href.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F || $0 == 0x5C }),
               let url = URL(string: href, relativeTo: baseURL)?.absoluteURL,
+              url.absoluteString.utf8.count <= maxResolvedURLBytes,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = parts.host, !host.isEmpty,

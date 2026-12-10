@@ -213,6 +213,72 @@ final class ConvertedFormatsTests: XCTestCase {
         for chapter in book.chapters { try assertWellFormed(chapter.body) }
     }
 
+    func testDOCXPreservesRubyBaseAndReadingRuns() async throws {
+        let body = try await docxBody("""
+        <w:p><w:r><w:t xml:space="preserve">Before </w:t><w:ruby>
+          <w:rt><w:r><w:t>한자</w:t></w:r></w:rt>
+          <w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase>
+        </w:ruby><w:t xml:space="preserve"> after</w:t></w:r></w:p>
+        <w:p><w:r><w:ruby>
+          <w:rt><w:r><w:t>ふり</w:t></w:r><w:r><w:t>がな&amp;&lt;</w:t></w:r></w:rt>
+          <w:rubyBase><w:r><w:rPr><w:b/></w:rPr><w:t>振り</w:t></w:r><w:r><w:t>仮名</w:t></w:r></w:rubyBase>
+        </w:ruby></w:r></w:p>
+        <w:p><w:r><w:ruby><w:rt/><w:rubyBase><w:r><w:t>語</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>
+        """)
+        XCTAssertTrue(body.contains("<p>Before <ruby>漢字<rt>한자</rt></ruby> after</p>"), body)
+        XCTAssertTrue(body.contains("<ruby><strong>振り</strong>仮名<rt>ふりがな&amp;&lt;</rt></ruby>"), body)
+        XCTAssertTrue(body.contains("<ruby>語<rt></rt></ruby>"), body)
+        try assertWellFormed(body)
+    }
+
+    func testDOCXShowsMovedToRunsAndHidesMovedFromAndDeletedRuns() async throws {
+        let body = try await docxBody("""
+        <w:p>
+          <w:moveFrom><w:r><w:t>Old place</w:t></w:r></w:moveFrom>
+          <w:del><w:r><w:t>Removed</w:t></w:r></w:del>
+          <w:moveTo><w:r><w:t>New place</w:t></w:r></w:moveTo>
+        </w:p>
+        <w:p><w:moveFrom><w:r><w:t>Old paragraph</w:t></w:r></w:moveFrom></w:p>
+        """)
+        XCTAssertEqual(body, "<p>New place</p>")
+    }
+
+    func testDOCXUnwrapsTableRowsCellsAndBlocks() async throws {
+        let body = try await docxBody("""
+        <w:tbl>
+          <w:sdt><w:sdtContent><w:tr>
+            <w:sdt><w:sdtContent>
+              <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>
+                <w:sdt><w:sdtContent><w:p><w:r><w:t>A</w:t></w:r></w:p></w:sdtContent></w:sdt>
+              </w:tc>
+              <w:tc><w:ins><w:p><w:r><w:t>B</w:t></w:r></w:p></w:ins></w:tc>
+            </w:sdtContent></w:sdt>
+            <w:customXml><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:customXml>
+          </w:tr></w:sdtContent></w:sdt>
+          <w:moveTo><w:tr><w:tc><w:customXml>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+          </w:customXml></w:tc></w:tr></w:moveTo>
+        </w:tbl>
+        """)
+        XCTAssertEqual(
+            body,
+            "<table><tr><td colspan=\"2\"><p>A</p></td><td><p>B</p></td><td><p>C</p></td></tr>"
+                + "<tr><td><table><tr><td><p>Nested</p></td></tr></table></td></tr></table>"
+        )
+    }
+
+    func testDOCXWrappedTablesRespectNestingLimit() async throws {
+        let open = "<w:tbl><w:sdt><w:sdtContent><w:tr><w:tc>"
+        let close = "</w:tc></w:tr></w:sdtContent></w:sdt></w:tbl>"
+        let tables = String(repeating: open, count: 17)
+            + "<w:p><w:r><w:t>Too deep</w:t></w:r></w:p>" + close
+            + "<w:p><w:r><w:t>At limit</w:t></w:r></w:p>" + String(repeating: close, count: 16)
+        let body = try await docxBody(tables)
+        XCTAssertEqual(body.components(separatedBy: "<table>").count - 1, 16)
+        XCTAssertTrue(body.contains("<p>At limit</p>"), body)
+        XCTAssertFalse(body.contains("Too deep"), body)
+    }
+
     func testDOCXImageRelationshipsStayInsideWordMedia() async throws {
         let url = try directory().appendingPathComponent("rels.docx")
         let writer = try ZipArchiveWriter(destinationURL: url)
@@ -306,6 +372,17 @@ final class ConvertedFormatsTests: XCTestCase {
         let package = try EPUBParser.open(fileURL: url)
         XCTAssertEqual(package.toc.map(\.depth), [0, 1, 0])
         XCTAssertEqual(package.toc[1].fragment, "x y")
+    }
+
+    private func docxBody(_ body: String) async throws -> String {
+        let url = try directory().appendingPathComponent("document.docx")
+        let writer = try ZipArchiveWriter(destinationURL: url)
+        let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        let document = "<w:document xmlns:w=\"\(namespace)\"><w:body>\(body)</w:body></w:document>"
+        try await writer.addData(Data(document.utf8), path: "word/document.xml")
+        try await writer.finalize()
+        let book = try DOCXParser.convert(fileURL: url)
+        return try XCTUnwrap(book.chapters.first).body
     }
 
     private func assertWellFormed(_ body: String, file: StaticString = #filePath, line: UInt = #line) throws {

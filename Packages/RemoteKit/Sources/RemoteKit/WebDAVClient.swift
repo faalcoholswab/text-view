@@ -101,9 +101,18 @@ public struct WebDAVClient: RemoteHTTPDownloadLibrary {
             request[header: "if-none-match"] = nil
             (response, data) = try await fetch(request, conditional: false)
         }
-        let (items, truncated) = try Self.parseMultistatus(data, directory: segments, responseURL: response.url,
+        let listingSegments: [String]
+        if RemoteOrigin(response.url) == RemoteOrigin(server.endpoint),
+           let redirectedPath = URLComponents(url: response.url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+           let redirectedSegments = RemotePath.segments(percentEncodedPath: redirectedPath),
+           RemotePath.hasPrefix(redirectedSegments, root) {
+            listingSegments = redirectedSegments
+        } else {
+            listingSegments = segments
+        }
+        let (items, truncated) = try Self.parseMultistatus(data, directory: listingSegments, responseURL: response.url,
                                                            endpoint: server.endpoint, serverID: server.id)
-        let listing = RemoteListing(title: segments.count > root.count ? segments.last : nil,
+        let listing = RemoteListing(title: listingSegments.count > root.count ? listingSegments.last : nil,
                                     items: items, isTruncated: truncated)
         let tag = RemoteHTTPClient.entityTag(response[header: "etag"])
         await cache.storeListing(tag.map { CachedListing(tag: $0, url: response.url, listing: listing) }, key: cacheKey)

@@ -69,6 +69,75 @@ final class TextDisplayPropertyTests: XCTestCase {
         }
     }
 
+    func testConversionAndOrderedDisplayRulesKeepSourceCoordinatesAcrossChunkAndWindowBoundaries() async throws {
+        let directory = try propertyDirectory()
+        let source = directory.appendingPathComponent("source")
+        let destination = directory.appendingPathComponent("utf8")
+        let tail = "\r\nABABA"
+        let unicodeText = "\u{0}한😀e\u{301}" + tail
+        let samples: [(TextEncodingKind, String, Data, UInt64, [UInt64])] = [
+            (.utf16LE, unicodeText, Data([0xFF, 0xFE]) + (try XCTUnwrap(unicodeText.data(using: .utf16LittleEndian))),
+             2, [2, 2, 4, 2, 2] + Array(repeating: 2, count: 7)),
+            (.utf32BE, unicodeText, Data([0x00, 0x00, 0xFE, 0xFF]) + (try XCTUnwrap(unicodeText.data(using: .utf32BigEndian))),
+             4, Array(repeating: 4, count: 12)),
+            (.cp949, "한글" + tail, Data([0xC7, 0xD1, 0xB1, 0xDB]) + Data(tail.utf8),
+             0, [2, 2] + Array(repeating: 1, count: 7)),
+            (.shiftJIS, "日本" + tail, Data([0x93, 0xFA, 0x96, 0x7B]) + Data(tail.utf8),
+             0, [2, 2] + Array(repeating: 1, count: 7)),
+        ]
+        let identity = TextDisplayTransform.ReplacementRule(pattern: "(?s).+", replacement: "$0", isRegex: true)
+        let ordered = TextDisplayTransform.Options(replacementRules: [
+            identity, .init(pattern: "ABA", replacement: "XY"), .init(pattern: "YBA", replacement: "Z!"),
+        ])
+        for (encoding, text, bytes, bom, widths) in samples {
+            try bytes.write(to: source)
+            let scalars = Array(text.unicodeScalars)
+            let sourceOffsets = widths.reduce(into: [bom]) { $0.append($0.last! + $1) }
+            let utf8Offsets = scalars.reduce(into: [UInt64(0)]) { $0.append($0.last! + UInt64($1.utf8.count)) }
+            let end = scalars.count
+            let suffix = end - 5
+            for chunkSize in [1, 3, 7, 16] {
+                let conversion = try await TextUTF8Converter.convert(
+                    sourceURL: source, encoding: encoding, destinationURL: destination, chunkSize: chunkSize
+                )
+                let label = "\(encoding), chunk \(chunkSize)"
+                XCTAssertEqual(try Data(contentsOf: destination), Data(text.utf8), label)
+                let map = try XCTUnwrap(TextOffsetMap(decoding: conversion.offsetMap.encoded()), label)
+                let remapper = TextOffsetRemapper(map: map, sourceFileURL: source, encoding: encoding)
+                XCTAssertEqual(try remapper.utf8Offsets(forSourceOffsets: sourceOffsets), utf8Offsets, label)
+                XCTAssertEqual(try remapper.sourceOffsets(forUTF8Offsets: utf8Offsets), sourceOffsets, label)
+
+                let loader = try FileTextChunkLoader(fileURL: source, encodingOverride: encoding, chunkSize: chunkSize)
+                for range in [0..<end, 0..<suffix, 1..<end, (suffix - 1)..<end] {
+                    let endByte = sourceOffsets[range.upperBound]
+                    let window = try await TextDisplayWindow.read(
+                        loader: loader, reflow: .preserve, from: sourceOffsets[range.lowerBound], to: endByte
+                    )
+                    let expectedOffsets = range.flatMap { index in
+                        repeatElement(sourceOffsets[index], count: scalars[index].utf16.count)
+                    }
+                    let untouched = window.applying(.init(replacementRules: [identity]))
+                    XCTAssertEqual(untouched.offsets, expectedOffsets, label)
+                    let changed = window.applying(ordered)
+                    let prefix = range.lowerBound..<min(range.upperBound, suffix)
+                    var expectedText = String(String.UnicodeScalarView(scalars[prefix]))
+                    var changedOffsets = Array(expectedOffsets.prefix(expectedText.utf16.count))
+                    if range.upperBound == end {
+                        expectedText += "XZ!"
+                        changedOffsets += repeatElement(sourceOffsets[suffix], count: 3)
+                    }
+                    XCTAssertEqual(changed.units, Array(expectedText.utf16), label)
+                    let cursors = (0...changed.navigableCount).map { changed.sourceByte(atCursor: $0) }
+                    XCTAssertEqual(cursors, changedOffsets + [endByte], label)
+                    XCTAssertEqual(cursors, cursors.sorted(), label)
+                    let converted = try remapper.utf8Offsets(forSourceOffsets: cursors)
+                    XCTAssertEqual(try remapper.sourceOffsets(forUTF8Offsets: converted), cursors, label)
+                }
+                await loader.close()
+            }
+        }
+    }
+
     func testPinnedCursorWinsUntilTheReaderActuallyMovesOnTheFinalPage() {
         for size in UInt64(0)...5 {
             for cursor in 0...size {

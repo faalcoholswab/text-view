@@ -57,7 +57,7 @@ public final class TextDisplayStream {
         if reflow == .preserve {
             let stream = TextDisplayStream(loader: loader, reflow: reflow, start: target, verbatim: true)
             stream.finishIfEnded()
-            return (stream, try await preservedBreakBefore(target, loader: loader))
+            return (stream, try await loader.preservedBreakBefore(target))
         }
         let grid = target / segmentBytes * segmentBytes
         let start: (offset: UInt64, breakUnit: UInt16?)? = grid <= contentStart
@@ -240,16 +240,5 @@ public final class TextDisplayStream {
             return nil
         }
         return (target, last)
-    }
-
-    private static func preservedBreakBefore(_ position: UInt64, loader: FileTextChunkLoader) async throws -> Bool {
-        guard let previous = try await loader.chunk(endingAt: position)?.text.utf16.last else { return true }
-        switch previous {
-        case 0x0A, 0x2029: return true
-        case 0x0D:
-            guard let following = try await loader.chunk(startingAt: position) else { return true }
-            return following.text.utf16.first != 0x0A
-        default: return false
-        }
     }
 }

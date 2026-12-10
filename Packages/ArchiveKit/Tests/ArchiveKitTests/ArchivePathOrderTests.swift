@@ -40,4 +40,33 @@ final class ArchivePathOrderTests: XCTestCase {
             }
         }
     }
+
+    func testPrecomputedSortMatchesComparatorVerbatimAcrossMixedPaths() {
+        let folders = ["책", "단편", "서울", "한글", "한글", "Caf\u{00E9}", "Cafe\u{0301}", "CAFE\u{0301}"]
+        let names = ["쪽", "Page", "page", "Straße", "STRASSE", "Σ", "ς", "σ", "q\u{0301}"]
+        let numbers = ["0", "00", "000", "1", "001", "02", "0002", "2", "10", String(repeating: "9", count: 200),
+                       "1" + String(repeating: "0", count: 200)]
+        var paths = ["", "/", "//", "책", "책/", "책//서울/", "책/서울/", "책/서울", "책/서울/2.jpg", "책/서울/2.jpg"]
+        var random = ArchivePropertyRandom(seed: 0xE4)
+        for _ in 0..<600 {
+            let folder = folders[Int(random.next() % UInt64(folders.count))]
+            let name = names[Int(random.next() % UInt64(names.count))]
+            let volume = numbers[Int(random.next() % UInt64(numbers.count))]
+            let page = numbers[Int(random.next() % UInt64(numbers.count))]
+            paths.append("책/\(folder)/권\(volume)/\(name)\(page).jpg")
+        }
+        let expected = paths.sorted(by: ArchivePathOrder.areInIncreasingOrder)
+        XCTAssertEqual(ArchivePathOrder.sorted(paths).map { Array($0.utf8) }, expected.map { Array($0.utf8) })
+
+        let items = Array(paths.enumerated())
+        var projections = 0
+        let sorted = ArchivePathOrder.sorted(items) { item in
+            projections += 1
+            return item.element
+        }
+        XCTAssertEqual(projections, items.count)
+        XCTAssertEqual(sorted.map { $0.offset }, items.sorted {
+            ArchivePathOrder.areInIncreasingOrder($0.element, $1.element)
+        }.map { $0.offset })
+    }
 }

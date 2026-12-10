@@ -82,6 +82,80 @@ final class SharedEcosystemSnapshotTests: XCTestCase {
         XCTAssertEqual(EcosystemReadingActivity(publicTimeIn: stats, now: now, calendar: calendar), .init())
     }
 
+    func testFallBackDayReportsAllTwentyFiveHours() throws {
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let noon = try XCTUnwrap(newYork.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12)))
+        let day = try XCTUnwrap(newYork.dateInterval(of: .day, for: noon))
+        var stats = CloudReadingStatsState()
+        var elapsed: TimeInterval = 0
+        while elapsed < day.duration {
+            let session = min(ReadingStats.maxSessionSeconds, day.duration - elapsed)
+            elapsed += session
+            stats.recordLocal(seconds: session, endingAt: day.start.addingTimeInterval(elapsed), calendar: newYork, isPrivate: false)
+        }
+        let activity = EcosystemReadingActivity(publicTimeIn: stats, now: noon, calendar: newYork)
+        XCTAssertEqual(activity.todaySeconds, 90_000)
+        let snapshot = SharedEcosystemSnapshot.build(
+            candidates: [], publicActivity: activity, dailyGoalMinutes: 30, generatedAt: noon
+        )
+        XCTAssertEqual(try SharedEcosystemStore.decode(SharedEcosystemStore.encode(snapshot)).todayReadingMinutes, 1_500)
+    }
+
+    func testVaultMoveRevokesOnlyTheAffectedCoverAndItsPublishedSnapshot() {
+        let moving = book("Moving", age: 0)
+        let other = book("Other", age: 0)
+        let snapshot = SharedEcosystemSnapshot.build(
+            candidates: [.init(book: moving, progress: nil)], publicActivity: .init(),
+            dailyGoalMinutes: 20, generatedAt: now, thumbnailBookID: moving.id
+        )
+        let blocked = Set([moving.id])
+        let plan = EcosystemPublicationPlan.Revocation(moving: blocked, published: snapshot)
+        XCTAssertTrue(plan.removeSnapshot)
+        XCTAssertEqual(plan.thumbnailFileNames, ["\(moving.id.uuidString).jpg"])
+        XCTAssertFalse(EcosystemPublicationPlan.mayPublish(snapshot, blockedBooks: blocked))
+        XCTAssertTrue(EcosystemPublicationPlan.mayPublish(snapshot, blockedBooks: []))
+
+        let otherSnapshot = SharedEcosystemSnapshot.build(
+            candidates: [.init(book: other, progress: nil)], publicActivity: .init(),
+            dailyGoalMinutes: 20, generatedAt: now, thumbnailBookID: other.id
+        )
+        XCTAssertFalse(EcosystemPublicationPlan.Revocation(moving: blocked, published: otherSnapshot).removeSnapshot)
+        XCTAssertTrue(EcosystemPublicationPlan.Revocation(moving: blocked, published: nil).removeSnapshot)
+    }
+
+    func testWidgetAtLocalMidnightClearsDailyStatsButKeepsYesterdayStreak() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 59)))
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 2)))
+        let dayAfter = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 3)))
+        let snapshot = SharedEcosystemSnapshot.build(
+            candidates: [], publicActivity: .init(todaySeconds: 600, streakDays: 4),
+            dailyGoalMinutes: 20, generatedAt: before
+        )
+        let today = WidgetDayStats(snapshot: snapshot, at: before, calendar: calendar)
+        XCTAssertTrue(today.hasTodayStats)
+        XCTAssertEqual(today.streak, 4)
+        XCTAssertEqual(WidgetDayStats.nextRefresh(after: before, calendar: calendar), midnight)
+        let yesterday = WidgetDayStats(snapshot: snapshot, at: midnight, calendar: calendar)
+        XCTAssertFalse(yesterday.hasTodayStats)
+        XCTAssertEqual(yesterday.streak, 4)
+        XCTAssertEqual(WidgetDayStats(snapshot: snapshot, at: dayAfter, calendar: calendar).streak, 0)
+        XCTAssertNil(WidgetDayStats(snapshot: nil, at: before, calendar: calendar).streak)
+    }
+
+    func testWidgetDoesNotCarryAStreakThroughAnUnreadDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let snapshot = SharedEcosystemSnapshot.build(
+            candidates: [], publicActivity: .init(todaySeconds: 0, streakDays: 4),
+            dailyGoalMinutes: 20, generatedAt: now
+        )
+        let tomorrow = now.addingTimeInterval(86_400)
+        XCTAssertEqual(WidgetDayStats(snapshot: snapshot, at: tomorrow, calendar: calendar).streak, 0)
+    }
+
     private func book(_ title: String, age: TimeInterval, vault: Bool = false) -> Book {
         Book(title: title, format: .epub, relativePath: "book.epub", fileSizeBytes: 10,
              lastOpenedAt: now.addingTimeInterval(-age), author: "Author", isSecretVault: vault)

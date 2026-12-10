@@ -110,7 +110,9 @@ public enum ComicMarginCropMath {
 
     // Supply a top-down, row-major 8-bit grayscale proxy.
     public static func detectInsets(gray: [UInt8], width: Int, height: Int, aggressive: Bool) -> ComicCropInsets? {
-        guard width >= 8, height >= 8, gray.count >= width * height else { return nil }
+        guard width >= 8, height >= 8,
+              let pixelCount = width.multipliedReportingOverflow(by: height).overflow ? nil : width * height,
+              gray.count >= pixelCount else { return nil }
         var border: [UInt8] = []
         border.reserveCapacity(2 * (width + height))
         for x in 0..<width {
@@ -174,11 +176,13 @@ public enum ComicMarginCropMath {
         var rowOffset = 0
         for index in 0..<bandCount {
             guard let band = bandAt(index) else { return nil }
-            defer { rowOffset += band.height }
             let width = band.width
             let height = band.height
             let gray = band.gray
-            guard width >= 8, height >= 1, gray.count >= width * height else { return nil }
+            let (pixelCount, pixelOverflow) = width.multipliedReportingOverflow(by: height)
+            let (nextOffset, offsetOverflow) = rowOffset.addingReportingOverflow(height)
+            guard width >= 8, height >= 1, !pixelOverflow, !offsetOverflow, gray.count >= pixelCount else { return nil }
+            defer { rowOffset = nextOffset }
             var border: [UInt8] = []
             border.reserveCapacity(2 * height)
             for y in 0..<height {

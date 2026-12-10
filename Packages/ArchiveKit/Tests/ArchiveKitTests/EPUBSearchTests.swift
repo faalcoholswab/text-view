@@ -1,4 +1,5 @@
 @testable import ArchiveKit
+import Foundation
 import XCTest
 
 final class EPUBSearchTests: XCTestCase {
@@ -105,6 +106,73 @@ final class EPUBSearchTests: XCTestCase {
         XCTAssertEqual(try EPUBSearchEngine.search("주석", in: book).first?.chapterTitle, "3장")
         XCTAssertEqual(try EPUBSearchEngine.search("왕자", in: book).first?.snippet,
                        "첫 번째 장 옛날 옛적에 어린 왕자가 살았습니다. 그는 작은 별에서 왔습니다.")
+    }
+
+    func testRepeatedPackageSearchesPreserveSnippetsAndLocators() async throws {
+        let prefix = String(repeating: "가", count: 50)
+        let files = EPUBFixture.epub2Book().map { file in
+            switch file.name {
+            case "OEBPS/ch1.xhtml":
+                return EPUBFixture.File(file.name, EPUBFixture.xhtml("<p>\(prefix) 😀 E\u{0301}COLE 한글 école</p>"))
+            case "OEBPS/ch2.xhtml":
+                return EPUBFixture.File(file.name, EPUBFixture.xhtml(""))
+            case "OEBPS/notes.xhtml":
+                return EPUBFixture.File(file.name, EPUBFixture.xhtml("<p>Another École 한글</p>"))
+            default:
+                return file
+            }
+        }
+        let book = try openEPUB(files)
+        let first = try EPUBSearchEngine.search("école", in: book)
+        XCTAssertEqual(first.map(\.chapterIndex), [0, 0, 2])
+        XCTAssertEqual(first.map(\.occurrenceIndex), [0, 1, 0])
+        XCTAssertTrue(first.first?.snippet.hasPrefix("…") == true)
+        XCTAssertTrue(first.first?.snippet.contains("😀 ÉCOLE") == true)
+
+        for query in ["한글", "absent", "e\u{0301}cole", "ÉCOLE"] {
+            let expected = try EPUBSearchEngine.search(
+                query, chapterCount: book.chapters.count,
+                chapterTitle: { book.chapters[$0].title ?? "\($0 + 1)장" },
+                chapterText: { try book.chapterText(at: $0) }
+            )
+            XCTAssertEqual(try EPUBSearchEngine.search(query, in: book), expected)
+            var visited: [Int] = []
+            let repeated = try await EPUBSearchEngine.search(query, in: book, beforeChapter: { visited.append($0) })
+            XCTAssertEqual(repeated, expected)
+            XCTAssertEqual(visited, [0, 1, 2])
+        }
+        XCTAssertEqual(try EPUBSearchEngine.search("école", in: book), first)
+        XCTAssertEqual(try EPUBSearchEngine.search("한글", in: book).map(\.chapterIndex), [0, 2])
+
+        enum Checkpoint: Error { case expired }
+        var visited: [Int] = []
+        do {
+            _ = try await EPUBSearchEngine.search("école", in: book, beforeChapter: { index in
+                visited.append(index)
+                if index == 1 { throw Checkpoint.expired }
+            })
+            XCTFail("Search ignored the checkpoint for a cached chapter")
+        } catch Checkpoint.expired {}
+        XCTAssertEqual(visited, [0, 1])
+    }
+
+    func testWarmPackageSearchStillValidatesTheZipChecksum() throws {
+        let files = EPUBFixture.epub2Book().map { file in
+            file.name == "OEBPS/ch1.xhtml"
+                ? EPUBFixture.File(file.name, EPUBFixture.xhtml("<p>Original marker</p>"), stored: true)
+                : file
+        }
+        let url = try epubURL(files)
+        let book = try EPUBParser.open(fileURL: url)
+        XCTAssertEqual(try EPUBSearchEngine.search("Original marker", in: book).map(\.chapterIndex), [0])
+
+        let bytes = try Data(contentsOf: url)
+        let marker = try XCTUnwrap(bytes.range(of: Data("Original marker".utf8)))
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.seek(toOffset: UInt64(marker.lowerBound))
+        try file.write(contentsOf: Data("Modified marker".utf8))
+        assertEPUBError(try EPUBSearchEngine.search("Original marker", in: book), .read(.checksumMismatch))
     }
 
     func testSearchFindsTextPastFourMillionCharactersInAChapter() throws {

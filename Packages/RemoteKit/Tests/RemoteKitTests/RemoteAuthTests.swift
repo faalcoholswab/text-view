@@ -35,6 +35,8 @@ final class RemoteHashTests: XCTestCase {
 }
 
 final class RemoteAuthTests: XCTestCase {
+    private let asciiControlBytes = Array(UInt8(0x00)...0x1F) + [0x7F]
+
     private func rfcChallenge(_ algorithm: String) -> String {
         "Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm=\(algorithm), " +
             "nonce=\"\(rfcNonce)\", opaque=\"\(rfcOpaque)\""
@@ -136,8 +138,8 @@ final class RemoteAuthTests: XCTestCase {
         let legacy = try XCTUnwrap(RemoteDigestChallenge(RemoteAuthChallenge(
             scheme: "digest", parameters: ["realm": "http-auth@example.org", "nonce": rfcNonce]
         )))
-        let header = legacy.authorization(credential: mufasa, method: "GET", uri: "/dir/index.html", nonceCount: 1,
-                                          cnonce: rfcCNonce)
+        let header = try legacy.authorization(credential: mufasa, method: "GET", uri: "/dir/index.html", nonceCount: 1,
+                                              cnonce: rfcCNonce)
         XCTAssertEqual(authorizationField(header, "response"), "7b2cc3b30e75b4777ea31027084363fd")
         XCTAssertNil(authorizationField(header, "qop"))
         XCTAssertNil(authorizationField(header, "nc"))
@@ -146,6 +148,76 @@ final class RemoteAuthTests: XCTestCase {
         let session = try XCTUnwrap(RemoteAuthChallenge.parse(rfcChallenge("MD5-sess")).first.flatMap(RemoteDigestChallenge.init))
         XCTAssertEqual(session.response(credential: mufasa, method: "GET", uri: "/dir/index.html",
                                         nonceCount: "00000001", cnonce: rfcCNonce), "e783283f46242139c486a698fec7211d")
+    }
+
+    func testDigestRejectsControlBytesBeforePreemptiveRequest() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books")
+        let request = RemoteHTTPRequest(url: server.endpoint)
+        let origin = try XCTUnwrap(RemoteHTTPClient.requestOrigin(request.url))
+        let scheme = try RemoteAuthScheme.select(from: RemoteAuthChallenge.parse(rfcChallenge("SHA-256")))
+
+        for byte in asciiControlBytes {
+            let username = "reader" + String(decoding: [byte], as: UTF8.self)
+            let credential = RemoteCredential(username: username, password: "p")
+            let transport = MockHTTPTransport(replies: [])
+            let client = RemoteHTTPClient(transport: transport, credential: credential)
+            _ = try await client.auth.install(scheme, challengedBy: request, serverID: server.id,
+                                              origin: origin, credential: mufasa)
+            await assertThrows(.authenticationFailed) { _ = try await client.send(request, on: server) }
+            XCTAssertEqual(transport.requests.count, 0, "Control byte \(byte)")
+        }
+    }
+
+    func testDigestRejectsMalformedChallengeWithoutSendingRetryOrCachingIt() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books")
+        let request = RemoteHTTPRequest(url: server.endpoint)
+        let transport = MockHTTPTransport(replies: [
+            .status(401, headers: ["www-authenticate": "Digest realm=\"r\", nonce=\"n\", opaque=\"\u{000B}\""]),
+            .status(204),
+        ])
+        let client = RemoteHTTPClient(transport: transport, credential: mufasa)
+
+        await assertThrows(.authenticationFailed) { _ = try await client.send(request, on: server) }
+        XCTAssertEqual(transport.requests.count, 1)
+        let next = try await client.send(request, on: server)
+        XCTAssertEqual(next.response.statusCode, 204)
+        XCTAssertEqual(transport.requests.map { $0[header: "authorization"] }, [nil, nil])
+    }
+
+    func testOutboundHeadersRejectInvalidTokenNamesAndControlBytesBeforeTransport() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books")
+        let transport = MockHTTPTransport(replies: [])
+        let client = RemoteHTTPClient(transport: transport, credential: nil)
+
+        for name in ["", "X Test", "X:Test", "X-\u{212A}"] {
+            let request = RemoteHTTPRequest(url: server.endpoint, headerFields: [name: "value"])
+            await assertThrows(.invalidResponse) { _ = try await client.send(request, on: server) }
+        }
+
+        for byte in asciiControlBytes where byte != 0x09 {
+            let value = "prefix" + String(decoding: [byte], as: UTF8.self) + "suffix"
+            var request = RemoteHTTPRequest(url: server.endpoint)
+            request[header: "X-Test"] = value
+            await assertThrows(.invalidResponse) { _ = try await client.send(request, on: server) }
+
+            let bearer = RemoteHTTPRequest(url: server.endpoint)
+            await assertThrows(.invalidResponse) { _ = try await client.send(bearer, on: server, bearerToken: value) }
+        }
+        XCTAssertEqual(transport.requests.count, 0)
+    }
+
+    func testOutboundHeadersAllowTokenPunctuationTabAndNonASCIIValueBytes() async throws {
+        let server = try makeServer(.webDAV, "https://dav.example.test/books")
+        let transport = MockHTTPTransport(replies: [.status(204)])
+        let client = RemoteHTTPClient(transport: transport, credential: nil)
+        let name = "X-Test!#$%&'*+-.^_`|~"
+        let value = "caf\u{00E9}\tvalue"
+        let request = RemoteHTTPRequest(url: server.endpoint, headerFields: [name: value, "X-Empty": ""])
+
+        let response = try await client.send(request, on: server)
+        XCTAssertEqual(response.response.statusCode, 204)
+        XCTAssertEqual(transport.requests.first?[header: name], value)
+        XCTAssertEqual(transport.requests.first?[header: "X-Empty"], "")
     }
 
     func testBasicRetryThenPreemptive() async throws {

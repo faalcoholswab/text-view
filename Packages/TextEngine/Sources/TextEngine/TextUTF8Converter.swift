@@ -399,6 +399,14 @@ public struct TextUTF8BackupStore: Sendable {
         FileManager.default.fileExists(atPath: journalURL(for: bookID).path)
     }
 
+    public func journalExists(bookID: String) throws -> Bool {
+        var attributes = stat()
+        if lstat(journalURL(for: bookID).path, &attributes) == 0 { return true }
+        let code = errno
+        if code == ENOENT { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
     public func journal(bookID: String) -> TextConversionJournal? {
         guard let data = try? Data(contentsOf: journalURL(for: bookID)),
               let journal = try? JSONDecoder().decode(TextConversionJournal.self, from: data),
@@ -557,7 +565,7 @@ public enum TextUTF8Converter {
         let sourceBOM = try await loader.sourceBOM()
         sourceHash.update(sourceBOM)
         let contentStart = UInt64(sourceBOM.count)
-        var read = try await loader.chunkWithSourceBytes(after: nil)
+        var read = try await loader.chunkWithSourceBytes(after: nil, includeLineStarts: false)
         var utf8Position: UInt64 = 0
         if read?.chunk.text.unicodeScalars.first?.value == 0xFEFF {
             let signature = Data([0xEF, 0xBB, 0xBF])
@@ -603,7 +611,7 @@ public enum TextUTF8Converter {
             let encoded = text.withUTF8 { Data($0) }
             utf8Hash.update(encoded)
             try sink.write(contentsOf: encoded)
-            read = try await loader.chunkWithSourceBytes(after: current)
+            read = try await loader.chunkWithSourceBytes(after: current, includeLineStarts: false)
         }
         guard sourcePosition == loader.fileSize else { throw TextUTF8ConversionError.sourceChanged }
         if sourceOffsets.last != sourcePosition {
@@ -861,6 +869,10 @@ public enum TextUTF8Converter {
     public static func digest(of url: URL) throws -> (size: UInt64, sha256: String) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try digest(of: handle)
+    }
+
+    private static func digest(of handle: FileHandle) throws -> (size: UInt64, sha256: String) {
         var hash = TextSHA256()
         var size: UInt64 = 0
         while let block = try handle.read(upToCount: copyBlock), !block.isEmpty {
@@ -894,9 +906,15 @@ public enum TextUTF8Converter {
 
     public static func verifyContent(of url: URL, byteCount: UInt64, sha256: String) throws {
         guard TextUTF8BackupStore.regularSize(url) == byteCount else { throw TextUTF8ConversionError.sourceChanged }
+        try verifyContent(byteCount: byteCount, sha256: sha256) { try digest(of: url) }
+    }
+
+    private static func verifyContent(
+        byteCount: UInt64, sha256: String, digest: () throws -> (size: UInt64, sha256: String)
+    ) throws {
         let actual: (size: UInt64, sha256: String)
         do {
-            actual = try digest(of: url)
+            actual = try digest()
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -926,8 +944,19 @@ public enum TextUTF8Converter {
 
         init(_ url: URL) throws {
             var attributes = stat()
+            guard lstat(url.path, &attributes) == 0 else { throw TextUTF8ConversionError.sourceChanged }
+            try self.init(attributes)
+        }
+
+        init(descriptor: Int32) throws {
+            var attributes = stat()
+            guard fstat(descriptor, &attributes) == 0 else { throw TextUTF8ConversionError.sourceChanged }
+            try self.init(attributes)
+        }
+
+        private init(_ attributes: stat) throws {
             // S_IFMT / S_IFREG, spelled out: Glibc and Darwin import the macros with different types.
-            guard lstat(url.path, &attributes) == 0, (attributes.st_mode & 0o170000) == 0o100000 else {
+            guard (attributes.st_mode & 0o170000) == 0o100000 else {
                 throw TextUTF8ConversionError.sourceChanged
             }
             device = UInt64(truncatingIfNeeded: attributes.st_dev)
@@ -949,7 +978,8 @@ public enum TextUTF8Converter {
 
     static func replaceVerified(
         _ destination: URL, holding expected: (byteCount: UInt64, sha256: String), with candidate: URL,
-        holding replacement: (byteCount: UInt64, sha256: String), transactionID: UUID
+        holding replacement: (byteCount: UInt64, sha256: String), transactionID: UUID,
+        beforeFinalIdentityCheck: (() throws -> Void)? = nil
     ) throws {
         let staged = stagingURL(for: destination, transactionID: transactionID)
         do {
@@ -957,8 +987,21 @@ public enum TextUTF8Converter {
             guard copied.size == replacement.byteCount, copied.sha256 == replacement.sha256 else {
                 throw TextUTF8ConversionError.backupDamaged
             }
-            let before = try LiveFileState(destination)
-            try verifyContent(of: destination, byteCount: expected.byteCount, sha256: expected.sha256)
+            let descriptor = open(destination.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard descriptor >= 0 else { throw TextUTF8ConversionError.sourceChanged }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            defer { try? handle.close() }
+            // Writers must lock the live inode and recheck its path before editing; flock cannot stop uncoordinated renames.
+            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+                let code = errno
+                throw code == EWOULDBLOCK ? TextUTF8ConversionError.sourceChanged : .writeFailed(code)
+            }
+            let before = try LiveFileState(descriptor: descriptor)
+            guard before.size == expected.byteCount, try LiveFileState(destination) == before else {
+                throw TextUTF8ConversionError.sourceChanged
+            }
+            try verifyContent(byteCount: expected.byteCount, sha256: expected.sha256) { try digest(of: handle) }
+            try beforeFinalIdentityCheck?()
             guard try LiveFileState(destination) == before else { throw TextUTF8ConversionError.sourceChanged }
             try replace(staged, over: destination)
         } catch {

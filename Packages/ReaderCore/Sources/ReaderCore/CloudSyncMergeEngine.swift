@@ -47,10 +47,26 @@ public enum CloudSyncConflictResolver {
     }
 
     public static func mergedProgress(_ a: CloudSyncEnvelope, _ b: CloudSyncEnvelope) -> CloudSyncEnvelope? {
-        guard a.recordKind == .readingProgress, b.recordKind == .readingProgress, !a.isDeleted, !b.isDeleted,
-              let first = try? a.decodePayload(CloudReadingProgressPayload.self),
-              let second = try? b.decodePayload(CloudReadingProgressPayload.self),
-              let joined = CloudReadingProgressMerge.join(first, second) else { return nil }
+        guard a.recordKind == .readingProgress, b.recordKind == .readingProgress, !(a.isDeleted && b.isDeleted) else {
+            return nil
+        }
+        var bookKey: String?
+        var candidates: [CloudReadingProgressCandidate] = []
+        var cutoffs: [Date] = []
+        for envelope in [a, b] {
+            guard !envelope.isDeleted else {
+                cutoffs.append(envelope.updatedAt)
+                continue
+            }
+            guard let payload = try? envelope.decodePayload(CloudReadingProgressPayload.self) else { return nil }
+            bookKey = bookKey ?? payload.bookKey
+            candidates += payload.candidates(recordedIn: envelope)
+            cutoffs += payload.deletedThrough.map { [$0] } ?? []
+        }
+        guard let bookKey else { return nil }
+        guard let joined = CloudReadingProgressMerge.state(
+            bookKey: bookKey, candidates: candidates, deletedThrough: cutoffs.max()
+        ) else { return [a, b].first(where: \.isDeleted) }
         return try? CloudReadingProgressMerge.envelope(recordID: a.recordID, state: joined)
     }
 
@@ -954,8 +970,11 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         )
         let known = pending[id]?.envelope ?? mirror[id]?.envelope
         let base = known.flatMap { $0.isDeleted ? nil : try? $0.decodePayload(CloudReadingProgressPayload.self) }
+        var prior: [CloudReadingProgressCandidate] = []
+        if let known, let base { prior = base.candidates(recordedIn: known) }
         guard let joined = CloudReadingProgressMerge.state(
-            bookKey: record.bookKey ?? position.bookKey, candidates: (base?.candidates ?? []) + [candidate]
+            bookKey: record.bookKey ?? position.bookKey, candidates: prior + [candidate],
+            deletedThrough: known?.isDeleted == true ? known?.updatedAt : base?.deletedThrough
         ) else { return nil }
         let localWins = joined.byteOffset == position.byteOffset && joined.fraction == position.fraction
         if let base, joined == base {
@@ -978,7 +997,8 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         case .collection:
             guard !unresolved.bookKeys.isEmpty,
                   var collection = try? CloudSyncCoding.decode(CloudCollectionPayload.self, from: record.payload) else { return nil }
-            for key in unresolved.bookKeys where !excludedBookKeys.contains(key) && !collection.bookKeys.contains(key) {
+            var seen = Set(collection.bookKeys)
+            for key in unresolved.bookKeys where !excludedBookKeys.contains(key) && seen.insert(key).inserted {
                 collection.bookKeys.append(key)
             }
             return try? CloudSyncCoding.encode(collection)

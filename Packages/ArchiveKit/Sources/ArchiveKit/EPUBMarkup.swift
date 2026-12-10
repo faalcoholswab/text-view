@@ -98,19 +98,33 @@ struct MarkupTokenizer {
             let next = byte(at: index + 1)
             if next == Byte.exclamation {
                 if hasPrefix("<!--", at: index) {
-                    try skip(past: Array("-->".utf8), from: index + 4)
+                    let start = index + 4
+                    try skip(past: Array("-->".utf8), from: start)
+                    if conformance != nil, !reachedTruncatedMarkup {
+                        if try find(Array("--".utf8), from: start) != index - 3 {
+                            conformance?.violated = true
+                        } else if index - 3 >= start {
+                            try conformance?.checkText(bytes[start..<(index - 3)], context: .cdata)
+                        }
+                    }
                 } else if hasPrefix("<![CDATA[", at: index) {
                     let start = index + 9
                     let found = try find(Array("]]>".utf8), from: start)
                     if found == nil { reachedTruncatedMarkup = true }
                     let end = found ?? bytes.count
                     index = min(end + 3, bytes.count)
+                    try conformance?.checkText(bytes[start..<end], context: .cdata)
                     return .text(discardText ? "" : String(decoding: bytes[start..<end], as: UTF8.self))
                 } else {
                     try skipDeclaration()
                 }
             } else if next == Byte.question {
-                try skip(past: Array("?>".utf8), from: index + 2)
+                let start = index + 2
+                conformance?.checkProcessingInstruction(bytes[...], at: index)
+                try skip(past: Array("?>".utf8), from: start)
+                if conformance != nil, !reachedTruncatedMarkup, index - 2 >= start {
+                    try conformance?.checkText(bytes[start..<(index - 2)], context: .cdata)
+                }
             } else if next == Byte.slash {
                 if let first = byte(at: index + 2), Self.isNameStart(first) {
                     return .endTag(localName: try scanEndTag())
@@ -213,7 +227,7 @@ struct MarkupTokenizer {
             try Self.checkpoint(index)
             index += 1
         }
-        try conformance?.checkReferences(bytes[start..<index], inAttribute: false)
+        try conformance?.checkText(bytes[start..<index], context: .text)
         return discard ? "" : MarkupEntities.decode(bytes[start..<index])
     }
 
@@ -350,7 +364,7 @@ struct MarkupTokenizer {
                 try Self.checkpoint(index)
                 index += 1
             }
-            try conformance?.checkReferences(bytes[start..<index], inAttribute: true)
+            try conformance?.checkText(bytes[start..<index], context: .attribute)
             let value = decode ? MarkupEntities.decode(bytes[start..<index]) : ""
             if index < bytes.count { index += 1 } else { reachedTruncatedMarkup = true }
             return value
@@ -406,6 +420,10 @@ struct MarkupTokenizer {
 
 // WebKit supplies built-in XHTML entities only for recognized public identifiers.
 struct XMLConformance: Sendable {
+    enum TextContext {
+        case text, attribute, cdata
+    }
+
     static let predefinedEntities: Set<[UInt8]> = Set(["amp", "lt", "gt", "quot", "apos"].map { Array($0.utf8) })
     static let xhtmlEntities: Set<[UInt8]> = Set(MarkupEntities.xhtml.keys.map { Array($0.utf8) })
     static let xhtmlPublicIdentifiers: Set<[UInt8]> = Set([
@@ -487,8 +505,17 @@ struct XMLConformance: Sendable {
             if quotedLiteral() != nil { continue }
             if hasPrefix("<!--") {
                 position += 4
-                while position < end, !hasPrefix("-->") { position += 1 }
+                while position < end, !hasPrefix("--") { position += 1 }
+                guard hasPrefix("-->") else {
+                    violated = true
+                    return
+                }
                 position += 3
+            } else if hasPrefix("<?") {
+                checkProcessingInstruction(declaration, at: position)
+                position += 2
+                while position < end, !hasPrefix("?>") { position += 1 }
+                position += 2
             } else if hasPrefix("<!ENTITY") {
                 position += 8
                 skipSpaces()
@@ -508,18 +535,33 @@ struct XMLConformance: Sendable {
         }
     }
 
-    mutating func checkReferences(_ text: ArraySlice<UInt8>, inAttribute: Bool) throws {
+    mutating func checkProcessingInstruction(_ bytes: ArraySlice<UInt8>, at start: Int) {
+        let end = start + 5
+        guard end < bytes.endIndex, !Self.isNameByte(bytes[end]) else { return }
+        let target = bytes[(start + 2)..<end]
+        guard target.lazy.map(MarkupTokenizer.asciiLower).elementsEqual("xml".utf8) else { return }
+        if start != 0 || !target.elementsEqual("xml".utf8) || !MarkupTokenizer.isXMLSpace(bytes[end]) {
+            violated = true
+        }
+    }
+
+    mutating func checkText(_ text: ArraySlice<UInt8>, context: TextContext) throws {
         guard !violated else { return }
         let end = text.endIndex
         var position = text.startIndex
         while position < end {
             if position & 0xFFFF == 0 { try Task.checkCancellation() }
             let current = text[position]
-            if inAttribute, current == 0x3C {
+            if (current < 0x20 && !Self.isXMLCharacter(UInt32(current)))
+                || (current == 0xEF && position + 2 < end && text[position + 1] == 0xBF
+                    && (0xBE...0xBF).contains(text[position + 2]))
+                || (context == .attribute && current == 0x3C)
+                || (context == .text && current == 0x5D && position + 2 < end
+                    && text[position + 1] == 0x5D && text[position + 2] == 0x3E) {
                 violated = true
                 return
             }
-            guard current == 0x26 else {
+            guard current == 0x26, context != .cdata else {
                 position += 1
                 continue
             }

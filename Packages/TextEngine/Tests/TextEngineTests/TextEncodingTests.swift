@@ -115,4 +115,20 @@ final class TextEncodingTests: XCTestCase {
         XCTAssertEqual(detector.append([0x00, 0x00], isAtEnd: false),
                        TextEncodingDetection(encoding: .utf16BE, bomLength: 4, basis: .override))
     }
+
+    func testAmbiguousBOMPrefersTheExplicitEncodingAtEverySplit() {
+        let bytes: [UInt8] = [0xFF, 0xFE, 0x00, 0x00]
+        let cases: [(TextEncodingKind?, TextEncodingDetection)] = [
+            (.utf16LE, .init(encoding: .utf16LE, bomLength: 2, basis: .override)),
+            (.utf32LE, .init(encoding: .utf32LE, bomLength: 4, basis: .override)),
+            (nil, .init(encoding: .utf32LE, bomLength: 4, basis: .byteOrderMark)),
+        ]
+        for (override, expected) in cases {
+            for split in 0...bytes.count {
+                var detector = TextEncodingProbe(encodingOverride: override)
+                _ = detector.append(Array(bytes.prefix(split)), isAtEnd: false)
+                XCTAssertEqual(detector.append(Array(bytes.dropFirst(split)), isAtEnd: true), expected)
+            }
+        }
+    }
 }

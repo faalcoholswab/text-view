@@ -128,6 +128,17 @@ final class ComicMarginCropMathTests: XCTestCase {
         XCTAssertNil(ComicMarginCropMath.detectInsets(gray: [1, 2, 3], width: 64, height: 64, aggressive: false))
     }
 
+    func testInsetDetectionRejectsOverflowingDimensions() {
+        XCTAssertNil(ComicMarginCropMath.detectInsets(gray: [], width: Int.max, height: 8, aggressive: false))
+
+        let wideBand = ComicGrayBand(gray: [], width: Int.max, height: 8)
+        XCTAssertNil(ComicMarginCropMath.detectBandedInsets(bands: [wideBand], aggressive: false))
+
+        let firstBand = ComicGrayBand(gray: [UInt8](repeating: 0, count: 8), width: 8, height: 1)
+        let tallBand = ComicGrayBand(gray: [], width: 8, height: Int.max)
+        XCTAssertNil(ComicMarginCropMath.detectBandedInsets(bands: [firstBand, tallBand], aggressive: false))
+    }
+
     func testAggressiveModeIgnoresLightNoise() {
         var pixels = page(width: 200, height: 200, rows: 41..<161, columns: 41..<161)
         for x in [5, 90, 150] { pixels[10 * 200 + x] = 0 }

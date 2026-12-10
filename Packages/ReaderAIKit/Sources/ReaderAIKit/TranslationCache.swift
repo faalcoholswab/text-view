@@ -61,10 +61,13 @@ public struct TranslationCacheFile: Codable, Equatable, Sendable {
     }
 
     public func translation(for key: String) -> String? {
-        entries[key]?.translation
+        guard let value = entries[key]?.translation,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
     }
 
     public mutating func store(_ translation: String, for key: String, at date: Date) {
+        guard !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         entries[key] = TranslationCacheRecord(translation: translation, storedAt: date)
     }
 

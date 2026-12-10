@@ -31,22 +31,21 @@ struct ZipDirectory {
 
     private init(input: ZipInput, location: Location, limits: ArchiveOpenLimits) throws {
         var collector = EntryCollector(limits: limits)
-        var entryError: ArchiveOpenError?
-        var offset = location.start
-        while offset < location.end {
+        var reader = CentralReader(input: input, location: location)
+        while reader.remaining > 0 {
             try Task.checkCancellation()
-            guard let header = try CentralHeader(input: input, at: offset, location: location) else { break }
-            offset = header.next
-            // Opaque comments can frame a false directory, so entry errors wait for full framing.
-            guard entryError == nil else { continue }
-            do {
-                try collector.add(header)
-            } catch let error as ArchiveOpenError {
-                entryError = error
+            guard let header = try CentralHeader(reader: &reader) else { break }
+            if reader.rejection == nil {
+                do {
+                    try collector.add(header)
+                } catch let error as ArchiveOpenError {
+                    reader.reject(error)
+                }
             }
+            reader.skip(header.commentCount)
         }
         try Task.checkCancellation()
-        if let entryError { throw entryError }
+        if let rejection = reader.rejection { throw rejection.error }
         guard collector.security.entryCount == location.count else { throw ArchiveOpenError.corruptedArchive }
         try collector.rejectFilesUsedAsDirectories()
         try collector.linkLocalMembers()
@@ -58,10 +57,108 @@ struct ZipDirectory {
 
     private struct InvalidDirectoryStructure: Error {}
 
+    private struct Rejection {
+        // A false directory contained in an EOCD comment fits within this budget.
+        private static let byteBudget = Int(UInt16.max)
+
+        let error: ArchiveOpenError
+        private var inspectionBytes: Int
+        private var fetchBytes: Int
+
+        init(error: ArchiveOpenError, prefetched: Int) {
+            self.error = error
+            inspectionBytes = Self.byteBudget
+            fetchBytes = Self.byteBudget - prefetched
+        }
+
+        mutating func chargeInspection(_ count: Int) throws {
+            inspectionBytes = try spend(count, from: inspectionBytes)
+        }
+
+        mutating func chargeFetch(_ count: Int) throws {
+            fetchBytes = try spend(count, from: fetchBytes)
+        }
+
+        private func spend(_ count: Int, from remaining: Int) throws -> Int {
+            guard count <= remaining else {
+                try Task.checkCancellation()
+                throw error
+            }
+            return remaining - count
+        }
+    }
+
+    private struct CentralReader {
+        private static let windowSize = 64 * 1_024
+
+        private let input: ZipInput
+        private let end: UInt64
+        private var offset: UInt64
+        private var windowStart: UInt64
+        private var window: [UInt8] = []
+        private var preferCompactRefill = false
+        private(set) var rejection: Rejection?
+
+        init(input: ZipInput, location: Location) {
+            self.input = input
+            end = location.end
+            offset = location.start
+            windowStart = location.start
+        }
+
+        var remaining: UInt64 { end - offset }
+        private var windowEnd: UInt64 { windowStart + UInt64(window.count) }
+
+        mutating func reject(_ error: ArchiveOpenError) {
+            // Speculative bytes beyond the rejected record's fields spend the follow-up I/O budget.
+            let prefetched = windowEnd > offset ? Int(windowEnd - offset) : 0
+            rejection = Rejection(error: error, prefetched: prefetched)
+        }
+
+        mutating func skip(_ count: UInt64) {
+            offset += count
+            if count > 0, offset > windowEnd { preferCompactRefill = true }
+        }
+
+        mutating func read(_ count: Int) throws -> ArraySlice<UInt8> {
+            guard UInt64(count) <= remaining else { throw InvalidDirectoryStructure() }
+            try rejection?.chargeInspection(count)
+            guard count > 0 else { return [] }
+            if offset >= windowEnd { try refill(needed: count) }
+            let first = take(min(count, Int(windowEnd - offset)))
+            guard first.count < count else { return first }
+
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(count)
+            bytes.append(contentsOf: first)
+            while bytes.count < count {
+                let needed = count - bytes.count
+                try refill(needed: needed)
+                bytes.append(contentsOf: take(min(needed, window.count)))
+            }
+            return bytes[...]
+        }
+
+        private mutating func refill(needed: Int) throws {
+            let stride = rejection == nil && !preferCompactRefill ? Self.windowSize : min(needed, Self.windowSize)
+            preferCompactRefill = false
+            let count = Int(min(UInt64(stride), remaining))
+            try rejection?.chargeFetch(count)
+            window = try input.readBytes(at: offset, count: count, before: end)
+            windowStart = offset
+        }
+
+        private mutating func take(_ count: Int) -> ArraySlice<UInt8> {
+            let start = Int(offset - windowStart)
+            offset += UInt64(count)
+            return window[start..<(start + count)]
+        }
+    }
+
     private struct CentralHeader {
         private static let length = 46
 
-        let next: UInt64
+        let commentCount: UInt64
         let name: ArraySlice<UInt8>
         let extra: ZipExtraFields
         let flags: UInt16
@@ -75,11 +172,11 @@ struct ZipDirectory {
         let disk: UInt32
         let usesZip64Sizes: Bool
 
-        init?(input: ZipInput, at offset: UInt64, location: Location) throws {
-            let remaining = location.end - offset
+        init?(reader: inout CentralReader) throws {
+            let remaining = reader.remaining
             guard remaining >= 6 else { throw InvalidDirectoryStructure() }
-            let header = try input.read(at: offset, count: Int(min(UInt64(Self.length), remaining)),
-                                        before: location.end)
+            let fixedCount = Int(min(UInt64(Self.length), remaining))
+            let header = try reader.read(fixedCount)
             let signature = header.zipUInt32(at: 0)
             if signature == 0x05054b50 {
                 guard UInt64(header.zipUInt16(at: 4)) == remaining - 6 else { throw InvalidDirectoryStructure() }
@@ -88,14 +185,12 @@ struct ZipDirectory {
             guard header.count == Self.length, signature == 0x02014b50 else { throw InvalidDirectoryStructure() }
             let nameCount = Int(header.zipUInt16(at: 28))
             let extraCount = Int(header.zipUInt16(at: 30))
-            let commentCount = UInt64(header.zipUInt16(at: 32))
-            let headerEnd = offset + UInt64(Self.length)
+            commentCount = UInt64(header.zipUInt16(at: 32))
             let variableCount = nameCount + extraCount
-            guard UInt64(variableCount) + commentCount <= location.end - headerEnd else {
+            guard UInt64(variableCount) + commentCount <= reader.remaining else {
                 throw InvalidDirectoryStructure()
             }
-            let variable = try input.readBytes(at: headerEnd, count: variableCount, before: location.end)
-            next = headerEnd + UInt64(variableCount) + commentCount
+            let variable = try reader.read(variableCount)
             name = variable.prefix(nameCount)
             flags = header.zipUInt16(at: 8)
             method = header.zipUInt16(at: 10)

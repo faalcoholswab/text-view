@@ -687,9 +687,7 @@ public final class TransferHTTPRouter: Sendable {
                 try target.finishFile(byteCount: sink.byteCount)
             }
         }
-        guard try await scanner.finishClosingDelimiter() else {
-            throw MultipartFailure(400, "멀티파트 종료 경계 형식이 올바르지 않습니다.")
-        }
+        try await scanner.drainEpilogue()
     }
 
     private func beginMultipartPart(

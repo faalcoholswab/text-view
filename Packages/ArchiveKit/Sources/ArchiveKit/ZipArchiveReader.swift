@@ -82,12 +82,13 @@ public final class ZipArchiveReader: ArchiveReading, Sendable {
             try checkCompressedInput(for: record)
             var output = ZipOutput(record: record, limits: limits, callerLimit: maxOutputBytes)
             if record.method == 0 {
+                let stride = input.isRemote ? Self.chunkSize : 512 * 1_024
                 let end = start + record.compressed
                 var remaining = record.compressed
                 var offset = start
                 while remaining > 0 {
                     try Task.checkCancellation()
-                    let chunk = try input.read(at: offset, count: Self.chunkLength(remaining), before: end)
+                    let chunk = try input.read(at: offset, count: Int(min(remaining, UInt64(stride))), before: end)
                     try chunk.withUnsafeBytes { try output.append($0.bindMemory(to: UInt8.self)) }
                     offset += UInt64(chunk.count)
                     remaining -= UInt64(chunk.count)
@@ -300,7 +301,8 @@ private struct ZipOutput {
         self.limits = limits
         self.callerLimit = callerLimit
         let limit = min(callerLimit, limits.maxEntryBytes)
-        if record.uncompressed <= limit, record.uncompressed <= 16 * 1_024 * 1_024,
+        let reservationLimit: UInt64 = (record.method == 0 ? 64 : 16) * 1_024 * 1_024
+        if record.uncompressed <= min(limit, reservationLimit),
            !ArchiveEntrySecurity.ratioExceeded(record.uncompressed, record.compressed, limits: limits) {
             bytes.reserveCapacity(Int(record.uncompressed))
         }

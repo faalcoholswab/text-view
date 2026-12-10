@@ -254,6 +254,11 @@ struct RemoteHTTPClient: Sendable {
         if containsLoginCredentials || request[header: "authorization"] != nil {
             try Self.requireCredentialTransport(to: Self.requestOrigin(request.url), on: server)
         }
+        for (name, value) in request.headerFields {
+            guard !name.isEmpty, name.utf8.allSatisfy(Self.isTokenByte),
+                  value.utf8.allSatisfy({ $0 == 0x09 || ($0 >= 0x20 && $0 != 0x7F) })
+            else { throw RemoteLibraryError.invalidResponse }
+        }
         do {
             return try await transport.send(request, uploadProgress: uploadProgress)
         } catch {
@@ -340,9 +345,20 @@ struct RemoteHTTPClient: Sendable {
         return UInt64(string)
     }
 
+    static func isTokenByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: return true
+        default: return "!#$%&'*+-.^_`|~".utf8.contains(byte)
+        }
+    }
+
     static func strongETag(_ response: RemoteHTTPResponse) -> String? {
         guard let tag = entityTag(response[header: "etag"]), !tag.hasPrefix("W/") else { return nil }
         return tag
+    }
+
+    static func matchesStrongETag(_ response: RemoteHTTPResponse, expected: String) -> Bool {
+        strongETag(response)?.utf8.elementsEqual(expected.utf8) == true
     }
 
     static func entityTag(_ raw: String?) -> String? {

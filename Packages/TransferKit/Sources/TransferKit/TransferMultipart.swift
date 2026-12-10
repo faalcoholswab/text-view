@@ -92,12 +92,16 @@ struct MultipartUploadTarget {
 
 struct MultipartScanner<Connection: TransferConnection> {
     private enum DelimiterSuffix {
-        case partStart, close, other
+        case partStart(end: Int)
+        case close(end: Int)
+        case malformedClose
+        case other
     }
 
     private static var cr: UInt8 { 0x0D }
     private static var lf: UInt8 { 0x0A }
     private static var dash: UInt8 { 0x2D }
+    private static var maxDelimiterPaddingBytes: Int { 4 * 1024 }
 
     private var reader: BodyReader<Connection>
     private var bytes: [UInt8] = []
@@ -122,11 +126,6 @@ struct MultipartScanner<Connection: TransferConnection> {
 
     private mutating func discard(_ length: Int) {
         start += length
-    }
-
-    private mutating func discardAll() {
-        bytes.removeAll(keepingCapacity: true)
-        start = 0
     }
 
     private mutating func pullMore() async throws -> Bool {
@@ -180,12 +179,32 @@ struct MultipartScanner<Connection: TransferConnection> {
         }
     }
 
-    private func delimiterSuffix(at offset: Int) -> DelimiterSuffix {
-        switch (self[offset], self[offset + 1]) {
-        case (Self.cr, Self.lf): return .partStart
-        case (Self.dash, Self.dash): return .close
-        default: return .other
+    private mutating func delimiterSuffix(at offset: Int) async throws -> DelimiterSuffix {
+        guard try await ensure(offset + 1) else { return .other }
+        if self[offset] == Self.dash, try await ensure(offset + 2), self[offset + 1] == Self.dash {
+            guard let end = try await delimiterLineEnd(after: offset + 2, allowsEndOfBody: true) else {
+                return .malformedClose
+            }
+            return .close(end: end)
         }
+        guard let end = try await delimiterLineEnd(after: offset, allowsEndOfBody: false) else { return .other }
+        return .partStart(end: end)
+    }
+
+    private mutating func delimiterLineEnd(after offset: Int, allowsEndOfBody: Bool) async throws -> Int? {
+        var end = offset
+        while true {
+            while end < count, self[end] == 0x20 || self[end] == 0x09 {
+                guard end - offset < Self.maxDelimiterPaddingBytes else {
+                    throw MultipartFailure(400, "멀티파트 형식이 올바르지 않습니다.")
+                }
+                end += 1
+            }
+            if end < count { break }
+            guard try await pullMore() else { return allowsEndOfBody ? end : nil }
+        }
+        guard self[end] == Self.cr, try await ensure(end + 2), self[end + 1] == Self.lf else { return nil }
+        return end + 2
     }
 
     mutating func skipPreamble(limit: Int) async throws {
@@ -207,13 +226,13 @@ struct MultipartScanner<Connection: TransferConnection> {
             guard try await ensure(delimiter.count + 2) else {
                 throw MultipartFailure(400, "멀티파트 본문이 완전하지 않습니다.")
             }
-            switch delimiterSuffix(at: delimiter.count) {
-            case .partStart:
-                discard(delimiter.count + 2)
+            switch try await delimiterSuffix(at: delimiter.count) {
+            case let .partStart(end):
+                discard(end)
                 return
             case .close:
                 throw MultipartFailure(400, "업로드할 파일이 없습니다.")
-            case .other:
+            case .other, .malformedClose:
                 try discardPreamble(delimiter.count, budget: &budget, message: "멀티파트 형식이 올바르지 않습니다.")
             }
         }
@@ -224,16 +243,15 @@ struct MultipartScanner<Connection: TransferConnection> {
             guard try await pullMore() else { break }
         }
         guard window.starts(with: dashBoundary) else { return false }
-        _ = try await ensure(dashBoundary.count + 2)
-        let suffix = window.dropFirst(dashBoundary.count).prefix(2)
-        if suffix.elementsEqual([Self.cr, Self.lf]) {
-            discard(dashBoundary.count + 2)
+        switch try await delimiterSuffix(at: dashBoundary.count) {
+        case let .partStart(end):
+            discard(end)
             return true
-        }
-        if suffix.elementsEqual([Self.dash, Self.dash]) {
+        case .close:
             throw MultipartFailure(400, "업로드할 파일이 없습니다.")
+        case .other, .malformedClose:
+            return false
         }
-        return false
     }
 
     private mutating func discardPreamble(_ length: Int, budget: inout Int, message: String) throws {
@@ -277,6 +295,7 @@ struct MultipartScanner<Connection: TransferConnection> {
 
     mutating func scanPartBody(into sink: inout MultipartPartSink) async throws -> Bool {
         let tailKeep = max(0, delimiter.count - 1)
+        var missingBoundaryMessage = "멀티파트 종료 경계가 누락되었습니다."
         while true {
             guard let index = firstIndexOfDelimiter() else {
                 if count > tailKeep {
@@ -285,47 +304,34 @@ struct MultipartScanner<Connection: TransferConnection> {
                     discard(safeCount)
                 }
                 guard try await pullMore() else {
-                    throw MultipartFailure(400, "멀티파트 종료 경계가 누락되었습니다.")
+                    throw MultipartFailure(400, missingBoundaryMessage)
                 }
                 continue
             }
             try sink.consume(prefix(index))
             discard(index)
-            guard try await ensure(delimiter.count + 2) else {
-                throw MultipartFailure(400, "멀티파트 종료 경계가 누락되었습니다.")
-            }
-            switch delimiterSuffix(at: delimiter.count) {
-            case .partStart:
-                discard(delimiter.count + 2)
+            let suffix = try await delimiterSuffix(at: delimiter.count)
+            switch suffix {
+            case let .partStart(end):
+                discard(end)
                 return false
-            case .close:
-                discard(delimiter.count + 2)
+            case let .close(end):
+                discard(end)
                 return true
-            case .other:
+            case .other, .malformedClose:
+                if case .malformedClose = suffix {
+                    missingBoundaryMessage = "멀티파트 종료 경계 형식이 올바르지 않습니다."
+                }
                 try sink.consume(prefix(delimiter.count))
                 discard(delimiter.count)
             }
         }
     }
 
-    // Drop padding as it arrives so even a long delimiter line stays bounded.
-    mutating func finishClosingDelimiter() async throws -> Bool {
-        while true {
-            if let first = window.firstIndex(where: { $0 != 0x20 && $0 != 0x09 }) {
-                guard bytes[first] == Self.cr else { return false }
-                discard(first - start)
-                if count == 1 {
-                    guard try await pullMore() else { return false }
-                }
-                guard self[1] == Self.lf else { return false }
-
-                discardAll()
-                while try await reader.nextChunk() != nil {}
-                return true
-            }
-            discardAll()
-            guard try await pullMore() else { return true }
-        }
+    mutating func drainEpilogue() async throws {
+        bytes.removeAll()
+        start = 0
+        while try await reader.nextChunk() != nil {}
     }
 
     private static func parseHeaderLine(_ bytes: [UInt8]) -> TransferHTTPHeader? {

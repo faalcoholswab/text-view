@@ -80,9 +80,10 @@ public enum SRTilePlanner {
 
 public enum SRFeathering {
     public static func axisWeights(starts: [Int], tileLength: Int, totalLength: Int) -> [[Float]] {
-        guard !starts.isEmpty, tileLength > 0, totalLength > 0 else { return [] }
+        guard !starts.isEmpty, tileLength > 0, totalLength > 0,
+              starts.allSatisfy({ (0..<totalLength).contains($0) }) else { return [] }
         let last = starts.count - 1
-        let ends = starts.map { min($0 + tileLength, totalLength) }
+        let ends = starts.map { start in start + min(tileLength, totalLength - start) }
         var raw: [[Double]] = []
         raw.reserveCapacity(starts.count)
         var sums = [Double](repeating: 0, count: totalLength)

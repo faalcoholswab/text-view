@@ -44,7 +44,8 @@ public struct TextDisplayWindow: Sendable, Equatable {
 
     public static func sourceByte(atCursor cursor: Int, offsets: [UInt64], navigableCount: Int, endByte: UInt64) -> UInt64 {
         let count = min(navigableCount, offsets.count)
-        return cursor >= count ? endByte : offsets[max(0, cursor)]
+        guard count > 0, cursor < count else { return endByte }
+        return offsets[max(0, cursor)]
     }
 
     // `start` must be a scalar boundary; `layoutPageStart` is the start of the last page.

@@ -102,13 +102,17 @@ public enum SRApplicability {
     public static func outputSize(
         decoded: AISize, modelScale: Int, viewport: AISize, fitsWidthOnly: Bool, maxPixels: Double
     ) -> (width: Int, height: Int) {
-        guard !decoded.isEmpty else { return (1, 1) }
+        guard !decoded.isEmpty, decoded.width.isFinite, decoded.height.isFinite,
+              viewport.width.isFinite, viewport.height.isFinite else { return (1, 1) }
         var factor = Double(max(modelScale, 1))
         let magnification = displayMagnification(decoded: decoded, viewport: viewport, fitsWidthOnly: fitsWidthOnly)
-        if magnification > 0 { factor = min(factor, max(magnification, 1)) }
+        if magnification.isFinite, magnification > 0 { factor = min(factor, max(magnification, 1)) }
         let area = decoded.width * decoded.height * factor * factor
-        if maxPixels > 0, area > maxPixels { factor *= (maxPixels / area).squareRoot() }
-        factor = max(factor, 1)
-        return (max(1, Int((decoded.width * factor).rounded(.down))), max(1, Int((decoded.height * factor).rounded(.down))))
+        if maxPixels.isFinite, maxPixels > 0, area > maxPixels { factor *= (maxPixels / area).squareRoot() }
+        factor = factor.isFinite ? max(factor, 1) : 1
+        let scaledWidth = (decoded.width * factor).rounded(.down)
+        let scaledHeight = (decoded.height * factor).rounded(.down)
+        guard let width = Int(exactly: scaledWidth), let height = Int(exactly: scaledHeight) else { return (1, 1) }
+        return (max(1, width), max(1, height))
     }
 }

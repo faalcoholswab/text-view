@@ -100,7 +100,12 @@ public enum TranslationResponseParser {
     private static func leadingMarker(in text: Substring) -> (Int, Substring)? {
         guard let number = markerNumber(at: text.startIndex, in: text) else { return nil }
         var index = number.end
-        if index < text.endIndex, [":", ".", ")", "："].contains(text[index]) { index = text.index(after: index) }
+        if index < text.endIndex, [":", ".", ")", "："].contains(text[index]) {
+            let next = text.index(after: index)
+            if text[index] != "." || next == text.endIndex || text[next] == " " || text[next] == "\t" {
+                index = next
+            }
+        }
         return (number.value, text[index...].drop { $0 == " " || $0 == "\t" })
     }
 

@@ -65,7 +65,10 @@ struct TextEncodingProbe {
 
         let mark = Self.byteOrderMarks.first { sample.starts(with: $0.bytes) }
         if let encodingOverride {
-            return finish(encodingOverride, bomLength: mark?.bytes.count ?? 0, basis: .override)
+            let selectedMark = Self.byteOrderMarks.first {
+                $0.encoding == encodingOverride && sample.starts(with: $0.bytes)
+            }
+            return finish(encodingOverride, bomLength: (selectedMark ?? mark)?.bytes.count ?? 0, basis: .override)
         }
         if let mark {
             return finish(mark.encoding, bomLength: mark.bytes.count, basis: .byteOrderMark)

@@ -2,7 +2,7 @@ import Foundation
 
 // Only the device named by readingStats.<deviceID> owns its counters; peers may relay them.
 public struct CloudReadingStatsContribution: Codable, Sendable, Hashable {
-    public static let maxSecondsPerDay: Double = 86_400
+    public static let maxSecondsPerDay: Double = DailyReadingLog.maxSeconds
     private static let legacyTimestamp = -Double.greatestFiniteMagnitude
 
     public let deviceID: String
@@ -687,14 +687,14 @@ public struct CloudReadingStatsState: Codable, Sendable, Hashable {
             guard let contribution = remote[device] else { continue }
             let baseline = remoteResetBaseline[device]
             for day in contribution.secondsByDay.keys.sorted() {
-                let added = (contribution.secondsByDay[day] ?? 0) - (baseline?.secondsByDay[day] ?? 0)
-                guard added > 0, let end = Self.dayInterval(day, calendar: calendar)?.end else { continue }
-                var remaining = added
-                while remaining > 0 {
-                    let chunk = min(remaining, ReadingStats.maxSessionSeconds)
-                    stats.record(seconds: chunk, endingAt: end, calendar: calendar)
-                    remaining -= chunk
-                }
+                let total = contribution.secondsByDay[day] ?? 0
+                let added = total - (baseline?.secondsByDay[day] ?? 0)
+                guard added > 0, let interval = Self.dayInterval(day, calendar: calendar) else { continue }
+                // The peer's own total proves how long this day key ran in its time zone.
+                stats.add(
+                    seconds: added, on: ReadingDay(date: interval.start, calendar: calendar),
+                    upTo: max(interval.duration, total), calendar: calendar
+                )
             }
             for (key, day) in contribution.finishedDayByBook.sorted(by: { $0.key < $1.key })
                 where baseline?.finishedDayByBook[key] == nil {

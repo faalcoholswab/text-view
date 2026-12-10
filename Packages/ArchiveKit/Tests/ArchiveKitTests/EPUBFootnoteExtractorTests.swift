@@ -33,6 +33,119 @@ final class EPUBFootnoteExtractorTests: XCTestCase {
         """)?.bodyText, "[1]")
     }
 
+    func testSpanIDUsesTheEnclosingParagraph() {
+        assertExtraction("fn1", #"<p><span id="fn1">1.</span> Full note</p>"#, bodyText: "1. Full note")
+    }
+
+    func testSiblingSpanDefinitionsDoNotShareAnEnclosingDiv() {
+        let html = #"<div><span id="fn1">1.</span> First note. <span id="fn2">2.</span> Second note.</div>"#
+        assertExtraction("fn1", html, bodyText: "1.")
+        assertExtraction("fn2", html, bodyText: "2.")
+    }
+
+    func testDefinitionsOnTheSpansAncestorsAndDescendantsDoNotCompete() {
+        assertExtraction("fn1", """
+        <div id="notes"><span id="wrapper">
+        <span id="fn1"><span id="open">[</span><span id="number">1]</span></span> Full note</span></div>
+        """, bodyText: "[1] Full note")
+    }
+
+    func testUnmarkedNumericIDRequiresEvidenceWhenRequested() {
+        let html = #"<p id="n1">Ordinary text.</p>"#
+        assertExtraction("n1", html, bodyText: nil, requiresFootnoteContext: true)
+        assertExtraction("n1", html, bodyText: "Ordinary text.", requiresFootnoteContext: false)
+    }
+
+    func testLegacyExtractionFunctionReferencesKeepTheirOriginalTypes() {
+        let extractText: (String, String, String, String, Int) -> EPUBFootnotePreview? =
+            EPUBFootnoteExtractor.extract(fragmentID:fromHTML:sourceHref:label:maxCharacters:)
+        let extractData: (String, Data, String, String, Int) -> EPUBFootnotePreview? =
+            EPUBFootnoteExtractor.extract(fragmentID:fromHTML:sourceHref:label:maxCharacters:)
+        let html = #"<p id="n1">1. Note.</p>"#
+        let expected = EPUBFootnotePreview(id: "n1", label: "[1]", bodyText: "1.", isTruncated: true, sourceHref: "#n1")
+        XCTAssertEqual(extractText("n1", html, "#n1", "[1]", 2), expected)
+        XCTAssertEqual(extractData("n1", Data(html.utf8), "#n1", "[1]", 2), expected)
+    }
+
+    func testFootnoteTypesRolesAndClassTokensSupplyContext() {
+        for attribute in [
+            #"epub:type="other footnote""#, #"epub:type="endnote""#, #"epub:type="endnotes""#,
+            #"role="note doc-footnote""#, #"role="doc-endnote""#, #"role="doc-rearnote""#,
+            #"class="content FOOTNOTE""#, #"class="footnotes""#, #"class="EndNote""#, #"class="ENDNOTES""#,
+        ] {
+            assertExtraction("n1", "<section \(attribute)><p><span id='n1'>1.</span> Note.</p></section>",
+                             bodyText: "1. Note.", requiresFootnoteContext: true)
+        }
+        assertExtraction("n1", #"<p><span id="n1" role="doc-footnote">1.</span> Note.</p>"#,
+                         bodyText: "1. Note.", requiresFootnoteContext: true)
+    }
+
+    func testClassLookalikesAndSemanticsOnDescendantsDoNotSupplyContext() {
+        let html = """
+        <div class="footnote-marker endnotes-list footnotes\u{00A0}section"><p id="n1">
+        Ordinary <em class="footnote">text.</em></p></div>
+        """
+        assertExtraction("n1", html, bodyText: nil, requiresFootnoteContext: true)
+    }
+
+    func testRecognizedBacklinkSuppliesContextOnlyInsideTheSelectedContainer() {
+        let backlink = #"<a href="main.xhtml#ref1" role="doc-backlink"><span>Return to text</span></a>"#
+        assertExtraction("n1", "<div><span id='n1'>1.</span> Full note \(backlink)</div>",
+                         bodyText: "1. Full note", requiresFootnoteContext: true)
+        assertExtraction("n1", "<aside>\(backlink)<p><span id='n1'>1.</span> Ordinary text.</p></aside>",
+                         bodyText: nil, requiresFootnoteContext: true)
+        assertExtraction("n1", "<div><span id='n1'>1.</span><span id='n2'>2.</span> \(backlink)</div>",
+                         bodyText: nil, requiresFootnoteContext: true)
+        assertExtraction("n1", "<div><span id='n1'>Note \(backlink)</span><span id='n2'>2.</span></div>",
+                         bodyText: "Note", requiresFootnoteContext: true)
+    }
+
+    func testBacklinkMarkerWithoutADestinationDoesNotSupplyContext() {
+        assertExtraction("n1", #"<p id="n1">Ordinary text. <a role="doc-backlink">Return</a></p>"#,
+                         bodyText: nil, requiresFootnoteContext: true)
+    }
+
+    func testDefinitionsInsideABacklinkFollowTheSameContainerRules() {
+        let label = #"<span id="return-label">Back</span>"#
+        assertExtraction("n1", """
+        <div><a id="n1" href="#ref1" role="doc-backlink">\(label)</a> Full note.</div>
+        """, bodyText: "Full note.", requiresFootnoteContext: true)
+        assertExtraction("n2", """
+        <div><span id="n2">Note</span> Outside the target. <a href="#ref1" role="doc-backlink">\(label)</a></div>
+        """, bodyText: "Note")
+    }
+
+    func testTargetInsideABacklinkIsFoundAndOnlyTheBacklinkTextIsDropped() {
+        let html = ##"<p><a role="doc-backlink" href="#r1"><span id="n1">1</span></a>Note.</p><p>After.</p>"##
+        assertExtraction("n1", html, bodyText: "Note.")
+        assertExtraction("n1", html, bodyText: "Note.", requiresFootnoteContext: true)
+    }
+
+    func testSiblingDefinitionsInsideOneParagraphDoNotShareIt() {
+        let html = #"<p><span id="n1">1.</span> First note.<br><span id="n2">2.</span> Second note.</p>"#
+        assertExtraction("n1", html, bodyText: "1.")
+        assertExtraction("n2", html, bodyText: "2.")
+        assertExtraction("fn1", #"<p><a id="fn1">1.</a> Note</p>"#, bodyText: "1. Note")
+    }
+
+    func testScopedOPSPrefixesSupplyEPUBTypes() {
+        let ops = "http://www.idpf.org/2007/ops"
+        for html in [
+            #"<section xmlns:ops="\#(ops)" ops:type="footnotes"><p id="n1">Note.</p></section>"#,
+            #"<div xmlns:x="\#(ops)"><aside x:type="footnote"><p id="n1">Note.</p></aside></div>"#,
+            ##"<div xmlns:x="\##(ops)"><p id="n1">Note. <a href="#r1" x:type="backlink">Back</a></p></div>"##,
+        ] {
+            assertExtraction("n1", html, bodyText: "Note.", requiresFootnoteContext: true)
+        }
+        for html in [
+            #"<section xmlns:ops="urn:other" ops:type="footnotes"><p id="n1">Note.</p></section>"#,
+            #"<div xmlns:x="\#(ops)"></div><aside x:type="footnote"><p id="n1">Note.</p></aside>"#,
+            #"<div xmlns:x="\#(ops)"><aside xmlns:x="urn:other" x:type="footnote"><p id="n1">Note.</p></aside></div>"#,
+        ] {
+            assertExtraction("n1", html, bodyText: nil, requiresFootnoteContext: true)
+        }
+    }
+
     func testBacklinkIDFindsTheNoteWithoutKeepingTheBacklinkLabel() {
         XCTAssertEqual(extract("fn1", """
         <p><a id="fn1" class="footnote-backlink">1↩</a> Note body.</p>
@@ -85,6 +198,13 @@ final class EPUBFootnoteExtractorTests: XCTestCase {
         XCTAssertFalse(exact.isTruncated)
     }
 
+    func testPromotedSpanTruncatesAtTheDefaultGraphemeLimit() {
+        let prefix = String(repeating: "한", count: 1799)
+        let expected = "\(prefix)👨‍👩‍👧‍👦"
+        let html = "<p><span id='fn1'>\(prefix)</span>👨‍👩‍👧‍👦字</p>"
+        assertExtraction("fn1", html, bodyText: expected, isTruncated: true)
+    }
+
     func testMalformedUnclosedMarkupStillYieldsOnlyTheFootnote() {
         XCTAssertEqual(extract("fn1", #"<ol><li id="fn1">First <em>note<li>Second"#)?.bodyText, "First note")
         XCTAssertEqual(extract("fn2", #"<aside id="fn2"><p>Still readable <em>here"#)?.bodyText,
@@ -119,5 +239,21 @@ final class EPUBFootnoteExtractorTests: XCTestCase {
 
     private func extract(_ id: String, _ html: String, maxCharacters: Int = 1800) -> EPUBFootnotePreview? {
         EPUBFootnoteExtractor.extract(fragmentID: id, fromHTML: html, sourceHref: "#\(id)", maxCharacters: maxCharacters)
+    }
+
+    private func assertExtraction(
+        _ id: String, _ html: String, bodyText: String?, requiresFootnoteContext: Bool = false,
+        isTruncated: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let href = "#\(id)"
+        let expected = bodyText.map {
+            EPUBFootnotePreview(id: id, label: "", bodyText: $0, isTruncated: isTruncated, sourceHref: href)
+        }
+        XCTAssertEqual(EPUBFootnoteExtractor.extract(
+            fragmentID: id, fromHTML: html, sourceHref: href, requiresFootnoteContext: requiresFootnoteContext
+        ), expected, file: file, line: line)
+        XCTAssertEqual(EPUBFootnoteExtractor.extract(
+            fragmentID: id, fromHTML: Data(html.utf8), sourceHref: href, requiresFootnoteContext: requiresFootnoteContext
+        ), expected, file: file, line: line)
     }
 }

@@ -18,10 +18,65 @@ final class WatchCompanionMessageTests: XCTestCase {
     }
 
     func testTTSCommandsFollowPlaybackIntentIncludingPreparation() {
-        XCTAssertTrue(WatchCommand.playTTS.needsReaderAction(playbackRequested: false))
-        XCTAssertFalse(WatchCommand.playTTS.needsReaderAction(playbackRequested: true))
-        XCTAssertFalse(WatchCommand.pauseTTS.needsReaderAction(playbackRequested: false))
-        XCTAssertTrue(WatchCommand.pauseTTS.needsReaderAction(playbackRequested: true))
+        let status = ReaderRemoteStatus(hasActiveReader: true, isSpeaking: false)
+        XCTAssertEqual(WatchCommandRouter.route(.playTTS, status: status, playbackRequested: false), .perform(.toggleTTS))
+        XCTAssertEqual(WatchCommandRouter.route(.playTTS, status: status, playbackRequested: true), .respond(.performed))
+        XCTAssertEqual(WatchCommandRouter.route(.pauseTTS, status: status, playbackRequested: false), .respond(.performed))
+        XCTAssertEqual(WatchCommandRouter.route(.pauseTTS, status: status, playbackRequested: true), .perform(.toggleTTS))
+        XCTAssertEqual(WatchCommandRouter.route(.playTTS, status: status, playbackRequested: nil), .respond(.unavailable))
+    }
+
+    func testWatchCommandsCannotActOnAnIdleOrPrivateReader() {
+        let privateStatus = ReaderRemoteStatus(hasActiveReader: true, isSecretVault: true, title: "Secret")
+        for status in [.idle, privateStatus] {
+            XCTAssertEqual(WatchCommandRouter.route(.nextPage, status: status, playbackRequested: true), .respond(.noActiveReader))
+            XCTAssertEqual(WatchCommandRouter.route(.requestProgress, status: status, playbackRequested: true), .snapshotOnly)
+        }
+        XCTAssertEqual(
+            WatchCommandRouter.route(.addBookmark, status: .init(hasActiveReader: true), playbackRequested: nil),
+            .perform(.addBookmark)
+        )
+    }
+
+    func testNewerApplicationContextWinsOverLateReplyWithoutDroppingItsOutcome() throws {
+        var arbiter = WatchSnapshotArbiter()
+        let sentAt = arbiter.contextEpoch
+        var visible = WatchProgressSnapshot(status: .init(hasActiveReader: true, title: "Open book"))
+        arbiter.receivedContext()
+        visible = WatchProgressSnapshot(status: .idle)
+        let reply = try WatchCompanionMessage(data: Data("""
+        {"version":1,"progress":{"hasActiveReader":true,"title":"Open book"},"outcome":"unavailable"}
+        """.utf8))
+        guard case let .progress(progress, outcome) = reply else { return XCTFail("Expected a reply") }
+        if arbiter.acceptsReply(sentAt: sentAt) { visible = progress }
+        XCTAssertFalse(visible.hasActiveReader)
+        XCTAssertEqual(outcome, .unavailable)
+        XCTAssertTrue(arbiter.acceptsReply(sentAt: arbiter.contextEpoch))
+    }
+
+    func testProgressRefreshesDuringASendCoalesceAndCanQueueAgain() {
+        var arbiter = WatchSnapshotArbiter()
+        XCTAssertFalse(arbiter.takeQueuedProgressRefresh())
+        arbiter.queueProgressRefresh()
+        arbiter.queueProgressRefresh()
+        XCTAssertTrue(arbiter.takeQueuedProgressRefresh())
+        XCTAssertFalse(arbiter.takeQueuedProgressRefresh())
+        arbiter.queueProgressRefresh()
+        XCTAssertTrue(arbiter.takeQueuedProgressRefresh())
+    }
+
+    func testPrivateNowPlayingHidesBookAndSectionButKeepsLocalCommandsAvailable() {
+        let hidden = NowPlayingMetadata.make(bookTitle: "Book", sectionTitle: "Section", privateTitle: "Private", isPrivate: true)
+        XCTAssertEqual(hidden.title, "Private")
+        XCTAssertNil(hidden.albumTitle)
+        let visible = NowPlayingMetadata.make(bookTitle: "Book", sectionTitle: "Section", privateTitle: "Private", isPrivate: false)
+        XCTAssertEqual(visible.title, "Section")
+        XCTAssertEqual(visible.albumTitle, "Book")
+        let untitled = NowPlayingMetadata.make(bookTitle: "Book", sectionTitle: "", privateTitle: "Private", isPrivate: false)
+        XCTAssertEqual(untitled.title, "Book")
+        XCTAssertTrue(ReaderCommandPolicy.allows(isExternalRemote: false, isRedacted: true))
+        XCTAssertTrue(ReaderCommandPolicy.allows(isExternalRemote: true, isRedacted: false))
+        XCTAssertFalse(ReaderCommandPolicy.allows(isExternalRemote: true, isRedacted: true))
     }
 
     func testPublicProgressReplyRoundTrips() throws {

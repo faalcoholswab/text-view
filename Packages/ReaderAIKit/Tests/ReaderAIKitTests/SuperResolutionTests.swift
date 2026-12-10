@@ -71,6 +71,11 @@ final class SuperResolutionTests: XCTestCase {
         }
     }
 
+    func testAxisWeightsHandleNegativeStartsAndOversizedTiles() {
+        XCTAssertEqual(SRFeathering.axisWeights(starts: [-1], tileLength: 2, totalLength: 3), [])
+        XCTAssertEqual(SRFeathering.axisWeights(starts: [1], tileLength: Int.max, totalLength: 3), [[1, 1]])
+    }
+
     private func image(width: Int, height: Int) -> [UInt8] {
         var generator = SplitMix(seed: 7)
         return (0..<(width * height * 4)).map { _ in UInt8(truncatingIfNeeded: generator.next()) }
@@ -161,6 +166,17 @@ final class SuperResolutionTests: XCTestCase {
                                             columnWeights: weights, rowWeights: weights))
     }
 
+    func testCanvasIgnoresNonFiniteWeights() throws {
+        let rect = AIPixelRect(x: 0, y: 0, width: 1, height: 1)
+        let weights: [(Float, Float)] = [(.infinity, 1), (1, .nan)]
+        for (columnWeight, rowWeight) in weights {
+            var canvas = SRBlendCanvas(width: 1, height: 1)
+            try canvas.add([0, 127, 255, 255], bytesPerRow: 4, at: rect,
+                           columnWeights: [columnWeight], rowWeights: [rowWeight])
+            XCTAssertEqual(canvas.finish(), [0, 0, 0, 0])
+        }
+    }
+
     private func entry(_ key: String, _ megabytes: Int, _ age: TimeInterval) -> AIDiskCacheEntry {
         AIDiskCacheEntry(key: key, byteCount: megabytes * 1_024 * 1_024, lastAccess: Date(timeIntervalSince1970: 1_000_000 - age))
     }
@@ -227,6 +243,13 @@ final class SuperResolutionTests: XCTestCase {
         let capped = SRApplicability.outputSize(decoded: AISize(width: 800, height: 1_200), modelScale: 2, viewport: AISize(width: 4_000, height: 6_000),
                                                 fitsWidthOnly: false, maxPixels: 1_000_000)
         XCTAssertLessThanOrEqual(capped.width * capped.height, 1_000_000)
+    }
+
+    func testOutputSizeFallsBackForNonFiniteDecodedSize() {
+        let size = SRApplicability.outputSize(decoded: AISize(width: .infinity, height: 1), modelScale: 2,
+                                              viewport: AISize(width: 2, height: 2), fitsWidthOnly: false, maxPixels: 100)
+        XCTAssertEqual(size.width, 1)
+        XCTAssertEqual(size.height, 1)
     }
 
     func testLimiterQueuesBeyondItsLanesAndCancelsWaiters() async {

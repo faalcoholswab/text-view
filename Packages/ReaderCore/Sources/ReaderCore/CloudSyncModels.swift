@@ -50,11 +50,15 @@ public enum CloudSyncRecordKind: String, Codable, CaseIterable, Sendable, Hashab
 
 public enum CloudSyncBookKey {
     public static func make(contentSHA256: String?, bookID: UUID) -> String {
-        if let digest = contentSHA256?.lowercased(), digest.utf8.count == 64,
-           digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
-            return "sha-\(digest)"
-        }
+        if let digest = normalizedContentSHA256(contentSHA256) { return "sha-\(digest)" }
         return "id-\(bookID.uuidString.lowercased())"
+    }
+
+    static func normalizedContentSHA256(_ value: String?) -> String? {
+        guard let value, value.utf8.count == 64,
+              value.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return value.lowercased()
     }
 
     public static func contentSHA256(of key: String) -> String? {
@@ -62,9 +66,15 @@ public enum CloudSyncBookKey {
     }
 
     // Relative to Documents/LibraryAssets in the iCloud Drive container.
-    public static func assetFileName(contentSHA256: String, fileExtension: String) -> String {
-        let suffix = fileExtension.lowercased().filter { $0.isLetter || $0.isNumber }
-        return suffix.isEmpty ? contentSHA256.lowercased() : "\(contentSHA256.lowercased()).\(suffix)"
+    public static func assetFileName(contentSHA256: String, fileExtension: String) -> String? {
+        guard let digest = normalizedContentSHA256(contentSHA256) else { return nil }
+        // A prepended letter can carry ASCII punctuation such as `/` inside one Character.
+        let suffix = fileExtension.lowercased().filter { character in
+            (character.isLetter || character.isNumber) && character.unicodeScalars.allSatisfy {
+                !$0.isASCII || $0.properties.isAlphabetic || $0.properties.numericType != nil
+            }
+        }
+        return suffix.isEmpty ? digest : "\(digest).\(suffix)"
     }
 }
 
@@ -204,7 +214,7 @@ public struct CloudBookMetaPayload: Codable, Sendable, Hashable {
     }
 
     public var assetFileName: String? {
-        contentSHA256.map { CloudSyncBookKey.assetFileName(contentSHA256: $0, fileExtension: fileExtension) }
+        contentSHA256.flatMap { CloudSyncBookKey.assetFileName(contentSHA256: $0, fileExtension: fileExtension) }
     }
 }
 
@@ -228,6 +238,7 @@ public struct CloudReadingProgressPayload: Codable, Sendable, Hashable {
     public var fraction: Double
     public var updatedAt: Date?
     public var candidates: [CloudReadingProgressCandidate]
+    public var deletedThrough: Date?
 
     public init(bookKey: String, progress: ReadingProgress) {
         self.init(
@@ -244,6 +255,13 @@ public struct CloudReadingProgressPayload: Codable, Sendable, Hashable {
         self.fraction = fraction
         self.updatedAt = updatedAt
         self.candidates = candidates
+    }
+
+    func candidates(recordedIn envelope: CloudSyncEnvelope) -> [CloudReadingProgressCandidate] {
+        guard candidates.isEmpty else { return candidates }
+        return [CloudReadingProgressCandidate(
+            deviceID: envelope.deviceID, updatedAt: envelope.updatedAt, byteOffset: byteOffset, fraction: fraction
+        )]
     }
 }
 
@@ -268,17 +286,24 @@ public enum CloudReadingProgressMerge {
         }
     }
 
-    public static func state(bookKey: String, candidates: [CloudReadingProgressCandidate]) -> CloudReadingProgressPayload? {
-        let kept = normalized(candidates)
+    public static func state(
+        bookKey: String, candidates: [CloudReadingProgressCandidate], deletedThrough: Date? = nil
+    ) -> CloudReadingProgressPayload? {
+        let kept = normalized(candidates.filter { candidate in deletedThrough.map { candidate.updatedAt > $0 } ?? true })
         guard let best = winner(kept) else { return nil }
-        return CloudReadingProgressPayload(
+        var state = CloudReadingProgressPayload(
             bookKey: bookKey, byteOffset: best.byteOffset, fraction: best.fraction, updatedAt: best.updatedAt,
             candidates: kept
         )
+        state.deletedThrough = deletedThrough
+        return state
     }
 
     public static func join(_ lhs: CloudReadingProgressPayload, _ rhs: CloudReadingProgressPayload) -> CloudReadingProgressPayload? {
-        state(bookKey: lhs.bookKey, candidates: lhs.candidates + rhs.candidates)
+        state(
+            bookKey: lhs.bookKey, candidates: lhs.candidates + rhs.candidates,
+            deletedThrough: [lhs.deletedThrough, rhs.deletedThrough].compactMap { $0 }.max()
+        )
     }
 
     public static func envelope(recordID: String, state: CloudReadingProgressPayload) throws -> CloudSyncEnvelope {

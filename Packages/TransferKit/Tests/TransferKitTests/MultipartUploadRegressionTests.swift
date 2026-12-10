@@ -7,10 +7,14 @@ private final class ChunkedConnection: TransferConnection, @unchecked Sendable {
     private var chunks: [Data]
     private var sent = Data()
 
-    init(_ data: Data, chunkSize: Int) {
-        chunks = stride(from: 0, to: data.count, by: chunkSize).map {
+    init(chunks: [Data]) {
+        self.chunks = chunks
+    }
+
+    convenience init(_ data: Data, chunkSize: Int) {
+        self.init(chunks: stride(from: 0, to: data.count, by: chunkSize).map {
             data.subdata(in: $0..<min(data.count, $0 + chunkSize))
-        }
+        })
     }
 
     func receive(maximumLength: Int) async throws -> Data? {
@@ -55,13 +59,13 @@ final class MultipartUploadRegressionTests: XCTestCase {
     private let boundary = "test-boundary"
     private let maxFileBytes: UInt64 = 4096
 
-    private func filePart(_ payload: Data, name: String = "a.txt") -> Data {
-        Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\(name)\"\r\n\r\n".utf8)
+    private func filePart(_ payload: Data, name: String = "a.txt", padding: String = "") -> Data {
+        Data("--\(boundary)\(padding)\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\(name)\"\r\n\r\n".utf8)
             + payload + Data("\r\n".utf8)
     }
 
-    private func fieldPart(_ value: String) -> Data {
-        Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n\(value)\r\n".utf8)
+    private func fieldPart(_ value: String, padding: String = "") -> Data {
+        Data("--\(boundary)\(padding)\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n\(value)\r\n".utf8)
     }
 
     private var closing: Data { Data("--\(boundary)--\r\n".utf8) }
@@ -71,6 +75,8 @@ final class MultipartUploadRegressionTests: XCTestCase {
         chunkSize: Int = 4096,
         receiveChunkSize: Int = 64 * 1024,
         overhead: Int = 1024,
+        splitAt: Int? = nil,
+        missingBytes: Int = 0,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws -> MultipartResult {
@@ -92,8 +98,15 @@ final class MultipartUploadRegressionTests: XCTestCase {
             temporaryDirectory: tempRoot
         ) { recorder.record($0) }
         let head = "POST /api/upload HTTP/1.1\r\nHost: localhost\r\nX-Transfer-Token: \(token)\r\n"
-            + "Content-Type: multipart/form-data; boundary=\(boundary)\r\nContent-Length: \(body.count)\r\n\r\n"
-        let connection = ChunkedConnection(Data(head.utf8) + body, chunkSize: chunkSize)
+            + "Content-Type: multipart/form-data; boundary=\(boundary)\r\nContent-Length: \(body.count + missingBytes)\r\n\r\n"
+        let headBytes = Data(head.utf8)
+        let connection: ChunkedConnection
+        if let splitAt {
+            let chunks = [headBytes, Data(body.prefix(splitAt)), Data(body.dropFirst(splitAt))]
+            connection = ChunkedConnection(chunks: chunks.filter { !$0.isEmpty })
+        } else {
+            connection = ChunkedConnection(headBytes + body, chunkSize: chunkSize)
+        }
         await router.serve(connection)
 
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: tempRoot.path)
@@ -139,6 +152,63 @@ final class MultipartUploadRegressionTests: XCTestCase {
         }
     }
 
+    func testPaddedDelimitersAtEveryByteSplitKeepPayloadExact() async throws {
+        let text = "start\r\n--\(boundary) \tX\r\n--\(boundary)\t \n"
+            + "\r\n--\(boundary)-- \tX\r\n--\(boundary) \t\r"
+        let payload = Data(text.utf8)
+        let multipart = fieldPart("before", padding: " \t")
+            + filePart(payload, padding: "\t ")
+            + fieldPart("after", padding: " \t ")
+            + Data("--\(boundary)--\t \r\nepilogue".utf8)
+
+        for preamble in ["", "preamble\r\n--\(boundary) \tX\r\n"] {
+            let body = Data(preamble.utf8) + multipart
+            for offset in 0...body.count {
+                let result = try await upload(body, splitAt: offset)
+                let context = "Split at \(offset), preamble bytes \(preamble.utf8.count)"
+                XCTAssertEqual(result.status, 200, context)
+                XCTAssertEqual(result.files, [payload], context)
+            }
+        }
+    }
+
+    func testDelimiterPaddingLimitIsInclusiveAcrossChunkSizes() async throws {
+        let payload = Data("hello".utf8)
+        let maxPadding = String(repeating: " \t", count: 2048)
+        for (padding, expectedStatus) in [(maxPadding, 200), (maxPadding + " ", 400)] {
+            let bodies = [
+                filePart(payload, padding: padding) + closing,
+                filePart(payload) + fieldPart("after", padding: padding) + closing,
+                filePart(payload) + Data("--\(boundary)--\(padding)\r\n".utf8),
+            ]
+            for (index, body) in bodies.enumerated() {
+                for chunkSize in [1, 64 * 1024] {
+                    let result = try await upload(body, chunkSize: chunkSize, overhead: 8192)
+                    let context = "Delimiter \(index), padding bytes \(padding.utf8.count), chunk size \(chunkSize)"
+                    XCTAssertEqual(result.status, expectedStatus, context)
+                    XCTAssertEqual(result.files, expectedStatus == 200 ? [payload] : [], context)
+                }
+            }
+        }
+    }
+
+    func testPrematureEOFDuringDelimiterPaddingNeverInvokesUpload() async throws {
+        let part = filePart(Data("hello".utf8))
+        let bodies = [
+            Data("--\(boundary) \t".utf8),
+            part + Data("--\(boundary)\t \r".utf8),
+            part + Data("--\(boundary)-- \t".utf8),
+        ]
+        for (index, body) in bodies.enumerated() {
+            for offset in 0...body.count {
+                let result = try await upload(body, splitAt: offset, missingBytes: 2)
+                let context = "Delimiter \(index), split at \(offset)"
+                XCTAssertNil(result.status, context)
+                XCTAssertEqual(result.files, [], context)
+            }
+        }
+    }
+
     func testLargePayloadWithLookalikesSurvivesAwkwardChunking() async throws {
         let payload = patternedPayload(count: Int(maxFileBytes))
         let body = fieldPart("before") + filePart(payload) + fieldPart("after") + closing
@@ -153,7 +223,7 @@ final class MultipartUploadRegressionTests: XCTestCase {
         let lookalikes = [
             "\r", "\r\r", "\r\n", "\r\n-", "\r\n--", "\r\n--test-boundar", "\r\n--test-boundaryX",
             "\r\n--test-boundary-x", "\r\n--test-boundary\r", "\r\n--test-boundary\r-",
-            "--test-boundary\r\n", "x\r\n--test-boundary \r\n",
+            "--test-boundary\r\n", "x\r\n--test-boundary \rX",
         ]
         for lookalike in lookalikes {
             let payload = Data("head\(lookalike)tail\r".utf8)

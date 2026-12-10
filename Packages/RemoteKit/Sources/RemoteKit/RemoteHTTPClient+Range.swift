@@ -24,7 +24,7 @@ extension RemoteHTTPClient {
             func matches(_ response: RemoteHTTPResponse) -> Bool {
                 switch self {
                 case let .strongTag(tag):
-                    return RemoteHTTPClient.strongETag(response)?.utf8.elementsEqual(tag.utf8) == true
+                    return RemoteHTTPClient.matchesStrongETag(response, expected: tag)
                 case let .lastModified(date, weakTag):
                     if let weakTag {
                         let current = RemoteHTTPClient.entityTag(response[header: "etag"])

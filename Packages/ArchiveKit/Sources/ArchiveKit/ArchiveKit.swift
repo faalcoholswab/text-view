@@ -101,14 +101,13 @@ extension ArchiveReading {
     public func declaredSize(id: ArchiveEntry.ID) -> UInt64? { nil }
 
     public func imagePages() throws -> [ArchiveEntry] {
-        try listEntries()
-            .filter(\.isImagePage)
-            .sorted { ArchivePathOrder.areInIncreasingOrder($0.path, $1.path) }
+        ArchivePathOrder.sorted(try listEntries().filter(\.isImagePage), by: \.path)
     }
 
     public func firstImagePage() throws -> ArchiveEntry? {
         try listEntries().lazy.filter(\.isImagePage)
-            .min { ArchivePathOrder.areInIncreasingOrder($0.path, $1.path) }
+            .map { (entry: $0, key: ArchivePathOrder.SortKey($0.path)) }
+            .min { $0.key < $1.key }?.entry
     }
 }
 

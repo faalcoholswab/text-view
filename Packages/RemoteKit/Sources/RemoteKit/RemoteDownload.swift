@@ -176,17 +176,19 @@ extension RemoteHTTPClient {
                     return response
                 }
                 if resumeOffset > 0, response.statusCode == 206 {
-                    guard let resumed = anchor, let range = RemoteContentRange(response[header: "content-range"]),
+                    guard let resumed = anchor, let entityTag = resumed.entityTag,
+                          let range = RemoteContentRange(response[header: "content-range"]),
                           range.first == resumeOffset, let complete = range.complete, range.last + 1 == complete,
                           resumed.total == nil || resumed.total == complete,
-                          response.url == resumed.url, Self.strongETag(response) == resumed.entityTag
+                          response.url == resumed.url, Self.matchesStrongETag(response, expected: entityTag)
                     else {
                         await streamed.cancelBody()
-                        try sink.reset()
+                        anchor = nil
+                        fullResponse = nil
                         guard try scheduleRetry() else { throw RemoteLibraryError.invalidResponse }
                         continue
                     }
-                    anchor = ResumeAnchor(url: resumed.url, entityTag: resumed.entityTag, total: complete)
+                    anchor = ResumeAnchor(url: resumed.url, entityTag: entityTag, total: complete)
                     end = complete
                 } else {
                     try Self.check(response, accept: [200], notFound: notFound)

@@ -36,6 +36,10 @@ public enum EPUBParser {
         }
 
         let spine = package.firstDescendant("spine")
+        let asciiWhitespace = CharacterSet(charactersIn: " \t\n\u{0B}\u{0C}\r")
+        let pageProgressionDirection = spine?.attribute("page-progression-direction").flatMap {
+            EPUBPageProgressionDirection(rawValue: $0.trimmingCharacters(in: asciiWhitespace))
+        } ?? .default
         let spineItems = readSpine(spine, manifest: manifest, bookPrePaginated: bookPrePaginated, isReadable: isReadable)
         var chapters = spineItems.chapters
         let chapterIndexByPath = spineItems.chapterIndexByPath
@@ -59,7 +63,7 @@ public enum EPUBParser {
             coverPath: coverPath(metadataFields: fields, manifest: manifest.items, manifestByID: manifest.byID,
                                  packagePath: packagePath, index: index, isReadable: isReadable),
             chapterIndexByPath: chapterIndexByPath, mediaTypeByPath: manifest.mediaTypeByPath,
-            obfuscatedFonts: obfuscated, limits: limits
+            obfuscatedFonts: obfuscated, limits: limits, pageProgressionDirection: pageProgressionDirection
         )
     }
 
@@ -90,6 +94,7 @@ public enum EPUBParser {
         let elements = element.descendants("item")
         let initialCapacity = min(elements.count, maxItems)
         let packageBase = EPUBPath.BaseDirectory(filePath: packagePath)
+        var retainedCount = 0
         var retainedBytes = 0
         var manifest = Manifest()
         manifest.items.reserveCapacity(initialCapacity)
@@ -98,13 +103,25 @@ public enum EPUBParser {
         for item in elements {
             guard let id = item.attribute("id"), !id.isEmpty, manifest.byID[id] == nil,
                   let href = item.attribute("href"),
-                  let decoded = EPUBPath.percentDecode(EPUBPath.split(href).path),
+                  let decoded = EPUBPath.percentDecode(EPUBPath.split(href).path), !decoded.isEmpty,
                   let normalized = EPUBPath.normalize(decoded, relativeTo: packageBase),
-                  !normalized.isEmpty, let path = index.existingPath(normalized) else { continue }
-            retainedBytes += id.utf8.count + path.utf8.count
-            guard manifest.items.count < maxItems, retainedBytes <= maxRetainedBytes else {
+                  !normalized.isEmpty else { continue }
+            let path = index.existingPath(normalized)
+            let fallback = item.attribute("fallback").flatMap { $0.isEmpty ? nil : $0 }
+            guard let retainedValue = path ?? fallback else { continue }
+            if let missingItemIndex = manifest.fallbackByID.index(forKey: id) {
+                guard path != nil else { continue }
+                let (missingID, missingFallback) = manifest.fallbackByID.remove(at: missingItemIndex)
+                retainedBytes -= missingID.utf8.count + missingFallback.utf8.count
+            } else {
+                retainedCount += 1
+            }
+            retainedBytes += id.utf8.count + retainedValue.utf8.count
+            guard retainedCount <= maxItems, retainedBytes <= maxRetainedBytes else {
                 throw EPUBError.malformedPackageDocument
             }
+            manifest.fallbackByID[id] = fallback
+            guard let path else { continue }
             let mediaType = EPUBMediaType.mimeType(forPath: path, declared: item.attribute("media-type"))
             let propertiesAttr = item.attribute("properties") ?? ""
             let properties: Set<String> = propertiesAttr.isEmpty
@@ -114,7 +131,6 @@ public enum EPUBParser {
             manifest.items.append(entry)
             manifest.byID[id] = entry
             if manifest.mediaTypeByPath[path] == nil { manifest.mediaTypeByPath[path] = mediaType }
-            if let fallback = item.attribute("fallback"), !fallback.isEmpty { manifest.fallbackByID[id] = fallback }
         }
         return manifest
     }
@@ -134,11 +150,10 @@ public enum EPUBParser {
         var chapterIndexByPath: [String: Int] = [:]
         chapterIndexByPath.reserveCapacity(initialCapacity)
         for itemref in itemrefs {
-            guard let idref = itemref.attribute("idref"), let primary = manifest.byID[idref],
-                  !spineIDs.contains(primary.id),
-                  let item = spineDocument(primary, manifest: manifest, isReadable: isReadable) else { continue }
-            spineIDs.insert(primary.id)
-            if isReadable(primary), chapterIndexBySpinePath[primary.path] == nil {
+            guard let idref = itemref.attribute("idref"), !spineIDs.contains(idref),
+                  let item = spineDocument(idref, manifest: manifest, isReadable: isReadable) else { continue }
+            spineIDs.insert(idref)
+            if let primary = manifest.byID[idref], isReadable(primary), chapterIndexBySpinePath[primary.path] == nil {
                 chapterIndexBySpinePath[primary.path] = chapters.count
             }
             if chapterIndexByPath[item.path] == nil { chapterIndexByPath[item.path] = chapters.count }
@@ -212,14 +227,16 @@ public enum EPUBParser {
     }
 
     private static func spineDocument(
-        _ primary: EPUBManifestItem, manifest: Manifest, isReadable: (EPUBManifestItem) -> Bool
+        _ primaryID: String, manifest: Manifest, isReadable: (EPUBManifestItem) -> Bool
     ) -> EPUBManifestItem? {
-        var item = primary
+        var id = primaryID
         var visited: Set<String> = []
-        while visited.count <= maxFallbackChain, visited.insert(item.id).inserted {
-            if EPUBMediaType.isChapterDocument(item.mediaType), isReadable(item) { return item }
-            guard let next = manifest.fallbackByID[item.id].flatMap({ manifest.byID[$0] }) else { return nil }
-            item = next
+        while visited.count <= maxFallbackChain, visited.insert(id).inserted {
+            if let item = manifest.byID[id], EPUBMediaType.isChapterDocument(item.mediaType), isReadable(item) {
+                return item
+            }
+            guard let next = manifest.fallbackByID[id] else { return nil }
+            id = next
         }
         return nil
     }

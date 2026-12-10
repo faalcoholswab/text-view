@@ -27,12 +27,16 @@ public enum TextDisplayTransform {
     public enum RuleValidationError: Error, Sendable, Equatable {
         case emptyPattern
         case patternTooLong(max: Int)
+        case patternUTF16TooLong(max: Int)
+        case replacementTooLong(max: Int)
         case invalidRegex(String)
         case nestedQuantifierRisk
     }
 
     public static let maxPatternLength = 200
     public static let maxReplacementLength = 400
+    private static let maxPatternUTF16Length = maxPatternLength * 4
+    private static let maxReplacementUTF16Length = maxReplacementLength * 4
     public static let maxRules = 64
     public static let maxMatchesPerRule = 2_000
     public static let maxRegexProgressSteps = 4_000
@@ -228,8 +232,14 @@ public enum TextDisplayTransform {
 
     private static func compiled(_ rule: ReplacementRule) -> Result<NSRegularExpression, RuleValidationError> {
         guard !rule.pattern.isEmpty else { return .failure(.emptyPattern) }
+        guard rule.pattern.utf16.dropFirst(maxPatternUTF16Length).isEmpty else {
+            return .failure(.patternUTF16TooLong(max: maxPatternUTF16Length))
+        }
         guard rule.pattern.dropFirst(maxPatternLength).isEmpty else {
             return .failure(.patternTooLong(max: maxPatternLength))
+        }
+        guard rule.replacement.utf16.dropFirst(maxReplacementUTF16Length).isEmpty else {
+            return .failure(.replacementTooLong(max: maxReplacementUTF16Length))
         }
         var options: NSRegularExpression.Options = rule.caseSensitive ? [] : [.caseInsensitive]
         if !rule.isRegex { options.insert(.ignoreMetacharacters) }
@@ -414,30 +424,43 @@ public enum TextDisplayTransform {
             let end = NSMaxRange(matched)
             guard isScalarBoundary(start), isScalarBoundary(end) else { return }
             var remaining = lengthLimit - (length - matched.length)
+            var identityCursor = start
+            var isIdentity = true
             for part in parts {
-                let added: Int
+                let units: ArraySlice<UInt16>
                 switch part {
-                case .text(let units): added = units.count
+                case .text(let literal): units = literal[...]
                 case .capture(let index):
                     let range = local(match.range(at: index))
-                    if range.location != NSNotFound,
-                       !isScalarBoundary(range.location) || !isScalarBoundary(NSMaxRange(range)) { return }
-                    added = range.length
+                    guard range.location != NSNotFound else { continue }
+                    let upper = NSMaxRange(range)
+                    guard isScalarBoundary(range.location), isScalarBoundary(upper) else { return }
+                    units = source.units[range.location..<upper]
                 }
-                guard added <= remaining else { return }
-                remaining -= added
+                guard units.count <= remaining else { return }
+                remaining -= units.count
+                if isIdentity {
+                    let upper = identityCursor + min(units.count, end - identityCursor)
+                    isIdentity = units.count == upper - identityCursor
+                        && units.elementsEqual(source.units[identityCursor..<upper])
+                    identityCursor = upper
+                }
             }
             if output == nil { output = source.emptyCopy() }
             output?.append(source, cursor..<start)
-            for part in parts {
-                switch part {
-                case .text(let units):
-                    output?.insert(units, at: start, in: source, fallbackByte: fallbackByte)
-                case .capture(let index):
-                    let range = local(match.range(at: index))
-                    if range.location != NSNotFound {
-                        output?.insert(source.units[range.location..<NSMaxRange(range)], at: start,
-                                       in: source, fallbackByte: fallbackByte)
+            if isIdentity, identityCursor == end {
+                output?.append(source, start..<end)
+            } else {
+                for part in parts {
+                    switch part {
+                    case .text(let units):
+                        output?.insert(units, at: start, in: source, fallbackByte: fallbackByte)
+                    case .capture(let index):
+                        let range = local(match.range(at: index))
+                        if range.location != NSNotFound {
+                            output?.insert(source.units[range.location..<NSMaxRange(range)], at: start,
+                                           in: source, fallbackByte: fallbackByte)
+                        }
                     }
                 }
             }

@@ -99,17 +99,8 @@ struct RemoteAuthChallenge: Sendable, Hashable {
 
     private static func readToken(_ bytes: [UInt8], _ index: inout Int) -> [UInt8] {
         let start = index
-        while index < bytes.count, isTokenByte(bytes[index]) { index += 1 }
+        while index < bytes.count, RemoteHTTPClient.isTokenByte(bytes[index]) { index += 1 }
         return Array(bytes[start..<index])
-    }
-
-    private static func isTokenByte(_ byte: UInt8) -> Bool {
-        switch byte {
-        case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"):
-            return true
-        default:
-            return Array("!#$%&'*+-.^_`|~".utf8).contains(byte)
-        }
     }
 }
 
@@ -187,31 +178,34 @@ struct RemoteDigestChallenge: Sendable, Hashable {
     }
 
     func authorization(credential: RemoteCredential, method: String, uri: String, nonceCount: UInt32,
-                       cnonce: String) -> String {
+                       cnonce: String) throws -> String {
         let count = String(nonceCount, radix: 16)
         let paddedCount = String(repeating: "0", count: max(0, 8 - count.count)) + count
         let username = hashesUsername ? algorithm.hash("\(credential.username):\(realm)") : credential.username
         var fields = [
-            "username=\(quoted(username))",
-            "realm=\(quoted(realm))",
-            "uri=\(quoted(uri))",
+            "username=\(try quoted(username))",
+            "realm=\(try quoted(realm))",
+            "uri=\(try quoted(uri))",
         ]
         if algorithmWasSent { fields.append("algorithm=\(algorithm.name)") }
-        fields.append("nonce=\(quoted(nonce))")
+        fields.append("nonce=\(try quoted(nonce))")
         if usesQualityOfProtection {
             fields.append("nc=\(paddedCount)")
-            fields.append("cnonce=\(quoted(cnonce))")
+            fields.append("cnonce=\(try quoted(cnonce))")
             fields.append("qop=auth")
         }
         let digest = response(credential: credential, method: method, uri: uri, nonceCount: paddedCount, cnonce: cnonce)
-        fields.append("response=\(quoted(digest))")
-        if let opaque { fields.append("opaque=\(quoted(opaque))") }
+        fields.append("response=\(try quoted(digest))")
+        if let opaque { fields.append("opaque=\(try quoted(opaque))") }
         if hashesUsername { fields.append("userhash=true") }
         return "Digest " + fields.joined(separator: ", ")
     }
 
-    private func quoted(_ value: String) -> String {
-        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    private func quoted(_ value: String) throws -> String {
+        guard value.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) else {
+            throw RemoteLibraryError.authenticationFailed
+        }
+        return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 }
 
@@ -272,9 +266,11 @@ actor RemoteAuthState {
         var spaces: [String]
     }
 
+    private static let maxNonceEntries = 128
     private var cache: [UUID: Cached] = [:]
     private var credentialOrigin: RemoteOrigin?
     private var nonceCounts: [String: UInt32] = [:]
+    private var nonceOrder: [String] = []
     private let makeCNonce: @Sendable () -> String
 
     init(makeCNonce: @escaping @Sendable () -> String = RemoteAuthState.randomCNonce) {
@@ -307,6 +303,7 @@ actor RemoteAuthState {
 
     func install(_ scheme: RemoteAuthScheme, challengedBy request: RemoteHTTPRequest, serverID: UUID,
                  origin: RemoteOrigin, credential: RemoteCredential) throws -> String {
+        let header = try authorization(scheme, for: request, credential: credential)
         var spaces: [String] = []
         if let cached = cache[serverID], cached.origin == origin, cached.scheme.realmKey == scheme.realmKey {
             spaces = cached.spaces
@@ -316,7 +313,7 @@ actor RemoteAuthState {
         }
         if spaces.count > Self.maxProtectionSpaces { spaces.removeFirst(spaces.count - Self.maxProtectionSpaces) }
         cache[serverID] = Cached(origin: origin, scheme: scheme, spaces: spaces)
-        return try authorization(scheme, for: request, credential: credential)
+        return header
     }
 
     func forget(serverID: UUID) {
@@ -338,9 +335,18 @@ actor RemoteAuthState {
             return "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
         case let .digest(challenge):
             let count = (nonceCounts[challenge.nonce] ?? 0) &+ 1
+            let header = try challenge.authorization(
+                credential: credential, method: request.method, uri: Self.requestTarget(request.url),
+                nonceCount: count, cnonce: makeCNonce()
+            )
+            if nonceCounts[challenge.nonce] == nil {
+                if nonceOrder.count >= Self.maxNonceEntries {
+                    nonceCounts.removeValue(forKey: nonceOrder.removeFirst())
+                }
+                nonceOrder.append(challenge.nonce)
+            }
             nonceCounts[challenge.nonce] = count
-            return challenge.authorization(credential: credential, method: request.method,
-                                           uri: Self.requestTarget(request.url), nonceCount: count, cnonce: makeCNonce())
+            return header
         }
     }
 

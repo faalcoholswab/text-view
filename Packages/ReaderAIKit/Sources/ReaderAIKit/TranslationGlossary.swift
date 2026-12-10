@@ -14,6 +14,15 @@ public struct TranslationGlossaryEntry: Hashable, Codable, Sendable, Identifiabl
         self.note = note.isEmpty ? nil : note
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            source: try container.decode(String.self, forKey: .source),
+            target: try container.decode(String.self, forKey: .target),
+            note: try container.decodeIfPresent(String.self, forKey: .note)
+        )
+    }
+
     public var id: String { Self.normalizedKey(source) }
 
     public static func normalizedKey(_ term: String) -> String {
@@ -103,7 +112,7 @@ public enum TranslationPrompt {
         - Keep names consistent and keep the tone of the original.
         - Output only the translated lines, with no notes or explanations.
         """
-        if !glossaryBlock.isEmpty { text += "\n" + glossaryBlock }
+        if !glossaryBlock.isEmpty { text += "\n\n---\n\n" + glossaryBlock }
         return text
     }
 

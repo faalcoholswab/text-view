@@ -120,6 +120,21 @@ final class PlaintextCredentialTests: XCTestCase {
         XCTAssertNil(transport.requests.first?[header: "authorization"])
     }
 
+    func testSavedCredentialChangeRevokesConsentForStaleSnapshot() throws {
+        let endpoint = try XCTUnwrap(URL(string: "http://192.168.1.20/komga"))
+        let snapshot = try RemoteServer(id: UUID(), name: "Library", kind: .komga, endpoint: endpoint,
+                                        credentialID: UUID(), allowsUnencryptedCredentials: true)
+        let updated = try RemoteServer(id: snapshot.id, name: snapshot.name, kind: snapshot.kind, endpoint: endpoint,
+                                       credentialID: UUID(), allowsUnencryptedCredentials: true)
+        let consent = RemoteHTTPConsent.shared
+        consent.recordSavedServers([snapshot], removing: [])
+        XCTAssertTrue(consent.allowsCredentials(for: snapshot))
+
+        consent.recordSavedServers([updated], removing: [])
+        XCTAssertFalse(consent.allowsCredentials(for: snapshot))
+        XCTAssertTrue(consent.allowsCredentials(for: updated))
+    }
+
     func testSavedConsentNeverEnablesAnOptedOutSnapshot() async throws {
         let snapshot = try makeServer(.komga, "http://192.168.1.20/komga")
         let allowed = try RemoteServer(id: snapshot.id, name: snapshot.name, kind: snapshot.kind,

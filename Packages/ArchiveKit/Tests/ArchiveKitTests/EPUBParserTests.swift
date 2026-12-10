@@ -69,6 +69,30 @@ final class EPUBParserTests: XCTestCase {
         XCTAssertEqual(chapterResource.data, try book.chapterData(at: 0))
     }
 
+    func testPageProgressionDirectionPreservesSpineOrderAndLinearFlags() throws {
+        let cases: [(String?, EPUBPageProgressionDirection)] = [
+            ("ltr", .ltr), ("rtl", .rtl), ("default", .default), (nil, .default), ("ttb", .default),
+            (" \t rtl\r\n ", .rtl), ("RTL", .default), ("\u{00A0}rtl", .default),
+        ]
+        for (value, expected) in cases {
+            let attribute = value.map { " page-progression-direction='\($0)'" } ?? ""
+            let book = try openEPUB([
+                EPUBFixture.container(),
+                EPUBFixture.File("OEBPS/content.opf", """
+                <package version="3.0" xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest>
+                <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+                <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine\(attribute)><itemref idref="b" linear="no"/><itemref idref="a"/></spine></package>
+                """),
+                EPUBFixture.File("OEBPS/a.xhtml", EPUBFixture.xhtml("<p>A</p>")),
+                EPUBFixture.File("OEBPS/b.xhtml", EPUBFixture.xhtml("<p>B</p>")),
+            ])
+            XCTAssertEqual(book.pageProgressionDirection, expected, "\(value.debugDescription)")
+            XCTAssertEqual(book.chapters.map(\.manifestID), ["b", "a"])
+            XCTAssertEqual(book.chapters.map(\.isLinear), [false, true])
+        }
+    }
+
     func testFixedLayoutComesFromTheBookOrEachItemref() throws {
         func chapters(metadata: String, spine: String) throws -> [Bool] {
             try openEPUB([
@@ -120,6 +144,86 @@ final class EPUBParserTests: XCTestCase {
         XCTAssertNil(book.coverPath)
         XCTAssertNil(try book.coverImage())
         XCTAssertEqual(book.metadata, EPUBMetadata(title: nil, authors: [], language: nil, identifier: nil))
+    }
+
+    func testMissingSpineItemsFollowFallbacksThroughMissingXHTML() throws {
+        for (href, mediaType) in [("primary.bin", "application/octet-stream"), ("primary.xhtml", "application/xhtml+xml")] {
+            let book = try openEPUB(EPUBFixture.minimalBook(
+                manifest: """
+                <item id='primary' href='\(href)' media-type='\(mediaType)' fallback='intermediate'/>
+                <item id='intermediate' href='missing.xhtml' media-type='application/xhtml+xml' fallback='backup'/>
+                <item id='backup' href='./%66allback.xhtml' media-type='application/xhtml+xml'/>
+                """,
+                spine: "<itemref idref='primary'/><itemref idref='primary'/>",
+                extra: [.init("OEBPS/Fallback.xhtml", EPUBFixture.xhtml("<p>Fallback text</p>"))]
+            ))
+            XCTAssertEqual(book.manifest.map(\.id), ["backup"], href)
+            XCTAssertEqual(book.chapters.map(\.manifestID), ["backup"], href)
+            XCTAssertEqual(book.chapters.map(\.path), ["OEBPS/Fallback.xhtml"], href)
+            XCTAssertEqual(try book.chapterText(at: 0), "Fallback text", href)
+            XCTAssertNil(book.chapterIndex(forPath: "OEBPS/\(href)"), href)
+        }
+    }
+
+    func testMissingSpineItemsWithUnresolvableOrCyclicFallbacksLeaveSpineEmpty() {
+        for link in ["", " fallback='primary'"] {
+            let files = EPUBFixture.minimalBook(
+                manifest: """
+                <item id='primary' href='primary.bin' media-type='application/octet-stream' fallback='backup'/>
+                <item id='backup' href='missing.xhtml' media-type='application/xhtml+xml'\(link)/>
+                """,
+                spine: "<itemref idref='primary'/>"
+            )
+            assertEPUBError(try openEPUB(files), .emptySpine)
+        }
+    }
+
+    func testUnsafeMissingManifestPathsCannotLeadToExistingFallbacks() {
+        for href in ["../../outside.bin", "%2Fabsolute.bin", "https://example.org/file.bin", "bad%5Cname.bin",
+                     "%00file.bin", "%FF.bin", "#fragment"] {
+            let files = EPUBFixture.minimalBook(
+                manifest: """
+                <item id='primary' href='primary.bin' fallback='unsafe'/>
+                <item id='unsafe' href='\(href)' fallback='backup'/>
+                <item id='backup' href='backup.xhtml' media-type='application/xhtml+xml'/>
+                """,
+                spine: "<itemref idref='primary'/><itemref idref='unsafe'/>",
+                extra: [.init("OEBPS/backup.xhtml", EPUBFixture.xhtml("<p>Backup</p>"))]
+            )
+            XCTAssertThrowsError(try openEPUB(files), href) {
+                XCTAssertEqual($0 as? EPUBError, .emptySpine, href)
+            }
+        }
+    }
+
+    func testExistingManifestItemOverridesAnEarlierMissingDuplicateAndItsFallback() {
+        let files = EPUBFixture.minimalBook(
+            manifest: """
+            <item id='primary' href='missing.bin' fallback='backup'/>
+            <item id='primary' href='existing.png' media-type='image/png'/>
+            <item id='backup' href='backup.xhtml' media-type='application/xhtml+xml'/>
+            """,
+            spine: "<itemref idref='primary'/>",
+            extra: [.init("OEBPS/existing.png", data: EPUBFixture.pngBytes),
+                    .init("OEBPS/backup.xhtml", EPUBFixture.xhtml("<p>Backup</p>"))]
+        )
+        assertEPUBError(try openEPUB(files), .emptySpine)
+    }
+
+    func testMissingManifestFallbacksSpendTheManifestItemBudget() throws {
+        let limits = EPUBLimits(archive: ArchiveOpenLimits(maxEntryCount: 4, maxTotalUncompressedBytes: .max))
+        func files(missingCount: Int) -> [EPUBFixture.File] {
+            let missing = (0..<missingCount).map {
+                "<item id='missing\($0)' href='missing\($0).bin' fallback='backup'/>"
+            }
+            let backup = "<item id='backup' href='backup.xhtml' media-type='application/xhtml+xml'/>"
+            return EPUBFixture.minimalBook(
+                manifest: missing.joined() + backup, spine: "<itemref idref='missing0'/>",
+                extra: [.init("OEBPS/backup.xhtml", EPUBFixture.xhtml("<p>Backup</p>"))]
+            )
+        }
+        XCTAssertEqual(try openEPUB(files(missingCount: 3), limits: limits).chapters.map(\.manifestID), ["backup"])
+        assertEPUBError(try openEPUB(files(missingCount: 4), limits: limits), .malformedPackageDocument)
     }
 
     func testCoverMetaPointingAtNonImageYieldsNoCoverImage() throws {

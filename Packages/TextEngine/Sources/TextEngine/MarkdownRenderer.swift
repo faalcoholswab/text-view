@@ -271,7 +271,9 @@ struct MDBlockParser {
         return result
     }
 
-    static func isBlank(_ line: Line) -> Bool { line.allSatisfy { $0 == 0x20 || $0 == 0x09 } }
+    private static func isSpaceOrTab(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 }
+
+    static func isBlank(_ line: Line) -> Bool { line.allSatisfy(isSpaceOrTab) }
 
     static func indent(_ line: Line) -> Int { line.prefix { $0 == 0x20 }.count }
 
@@ -283,11 +285,10 @@ struct MDBlockParser {
         String(decoding: bytes, as: UTF8.self)
     }
 
-    static func trimmed(_ line: Line) -> Line {
-        var slice = line[...]
-        while let first = slice.first, first == 0x20 || first == 0x09 { slice = slice.dropFirst() }
-        while let last = slice.last, last == 0x20 || last == 0x09 { slice = slice.dropLast() }
-        return Array(slice)
+    private static func trimmed(_ line: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        var slice = line.drop(while: isSpaceOrTab)
+        while let last = slice.last, isSpaceOrTab(last) { slice = slice.dropLast() }
+        return slice
     }
 
     struct Fence {
@@ -306,7 +307,7 @@ struct MDBlockParser {
         guard count >= 3 else { return nil }
         let info = rest.dropFirst(count)
         if character == UInt8(ascii: "`"), info.contains(UInt8(ascii: "`")) { return nil }
-        return Fence(character: character, count: count, indent: indent, info: string(trimmed(Array(info))))
+        return Fence(character: character, count: count, indent: indent, info: string(trimmed(info)))
     }
 
     static func isFenceClose(_ line: Line, _ fence: Fence) -> Bool {
@@ -319,34 +320,40 @@ struct MDBlockParser {
 
     static func atxHeading(_ line: Line) -> (Int, String)? {
         let indent = indent(line)
-        guard indent <= 3 else { return nil }
-        let rest = Array(line.dropFirst(indent))
-        let level = rest.prefix { $0 == UInt8(ascii: "#") }.count
-        guard (1...6).contains(level), rest.count == level || rest[level] == 0x20 else { return nil }
-        var content = trimmed(Array(rest.dropFirst(level)))
-        let closing = content.reversed().prefix { $0 == UInt8(ascii: "#") }.count
-        if closing == content.count {
-            content = []
-        } else if closing > 0, content[content.count - closing - 1] == 0x20 {
-            content = trimmed(Array(content.dropLast(closing)))
+        let marker = UInt8(ascii: "#")
+        guard indent <= 3, indent < line.count, line[indent] == marker else { return nil }
+        let level = line[indent...].prefix { $0 == marker }.count
+        let start = indent + level
+        guard level <= 6, start == line.count || line[start] == 0x20 else { return nil }
+        var content = trimmed(line[start...])
+        let closing = content.reversed().prefix { $0 == marker }.count
+        if closing == content.count { return (level, "") }
+        if closing > 0, content[content.endIndex - closing - 1] == 0x20 {
+            content = trimmed(content.dropLast(closing))
         }
         return (level, string(content))
     }
 
     static func isThematicBreak(_ line: Line) -> Bool {
-        guard indent(line) <= 3 else { return false }
-        let marks = line.filter { $0 != 0x20 }
-        guard marks.count >= 3, let first = marks.first,
-              first == UInt8(ascii: "-") || first == UInt8(ascii: "*") || first == UInt8(ascii: "_") else { return false }
-        return marks.allSatisfy { $0 == first }
+        let indent = indent(line)
+        guard indent <= 3, indent < line.count else { return false }
+        let marker = line[indent]
+        guard marker == UInt8(ascii: "-") || marker == UInt8(ascii: "*") || marker == UInt8(ascii: "_") else { return false }
+        var count = 1
+        for byte in line[(indent + 1)...] where byte != 0x20 {
+            guard byte == marker else { return false }
+            count += 1
+        }
+        return count >= 3
     }
 
     static func setextLevel(_ line: Line) -> Int? {
-        guard indent(line) <= 3 else { return nil }
-        let content = trimmed(line)
-        guard let first = content.first, first == UInt8(ascii: "=") || first == UInt8(ascii: "-"),
-              content.allSatisfy({ $0 == first }) else { return nil }
-        return first == UInt8(ascii: "=") ? 1 : 2
+        let indent = indent(line)
+        guard indent <= 3 else { return nil }
+        let content = line[indent...].drop(while: isSpaceOrTab)
+        guard let marker = content.first, marker == UInt8(ascii: "=") || marker == UInt8(ascii: "-"),
+              content.drop(while: { $0 == marker }).allSatisfy(isSpaceOrTab) else { return nil }
+        return marker == UInt8(ascii: "=") ? 1 : 2
     }
 
     static func isBlockQuote(_ line: Line) -> Bool {
@@ -481,7 +488,7 @@ struct MDBlockParser {
                 continue
             }
             if !paragraph.isEmpty, let level = Self.setextLevel(line) {
-                let text = paragraph.map { Self.string(Self.trimmed($0)) }.joined(separator: "\n")
+                let text = paragraph.map { Self.string(Self.trimmed($0[...])) }.joined(separator: "\n")
                 paragraph = []
                 blocks.append(.heading(level, text))
                 index += 1
@@ -628,7 +635,7 @@ struct MDBlockParser {
                 continue
             }
             if !sawBlank, let last = current.last, !Self.isBlank(last), !Self.interruptsParagraph(line) {
-                current.append(Self.trimmed(line))
+                current.append(Array(Self.trimmed(line[...])))
                 currentHasContent = true
                 index += 1
                 continue
@@ -655,8 +662,12 @@ struct MDBlockParser {
     }
 
     private static func referenceDefinition(_ line: Line) -> (label: String, reference: MDReference)? {
-        guard line.count <= 5_120, indent(line) <= 3 else { return nil }
-        let text = string(trimmed(line))
+        guard line.count <= 5_120 else { return nil }
+        let indent = indent(line)
+        guard indent <= 3 else { return nil }
+        let content = line[indent...].drop(while: isSpaceOrTab)
+        guard content.first == UInt8(ascii: "[") else { return nil }
+        let text = string(trimmed(content))
         guard text.hasPrefix("["), let close = text.range(of: "]:") else { return nil }
         let label = MDText.normalizedLabel(String(text[text.index(after: text.startIndex)..<close.lowerBound]))
         guard !label.isEmpty, label.count <= 999, !label.contains("]") else { return nil }

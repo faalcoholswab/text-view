@@ -1,6 +1,6 @@
 import Foundation
-import RemoteKit
 import XCTest
+@testable import RemoteKit
 
 final class OPDSParserTests: XCTestCase {
     private let baseURL = URL(string: "https://catalog.example/opds/index")!
@@ -111,6 +111,13 @@ final class OPDSParserTests: XCTestCase {
         XCTAssertEqual(feed.navigation.map(\.url), [url("https://catalog.example/shelf/subjects/map")])
         XCTAssertEqual(feed.publications.first?.acquisitions.map(\.url), [url("https://catalog.example/shelf/downloads/book.epub")])
         XCTAssertEqual(feed.publications.first?.thumbnailURL, url("https://images.example/covers/small.jpg"))
+    }
+
+    func testResolvedURLRejectsLinksOverTheByteLimit() {
+        let prefix = "https://catalog.example/"
+        let longBase = url(prefix + String(repeating: "a", count: 8_192 - prefix.utf8.count - 2) + "/")
+        XCTAssertEqual(OPDSParser.resolvedURL("a", baseURL: longBase)?.absoluteString.utf8.count, 8_192)
+        XCTAssertNil(OPDSParser.resolvedURL("ab", baseURL: longBase))
     }
 
     func testAtomSummaryNormalizesHTMLAndCapsTextContentFallback() throws {

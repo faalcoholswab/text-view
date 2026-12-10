@@ -61,6 +61,10 @@ public enum EPUBVersion: Sendable, Hashable {
     case epub2, epub3
 }
 
+public enum EPUBPageProgressionDirection: String, Equatable, Hashable, Codable, Sendable {
+    case ltr, rtl, `default`
+}
+
 public enum EPUBTOCSource: Sendable, Hashable {
     case navigationDocument, ncx, spine
 }

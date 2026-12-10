@@ -54,6 +54,12 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(try TranslationResponseParser.parse("  그냥 번역  ", expectedCount: 1).get(), ["그냥 번역"])
     }
 
+    func testParserPreservesEllipsesAfterMarkers() throws {
+        XCTAssertEqual(try TranslationResponseParser.parse("[1]...wait", expectedCount: 1).get(), ["...wait"])
+        XCTAssertEqual(try TranslationResponseParser.parse("[1]. wait", expectedCount: 1).get(), ["wait"])
+        XCTAssertEqual(try TranslationResponseParser.parse("[1]:안녕", expectedCount: 1).get(), ["안녕"])
+    }
+
     func testValidatorRejectsMissingDuplicateOutOfOrderAndExtraMarkers() {
         func error(_ response: String, _ count: Int) -> TranslationResponseError? {
             if case let .failure(error) = TranslationResponseParser.parse(response, expectedCount: count) { return error }
@@ -110,6 +116,36 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(full.entries.count, TranslationGlossary.maxEntries)
         XCTAssertEqual(full.upsert(TranslationGlossaryEntry(source: "another", target: "또")), .limitReached)
         XCTAssertEqual(full.upsert(TranslationGlossaryEntry(source: "term0", target: "새 용어")), .updated)
+    }
+
+    func testDecodedGlossaryFieldsAndPromptMatchDirectInitialization() throws {
+        let limit = TranslationGlossaryEntry.maxFieldLength
+        let source = "Source\nterm\u{000B}" + String(repeating: "s", count: limit)
+        let target = "Target\rterm\u{000C}" + String(repeating: "t", count: limit)
+        let note = "Note\r\ntext\t" + String(repeating: "n", count: limit)
+        let data = try JSONSerialization.data(withJSONObject: ["entries": [
+            ["source": source, "target": target, "note": note],
+            ["source": "\r\n\t", "target": "Ignored"],
+        ]])
+        let decoded = try JSONDecoder().decode(TranslationGlossary.self, from: data)
+        let direct = TranslationGlossary(entries: [
+            TranslationGlossaryEntry(source: source, target: target, note: note),
+            TranslationGlossaryEntry(source: "\r\n\t", target: "Ignored"),
+        ])
+        XCTAssertEqual(decoded, direct)
+        XCTAssertEqual(decoded.entries.count, 1)
+        let entry = try XCTUnwrap(decoded.entries.first)
+        let fields = [entry.source, entry.target, try XCTUnwrap(entry.note)]
+        for (field, prefix) in zip(fields, ["Source term ", "Target term ", "Note text "]) {
+            XCTAssertEqual(field.count, limit)
+            XCTAssertTrue(field.hasPrefix(prefix))
+            XCTAssertFalse(field.contains(where: \.isNewline))
+        }
+
+        let fixedInstructions = TranslationPrompt.instructions(targetLanguage: "Korean", glossaryBlock: "")
+        let instructions = TranslationPrompt.instructions(targetLanguage: "Korean", glossaryBlock: decoded.promptBlock())
+        XCTAssertEqual(decoded.promptBlock(), direct.promptBlock())
+        XCTAssertEqual(instructions, fixedInstructions + "\n\n---\n\n" + direct.promptBlock())
     }
 
     func testGlossaryFingerprintTracksContentNotOrder() throws {
@@ -244,5 +280,24 @@ final class TranslationTests: XCTestCase {
         cache.store("새", for: "k3", at: Date(timeIntervalSince1970: 300))
         cache.prune(maxEntries: 2)
         XCTAssertEqual(Set(cache.entries.keys), ["k2", "k3"])
+    }
+
+    func testCacheIgnoresBlankTranslations() {
+        var cache = TranslationCacheFile()
+        let storedAt = Date(timeIntervalSince1970: 100)
+        for translation in ["", "   \n"] {
+            cache.store(translation, for: "k", at: storedAt)
+            XCTAssertNil(cache.entries["k"])
+        }
+
+        let data = Data("""
+        {"version":1,"entries":{
+          "k":{"translation":"","storedAt":100},
+          "valid":{"translation":"안녕","storedAt":100}
+        }}
+        """.utf8)
+        let decoded = TranslationCacheFile.decode(data)
+        XCTAssertNil(decoded.translation(for: "k"))
+        XCTAssertEqual(decoded.translation(for: "valid"), "안녕")
     }
 }

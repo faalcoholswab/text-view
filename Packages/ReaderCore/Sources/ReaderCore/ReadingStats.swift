@@ -68,11 +68,15 @@ public struct ReadingDay: Codable, Sendable, Hashable, Comparable {
         return (value < 0 ? "-" : "") + String(repeating: "0", count: max(0, width - digits.count)) + digits
     }
 
-    fileprivate func previous(in calendar: Calendar) -> Self? {
+    fileprivate func interval(in calendar: Calendar) -> DateInterval? {
         // Noon avoids missing/ambiguous midnights when reconstructing a stored day.
         let components = DateComponents(year: year, month: month, day: day, hour: 12)
-        guard let date = calendar.date(from: components), Self(date: date, calendar: calendar) == self,
-              let start = calendar.dateInterval(of: .day, for: date)?.start else { return nil }
+        guard let date = calendar.date(from: components), Self(date: date, calendar: calendar) == self else { return nil }
+        return calendar.dateInterval(of: .day, for: date)
+    }
+
+    fileprivate func previous(in calendar: Calendar) -> Self? {
+        guard let start = interval(in: calendar)?.start else { return nil }
         return Self(date: start.addingTimeInterval(-1), calendar: calendar)
     }
 
@@ -95,12 +99,24 @@ public struct DailyReadingLog: Codable, Sendable, Hashable {
     public fileprivate(set) var seconds: Double
     public fileprivate(set) var finishedBookIDs: [UUID]
 
-    fileprivate static let maxSeconds: Double = 86_400
+    static let maxSeconds: Double = 25 * 60 * 60
 
     fileprivate init(day: ReadingDay) {
         self.day = day
         seconds = 0
         finishedBookIDs = []
+    }
+
+    fileprivate static func limit(for interval: DateInterval) -> Double {
+        min(maxSeconds, interval.duration)
+    }
+
+    static func limit(for day: ReadingDay, in calendar: Calendar) -> Double {
+        day.interval(in: calendar).map(limit(for:)) ?? maxSeconds
+    }
+
+    fileprivate mutating func add(_ value: Double, upTo limit: Double) {
+        seconds = max(seconds, min(limit, seconds + value))
     }
 
     private enum CodingKeys: String, CodingKey { case day, seconds, finishedBookIDs }
@@ -154,10 +170,17 @@ public struct ReadingStats: Codable, Sendable, Hashable {
             let day = ReadingDay(date: interval.start, calendar: calendar)
             if let through = archive.through, day <= through { break }
             let index = logIndex(for: day)
-            logs[index].seconds = min(DailyReadingLog.maxSeconds, logs[index].seconds + portion)
+            logs[index].add(portion, upTo: DailyReadingLog.limit(for: interval))
             remaining -= portion
             cursor = interval.start
         }
+        prune(calendar: calendar)
+    }
+
+    mutating func add(seconds: Double, on day: ReadingDay, upTo limit: Double, calendar: Calendar) {
+        guard seconds.isFinite, seconds > 0, archive.through.map({ day > $0 }) ?? true else { return }
+        let index = logIndex(for: day)
+        logs[index].add(seconds, upTo: min(DailyReadingLog.maxSeconds, limit))
         prune(calendar: calendar)
     }
 
@@ -292,7 +315,11 @@ public struct ReadingStats: Codable, Sendable, Hashable {
                 result.archive.seconds = min(Self.maxTotalSeconds, result.archive.seconds + log.seconds)
                 result.archive.finishedBookIDs.formUnion(log.finishedBookIDs)
             } else if let last = result.logs.indices.last, result.logs[last].day == log.day {
-                result.logs[last].seconds = min(DailyReadingLog.maxSeconds, result.logs[last].seconds + log.seconds)
+                let limit = min(
+                    DailyReadingLog.maxSeconds,
+                    max(DailyReadingLog.limit(for: log.day, in: calendar), max(result.logs[last].seconds, log.seconds))
+                )
+                result.logs[last].add(log.seconds, upTo: limit)
                 result.logs[last].finishedBookIDs.append(contentsOf: log.finishedBookIDs)
             } else if log.seconds > 0 || !log.finishedBookIDs.isEmpty {
                 result.logs.append(log)
@@ -433,7 +460,7 @@ public struct ReadingStats: Codable, Sendable, Hashable {
             if let through = archive.through, log.day <= through {
                 archive.finishedBookIDs.formUnion(log.finishedBookIDs)
             } else if let last = logs.indices.last, logs[last].day == log.day {
-                logs[last].seconds = min(DailyReadingLog.maxSeconds, logs[last].seconds + log.seconds)
+                logs[last].add(log.seconds, upTo: DailyReadingLog.maxSeconds)
                 logs[last].finishedBookIDs.append(contentsOf: log.finishedBookIDs)
             } else {
                 logs.append(log)

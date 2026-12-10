@@ -45,7 +45,7 @@ public enum TextSearchEngine {
     ) async throws -> TextSearchResult {
         var scan = try Scan(query: query, limit: limit)
         try await beforeChunk?()
-        var nextChunk: TextChunk? = try await loader.chunk(at: 0)
+        var nextChunk: TextChunk? = try await loader.chunk(at: 0, includeLineStarts: false)
         while let chunk = nextChunk {
             try Task.checkCancellation()
             var byte = chunk.byteRange.lowerBound
@@ -79,7 +79,7 @@ public enum TextSearchEngine {
             try Task.checkCancellation()
             if scan.isFinished || end == loader.fileSize { break }
             try await beforeChunk?()
-            nextChunk = try await loader.chunk(after: chunk)
+            nextChunk = try await loader.chunk(after: chunk, mappingOffsets: false, includeLineStarts: false)?.chunk
         }
         return try scan.finish()
     }

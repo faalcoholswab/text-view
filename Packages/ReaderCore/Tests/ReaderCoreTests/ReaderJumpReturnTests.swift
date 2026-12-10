@@ -6,6 +6,7 @@ final class ReaderJumpReturnTests: XCTestCase {
     func testStartsEmpty() {
         var jump = ReaderJumpReturn<Int>()
         XCTAssertFalse(jump.isAvailable)
+        XCTAssertTrue(jump.history.isEmpty)
         XCTAssertNil(jump.take(current: 3))
     }
 
@@ -69,6 +70,7 @@ final class ReaderJumpReturnTests: XCTestCase {
         jump.willJump(from: 10, at: 100)
         XCTAssertNil(jump.take(current: 10))
         XCTAssertFalse(jump.isAvailable)
+        XCTAssertEqual(jump.history, [10])
     }
 
     func testEPUBLocations() {
@@ -96,6 +98,8 @@ final class ReaderJumpReturnTests: XCTestCase {
         XCTAssertFalse(jump.isAvailable)
         XCTAssertNil(jump.location)
         XCTAssertEqual(jump.direction, .back)
+        XCTAssertEqual(jump.history, [10])
+        XCTAssertEqual(jump, ReaderJumpReturn<Int>())
     }
 
     func testNewJumpAfterClearingAppearsAgain() {
@@ -110,6 +114,7 @@ final class ReaderJumpReturnTests: XCTestCase {
         XCTAssertTrue(jump.isAvailable)
         XCTAssertEqual(jump.location, 53)
         XCTAssertEqual(jump.direction, .back)
+        XCTAssertEqual(jump.history, [53, 10])
         XCTAssertEqual(jump.take(current: 80), 53)
     }
 
@@ -161,6 +166,81 @@ final class ReaderJumpReturnTests: XCTestCase {
 
         jump.didTurnPage(3)
         XCTAssertFalse(jump.isAvailable)
+    }
+
+    func testLargePageTurnCountDismissesWithoutOverflow() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.didTurnPage()
+        jump.didTurnPage(.max)
+        XCTAssertFalse(jump.isAvailable)
+        XCTAssertEqual(jump.history, [10])
+    }
+
+    func testHistoryKeepsFiveNewestOriginsWhileBrowsing() {
+        var jump = ReaderJumpReturn<Int>()
+        for origin in 1...7 {
+            jump.willJump(from: origin, at: Double(origin))
+        }
+        XCTAssertEqual(ReaderJumpReturn<Int>.maxHistory, 5)
+        XCTAssertEqual(jump.history, [7, 6, 5, 4, 3])
+        XCTAssertEqual(jump.location, 1)
+    }
+
+    func testRecordingAnExistingOriginMovesItToTheFront() {
+        var jump = ReaderJumpReturn<Int>()
+        for origin in 1...5 {
+            jump.willJump(from: origin, at: Double(origin))
+        }
+        jump.willJump(from: 2, at: 6)
+        XCTAssertEqual(jump.history, [2, 5, 4, 3, 1])
+    }
+
+    func testTakingHistoryEntryReturnsToItAndEnablesForwardJump() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.willJump(from: 30, at: 110)
+        jump.willJump(from: 50, at: 120)
+        jump.didTurnPage(2)
+
+        XCTAssertEqual(jump.takeHistory(at: 1, current: 80), 30)
+        XCTAssertEqual(jump.location, 80)
+        XCTAssertEqual(jump.direction, .forward)
+        XCTAssertEqual(jump.history, [80, 50, 30, 10])
+
+        jump.didTurnPage()
+        XCTAssertEqual(jump.take(current: 30), 80)
+        XCTAssertEqual(jump.history, [80, 50, 30, 10])
+    }
+
+    func testInvalidOrCurrentHistoryEntryLeavesStateIntact() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        let before = jump
+        XCTAssertNil(jump.takeHistory(at: -1, current: 20))
+        XCTAssertNil(jump.takeHistory(at: 1, current: 20))
+        XCTAssertNil(jump.takeHistory(at: 0, current: 10))
+        XCTAssertEqual(jump, before)
+        XCTAssertEqual(jump.history, before.history)
+    }
+
+    func testClearHistoryKeepsTheActiveReturn() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.willJump(from: 30, at: 110)
+        jump.clearHistory()
+        XCTAssertTrue(jump.history.isEmpty)
+        XCTAssertEqual(jump.take(current: 50), 10)
+    }
+
+    func testClearResetsReturnAndHistory() {
+        var jump = ReaderJumpReturn<Int>()
+        jump.willJump(from: 10, at: 100)
+        jump.willJump(from: 30, at: 110)
+        XCTAssertEqual(jump.take(current: 50), 10)
+        jump.clear()
+        XCTAssertEqual(jump, ReaderJumpReturn<Int>())
+        XCTAssertTrue(jump.history.isEmpty)
     }
 }
 

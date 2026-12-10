@@ -41,12 +41,14 @@ public struct SRBlendCanvas: Sendable {
             pixels.withUnsafeBufferPointer { source in
                 for y in 0..<rect.height {
                     let rowWeight = rowWeights[y]
-                    guard rowWeight > 0 else { continue }
+                    guard rowWeight.isFinite, rowWeight > 0 else { continue }
                     let target = (rect.minY + y - bandTop) * rowStride + rect.minX * Self.channels
                     let origin = y * bytesPerRow
                     for x in 0..<rect.width {
-                        let weight = rowWeight * columnWeights[x]
-                        guard weight > 0 else { continue }
+                        let columnWeight = columnWeights[x]
+                        guard columnWeight.isFinite, columnWeight > 0 else { continue }
+                        let weight = rowWeight * columnWeight
+                        guard weight.isFinite, weight > 0 else { continue }
                         let to = target + x * Self.channels
                         let from = origin + x * Self.channels
                         for channel in 0..<Self.channels {
@@ -67,7 +69,9 @@ public struct SRBlendCanvas: Sendable {
                 output.withUnsafeMutableBufferPointer { pixels in
                     let base = bandTop * rowStride
                     for index in 0..<(count * rowStride) {
-                        pixels[base + index] = UInt8(clamping: Int(accumulator[index].rounded()))
+                        let value = accumulator[index]
+                        let clamped = value.isFinite ? min(max(value.rounded(), 0), 255) : (value > 0 ? 255 : 0)
+                        pixels[base + index] = UInt8(clamped)
                     }
                 }
             }

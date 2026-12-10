@@ -100,7 +100,7 @@ public enum TextReflow {
             let end = next.body.lowerBound
             display.append(contentsOf: units[cursor..<start])
             offsets.append(contentsOf: byteOffsets[cursor..<start])
-            if !isSpace(units[start - 1]) && !isSpace(units[end]) {
+            if needsJoinSpace(before: start, after: end, in: units) {
                 display.append(0x20)
                 offsets.append(byteOffsets[end - 1])
             }
@@ -157,6 +157,43 @@ public enum TextReflow {
     }
 
     private static func minimumWidth(for width: Int) -> Int { width - width / 5 }
+    private static func needsJoinSpace(before start: Int, after end: Int, in units: [UInt16]) -> Bool {
+        guard !isSpace(units[start - 1]), !isSpace(units[end]) else { return false }
+        guard let left = scalarBefore(start, in: units), let right = scalarAt(end, in: units) else { return true }
+        return !(isUnspacedCJK(left) && isUnspacedCJK(right))
+    }
+
+    private static func decodeSurrogatePair(_ lead: UInt16, _ trail: UInt16) -> UInt32 {
+        0x10000 + ((UInt32(lead) - 0xD800) << 10) + (UInt32(trail) - 0xDC00)
+    }
+
+    private static func scalarBefore(_ index: Int, in units: [UInt16]) -> UInt32? {
+        let last = units[index - 1]
+        if UTF16.isTrailSurrogate(last), index >= 2, UTF16.isLeadSurrogate(units[index - 2]) {
+            return decodeSurrogatePair(units[index - 2], last)
+        }
+        return UTF16.isLeadSurrogate(last) || UTF16.isTrailSurrogate(last) ? nil : UInt32(last)
+    }
+
+    private static func scalarAt(_ index: Int, in units: [UInt16]) -> UInt32? {
+        let first = units[index]
+        if UTF16.isLeadSurrogate(first), index + 1 < units.count, UTF16.isTrailSurrogate(units[index + 1]) {
+            return decodeSurrogatePair(first, units[index + 1])
+        }
+        return UTF16.isLeadSurrogate(first) || UTF16.isTrailSurrogate(first) ? nil : UInt32(first)
+    }
+
+    private static func isUnspacedCJK(_ scalar: UInt32) -> Bool {
+        switch scalar {
+        case 0x3001...0x303F, 0x3040...0x309F, 0x30A0...0x30FF, 0x31F0...0x31FF,
+             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFE10...0xFE1F,
+             0xFE30...0xFE4F, 0xFF01...0xFF60, 0xFF61...0xFF9F, 0x20000...0x323AF:
+            return true
+        default:
+            return false
+        }
+    }
+
     private static func isSpace(_ unit: UInt16) -> Bool {
         if unit < 0x80 { return unit == 0x09 || unit == 0x20 }
         return Unicode.Scalar(unit).map { CharacterSet.whitespaces.contains($0) } ?? false

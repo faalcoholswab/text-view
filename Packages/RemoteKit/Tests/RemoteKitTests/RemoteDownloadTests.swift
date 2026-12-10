@@ -169,6 +169,38 @@ final class RemoteDownloadTests: XCTestCase {
         }
     }
 
+    func testCanonicallyEquivalentETagsNeverSpliceEqualLengthVersions() async throws {
+        let newPayload = Data("ZYXWVUTSRQPONMLKJIHG".utf8)
+        let nfc = "\"\u{00E9}\""
+        let nfd = "\"e\u{0301}\""
+        XCTAssertEqual(payload.count, newPayload.count)
+        XCTAssertEqual(nfc, nfd)
+        XCTAssertFalse(nfc.utf8.elementsEqual(nfd.utf8))
+
+        for (oldTag, newTag) in [(nfc, nfd), (nfd, nfc)] {
+            for offset in 1..<payload.count {
+                let (server, item, target) = try setUpDownload()
+                let length = "\(payload.count)"
+                let transport = MockHTTPTransport(replies: [
+                    .init(status: 200, headers: ["content-length": length, "etag": oldTag],
+                          chunks: [payload.prefix(offset)], failure: .connectionFailed(.interrupted)),
+                    .status(206, headers: ["content-range": "bytes \(offset)-\(payload.count - 1)/\(length)",
+                                           "etag": newTag], body: newPayload.dropFirst(offset)),
+                    .status(200, headers: ["content-length": length, "etag": newTag], body: newPayload),
+                ])
+                try await WebDAVClient(transport: transport, credential: nil)
+                    .download(item, from: server, to: target, maxBytes: UInt64(newPayload.count))
+
+                let context = "Split at \(offset), old tag bytes \(Array(oldTag.utf8))"
+                XCTAssertEqual(try Data(contentsOf: target), newPayload, context)
+                let requests = transport.requests
+                XCTAssertEqual(requests.map { $0[header: "range"] }, [nil, "bytes=\(offset)-", nil], context)
+                XCTAssertEqual(requests.map { $0[header: "if-range"].map { Data($0.utf8) } },
+                               [nil, Data(oldTag.utf8), nil], context)
+            }
+        }
+    }
+
     func testFullResponseToRangeRequestTruncatesAndRestarts() async throws {
         let (server, item, target) = try setUpDownload()
         let changed = Data("ZYXWVUTSRQPONMLKJIHG".utf8)

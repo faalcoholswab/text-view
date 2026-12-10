@@ -61,6 +61,48 @@ final class ReadingStatsTests: XCTestCase {
         XCTAssertEqual(stats.logs.map(\.seconds), [3_600, 10_800])
     }
 
+    func testFallBackDayKeepsItsTwentyFifthHourThroughReloadAndCloudMerge() throws {
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let noon = try XCTUnwrap(newYork.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12)))
+        let day = try XCTUnwrap(newYork.dateInterval(of: .day, for: noon))
+        XCTAssertEqual(day.duration, 90_000)
+        var owner = CloudReadingStatsState()
+        var elapsed: TimeInterval = 0
+        while elapsed < day.duration {
+            let session = min(ReadingStats.maxSessionSeconds, day.duration - elapsed)
+            elapsed += session
+            owner.recordLocal(seconds: session, endingAt: day.start.addingTimeInterval(elapsed), calendar: newYork, isPrivate: false)
+        }
+        let key = "2026-11-01"
+        XCTAssertEqual(owner.local.logs.map(\.day.key), [key])
+        XCTAssertEqual(owner.local.logs.map(\.seconds), [90_000])
+        let decoded = try JSONDecoder().decode(ReadingStats.self, from: JSONEncoder().encode(owner.local))
+        XCTAssertEqual(decoded.logs.map(\.seconds), [90_000])
+        XCTAssertEqual(decoded.summary(now: noon, calendar: newYork).todaySeconds, 90_000)
+        owner = try JSONDecoder().decode(CloudReadingStatsState.self, from: JSONEncoder().encode(owner))
+
+        let upload = owner.prepareOwnContribution(deviceID: "A", capturedAt: day.end) { _ in nil }
+        XCTAssertEqual(upload.secondsByDay, [key: 90_000])
+        let earlier = try CloudSyncEnvelope.make(
+            .readingStats, key: "A", payload: CloudReadingStatsContribution(deviceID: "A", secondsByDay: [key: 3_600]),
+            updatedAt: day.start, deviceID: "A"
+        )
+        let latest = try CloudSyncEnvelope.make(.readingStats, key: "A", payload: upload, updatedAt: day.end, deviceID: "A")
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        for merged in [CloudSyncConflictResolver.preferred(earlier, latest), CloudSyncConflictResolver.preferred(latest, earlier)] {
+            let contribution = try XCTUnwrap(CloudReadingStatsContribution(envelope: merged))
+            XCTAssertEqual(contribution.secondsByDay, [key: 90_000])
+            var peer = CloudReadingStatsState()
+            peer.merge(contribution, localDeviceID: "B")
+            peer = try JSONDecoder().decode(CloudReadingStatsState.self, from: JSONEncoder().encode(peer))
+            XCTAssertEqual(peer.displayStats(calendar: newYork).logs.map(\.seconds), [90_000])
+            XCTAssertEqual(peer.displayStats(calendar: utc).logs.map(\.day.key), [key])
+            XCTAssertEqual(peer.displayStats(calendar: utc).logs.map(\.seconds), [90_000])
+        }
+    }
+
     func testIgnoresInvalidSessionsAndCapsSessionAndDayIndependently() {
         var stats = ReadingStats()
         let end = date(2026, 1, 1)
@@ -237,7 +279,7 @@ final class ReadingStatsTests: XCTestCase {
         XCTAssertEqual(stats.logs.map(\.day.key), [
             "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06",
         ])
-        XCTAssertEqual(stats.logs.map(\.seconds), [86_400, 0, 0, 0, 86_400])
+        XCTAssertEqual(stats.logs.map(\.seconds), [87_000, 0, 0, 0, 90_000])
         XCTAssertEqual(stats.logs.map(\.finishedBookIDs), [[UUID(uuidString: first)!, UUID(uuidString: second)!], [], [], [], []])
         let encoded = try JSONEncoder().encode(stats)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])

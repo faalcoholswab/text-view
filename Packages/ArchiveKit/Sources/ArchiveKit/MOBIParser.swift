@@ -418,12 +418,12 @@ private struct MOBIBook {
             coverPath = image(recordIndex: Int(offset) + 1)
         }
         let (bytes, ranges) = try parts(text, isKF8: isKF8)
-        var plan = ChapterGroups()
+        var plan = ChapterGroups(limits: limits)
         for range in ranges {
             try Task.checkCancellation()
-            try plan.append(parse(Data(decode(Array(bytes[range])).utf8)))
+            try plan.append(Data(decode(Array(bytes[range])).utf8))
         }
-        let groups = try plan.finish(limit: limits.maxChapters)
+        let groups = try plan.finish()
         var chapterByID: [String: Int] = [:]
         for (index, group) in groups.enumerated() {
             for id in ConvertedHTMLSerializer.identifiers(in: group, maxDepth: limits.maxDepth) where chapterByID[id] == nil {
@@ -448,17 +448,24 @@ private struct MOBIBook {
         let text = try await MOBIParser.decompressText(input, in: database, limits: limits, checkpoint: checkpoint)
         try await checkpoint()
         let (bytes, ranges) = try parts(text, isKF8: isKF8)
-        var plan = ChapterGroups()
-        var parts = ranges.makeIterator()
+        var plan = ChapterGroups(limits: limits)
+        var pending = ranges[...]
         var index = 0
         var converter = self
+        var failure: Error?
         return ConvertedChapterSource(next: {
+            if let failure { throw failure }
             while plan.groups.isEmpty {
-                guard let range = parts.next() else { return nil }
+                guard let range = pending.first else { return nil }
                 try await checkpoint()
-                try plan.append(parse(Data(decode(Array(bytes[range])).utf8)))
+                do {
+                    try plan.append(Data(decode(Array(bytes[range])).utf8))
+                } catch {
+                    failure = error
+                    throw error
+                }
+                pending.removeFirst()
             }
-            guard index < limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
             defer { index += 1 }
             let group = plan.groups.removeFirst()
             return try converter.chapter(group, index: index, resolvesFilepos: false, chapterByID: [:], textOnly: true)
@@ -476,81 +483,118 @@ private struct MOBIBook {
     }
 
     private func parts(_ text: [UInt8], isKF8: Bool) throws -> ([UInt8], [Range<Int>]) {
-        if isKF8 { return kf8Parts(text) }
-        let anchored = Self.insertingFileposAnchors(text)
-        var ranges = Self.pageBreakRanges(anchored)
         guard limits.maxChapters > 0 else { throw ConvertedBookError.limitExceeded("장 수") }
-        if ranges.count > limits.maxChapters {
-            let group = (ranges.count + limits.maxChapters - 1) / limits.maxChapters
-            ranges = stride(from: 0, to: ranges.count, by: group).map { start in
-                ranges[start].lowerBound..<ranges[min(start + group, ranges.count) - 1].upperBound
+        let bytes = try isKF8 ? kf8Flow(text) : insertingFileposAnchors(text)
+        var ranges: [Range<Int>] = []
+        var count = 0
+        try Self.forEachPart(in: bytes, isKF8: isKF8) { range in
+            count += 1
+            if count <= limits.maxChapters { ranges.append(range) }
+        }
+        if count > limits.maxChapters {
+            let groupSize = (count - 1) / limits.maxChapters + 1
+            ranges.removeAll(keepingCapacity: true)
+            var start = 0, index = 0
+            try Self.forEachPart(in: bytes, isKF8: isKF8) { range in
+                if index.isMultiple(of: groupSize) { start = range.lowerBound }
+                index += 1
+                if index.isMultiple(of: groupSize) || index == count {
+                    ranges.append(start..<range.upperBound)
+                }
             }
         }
-        return (anchored, ranges)
+        return (bytes, ranges)
     }
 
-    static func insertingFileposAnchors(_ text: [UInt8]) -> [UInt8] {
+    private func insertingFileposAnchors(_ text: [UInt8]) throws -> [UInt8] {
+        guard text.count <= limits.maxTextBytes else { throw ConvertedBookError.limitExceeded("본문 크기") }
         let key = Array("filepos=".utf8)
+        let prefix = "<a id=\"filepos", suffix = "\"></a>"
+        let anchorOverhead = prefix.utf8.count + suffix.utf8.count
         var targets = Set<Int>()
-        var index = 0
+        var outputSize = text.count
+        var index = 0, nextCheckpoint = 0
         while index + key.count < text.count {
-            if text[index] == key[0] || text[index] == key[0] - 0x20, matchesCaseInsensitive(key, in: text, at: index) {
-                var cursor = index + key.count
-                while cursor < text.count, text[cursor] == 0x22 || text[cursor] == 0x27 { cursor += 1 }
-                var value = 0, digits = 0
-                while cursor < text.count, (0x30...0x39).contains(text[cursor]), digits < 10 {
-                    value = value * 10 + Int(text[cursor] - 0x30)
-                    cursor += 1
-                    digits += 1
-                }
-                if digits > 0, value < text.count { targets.insert(value) }
-                index = cursor
-            } else {
+            if index >= nextCheckpoint {
+                try Task.checkCancellation()
+                nextCheckpoint = index + 4_096
+            }
+            guard text[index] == key[0] || text[index] == key[0] - 0x20,
+                  Self.matchesCaseInsensitive(key, in: text, at: index) else {
                 index += 1
+                continue
+            }
+            index += key.count
+            while index < text.count, text[index] == 0x22 || text[index] == 0x27 {
+                if index.isMultiple(of: 4_096) { try Task.checkCancellation() }
+                index += 1
+            }
+            var value = 0, digits = 0
+            while digits < 10, index < text.count, (0x30...0x39).contains(text[index]) {
+                value = value * 10 + Int(text[index] - 0x30)
+                index += 1
+                digits += 1
+            }
+            if digits > 0, value < text.count, targets.insert(value).inserted {
+                guard targets.count <= limits.maxNodes else { throw ConvertedBookError.limitExceeded("문서 구성 요소 수") }
+                let bytes = anchorOverhead + String(value).utf8.count
+                guard bytes <= limits.maxTextBytes - outputSize else {
+                    throw ConvertedBookError.limitExceeded("본문 크기")
+                }
+                outputSize += bytes
             }
         }
         guard !targets.isEmpty else { return text }
-        var insertions: [(position: Int, id: Int)] = []
-        for target in targets {
-            var position = target
-            var scan = target - 1
-            while scan >= max(0, target - 4_096), text[scan] != UInt8(ascii: ">") {
-                if text[scan] == UInt8(ascii: "<") { position = scan; break }
-                scan -= 1
-            }
-            insertions.append((position, target))
-        }
-        insertions.sort { $0.position < $1.position }
         var output: [UInt8] = []
-        output.reserveCapacity(text.count + insertions.count * 32)
-        var cursor = 0
-        for insertion in insertions {
-            output += text[cursor..<insertion.position]
-            output += Array("<a id=\"filepos\(insertion.id)\"></a>".utf8)
-            cursor = insertion.position
+        output.reserveCapacity(outputSize)
+        var cursor = 0, lastOpen = -1, lastClose = -1
+        for index in text.indices {
+            if index.isMultiple(of: 4_096) { try Task.checkCancellation() }
+            if targets.remove(index) != nil {
+                let position = lastOpen > lastClose && index - lastOpen <= 4_096 ? lastOpen : index
+                output.append(contentsOf: text[cursor..<position])
+                output.append(contentsOf: "\(prefix)\(index)\(suffix)".utf8)
+                cursor = position
+                if targets.isEmpty { break }
+            }
+            switch text[index] {
+            case UInt8(ascii: "<"): lastOpen = index
+            case UInt8(ascii: ">"): lastClose = index
+            default: break
+            }
         }
-        output += text[cursor...]
+        output.append(contentsOf: text[cursor...])
         return output
     }
 
-    static func pageBreakRanges(_ text: [UInt8]) -> [Range<Int>] {
-        let key = Array("<mbp:pagebreak".utf8)
-        var ranges: [Range<Int>] = []
-        var start = 0
-        var index = 0
+    private static func forEachPart(in text: [UInt8], isKF8: Bool, _ visit: (Range<Int>) -> Void) throws {
+        let key = Array((isKF8 ? "<html" : "<mbp:pagebreak").utf8)
+        var start = 0, index = 0, nextCheckpoint = 0
         while index + key.count <= text.count {
-            if text[index] == UInt8(ascii: "<"), matchesCaseInsensitive(key, in: text, at: index) {
-                ranges.append(start..<index)
-                var end = index + key.count
-                while end < text.count, text[end] != UInt8(ascii: ">") { end += 1 }
-                start = min(end + 1, text.count)
-                index = start
-            } else {
+            if index >= nextCheckpoint {
+                try Task.checkCancellation()
+                nextCheckpoint = index + 4_096
+            }
+            guard text[index] == UInt8(ascii: "<"), matchesCaseInsensitive(key, in: text, at: index) else {
                 index += 1
+                continue
+            }
+            if isKF8 {
+                if index > start { visit(start..<index) }
+                start = index
+                index += key.count
+            } else {
+                visit(start..<index)
+                index += key.count
+                while index < text.count, text[index] != UInt8(ascii: ">") {
+                    if index.isMultiple(of: 4_096) { try Task.checkCancellation() }
+                    index += 1
+                }
+                start = min(index + 1, text.count)
+                index = start
             }
         }
-        ranges.append(start..<text.count)
-        return ranges
+        visit(start..<text.count)
     }
 
     private static func matchesCaseInsensitive(_ key: [UInt8], in text: [UInt8], at index: Int) -> Bool {
@@ -563,30 +607,14 @@ private struct MOBIBook {
         return true
     }
 
-    private func kf8Parts(_ text: [UInt8]) -> ([UInt8], [Range<Int>]) {
-        var flow = text[...]
+    private func kf8Flow(_ text: [UInt8]) -> [UInt8] {
         let fdst = Int(header.uint32(at: 0xC0))
         if fdst > 0, fdst < database.count, let record = try? database.record(fdst),
            record.prefix(4) == Data("FDST".utf8), record.uint32(at: 8) > 0 {
             let start = Int(record.uint32(at: 12)), end = Int(record.uint32(at: 16))
-            if start <= end, end <= text.count { flow = text[start..<end] }
+            if start <= end, end <= text.count { return Array(text[start..<end]) }
         }
-        let bytes = Array(flow)
-        var starts: [Int] = []
-        let key = Array("<html".utf8)
-        var index = 0
-        while index + key.count <= bytes.count {
-            if bytes[index] == UInt8(ascii: "<"), Self.matchesCaseInsensitive(key, in: bytes, at: index) {
-                starts.append(index)
-                index += key.count
-            } else {
-                index += 1
-            }
-        }
-        if starts.first != 0 { starts.insert(0, at: 0) }
-        return (bytes, starts.enumerated().map { offset, start in
-            start..<(offset + 1 < starts.count ? starts[offset + 1] : bytes.count)
-        })
+        return text
     }
 
     static func kindleEmbedIndex(_ src: String) -> Int? {
@@ -597,42 +625,83 @@ private struct MOBIBook {
         return Int(digits, radix: 32)
     }
 
-    private func parse(_ markup: Data) throws -> [MarkupElement.Node] {
-        do {
-            return ConvertedHTMLSerializer.contentNodes(
-                try limits.parseMarkup(markup, html: true)
-            )
-        } catch is MarkupElement.BudgetExceeded {
-            throw ConvertedBookError.limitExceeded("문서 구성 요소 수")
-        }
-    }
-
     private struct ChapterGroups {
         var groups: [[MarkupElement.Node]] = []
-        var carried: [MarkupElement.Node] = []
+        private var carriedWithoutContent: [MarkupElement.Node] = []
+        private let limits: ConvertedBookLimits
+        private var budget: MarkupElement.Budget
+        private var chapterCount = 0
 
-        mutating func append(_ part: [MarkupElement.Node]) throws {
-            var current = carried
-            carried = []
+        init(limits: ConvertedBookLimits) {
+            self.limits = limits
+            budget = limits.markupBudget
+        }
+
+        mutating func append(_ markup: Data) throws {
+            let part = try parse(markup)
+            var current = carriedWithoutContent
+            carriedWithoutContent = []
             var size = 0
+            var currentHasContent = false
             for node in part {
                 try Task.checkCancellation()
                 let bytes = ConvertedHTMLSerializer.approximateBytes(node)
-                if size + bytes > 512 * 1_024, ConvertedHTMLSerializer.hasContent(current) {
-                    groups.append(current)
+                if size + bytes > 512 * 1_024, currentHasContent {
+                    try appendGroup(current)
                     current = []
                     size = 0
+                    currentHasContent = false
                 }
                 current.append(node)
                 size += bytes
+                if !currentHasContent, ConvertedHTMLSerializer.hasContent([node]) { currentHasContent = true }
             }
-            if ConvertedHTMLSerializer.hasContent(current) { groups.append(current) } else { carried = current }
+            if currentHasContent {
+                try appendGroup(current)
+            } else {
+                carriedWithoutContent = current
+            }
         }
 
-        mutating func finish(limit: Int) throws -> [[MarkupElement.Node]] {
+        private mutating func appendGroup(_ group: [MarkupElement.Node]) throws {
+            guard chapterCount < limits.maxChapters else { throw ConvertedBookError.limitExceeded("장 수") }
+            groups.append(group)
+            chapterCount += 1
+        }
+
+        private mutating func parse(_ markup: Data) throws -> [MarkupElement.Node] {
+            do {
+                let document = try MarkupElement.parse(markup, html: true, budget: budget)
+                var remaining = budget
+                try consumeMarkupBudget(document, depth: 0, remaining: &remaining)
+                budget = remaining
+                return ConvertedHTMLSerializer.contentNodes(document)
+            } catch is MarkupElement.BudgetExceeded {
+                throw ConvertedBookError.limitExceeded("문서 구성 요소 수")
+            }
+        }
+
+        private func consumeMarkupBudget(
+            _ element: MarkupElement, depth: Int, remaining: inout MarkupElement.Budget
+        ) throws {
+            guard depth <= limits.maxDepth else { throw MarkupElement.BudgetExceeded() }
+            for child in element.children {
+                if remaining.maxNodes.isMultiple(of: 4_096) { try Task.checkCancellation() }
+                remaining.maxNodes -= 1
+                switch child {
+                case let .element(element):
+                    guard element.attributes.count <= remaining.maxAttributes else { throw MarkupElement.BudgetExceeded() }
+                    remaining.maxAttributes -= element.attributes.count
+                    try consumeMarkupBudget(element, depth: depth + 1, remaining: &remaining)
+                case let .text(text):
+                    remaining.maxTextBytes -= text.utf8.count
+                }
+            }
+        }
+
+        mutating func finish() throws -> [[MarkupElement.Node]] {
             guard !groups.isEmpty else { throw ConvertedBookError.empty }
-            guard groups.count <= limit else { throw ConvertedBookError.limitExceeded("장 수") }
-            if !carried.isEmpty { groups[groups.count - 1] += carried }
+            if !carriedWithoutContent.isEmpty { groups[groups.count - 1] += carriedWithoutContent }
             return groups
         }
     }
