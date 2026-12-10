@@ -346,7 +346,7 @@ struct TextViewerView: View {
             increaseFont: { changeFontSize(by: 1) },
             decreaseFont: { changeFontSize(by: -1) },
             resetFont: { changeFontSize(by: nil) },
-            dismissOverlay: inlineSearch.isPresented ? closeInlineSearch : (chrome.isVisible && !chrome.isPinned ? chrome.hide : nil)
+            dismissOverlay: inlineSearch.isPresented ? { closeInlineSearch() } : (chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil)
         )
     }
 

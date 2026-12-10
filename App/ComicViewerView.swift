@@ -56,119 +56,134 @@ struct ComicViewerView: View {
         let palette = settings.value.palette
         let aiProAccess = self.aiProAccess
         reader(palette, comic: settings.value.comic, behavior: settings.value.reader)
-        .readerKeyboardShortcuts(keyboardShortcuts)
-        .overlay(alignment: .top) {
-            if model.panelInferenceDeferredForHeat {
-                ReaderStatusFooter(
-                    text: String(localized: "기기가 식을 때까지 새 컷을 찾지 않아요."),
-                    palette: palette, backed: true
-                )
-                .padding(.top, ReadingSpacing.tight)
-                .allowsHitTesting(false)
+            .readerKeyboardShortcuts(keyboardShortcuts)
+            .overlay(alignment: .top) { heatOverlay(palette) }
+            .background { metadataBackground }
+            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+            .task(id: aiProAccess.map { ObjectIdentifier($0) }) {
+                if !Task.isCancelled { model.start(proAccess: aiProAccess) }
             }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                model.setBackground(phase == .background)
+            }
+            .onChange(of: model.loadError) { _, error in
+                if error != nil { chrome.show() }
+            }
+            .onChange(of: model.hasVisibleDecodeFailure) { _, failed in
+                if failed { chrome.show() }
+            }
+            .onChange(of: model.sessionNotice) { _, notice in
+                if notice != nil { pendingBookmark = nil }
+            }
+            .onChange(of: canAdjustBrightness) { _, enabled in
+                if !enabled { brightnessPercent = nil }
+            }
+            .onChange(of: ReaderPowerPolicy.shared.assessment) { previous, current in
+                if previous.reduced != current.reduced || previous.critical != current.critical {
+                    model.panelPowerDidChange()
+                }
+            }
+            .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
+                model.autoScroll.setSuspended(suspended)
+            }
+            .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
+                model.autoScroll.setSpeed(speed)
+            }
+            .onDisappear { model.close() }
+            .sheet(item: $sheet, onDismiss: handleSheetDismiss, content: sheetContent)
+            .alert("읽기 기록", isPresented: sessionNoticePresented) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text(model.sessionNotice ?? "")
+            }
+            .obstructsReading(when: readerObstructed)
+            .readerInputs(commandHandler, settings: settings)
+            .proUpgradeSheet($upgrade)
+            .onChange(of: upgrade) { previous, current in
+                if previous != nil && current == nil { keyFocusRevision += 1 }
+            }
+    }
+
+    @ViewBuilder
+    private func heatOverlay(_ palette: ReaderPalette) -> some View {
+        if model.panelInferenceDeferredForHeat {
+            ReaderStatusFooter(
+                text: String(localized: "기기가 식을 때까지 새 컷을 찾지 않아요."),
+                palette: palette, backed: true
+            )
+            .padding(.top, ReadingSpacing.tight)
+            .allowsHitTesting(false)
         }
-        .background {
-            if let bookID = model.bookmarkBookID {
-                Color.clear.readerBookmarks(library: library, bookID: bookID, publish: updateBookmarks)
+    }
+
+    @ViewBuilder
+    private var metadataBackground: some View {
+        if let bookID = model.bookmarkBookID {
+            Color.clear.readerBookmarks(library: library, bookID: bookID, publish: updateBookmarks)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            if let book = library.publicGrid.rows.first(where: { $0.id == bookID })?.book
+                ?? library.vaultCatalog.first(where: { $0.id == bookID })?.book {
+                Color.clear.readerEndOfBookDetails(book) { model.go(to: 0) }
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
-                if let book = library.publicGrid.rows.first(where: { $0.id == bookID })?.book
-                    ?? library.vaultCatalog.first(where: { $0.id == bookID })?.book {
-                    Color.clear.readerEndOfBookDetails(book) { model.go(to: 0) }
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
             }
         }
-        .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
-        .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
-        .task(id: aiProAccess.map { ObjectIdentifier($0) }) {
-            if !Task.isCancelled { model.start(proAccess: aiProAccess) }
+    }
+
+    private func handleSheetDismiss() {
+        sheetVisible = false
+        keyFocusRevision += 1
+        if opensFullSettings {
+            opensFullSettings = false
+            sheet = .settings
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            model.setBackground(phase == .background)
-        }
-        .onChange(of: model.loadError) { _, error in
-            if error != nil { chrome.show() }
-        }
-        .onChange(of: model.hasVisibleDecodeFailure) { _, failed in
-            if failed { chrome.show() }
-        }
-        .onChange(of: model.sessionNotice) { _, notice in
-            if notice != nil { pendingBookmark = nil }
-        }
-        .onChange(of: canAdjustBrightness) { _, enabled in
-            if !enabled { brightnessPercent = nil }
-        }
-        .onChange(of: ReaderPowerPolicy.shared.assessment) { previous, current in
-            if previous.reduced != current.reduced || previous.critical != current.critical {
-                model.panelPowerDidChange()
-            }
-        }
-        .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
-            model.autoScroll.setSuspended(suspended)
-        }
-        .onChange(of: settings.value.autoScroll.pointsPerSecond) { _, speed in
-            model.autoScroll.setSpeed(speed)
-        }
-        .onDisappear { model.close() }
-        .sheet(item: $sheet, onDismiss: {
-            sheetVisible = false
-            keyFocusRevision += 1
-            if opensFullSettings {
-                opensFullSettings = false
-                sheet = .settings
-            }
-        }) { presentation in
-            Group {
-                switch presentation {
-                case .bookmarks:
-                    if let bookID = model.bookmarkBookID {
-                        BookmarkList(library: library, bookID: bookID) { bookmark in
-                            sheet = nil
-                            model.rememberJump(to: bookmark.pageIndex)
-                            model.go(to: bookmark.pageIndex)
-                        } remove: { model.deleteBookmark($0) }
-                        .navigationTitle("책갈피")
-                        .readerSheetChrome { sheet = nil }
-                    }
-                case .settings:
-                    ComicSettingsForm(store: settings)
-                        .navigationTitle("보기 설정")
-                        .readerSheetChrome { sheet = nil }
-                case .quickSettings:
-                    ReaderQuickSettingsSheet(
-                        settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
-                        mode: .comic, onOpenAllSettings: {
-                            opensFullSettings = true
-                            sheet = nil
-                        }, onInteraction: { chrome.noteInteraction() }
-                    )
-                case .goTo:
-                    ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
-                        guard case let .index(page) = target else { return }
-                        sheet = nil
-                        chrome.noteInteraction()
-                        model.jump(toPage: page)
-                    }
-                }
-            }
-            .onAppear { sheetVisible = true }
-        }
-        .alert("읽기 기록", isPresented: Binding(
+    }
+
+    private var sessionNoticePresented: Binding<Bool> {
+        Binding(
             get: { model.sessionNotice != nil && sheet == nil && !sheetVisible },
             set: { if !$0 { model.sessionNotice = nil } }
-        )) {
-            Button("확인", role: .cancel) {}
-        } message: {
-            Text(model.sessionNotice ?? "")
+        )
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ presentation: Sheet) -> some View {
+        Group {
+            switch presentation {
+            case .bookmarks:
+                if let bookID = model.bookmarkBookID {
+                    BookmarkList(library: library, bookID: bookID) { bookmark in
+                        sheet = nil
+                        model.rememberJump(to: bookmark.pageIndex)
+                        model.go(to: bookmark.pageIndex)
+                    } remove: { model.deleteBookmark($0) }
+                    .navigationTitle("책갈피")
+                    .readerSheetChrome { sheet = nil }
+                }
+            case .settings:
+                ComicSettingsForm(store: settings)
+                    .navigationTitle("보기 설정")
+                    .readerSheetChrome { sheet = nil }
+            case .quickSettings:
+                ReaderQuickSettingsSheet(
+                    settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+                    mode: .comic, onOpenAllSettings: {
+                        opensFullSettings = true
+                        sheet = nil
+                    }, onInteraction: { chrome.noteInteraction() }
+                )
+            case .goTo:
+                ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
+                    guard case let .index(page) = target else { return }
+                    sheet = nil
+                    chrome.noteInteraction()
+                    model.jump(toPage: page)
+                }
+            }
         }
-        .obstructsReading(when: readerObstructed)
-        .readerInputs(commandHandler, settings: settings)
-        .proUpgradeSheet($upgrade)
-        .onChange(of: upgrade) { previous, current in
-            if previous != nil && current == nil { keyFocusRevision += 1 }
-        }
+        .onAppear { sheetVisible = true }
     }
 
     private var commandHandler: ReaderCommandHandler {
@@ -219,13 +234,13 @@ struct ComicViewerView: View {
         guard readerInputEnabled else { return .init() }
         return ReaderKeyboardShortcuts(
             toggleBookmark: canToggleBookmark ? {
-                toggleBookmark(ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks))
+                _ = toggleBookmark(ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks))
             } : nil,
             openNavigation: model.bookmarkBookID != nil ? {
                 noteQuickAction()
                 sheet = .bookmarks
             } : nil,
-            dismissOverlay: chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+            dismissOverlay: chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil
         )
     }
 

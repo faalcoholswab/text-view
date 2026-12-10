@@ -539,9 +539,9 @@ struct PDFViewerView: View {
     }
 
     private var escapeAction: (() -> Void)? {
-        if inlineSearch.isPresented { return closeSearch }
-        if annotationSelection != nil { return clearAnnotationSelection }
-        return chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+        if inlineSearch.isPresented { return { closeSearch() } }
+        if annotationSelection != nil { return { clearAnnotationSelection() } }
+        return chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil
     }
 
     private func canTurnPage(_ step: Int) -> Bool {

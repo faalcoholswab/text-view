@@ -372,8 +372,8 @@ struct EPUBViewerView: View {
                 model.clearSearch()
             }
         }
-        if annotationSelection != nil { return clearAnnotationSelection }
-        return chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+        if annotationSelection != nil { return { clearAnnotationSelection() } }
+        return chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil
     }
 
     private func changeFontSize(by amount: Double?) {

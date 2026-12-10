@@ -80,9 +80,7 @@ private struct ReaderShortcutHost<Content: View>: UIViewControllerRepresentable 
 
 @MainActor
 private final class ReaderShortcutController: UIHostingController<AnyView> {
-    var shortcuts = ReaderKeyboardShortcuts() {
-        didSet { setNeedsUpdateOfKeyCommands() }
-    }
+    var shortcuts = ReaderKeyboardShortcuts()
 
     override var keyCommands: [UIKeyCommand]? {
         shortcuts.commands(action: #selector(performReaderShortcut(_:)), textInputActive: textInputActive)
