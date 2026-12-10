@@ -7,12 +7,8 @@ import UIKit
 @MainActor
 final class TextViewport: UITextView, UITextViewDelegate {
     struct DisplayEffects: Equatable {
-        var highlightDialogue = false
-        var bionicReadingEnabled = false
         var edgeBrightnessSwipeEnabled = false
         var isSecretVault = false
-
-        var hasTextStyling: Bool { highlightDialogue || bionicReadingEnabled }
     }
 
     private enum InitialPosition { case start, end, character(Int) }
@@ -70,7 +66,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var shownPage: NSRange?
     private var storageBase = 0
     private var storageHoldsWindow = false
-    private var preparedText: (typesetting: TextPageTypesetting, color: UIColor)?
+    private var preparedText: (typesetting: TextPageTypesetting, colors: TextPageColors)?
     var preparedPages: TextPreparedPages?
     private var shownPageOversized = false
     private var pageTop: CGFloat = 0
@@ -120,7 +116,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
             readerStorage = parts.storage
             pageLayout = parts.manager
             container = parts.container
-            preparedText = (prepared.typesetting, prepared.color)
+            preparedText = (prepared.typesetting, prepared.colors)
             storageHoldsWindow = true
         } else {
             let storage = NSTextStorage()
@@ -240,13 +236,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
     }
 
     func setDisplayEffects(_ effects: DisplayEffects) {
-        let needsStyling = effects.highlightDialogue != displayEffects.highlightDialogue
-            || effects.bionicReadingEnabled != displayEffects.bionicReadingEnabled
         displayEffects = effects
         companion?.displayEffects = effects
-        guard needsStyling, let document, let style else { return }
-        self.style = nil
-        configure(document, style: style, opening: .start, arrival: 0, announcesArrival: false)
     }
 
     func configure(
@@ -254,8 +245,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         announcesArrival: Bool
     ) {
         guard self.style != style else { return }
-        if let current = self.style, self.document != nil, current.hasSameLayout(as: style),
-           !displayEffects.hasTextStyling {
+        if let current = self.style, self.document != nil, current.hasSameLayout(as: style) {
             applyColors(style)
             companion?.applyColors(style)
             return
@@ -296,10 +286,10 @@ final class TextViewport: UITextView, UITextViewDelegate {
         stopPagination()
         pager = nil
         if !style.paged {
-            if !displayEffects.hasTextStyling, let preparedText, preparedText.typesetting == TextPageTypesetting(
+            if let preparedText, preparedText.typesetting == TextPageTypesetting(
                 style: style, vertical: false, pageSize: preparedText.typesetting.pageSize
             ) {
-                if preparedText.color != style.text { pageLayout.overrideTextColor = style.text }
+                if preparedText.colors != style.pageColors { recolorStorage(style) }
             } else {
                 let attributes = style.attributes
                 readerStorage.beginEditing()
@@ -319,7 +309,13 @@ final class TextViewport: UITextView, UITextViewDelegate {
                     unindented.firstLineHeadIndent = 0
                     readerStorage.addAttribute(.paragraphStyle, value: unindented, range: continuation)
                 }
-                applyDisplayStyling(to: readerStorage, style: style)
+                if style.hasTextStyling {
+                    TextPageTypesetting(style: style, vertical: false, pageSize: .zero).applyTextStyling(
+                        to: readerStorage, leadingContext: TextPageTypesetting.leadingContext(
+                            in: [], before: 0, prefix: document.leadingContext
+                        ), colors: style.pageColors
+                    )
+                }
                 readerStorage.endEditing()
             }
             updateAnnotationPaint()
@@ -330,70 +326,27 @@ final class TextViewport: UITextView, UITextViewDelegate {
         setNeedsLayout()
     }
 
-    private func applyDisplayStyling(to attributed: NSMutableAttributedString, style: TextViewportStyle) {
-        guard displayEffects.hasTextStyling, attributed.length > 0 else { return }
-        let output = TextDisplayTransform.apply(to: attributed.string, options: .init(
-            highlightDialogue: displayEffects.highlightDialogue,
-            bionicReadingEnabled: displayEffects.bionicReadingEnabled
-        ))
-
-        func safeRange(_ span: TextDisplayTransform.UTF16Span) -> NSRange? {
-            guard span.location >= 0, span.location < attributed.length, span.length > 0,
-                  span.length <= attributed.length - span.location else { return nil }
-            return NSRange(location: span.location, length: span.length)
-        }
-
-        if !output.dialogueSpans.isEmpty {
-            let color = dialogueColor(style)
-            for span in output.dialogueSpans {
-                guard let range = safeRange(span) else { continue }
-                attributed.addAttribute(.foregroundColor, value: color, range: range)
-            }
-        }
-
-        if !output.bionicBoldSpans.isEmpty {
-            let font = attributed.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
-            let boldFont = paged ? nil : font.flatMap { font -> UIFont? in
-                let traits = font.fontDescriptor.symbolicTraits.union(.traitBold)
-                guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return nil }
-                let bold = UIFont(descriptor: descriptor, size: font.pointSize)
-                return bold.familyName == font.familyName ? bold : nil
-            }
-            for span in output.bionicBoldSpans {
-                guard let range = safeRange(span) else { continue }
-                if let boldFont {
-                    attributed.addAttribute(.font, value: boldFont, range: range)
-                } else {
-                    // The exact page index uses the original font's glyph advances.
-                    attributed.addAttribute(.strokeWidth, value: -2.0, range: range)
-                }
-            }
-        }
-    }
-
-    private func dialogueColor(_ style: TextViewportStyle) -> UIColor {
-        let text = style.text.resolvedColor(with: traitCollection)
-        let accent = style.tint.resolvedColor(with: traitCollection)
-        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        var (tintRed, tintGreen, tintBlue): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
-        guard text.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
-              accent.getRed(&tintRed, green: &tintGreen, blue: &tintBlue, alpha: nil) else { return text }
-        return UIColor(
-            red: red * 0.7 + tintRed * 0.3, green: green * 0.7 + tintGreen * 0.3,
-            blue: blue * 0.7 + tintBlue * 0.3, alpha: alpha
-        )
-    }
-
     private func applyColors(_ style: TextViewportStyle) {
         self.style = style
         tintColor = style.tint
-        pageLayout.overrideTextColor = style.text
+        recolorStorage(style)
         if let speechHighlight { pageLayout.speechHighlight = (speechHighlight, style.highlight) }
         let total = layoutManager.numberOfGlyphs
         guard total > 0 else { return }
         let all = NSRange(location: 0, length: total)
         let drawn = pageLayout.drawnGlyphs.map { NSIntersectionRange($0, all) } ?? all
         if drawn.length > 0 { layoutManager.invalidateDisplay(forGlyphRange: drawn) }
+    }
+
+    private func recolorStorage(_ style: TextViewportStyle) {
+        guard style.hasTextStyling else {
+            pageLayout.overrideTextColor = style.text
+            return
+        }
+        pageLayout.overrideTextColor = nil
+        readerStorage.beginEditing()
+        TextPageTypesetting.recolor(readerStorage, colors: style.pageColors)
+        readerStorage.endEditing()
     }
 
     override func layoutSubviews() {
@@ -687,13 +640,10 @@ final class TextViewport: UITextView, UITextViewDelegate {
             setSpeechHighlight(nil)
             storageHoldsWindow = false
             storageBase = range.location
-            readerStorage.beginEditing()
             readerStorage.setAttributedString(pager.typesetting.attributedString(
                 pager.text(pager.layoutRange(pageIndex)), beginsParagraph: pager.beginsParagraph(at: range.location),
-                color: style.text
+                leadingContext: pager.leadingContext(before: range.location), colors: style.pageColors
             ))
-            applyDisplayStyling(to: readerStorage, style: style)
-            readerStorage.endEditing()
             pageLayout.overrideTextColor = nil
         }
         shownPage = range
@@ -1324,14 +1274,16 @@ final class TextViewport: UITextView, UITextViewDelegate {
 // TextKit 1 permits an off-main layout only while one thread owns the entire stack.
 final class TextPreparedScroll: @unchecked Sendable {
     let typesetting: TextPageTypesetting
-    let color: UIColor
+    let colors: TextPageColors
     private var parts: (storage: NSTextStorage, manager: PageLayoutManager, container: NSTextContainer)?
 
-    init(_ document: TextViewerDocument, typesetting: TextPageTypesetting, color: UIColor) throws {
+    init(_ document: TextViewerDocument, typesetting: TextPageTypesetting, colors: TextPageColors) throws {
         self.typesetting = typesetting
-        self.color = color
+        self.colors = colors
         let storage = NSTextStorage(attributedString: typesetting.attributedString(
-            document.text, beginsParagraph: document.leadingContinuation == nil, color: color
+            document.text, beginsParagraph: document.leadingContinuation == nil,
+            leadingContext: TextPageTypesetting.leadingContext(in: [], before: 0, prefix: document.leadingContext),
+            colors: colors
         ))
         let manager = PageLayoutManager()
         let container = NSTextContainer(

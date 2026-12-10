@@ -448,7 +448,7 @@ struct PageReaderControls: View {
             ),
             range: 0...Double(pageCount - 1),
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: false,
-            accessibilityStep: 1,
+            accessibilityStep: 1, barHeight: ReadingSpacing.minTouchTarget,
             previewDetail: { value in
                 let covered = pages(at: Int(value.rounded()))
                 return ReaderScrubberLabel.pages(covered.first + 1, through: covered.last + 1, total: covered.pageCount)

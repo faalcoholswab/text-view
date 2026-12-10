@@ -277,8 +277,10 @@ struct TextViewerView: View {
         case .quickSettings:
             quickSettingsSheet
         case .goTo:
+            let pageTotal = model.exactNavigationIndex?.pageCount
+                ?? model.pagePosition.flatMap { $0.count > 0 ? $0.count : nil }
             ReaderGoToSheet(
-                kinds: model.exactNavigationIndex.map { [.page(total: $0.pageCount), .percent] } ?? [.percent],
+                kinds: pageTotal.map { [.page(total: $0), .percent] } ?? [.percent],
                 onCancel: { sheet = nil }
             ) { target in
                 sheet = nil
@@ -934,7 +936,9 @@ struct TextViewerView: View {
             paper: UIColor(palette.background),
             landscape: TextSpreadLayout.isLandscape(
                 readerWidth: Double(frame.screen.width), readerHeight: Double(frame.screen.height)
-            )
+            ),
+            highlightDialogue: settings.value.textCleanup.highlightDialogue,
+            bionicReadingEnabled: settings.value.textCleanup.bionicReadingEnabled
         )
     }
 
@@ -972,8 +976,6 @@ struct TextViewerView: View {
         let style = viewportStyle(palette, frame: frame)
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
         let displayEffects = TextViewport.DisplayEffects(
-            highlightDialogue: settings.value.textCleanup.highlightDialogue,
-            bionicReadingEnabled: settings.value.textCleanup.bionicReadingEnabled,
             edgeBrightnessSwipeEnabled: brightnessSwipeEnabled,
             isSecretVault: model.selection.book.isSecretVault
         )
@@ -1005,13 +1007,12 @@ struct TextViewerView: View {
                     speechActive: model.speech.isActive, speechCover: speechCover,
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
                     chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned, style: style,
-                    annotations: annotations.entries,
+                    displayEffects: displayEffects, annotations: annotations.entries,
                     onHighlight: { annotations.highlight($0, color: $1, book: model.selection.book, library: library) },
                     onNote: { annotations.draft = AnnotationDraft($0) },
                     onLookup: annotations.lookUp,
                     onPosition: { offset, moved, atEnd in
                         if let view = viewport.view as? TextViewport, view.displayID == displayID {
-                            view.setDisplayEffects(displayEffects)
                             view.onSearchSelection = searchSelection
                         }
                         didReportPosition(offset, moved: moved, atEnd: atEnd, displayID: displayID)
@@ -1036,7 +1037,7 @@ struct TextViewerView: View {
         }
         .id(displayID)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { TextViewportRelay(model: model, handle: viewport, displayEffects: displayEffects).id(displayID) }
+        .background { TextViewportRelay(model: model, handle: viewport).id(displayID) }
         .overlay { TextWindowLoadingIndicator(model: model, palette: palette) }
     }
 
@@ -1371,17 +1372,11 @@ private struct TextEncodingConversionRows: View {
 private struct TextViewportRelay: View {
     let model: TextViewerViewModel
     let handle: TextViewportHandle
-    let displayEffects: TextViewport.DisplayEffects
 
     var body: some View {
         Color.clear
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .task(id: displayEffects) {
-                guard !Task.isCancelled, let view = handle.view as? TextViewport,
-                      view.displayID == model.displayID else { return }
-                view.setDisplayEffects(displayEffects)
-            }
             .onChange(of: model.spokenBytes, initial: true) { _, bytes in
                 handle.spokenBytes = bytes
                 guard let view = handle.view else { return }

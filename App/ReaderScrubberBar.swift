@@ -12,6 +12,7 @@ struct ReaderScrubberBar: View {
     var trackColor: Color
     var hapticsEnabled: Bool
     var accessibilityStep: Double?
+    var barHeight: CGFloat
     var previewDetail: (Double) -> String
     var onEditingChanged: (Bool) -> Void
 
@@ -27,6 +28,7 @@ struct ReaderScrubberBar: View {
         trackColor: Color = .secondary.opacity(0.25),
         hapticsEnabled: Bool = true,
         accessibilityStep: Double? = nil,
+        barHeight: CGFloat = 32,
         previewDetail: @escaping (Double) -> String,
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
@@ -37,6 +39,7 @@ struct ReaderScrubberBar: View {
         self.trackColor = trackColor
         self.hapticsEnabled = hapticsEnabled
         self.accessibilityStep = accessibilityStep
+        self.barHeight = barHeight
         self.previewDetail = previewDetail
         self.onEditingChanged = onEditingChanged
     }
@@ -88,7 +91,7 @@ struct ReaderScrubberBar: View {
                 }
             }
         }
-        .frame(height: 44)
+        .frame(height: barHeight)
         .onChange(of: gestureActive) { _, active in
             if !active { endDrag() }
         }
@@ -178,13 +181,14 @@ struct ReaderScrubberBar: View {
     ) -> some View {
         if let onTapPosition {
             Button(action: onTapPosition) {
-                HStack(spacing: ReadingSpacing.tight) {
+                HStack(spacing: 4) {
                     label()
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption2.weight(.semibold))
                         .accessibilityHidden(true)
                 }
-                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -296,7 +300,7 @@ struct PageReaderScrubberControls: View {
             }),
             range: 0...Double(pageCount - 1),
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: false,
-            accessibilityStep: 1, previewDetail: pageLabel(at:),
+            accessibilityStep: 1, barHeight: ReadingSpacing.minTouchTarget, previewDetail: pageLabel(at:),
             onEditingChanged: { editing in
                 if editing {
                     scrubPage = Double(page)

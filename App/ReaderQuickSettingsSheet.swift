@@ -289,8 +289,14 @@ struct ReaderQuickSettingsSheet: View {
                     }
                 }
             case .text:
-                Toggle("빈 줄 정리", isOn: tracking(blankLineCleanup))
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+                Picker("빈 줄 정리", selection: tracking($settings.textCleanup.blankLineMode)) {
+                    Text("원본").tag(ViewerSettings.BlankLineMode.original)
+                    Text("연속 빈 줄 줄이기").tag(ViewerSettings.BlankLineMode.collapseExcess)
+                    Text("문단 사이 빈 줄 하나").tag(ViewerSettings.BlankLineMode.singleBetweenParagraphs)
+                    Text("빈 줄 모두 제거").tag(ViewerSettings.BlankLineMode.stripAll)
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
                 Toggle("대사 강조", isOn: tracking($settings.textCleanup.highlightDialogue))
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
                 Toggle("집중 읽기", isOn: tracking($settings.textCleanup.bionicReadingEnabled))
@@ -336,19 +342,6 @@ struct ReaderQuickSettingsSheet: View {
             }
         }
         .frame(minHeight: ReadingSpacing.minTouchTarget)
-    }
-
-    private var blankLineCleanup: Binding<Bool> {
-        Binding(
-            get: { settings.textCleanup.blankLineMode != .original },
-            set: { enabled in
-                if !enabled {
-                    settings.textCleanup.blankLineMode = .original
-                } else if settings.textCleanup.blankLineMode == .original {
-                    settings.textCleanup.blankLineMode = .collapseExcess
-                }
-            }
-        )
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {

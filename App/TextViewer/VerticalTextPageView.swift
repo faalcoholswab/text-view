@@ -498,17 +498,22 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
             let rect = pageRects[index].offsetBy(dx: -shown.canvas.frame.minX, dy: -shown.canvas.frame.minY)
             let range = pager.range(shown.page)
             let beginsParagraph = pager.beginsParagraph(at: range.location)
+            let context = pager.leadingContext(before: range.location)
+            let colors = style.pageColors
             let origin = CGPoint(x: rect.minX, y: shown.canvas.bounds.height - rect.maxY)
             var page = pager.typesetting.verticalPage(
                 pager.typesetting.attributedString(
-                    pager.text(pager.layoutRange(shown.page)), beginsParagraph: beginsParagraph, color: style.text
+                    pager.text(pager.layoutRange(shown.page)), beginsParagraph: beginsParagraph,
+                    leadingContext: context, colors: colors
                 ),
                 origin: origin
             )
             if page.length > range.length {
                 // Core Text may fit context beyond the window edge; drawing it would repeat text.
                 page = pager.typesetting.verticalPage(
-                    pager.typesetting.attributedString(pager.text(range), beginsParagraph: beginsParagraph, color: style.text),
+                    pager.typesetting.attributedString(
+                        pager.text(range), beginsParagraph: beginsParagraph, leadingContext: context, colors: colors
+                    ),
                     origin: origin
                 )
             }

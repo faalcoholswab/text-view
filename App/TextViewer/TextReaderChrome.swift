@@ -48,7 +48,7 @@ struct TextReaderProgressControls: View {
                 .accessibilityLabel("읽을 위치")
                 .accessibilityValue(Text(verbatim: line))
                 .accessibilityHint("조절하면 문서의 다른 위치로 이동해요.")
-                .frame(minHeight: 44)
+                .frame(height: 32)
                 .disabled(!model.canNavigate)
                 if quickJumps { bookmarkJump(1) }
             }
@@ -61,7 +61,8 @@ struct TextReaderProgressControls: View {
             .disabled(!model.canNavigate)
         }
         .padding(.horizontal, ReadingSpacing.gutter)
-        .padding(.vertical, ReadingSpacing.tight)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
     }
 
     private var currentPosition: Double {

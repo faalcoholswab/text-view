@@ -19,14 +19,12 @@ final class TextWindowPager {
     var starts: [Int] { cuts.starts }
     var isComplete: Bool { cuts.isComplete }
     var end: Int { cuts.end }
-    private let fitter: any TextPageFitting & Sendable
 
     init(document: TextViewerDocument, typesetting: TextPageTypesetting, prepared: TextPreparedPages? = nil) {
         self.document = document
         let units = prepared?.units ?? Array(document.text.utf16)
         self.units = units
         self.typesetting = typesetting
-        fitter = typesetting.fitter
         let end = min(document.navigableLength, units.count)
         if let exact = document.exactPages, exact.typesetting == typesetting.key, !exact.ranges.isEmpty {
             cuts = Cuts(
@@ -48,7 +46,6 @@ final class TextWindowPager {
         let units = Array(document.text.utf16)
         let end = min(document.navigableLength, units.count)
         var cuts = Cuts(starts: [0], isComplete: end == 0, end: end)
-        let fitter = typesetting.fitter
         let target: Int
         switch opening {
         case .start: target = 0
@@ -59,9 +56,20 @@ final class TextWindowPager {
             let page = cuts.starts.lastIndex { $0 <= target } ?? 0
             if cuts.starts.count > page + 2 { break }
             try Task.checkCancellation()
-            _ = cutNext(&cuts, document: document, units: units, fitter: fitter)
+            _ = cutNext(&cuts, document: document, units: units, typesetting: typesetting)
         }
         return TextPreparedPages(typesetting: typesetting, units: units, cuts: cuts)
+    }
+
+    func leadingContext(before start: Int) -> String {
+        Self.leadingContext(before: start, document: document, units: units, typesetting: typesetting)
+    }
+
+    private nonisolated static func leadingContext(
+        before start: Int, document: TextViewerDocument, units: [UInt16], typesetting: TextPageTypesetting
+    ) -> String {
+        guard typesetting.hasTextStyling else { return "" }
+        return TextPageTypesetting.leadingContext(in: units, before: start, prefix: document.leadingContext)
     }
 
     func shows(_ character: Int) -> Bool {
@@ -80,21 +88,26 @@ final class TextWindowPager {
 
     @discardableResult
     func cutNext() -> Bool {
-        Self.cutNext(&cuts, document: document, units: units, fitter: fitter)
+        Self.cutNext(&cuts, document: document, units: units, typesetting: typesetting)
     }
 
     private nonisolated static func cutNext(
-        _ cuts: inout Cuts, document: TextViewerDocument, units: [UInt16], fitter: any TextPageFitting
+        _ cuts: inout Cuts, document: TextViewerDocument, units: [UInt16], typesetting: TextPageTypesetting
     ) -> Bool {
         guard !cuts.isComplete, let start = cuts.starts.last else { return false }
+        let fitter = typesetting.fitter(
+            leadingContext: leadingContext(before: start, document: document, units: units, typesetting: typesetting)
+        )
         let length = (try? TextStreamingPaginator.pageLength(
             in: units, from: start, beginsParagraph: beginsParagraph(at: start, document: document, units: units),
             estimate: cuts.estimate, fitter: fitter
         )) ?? (units.count - start)
         var next = start + max(1, length)
-        while next < cuts.end, let byte = document.byteOffset(at: next), let previous = document.byteOffset(at: next - 1),
-              byte <= previous {
-            next += 1
+        if next < cuts.end, sharesByte(next, document: document) {
+            var runStart = next
+            while runStart > start, sharesByte(runStart, document: document) { runStart -= 1 }
+            if runStart > start, UTF16.isTrailSurrogate(units[runStart]) { runStart -= 1 }
+            if runStart > start { next = runStart }
         }
         guard next < cuts.end else {
             cuts.isComplete = true
@@ -103,6 +116,13 @@ final class TextWindowPager {
         cuts.starts.append(next)
         cuts.estimate = max(64, next / max(1, cuts.starts.count - 1))
         return true
+    }
+
+    private nonisolated static func sharesByte(_ index: Int, document: TextViewerDocument) -> Bool {
+        guard let byte = document.byteOffset(at: index), let previous = document.byteOffset(at: index - 1) else {
+            return false
+        }
+        return byte <= previous
     }
 
     func page(containing character: Int) -> Int {
@@ -134,11 +154,11 @@ final class TextWindowPager {
 
     func finish(_ completion: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
         guard !isComplete else { return nil }
-        let worker = Task.detached(priority: .utility) { [document, units, fitter, initial = cuts] in
+        let worker = Task.detached(priority: .utility) { [document, units, typesetting, initial = cuts] in
             var result = initial
             while !result.isComplete {
                 try Task.checkCancellation()
-                _ = Self.cutNext(&result, document: document, units: units, fitter: fitter)
+                _ = Self.cutNext(&result, document: document, units: units, typesetting: typesetting)
             }
             return result
         }

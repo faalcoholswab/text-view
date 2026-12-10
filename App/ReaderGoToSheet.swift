@@ -45,14 +45,15 @@ struct ReaderGoToSheet: View {
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, ReadingSpacing.gutter)
-            .padding(.vertical, ReadingSpacing.item)
+            .padding(.vertical, ReadingSpacing.compact)
             .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 Button(role: .cancel, action: onCancel) {
                     Text("취소")
-                        .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 36)
                         .contentShape(Rectangle())
                 }
                 .keyboardShortcut(.cancelAction)
@@ -61,17 +62,19 @@ struct ReaderGoToSheet: View {
                     if let target { onSubmit(target) }
                 } label: {
                     Text("이동")
-                        .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(target == nil)
             }
-            .frame(maxWidth: 560, minHeight: ReadingSpacing.minTouchTarget)
+            .frame(maxWidth: 560)
             .padding(.horizontal, ReadingSpacing.gutter)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
             .background(.bar)
         }
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.medium] : [.height(220)])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.medium] : [.height(200)])
         .presentationDragIndicator(.visible)
         .task { inputFocused = true }
     }

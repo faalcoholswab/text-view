@@ -54,11 +54,14 @@ struct TextViewportStyle: Equatable {
     let highlight: UIColor
     let paper: UIColor
     let landscape: Bool
+    let highlightDialogue: Bool
+    let bionicReadingEnabled: Bool
     let importedFontID: UUID?
 
     @MainActor
     init(settings: ViewerSettings.Text, scale: CGFloat, rightToLeft: Bool, paged: Bool,
-         text: UIColor, tint: UIColor, highlight: UIColor, paper: UIColor, landscape: Bool) {
+         text: UIColor, tint: UIColor, highlight: UIColor, paper: UIColor, landscape: Bool,
+         highlightDialogue: Bool = false, bionicReadingEnabled: Bool = false) {
         self.settings = settings
         self.scale = scale
         self.rightToLeft = rightToLeft
@@ -68,8 +71,13 @@ struct TextViewportStyle: Equatable {
         self.highlight = highlight
         self.paper = paper
         self.landscape = landscape
+        self.highlightDialogue = highlightDialogue
+        self.bionicReadingEnabled = bionicReadingEnabled
         importedFontID = ReaderFont.importedRecord(for: settings.customFontName)?.id
     }
+
+    var hasTextStyling: Bool { highlightDialogue || bionicReadingEnabled }
+    var pageColors: TextPageColors { TextPageColors(text: text, tint: tint, paper: paper) }
 
     func columns(forWidth width: CGFloat) -> TextSpreadLayout.Columns {
         TextSpreadLayout.columns(
@@ -85,6 +93,7 @@ struct TextViewportStyle: Equatable {
     func hasSameLayout(as other: TextViewportStyle) -> Bool {
         settings == other.settings && scale == other.scale && rightToLeft == other.rightToLeft
             && paged == other.paged && importedFontID == other.importedFontID && landscape == other.landscape
+            && highlightDialogue == other.highlightDialogue && bionicReadingEnabled == other.bionicReadingEnabled
     }
 
     @MainActor
@@ -128,6 +137,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let chromeVisible: Bool
     let chromePinned: Bool
     let style: TextViewportStyle
+    let displayEffects: TextViewport.DisplayEffects
     let annotations: [BookAnnotation]
     let onHighlight: (ReaderAnnotationSelection, HighlightColor) -> Void
     let onNote: (ReaderAnnotationSelection) -> Void
@@ -144,7 +154,11 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let onSpeechSpread: (UInt64) -> Void
 
     func makeCoordinator() -> TextAutoScrollLease { TextAutoScrollLease() }
-    func makeUIView(context: Context) -> TextViewport { TextViewport(displayID: displayID, prepared: prepared?.scroll) }
+    func makeUIView(context: Context) -> TextViewport {
+        let view = TextViewport(displayID: displayID, prepared: prepared?.scroll)
+        view.setDisplayEffects(displayEffects)
+        return view
+    }
     static func dismantleUIView(_ view: TextViewport, coordinator: TextAutoScrollLease) {
         view.stopPagination()
         coordinator.detach()
@@ -173,6 +187,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
         view.pageCurl = curl
         view.hasPrecedingWindow = hasPreceding
         view.hasFollowingWindow = hasFollowing
+        view.setDisplayEffects(displayEffects)
         view.configure(
             document, style: style, opening: opening, arrival: arrival, announcesArrival: announcesArrival
         )

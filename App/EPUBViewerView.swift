@@ -1103,7 +1103,7 @@ private struct EPUBReaderProgressControls: View {
                 bookSlider(position, count: count)
                 if quick { quickJumpButton(step: 1, palette: palette) }
             }
-            .frame(minHeight: ReadingSpacing.minTouchTarget)
+            .frame(height: 32)
             ReaderScrubberBar.positionReadout(onTapPosition: onTapPosition) {
                 positionSummary(position, palette: palette)
             }
