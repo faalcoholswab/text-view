@@ -124,4 +124,33 @@ final class TextLargeFileTests: XCTestCase {
         XCTAssertEqual(stream.offsets, Array(target..<(target + 5)))
         await loader.close()
     }
+
+    func testShortLinesJoinAcrossTheReflowGridAndReopenAtTheSameBytes() async throws {
+        let url = try directory().appendingPathComponent("wrapped.txt")
+        let grid = TextDisplayStream.segmentBytes
+        let first = "This sentence wraps in the middle of a"
+        let second = "phrase across the segment."
+        let prefix = String(repeating: "x", count: Int(grid) - first.utf8.count - 3) + "\n\n"
+        let source = prefix + first + "\r\n" + second
+        try Data(source.utf8).write(to: url)
+        let loader = try FileTextChunkLoader(fileURL: url, chunkSize: 1024)
+        for plan in [TextReflow.Plan.hardWrapped(width: 30), .removeBreaks, .preserve] {
+            let whole = try await TextDisplayStream.open(loader: loader, reflow: plan)
+            while !whole.isAtEnd { try await whole.refill() }
+            let expected = plan == .preserve ? source : prefix + first + " " + second
+            XCTAssertEqual(String(decoding: whole.units, as: UTF16.self), expected)
+            XCTAssertEqual(whole.offsets, whole.offsets.sorted())
+            let seam = try XCTUnwrap(whole.offsets.firstIndex(of: grid))
+            XCTAssertEqual(whole.units[seam], plan == .preserve ? 0x0A : 0x20)
+            for target in (grid - 2)...(grid + 2) {
+                let index = try XCTUnwrap(whole.offsets.firstIndex { $0 >= target })
+                let (reopened, begins) = try await TextDisplayStream.open(loader: loader, reflow: plan, at: target)
+                while !reopened.isAtEnd { try await reopened.refill() }
+                XCTAssertEqual(reopened.units, Array(whole.units[index...]), "\(plan) at \(target)")
+                XCTAssertEqual(reopened.offsets, Array(whole.offsets[index...]), "\(plan) at \(target)")
+                XCTAssertEqual(begins, TextStreamingPaginator.beginsParagraph(after: index, in: whole.units))
+            }
+        }
+        await loader.close()
+    }
 }

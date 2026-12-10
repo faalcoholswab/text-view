@@ -100,22 +100,45 @@ public enum TextDisplayTransform {
         public let skippedInvalidRules: Int
     }
 
+    // Keep options and input representation fixed across chunks. The final call resolves the unfinished line and clears the state.
+    public struct LineFormatState: Equatable, Sendable {
+        fileprivate var previousDialogue: Bool?
+        fileprivate var previousEnding: [UInt16] = []
+        fileprivate var pendingBlank: PendingBlank?
+        fileprivate var partialLine: Buffer?
+
+        public init() {}
+    }
+
     public static func apply(
         units: [UInt16], byteOffsets: [UInt64], navigableCount: Int? = nil,
         fallbackByte: UInt64 = 0, anchorBounds: Bool = true, options: Options
+    ) -> MappedUnits {
+        var state = LineFormatState()
+        return apply(
+            units: units, byteOffsets: byteOffsets, navigableCount: navigableCount, fallbackByte: fallbackByte,
+            anchorBounds: anchorBounds, options: options, lineState: &state
+        )
+    }
+
+    public static func apply(
+        units: [UInt16], byteOffsets: [UInt64], navigableCount: Int? = nil,
+        fallbackByte: UInt64 = 0, anchorBounds: Bool = true, options: Options,
+        lineState: inout LineFormatState, isFinal: Bool = true
     ) -> MappedUnits {
         guard units.count == byteOffsets.count else {
             return MappedUnits(units: [], offsets: [], navigableCount: 0,
                                appliedReplacementCount: 0, skippedInvalidRules: 0)
         }
         let navigable = min(max(0, navigableCount ?? units.count), units.count)
-        guard options.mutatesText, !units.isEmpty else {
+        guard options.mutatesText else {
             return MappedUnits(units: units, offsets: byteOffsets, navigableCount: navigable,
                                appliedReplacementCount: 0, skippedInvalidRules: 0)
         }
         let (output, applied, skipped) = transform(
             Buffer(units: units, offsets: byteOffsets, navigable: navigable, includesEnd: navigable == units.count),
-            fallbackByte: fallbackByte, anchorBounds: anchorBounds, options: options
+            fallbackByte: fallbackByte, anchorBounds: anchorBounds, options: options,
+            lineState: &lineState, isFinal: isFinal
         )
         return MappedUnits(units: output.units, offsets: output.offsets ?? [], navigableCount: output.navigable,
                            appliedReplacementCount: applied, skippedInvalidRules: skipped)
@@ -126,6 +149,13 @@ public enum TextDisplayTransform {
     }
 
     public static func apply(to input: String, options: Options) -> Output {
+        var state = LineFormatState()
+        return apply(to: input, options: options, lineState: &state)
+    }
+
+    public static func apply(
+        to input: String, options: Options, lineState: inout LineFormatState, isFinal: Bool = true
+    ) -> Output {
         if options.isIdentity {
             return Output(text: input, dialogueSpans: [], bionicBoldSpans: [],
                           appliedReplacementCount: 0, skippedInvalidRules: 0, textWasMutated: false)
@@ -133,7 +163,8 @@ public enum TextDisplayTransform {
         let result: (Buffer, Int, Int)
         if options.formatsLines || options.replacementRules.prefix(maxRules).contains(where: \.isEnabled) {
             result = transform(
-                Buffer(units: TextUnits.utf16(input)), fallbackByte: 0, anchorBounds: true, options: options
+                Buffer(units: TextUnits.utf16(input)), fallbackByte: 0, anchorBounds: true, options: options,
+                lineState: &lineState, isFinal: isFinal
             )
         } else {
             result = (Buffer(), 0, 0)
@@ -151,7 +182,12 @@ public enum TextDisplayTransform {
         )
     }
 
-    private struct Buffer {
+    fileprivate enum PendingBlank: Equatable, Sendable {
+        case emitted
+        case deferred(Buffer)
+    }
+
+    fileprivate struct Buffer: Equatable, Sendable {
         var units: [UInt16] = []
         var offsets: [UInt64]?
         var navigable = 0
@@ -162,6 +198,11 @@ public enum TextDisplayTransform {
             result.units.reserveCapacity(units.count)
             result.offsets?.reserveCapacity(units.count)
             return result
+        }
+
+        func copy(_ range: Range<Int>) -> Buffer {
+            Buffer(units: Array(units[range]), offsets: offsets.map { Array($0[range]) },
+                   navigable: max(0, min(navigable, range.upperBound) - range.lowerBound), includesEnd: includesEnd)
         }
 
         func ownsInsertion(at index: Int) -> Bool {
@@ -188,7 +229,8 @@ public enum TextDisplayTransform {
     }
 
     private static func transform(
-        _ input: Buffer, fallbackByte: UInt64, anchorBounds: Bool, options: Options
+        _ input: Buffer, fallbackByte: UInt64, anchorBounds: Bool, options: Options,
+        lineState: inout LineFormatState, isFinal: Bool
     ) -> (Buffer, Int, Int) {
         var output = input
         var matchText: String?
@@ -200,7 +242,8 @@ public enum TextDisplayTransform {
         let prefixLength = prefix.utf16.count
         var regexProgressAllowance = maxRegexProgressSteps
 
-        for rule in options.replacementRules.prefix(maxRules) where rule.isEnabled {
+        let ruleLimit = inputLength == 0 && input.offsets != nil ? 0 : maxRules
+        for rule in options.replacementRules.prefix(ruleLimit) where rule.isEnabled {
             guard case .success(let regex) = compiled(rule), !rule.isRegex || regexProgressAllowance > 0 else {
                 skipped += 1
                 continue
@@ -226,7 +269,9 @@ public enum TextDisplayTransform {
             if result.count > 0 { matchText = nil }
             applied += result.count
         }
-        if options.formatsLines { output = formatLines(output, options: options, lengthLimit: lengthLimit) }
+        if options.formatsLines {
+            output = formatLines(output, options: options, lengthLimit: lengthLimit, lineState: &lineState, isFinal: isFinal)
+        }
         return (output, applied, skipped)
     }
 
@@ -475,9 +520,11 @@ public enum TextDisplayTransform {
         return (output, applied, progressOverrun)
     }
 
-    private static func forEachLine(in units: [UInt16], _ visit: (Range<Int>, Range<Int>) -> Void) {
+    private static func forEachLine(
+        in units: [UInt16], scanningFrom scanStart: Int = 0, _ visit: (Range<Int>, Range<Int>) -> Void
+    ) {
         var start = 0
-        var index = 0
+        var index = scanStart
         while index < units.count {
             guard TextLineBreak.contains(units[index]) else {
                 index += 1
@@ -492,62 +539,103 @@ public enum TextDisplayTransform {
     }
 
     private static func isHorizontalSpace(_ unit: UInt16) -> Bool {
-        unit == 0x20 || unit == 0x09 || unit == 0x3000
+        switch unit {
+        case 0x0009, 0x0020, 0x00A0, 0x1680, 0x2000...0x200A, 0x202F, 0x205F, 0x3000: return true
+        default: return false
+        }
     }
 
-    private static func formatLines(_ source: Buffer, options: Options, lengthLimit: Int) -> Buffer {
-        var output = source.emptyCopy()
-        var additions: [(position: Int, ending: Range<Int>, anchor: Int)] = []
-        var previousDialogue: Bool?
-        var previousEnding = 0..<0
-        var pendingBlank: (body: Range<Int>, ending: Range<Int>)?
-        func append(_ body: Range<Int>, _ ending: Range<Int>) {
-            output.append(source, body)
-            output.append(source, ending)
+    private static func isBlankLineUnit(_ unit: UInt16) -> Bool {
+        unit == 0xFEFF || isHorizontalSpace(unit)
+    }
+
+    private static func formatLines(
+        _ input: Buffer, options: Options, lengthLimit: Int, lineState: inout LineFormatState, isFinal: Bool
+    ) -> Buffer {
+        var source = input
+        var scanStart = 0
+        var limit = lengthLimit
+        if var partialLine = lineState.partialLine {
+            lineState.partialLine = nil
+            scanStart = partialLine.units.count - (partialLine.units.last == 0x0D ? 1 : 0)
+            limit += min(partialLine.units.count, Int.max - limit)
+            partialLine.append(input, input.units.indices)
+            partialLine.includesEnd = input.includesEnd
+            source = partialLine
+        }
+        if case .deferred(let blank)? = lineState.pendingBlank {
+            limit += min(blank.units.count, Int.max - limit)
         }
 
-        forEachLine(in: source.units) { body, ending in
+        var output = input.emptyCopy()
+        var additions: [(position: Int, ending: ArraySlice<UInt16>, anchor: Int)] = []
+        var previousEnding = lineState.previousEnding[...]
+        var trailingLine: Range<Int>?
+        forEachLine(in: source.units, scanningFrom: scanStart) { body, ending in
+            if !isFinal, ending.upperBound == source.units.count,
+               ending.isEmpty || (ending.count == 1 && source.units[ending.lowerBound] == 0x0D) {
+                trailingLine = body.lowerBound..<ending.upperBound
+                return
+            }
             var trimmedEnd = body.upperBound
             while trimmedEnd > body.lowerBound, isHorizontalSpace(source.units[trimmedEnd - 1]) {
                 trimmedEnd -= 1
             }
-            let visibleBody = body.lowerBound..<(options.trimTrailingWhitespace ? trimmedEnd : body.upperBound)
-            if trimmedEnd == body.lowerBound {
+            if source.units[body.lowerBound..<trimmedEnd].allSatisfy(isBlankLineUnit) {
+                let blank = options.trimTrailingWhitespace ? ending : body.lowerBound..<ending.upperBound
                 switch options.blankLineMode {
-                case .original: append(visibleBody, ending)
+                case .original:
+                    output.append(source, blank)
+                    lineState.pendingBlank = .emitted
                 case .collapseExcess:
-                    if pendingBlank == nil { append(visibleBody, ending) }
-                case .singleBetweenParagraphs, .stripAll: break
-                }
-                if options.blankLineMode != .stripAll, pendingBlank == nil {
-                    pendingBlank = (visibleBody, ending)
+                    if lineState.pendingBlank == nil {
+                        output.append(source, blank)
+                        lineState.pendingBlank = .emitted
+                    }
+                case .singleBetweenParagraphs:
+                    if lineState.previousDialogue != nil, lineState.pendingBlank == nil {
+                        lineState.pendingBlank = .deferred(source.copy(blank))
+                    }
+                case .stripAll:
+                    break
                 }
                 return
             }
 
             let dialogue = options.spaceAroundDialogue
                 && isStandaloneDialogue(source.units, in: body.lowerBound..<trimmedEnd)
-            if let previousDialogue {
-                if options.blankLineMode == .singleBetweenParagraphs, let pendingBlank {
-                    append(pendingBlank.body, pendingBlank.ending)
-                } else if pendingBlank == nil,
+            if let previousDialogue = lineState.previousDialogue {
+                if case .deferred(let blank)? = lineState.pendingBlank {
+                    output.append(blank, blank.units.indices)
+                } else if lineState.pendingBlank == nil,
                           options.blankLineMode == .singleBetweenParagraphs || previousDialogue != dialogue {
                     additions.append((output.units.count, previousEnding, body.lowerBound))
                 }
             }
-            append(visibleBody, ending)
-            previousDialogue = dialogue
-            previousEnding = ending
-            pendingBlank = nil
+            let visibleBody = body.lowerBound..<(options.trimTrailingWhitespace ? trimmedEnd : body.upperBound)
+            output.append(source, visibleBody)
+            output.append(source, ending)
+            lineState.previousDialogue = dialogue
+            previousEnding = source.units[ending]
+            lineState.pendingBlank = nil
+        }
+
+        if isFinal {
+            lineState = LineFormatState()
+        } else {
+            lineState.previousEnding = Array(previousEnding)
+            if let trailingLine {
+                lineState.partialLine = trailingLine.lowerBound == 0 ? source : source.copy(trailingLine)
+            }
         }
 
         guard !additions.isEmpty else { return output }
         var spaced = output.emptyCopy()
         var cursor = 0
-        var remaining = lengthLimit - output.units.count
+        var remaining = limit - output.units.count
         for (position, ending, anchor) in additions where ending.count <= remaining {
             spaced.append(output, cursor..<position)
-            spaced.insert(source.units[ending], at: anchor, in: source, fallbackByte: 0)
+            spaced.insert(ending, at: anchor, in: source, fallbackByte: 0)
             cursor = position
             remaining -= ending.count
         }
@@ -612,7 +700,7 @@ public enum TextDisplayTransform {
         var openings = Array(repeating: [Int](), count: Quote.allCases.count)
         var candidates: [UTF16Span] = []
         forEachLine(in: units) { body, ending in
-            if units[body].allSatisfy(isHorizontalSpace) {
+            if units[body].allSatisfy(isBlankLineUnit) {
                 for index in openings.indices { openings[index].removeAll(keepingCapacity: true) }
                 return
             }
@@ -620,10 +708,10 @@ public enum TextDisplayTransform {
             for index in body {
                 let unit = units[index]
                 if !escaped {
-                    if let quote = Quote(closing: unit), quote != .singleCurly,
+                    if let quote = Quote(closing: unit),
                        let start = openings[quote.rawValue].popLast(), index - start < limit {
                         candidates.append(UTF16Span(location: start, length: index - start + 1))
-                    } else if let quote = Quote(opening: unit), quote != .singleCurly {
+                    } else if let quote = Quote(opening: unit) {
                         openings[quote.rawValue].append(index)
                     }
                 }

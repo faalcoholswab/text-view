@@ -675,7 +675,7 @@ final class TextStreamingPaginatorTests: XCTestCase {
         while text.utf8.count < Int(TextDisplayStream.segmentBytes) - 40 {
             text += String(repeating: "가", count: 20) + "\n"
         }
-        text += String(repeating: "a", count: 60) + "\u{2028}"
+        text += String(repeating: " ", count: 60) + "\u{2028}"
         let anchorByte = UInt64(text.utf8.count)
         XCTAssertGreaterThan(anchorByte, TextDisplayStream.segmentBytes)
         text += String(repeating: "b", count: 100) + "\u{2028}" + String(repeating: "c", count: 70) + "\n"

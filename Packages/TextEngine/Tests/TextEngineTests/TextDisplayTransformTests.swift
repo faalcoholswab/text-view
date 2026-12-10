@@ -185,6 +185,58 @@ final class TextDisplayTransformTests: XCTestCase {
         XCTAssertEqual(Transform.apply(to: input, options: options).text, "  검\r\n\t불🔥\n\r마지막")
     }
 
+    func testTrailingWhitespaceTrimPreservesBOMOnNonblankLines() {
+        let input = "앞\u{FEFF}뒤\u{FEFF}\u{2003}\r\n\u{FEFF}\n"
+        let output = Transform.apply(to: input, options: .init(trimTrailingWhitespace: true))
+        XCTAssertEqual(output.text, "앞\u{FEFF}뒤\u{FEFF}\r\n\n")
+    }
+
+    func testLineFormatStateMatchesWholeDocumentAtEverySplit() {
+        let text = "\r\n\r\n앞\r\n\u{00A0}\r\n\u{2003}\r\n‘속마음’\u{2028}뒤\r\n\r\n"
+        let configurations: [Transform.Options] = [
+            .init(blankLineMode: .collapseExcess),
+            .init(blankLineMode: .singleBetweenParagraphs),
+            .init(trimTrailingWhitespace: true, spaceAroundDialogue: true)
+        ]
+        for input in [text, text + "끝\u{2003}"] {
+            let units = Array(input.utf16)
+            var byte: UInt64 = 0
+            let offsets = input.unicodeScalars.map { scalar in
+                defer { byte += UInt64(String(scalar).utf8.count) }
+                return byte
+            }
+            for options in configurations {
+                let expectedText = Transform.apply(to: input, options: options).text
+                let expected = Transform.apply(units: units, byteOffsets: offsets, options: options)
+                for split in 0...units.count {
+                    var state = Transform.LineFormatState()
+                    let first = Transform.apply(
+                        to: String(decoding: units[..<split], as: UTF16.self), options: options,
+                        lineState: &state, isFinal: false
+                    )
+                    let last = Transform.apply(
+                        to: String(decoding: units[split...], as: UTF16.self), options: options, lineState: &state
+                    )
+                    XCTAssertEqual(first.text + last.text, expectedText)
+                    XCTAssertEqual(state, .init())
+
+                    let mappedFirst = Transform.apply(
+                        units: Array(units[..<split]), byteOffsets: Array(offsets[..<split]),
+                        options: options, lineState: &state, isFinal: false
+                    )
+                    let mappedLast = Transform.apply(
+                        units: Array(units[split...]), byteOffsets: Array(offsets[split...]),
+                        options: options, lineState: &state
+                    )
+                    XCTAssertEqual(mappedFirst.units + mappedLast.units, expected.units)
+                    XCTAssertEqual(mappedFirst.offsets + mappedLast.offsets, expected.offsets)
+                    XCTAssertEqual(mappedFirst.navigableCount + mappedLast.navigableCount, expected.navigableCount)
+                    XCTAssertEqual(state, .init())
+                }
+            }
+        }
+    }
+
     func testSpacesStandaloneDialogueWithoutSpacingNarratedSpeechOrDoublingBlankLines() {
         let input = [
             "그가 말했다.", "“검을 내려놓아라.”", "", "그는 멈췄다.", "「시스템 알림」",
@@ -210,7 +262,24 @@ final class TextDisplayTransformTests: XCTestCase {
         let output = Transform.apply(to: input, options: options)
         XCTAssertEqual(output.dialogueSpans.first?.location, 5)
         XCTAssertEqual(try slices(output.dialogueSpans, in: output.text),
-                       ["“검 「시스템」 들어.”", "『끝🔥』", "\"잠깐!\""])
+                       ["“검 「시스템」 들어.”", "『끝🔥』", "\"잠깐!\"", "‘한마디’"])
+    }
+
+    func testCurlySingleQuotesHighlightThoughtsWithoutPairingASCIIApostrophes() throws {
+        let output = Transform.apply(to: "‘속마음’ don't say can't", options: .init(highlightDialogue: true))
+        XCTAssertEqual(try slices(output.dialogueSpans, in: output.text), ["‘속마음’"])
+    }
+
+    func testUnicodeBlankLinesCollapseAndResetUnclosedDialogue() {
+        for space in ["\u{00A0}", "\u{FEFF}", "\u{2003}"] {
+            let input = "“열린\n\(space)\n닫힌”"
+            let highlighted = Transform.apply(to: input, options: .init(highlightDialogue: true))
+            XCTAssertTrue(highlighted.dialogueSpans.isEmpty, space.debugDescription)
+            let collapsed = Transform.apply(
+                to: "“열린\n\n\(space)\n닫힌”", options: .init(blankLineMode: .collapseExcess)
+            )
+            XCTAssertEqual(collapsed.text, "“열린\n\n닫힌”", space.debugDescription)
+        }
     }
 
     func testDialogueDoesNotCrossBlankParagraphsOrHighlightRunawayQuotes() throws {

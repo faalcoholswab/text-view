@@ -1,9 +1,9 @@
 import Foundation
 
-// Reflow never joins across segment boundaries, bounding how far an exact seek looks back.
 public final class TextDisplayStream {
     public static let segmentBytes: UInt64 = 64 * 1024
     public static let decisionLineUnits = 4096
+    private static let carriedLineBytes: UInt64 = 4096
 
     public private(set) var units: [UInt16] = []
     public private(set) var offsets: [UInt64] = []
@@ -62,7 +62,7 @@ public final class TextDisplayStream {
         let grid = target / segmentBytes * segmentBytes
         let start: (offset: UInt64, breakUnit: UInt16?)? = grid <= contentStart
             ? (contentStart, nil)
-            : try await firstLineStart(from: grid, through: target, loader: loader)
+            : try await reflowStart(at: grid, through: target, contentStart: contentStart, loader: loader)
         guard let start else {
             let stream = TextDisplayStream(loader: loader, reflow: reflow, start: target, verbatim: true)
             stream.finishIfEnded()
@@ -70,7 +70,6 @@ public final class TextDisplayStream {
         }
         let stream = TextDisplayStream(loader: loader, reflow: reflow, start: start.offset, verbatim: false)
         stream.finishIfEnded()
-        // U+2028 at a segment boundary ends the line, not the paragraph.
         var previous = start.breakUnit
         while true {
             try Task.checkCancellation()
@@ -137,7 +136,7 @@ public final class TextDisplayStream {
 
     private func beginSegment(at offset: UInt64) {
         segmentLimit = (offset / Self.segmentBytes + 1) * Self.segmentBytes
-        lineStart = 0
+        lineStart = scan
     }
 
     private func process() {
@@ -175,7 +174,12 @@ public final class TextDisplayStream {
                 verbatim = false
                 beginSegment(at: offset)
             } else if offset >= segmentLimit {
-                flush(start, reflowing: true)
+                if offset - rawOffsets[lineStart] <= Self.carriedLineBytes {
+                    // Reflow into the carried line before keeping it for the next segment.
+                    flush(lineStart, reflowing: true, lookaheadEnd: start)
+                } else {
+                    flush(start, reflowing: true)
+                }
                 beginSegment(at: offset)
             } else {
                 lineStart = start
@@ -188,33 +192,36 @@ public final class TextDisplayStream {
         }
     }
 
-    private func flush(_ count: Int, reflowing: Bool) {
+    private func flush(_ count: Int, reflowing: Bool, lookaheadEnd: Int? = nil) {
         guard count > 0 else { return }
-        var part = Array(raw[..<count])
-        var partOffsets = Array(rawOffsets[..<count])
+        let end = lookaheadEnd ?? count
+        var part = Array(raw[..<end])
+        var partOffsets = Array(rawOffsets[..<end])
         if reflowing { TextReflow.apply(reflow, units: &part, byteOffsets: &partOffsets) }
-        units += part
-        offsets += partOffsets
+        var outputEnd = part.count
+        if count < end {
+            let carriedStart = rawOffsets[count]
+            while outputEnd > 0, partOffsets[outputEnd - 1] >= carriedStart { outputEnd -= 1 }
+        }
+        units.append(contentsOf: part[..<outputEnd])
+        offsets.append(contentsOf: partOffsets[..<outputEnd])
         raw.removeFirst(count)
         rawOffsets.removeFirst(count)
         scan = max(0, scan - count)
         lineStart = max(0, lineStart - count)
     }
 
-    private static func isBreak(_ unit: UInt16) -> Bool {
-        unit == 0x0A || unit == 0x0D || unit == 0x2028 || unit == 0x2029
-    }
-
-    private static func firstLineStart(
-        from grid: UInt64, through target: UInt64, loader: FileTextChunkLoader
+    private static func reflowStart(
+        at grid: UInt64, through target: UInt64, contentStart: UInt64, loader: FileTextChunkLoader
     ) async throws -> (offset: UInt64, breakUnit: UInt16?)? {
-        let contentStart = await loader.contentRange.lowerBound
+        let earliest = grid - min(carriedLineBytes, grid - contentStart)
+        if earliest == contentStart { return (contentStart, nil) }
         var chunks: [TextChunk] = []
         var cursor = try await loader.chunk(endingAt: target)
         while let chunk = cursor {
             try Task.checkCancellation()
             chunks.append(chunk)
-            if chunk.byteRange.lowerBound < grid || chunk.byteRange.lowerBound <= contentStart { break }
+            if chunk.byteRange.lowerBound < earliest { break }
             cursor = try await loader.chunk(before: chunk)
         }
         var units: [UInt16] = []
@@ -224,17 +231,17 @@ public final class TextDisplayStream {
             units += TextUnits.utf16(chunk.text)
         }
         guard units.count == offsets.count else { throw TextLoadingError.readFailed }
-        if let first = chunks.last, first.byteRange.lowerBound == contentStart, contentStart >= grid {
-            return (contentStart, nil)
+        // A line starting earlier than the carry limit keeps its break at the grid.
+        var beforeGrid: (offset: UInt64, breakUnit: UInt16?)?
+        for index in units.indices.dropFirst() where offsets[index] >= earliest {
+            let previous = units[index - 1]
+            guard TextLineBreak.endsLine(previous, followedBy: units[index]) else { continue }
+            let start: (offset: UInt64, breakUnit: UInt16?) = (offsets[index], previous)
+            if offsets[index] >= grid { return beforeGrid ?? start }
+            beforeGrid = start
         }
-        var index = 1
-        while index < units.count {
-            if offsets[index] >= grid, isBreak(units[index - 1]), !(units[index - 1] == 0x0D && units[index] == 0x0A) {
-                return (offsets[index], units[index - 1])
-            }
-            index += 1
-        }
-        guard let last = units.last, isBreak(last) else { return nil }
+        if let beforeGrid { return beforeGrid }
+        guard let last = units.last, TextLineBreak.contains(last) else { return nil }
         if last == 0x0D, let following = try await loader.chunk(startingAt: target),
            following.text.utf16.first == 0x0A {
             return nil

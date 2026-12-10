@@ -43,7 +43,7 @@ public struct TextPageTypesettingKey: Sendable, Hashable, Codable {
 // Swift's `Hasher` is seeded per process, so persisted keys use SHA-256.
 public struct TextPaginationFingerprint: Sendable, Hashable, Codable {
     // Bump when cutting rules change so older indexes stop matching.
-    public static let formatVersion = 3
+    public static let formatVersion = 4
 
     public var documentID: String
     public var fileSize: UInt64
