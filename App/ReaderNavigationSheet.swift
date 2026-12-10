@@ -16,18 +16,20 @@ struct ReaderNavigationSheet<Contents: View>: View {
     var annotationCount: Int? = nil
     @ViewBuilder let contents: () -> Contents
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var tab: Tab = .contents
 
     private enum Tab: Hashable { case contents, bookmarks, highlights }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("목차·기록", selection: $tab) {
-                segmentTitle("목차", count: contentsCount).tag(Tab.contents)
-                segmentTitle("책갈피", count: bookmarkCount).tag(Tab.bookmarks)
-                segmentTitle("형광펜", count: annotationCount).tag(Tab.highlights)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    picker.pickerStyle(.menu)
+                } else {
+                    picker.pickerStyle(.segmented)
+                }
             }
-            .pickerStyle(.segmented)
             .padding(.horizontal, ReadingSpacing.gutter)
             .padding(.vertical, ReadingSpacing.compact)
             tabContent
@@ -37,6 +39,14 @@ struct ReaderNavigationSheet<Contents: View>: View {
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: tab) {
             ReaderHaptics.play(.quickAction, enabled: settings?.value.comfort.hapticsEnabled ?? true)
+        }
+    }
+
+    private var picker: some View {
+        Picker("목차·기록", selection: $tab) {
+            segmentTitle("목차", count: contentsCount).tag(Tab.contents)
+            segmentTitle("책갈피", count: bookmarkCount).tag(Tab.bookmarks)
+            segmentTitle("형광펜", count: annotationCount).tag(Tab.highlights)
         }
     }
 

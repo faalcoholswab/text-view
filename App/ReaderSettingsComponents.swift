@@ -11,7 +11,7 @@ enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .system: return String(localized: "시스템")
         case .light: return String(localized: "밝게")
@@ -51,7 +51,7 @@ struct AppAppearancePicker: View {
     var body: some View {
         Picker("앱 화면 모드", selection: $mode) {
             ForEach(AppAppearanceMode.allCases) { mode in
-                Text(mode.koreanName).tag(mode)
+                Text(mode.localizedName).tag(mode)
             }
         }
         .pickerStyle(.menu)
@@ -229,7 +229,7 @@ extension ReadingPreset {
     var summary: String {
         let size = text.fontSize.formatted(.number.precision(.fractionLength(0...1)))
         let lineHeight = text.lineHeightMultiple.formatted(.number.precision(.fractionLength(1)))
-        return String(localized: "테마: \(theme.koreanName), 글자: \(size) pt, 행 높이: \(lineHeight)배")
+        return String(localized: "테마: \(theme.localizedName), 글자: \(size) pt, 행 높이: \(lineHeight)배")
     }
 }
 
@@ -613,7 +613,7 @@ private struct TapZoneLayoutPicker: View {
                 TapZoneMiniMap(layout: option, reversed: reversed)
                     .frame(width: 48, height: 72)
                     .accessibilityHidden(true)
-                Text(option.koreanName)
+                Text(option.localizedName)
                     .font(.caption.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -627,7 +627,7 @@ private struct TapZoneLayoutPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(option.koreanName)
+        .accessibilityLabel(option.localizedName)
         .accessibilityValue(Text(option.helpText))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -754,7 +754,7 @@ extension ViewerSettings.ReaderBehavior.TapZoneLayout {
         }
     }
 
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .leftRight: return String(localized: "좌우 나눔")
         case .topBottom: return String(localized: "위아래 나눔")

@@ -59,7 +59,8 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
     private var publicStatus: ReaderRemoteStatus {
         let center = ReaderCommandCenter.shared
         let status = center.statusForExternalConsumer()
-        guard canControlReader, UIApplication.shared.applicationState == .active, !status.isRedacted else { return .idle }
+        guard canControlReader, UIApplication.shared.applicationState == .active,
+              ReaderCommandPolicy.allows(isExternalRemote: true, isRedacted: status.isRedacted) else { return .idle }
         return ReaderRemoteStatus(
             hasActiveReader: status.hasActiveReader, title: status.title, progress: status.progress,
             isSpeaking: speechController?.ecosystemPlaybackRequested == true
@@ -79,23 +80,11 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
     }
 
     private func handle(_ command: WatchCommand) -> WatchCompanionMessage {
-        let center = ReaderCommandCenter.shared
         let outcome: ReaderCommandOutcome?
-        if let readerCommand = command.readerCommand {
-            if !publicStatus.hasActiveReader {
-                outcome = .noActiveReader
-            } else if readerCommand == .toggleTTS {
-                if let speechController {
-                    outcome = command.needsReaderAction(playbackRequested: speechController.ecosystemPlaybackRequested)
-                        ? center.perform(readerCommand, source: .watch) : .performed
-                } else {
-                    outcome = .unavailable
-                }
-            } else {
-                outcome = center.perform(readerCommand, source: .watch)
-            }
-        } else {
-            outcome = nil
+        switch WatchCommandRouter.route(command, status: publicStatus, playbackRequested: speechController?.ecosystemPlaybackRequested) {
+        case .snapshotOnly: outcome = nil
+        case let .respond(response): outcome = response
+        case let .perform(action): outcome = ReaderCommandCenter.shared.perform(action, source: .watch)
         }
         publishProgress()
         return .progress(WatchProgressSnapshot(status: publicStatus), outcome: outcome)

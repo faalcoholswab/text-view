@@ -52,7 +52,9 @@ final class ReaderSearchController<Location: Sendable> {
     }
 
     func update(_ input: String, search: @escaping Search) {
-        guard input != query else { return }
+        if input == query {
+            guard case .failed = state else { return }
+        }
         task?.cancel()
         query = input
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -116,6 +118,7 @@ struct ReaderSearchSheet<Location: Sendable>: View {
                 .focused($fieldFocused)
                 .onSubmit {
                     if recordsHistory { history.record(controller.query) }
+                    controller.update(controller.query, search: search)
                     fieldFocused = false
                 }
                 .frame(minHeight: ReadingSpacing.minTouchTarget)
@@ -225,11 +228,28 @@ struct ReaderSearchSheet<Location: Sendable>: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         case .failed:
-            ContentUnavailableView(
-                "본문을 검색하지 못했어요",
-                systemImage: "exclamationmark.magnifyingglass",
-                description: Text("잠시 뒤 다시 시도해 주세요.")
-            )
+            ReaderSearchFailureView {
+                controller.update(controller.query, search: search)
+            }
+        }
+    }
+}
+
+@MainActor
+struct ReaderSearchFailureView: View {
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("본문을 검색하지 못했어요", systemImage: "exclamationmark.magnifyingglass")
+        } description: {
+            Text("잠시 뒤 다시 시도해 주세요.")
+        } actions: {
+            Button(action: retry) {
+                Text("다시 시도")
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+            }
+            .buttonStyle(.borderedProminent)
         }
     }
 }

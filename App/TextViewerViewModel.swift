@@ -634,7 +634,7 @@ final class TextViewerViewModel {
     private(set) var contentStart: UInt64 = 0
     var byteOffset: UInt64 {
         access(keyPath: \.byteOffset)
-        return progressBuffer.shown
+        return saveLifecycle.shown
     }
     private(set) var displayID = 0
     private(set) var pagePosition: TextPagePosition?
@@ -667,9 +667,9 @@ final class TextViewerViewModel {
     @ObservationIgnored private var contentsTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchedBoundary: UInt64?
-    private let progressDebounce = ReaderProgressDebounce()
-    @ObservationIgnored private var progressBuffer = ReaderProgressBuffer<UInt64>(shown: 0)
-    @ObservationIgnored private var active = false
+    private let saveWork = ReaderSaveWork()
+    @ObservationIgnored private var saveLifecycle = ReaderSaveLifecycle<UInt64>(shown: 0, isOpen: false)
+    private var active: Bool { saveLifecycle.isOpen }
     @ObservationIgnored private var markedOpened = false
     @ObservationIgnored private var mode: ViewerSettings.ReadingMode = .paged
     @ObservationIgnored private var lineBreakMode: ViewerSettings.Text.LineBreakMode = .original
@@ -787,7 +787,7 @@ final class TextViewerViewModel {
         vertical: Bool = false
     ) {
         guard !active else { return }
-        active = true
+        handleSaveEvent(.open)
         self.mode = mode
         verticalWriting = vertical
         self.lineBreakMode = lineBreakMode
@@ -883,16 +883,30 @@ final class TextViewerViewModel {
         guard canNavigate, fraction.isFinite else { return }
         let ratio = min(max(fraction, 0), 1)
         if let index = exactNavigationIndex {
-            let target = min(max(Int((ratio * Double(index.pageCount - 1)).rounded()), 0), index.pageCount - 1)
-            if index.pageIndex(forByteOffset: byteOffset) != target { noteJump() }
-            request(.exact(start: target, open: target, direction: 0, followsSpeech: false))
+            seek(toPage: Int((ratio * Double(index.pageCount - 1)).rounded()))
             return
         }
         if ratio != self.fraction { noteJump() }
         request(.seek(ratio == 1 ? fileSize : UInt64(ratio * Double(fileSize))))
     }
 
+    func seek(toPage target: Int) {
+        guard canNavigate, let index = exactNavigationIndex, (0..<index.pageCount).contains(target) else { return }
+        if index.pageIndex(forByteOffset: byteOffset) != target { noteJump() }
+        request(.exact(start: target, open: target, direction: 0, followsSpeech: false))
+    }
+
     private(set) var jumpReturn = ReaderJumpReturn<UInt64>()
+
+    var jumpHistoryLabels: [String] {
+        let index = exactNavigationIndex
+        return jumpReturn.history.map { offset in
+            if let page = index?.pageIndex(forByteOffset: offset) {
+                return ReaderScrubberLabel.page(page)
+            }
+            return ReaderScrubberLabel.percent(Double(offset) / Double(max(fileSize, 1)))
+        }
+    }
 
     var jumpReturnDirection: ReaderJumpDirection? {
         canNavigate && jumpReturn.isAvailable ? jumpReturn.direction : nil
@@ -902,6 +916,13 @@ final class TextViewerViewModel {
         guard canNavigate, let target = jumpReturn.take(current: byteOffset) else { return }
         move(to: target)
     }
+
+    func selectJumpHistory(_ index: Int) {
+        guard canNavigate, let target = jumpReturn.takeHistory(at: index, current: byteOffset) else { return }
+        move(to: target)
+    }
+
+    func clearJumpHistory() { jumpReturn.clearHistory() }
 
     func jump(to offset: UInt64, remembersOrigin: Bool = true) {
         guard canNavigate else { return }
@@ -984,7 +1005,7 @@ final class TextViewerViewModel {
         }
     }
 
-    private var exactNavigationIndex: TextPaginationIndex? {
+    var exactNavigationIndex: TextPaginationIndex? {
         guard mode == .paged, let exactIndex = exactPagination?.index, exactIndex.pageCount > 0 else { return nil }
         return exactIndex
     }
@@ -1243,7 +1264,7 @@ final class TextViewerViewModel {
         let start = viewportOffset ?? visibleOffset ?? (byteOffset < fileSize ? byteOffset : contentStart)
         guard let providers = speechProviders(from: { start }) else { return }
         speech.useBook(selection.book, library: library)
-        speech.start(title: selection.book.title, onPosition: { [weak self] position in
+        speech.start(title: selection.book.title, isPrivate: selection.book.isSecretVault, onPosition: { [weak self] position in
             guard let self else { return }
             let range = position.flatMap { self.speechChunkMap?.sourceRange(for: $0) }
             if spokenBytes != range { spokenBytes = range }
@@ -1546,8 +1567,7 @@ final class TextViewerViewModel {
             TextPaginationDiskCache.shared.removeAll(documentID: selection.id.uuidString)
         }
         search.reset()
-        progressDebounce.cancel()
-        progressBuffer.discardPending()
+        handleSaveEvent(.discardPending)
         if let url = readerSnapshot?.url {
             Self.cache.removeAll(forFile: url)
             Self.offsetCache.removeAll(forFile: url)
@@ -1591,26 +1611,25 @@ final class TextViewerViewModel {
 
     @discardableResult
     func flushProgress(background: Bool = true) -> Bool {
-        progressDebounce.cancel()
-        if fileReplacement == .recoveryPending { progressBuffer.discardPending() }
-        let write = progressBuffer.take()
-        if let write {
-            library.enqueueReaderProgress(write.progress) { [weak self] in
-                guard let self else { return }
-                progressBuffer.restore(write, isActive: active)
-                notice = String(localized: "읽던 위치를 저장하지 못했어요.")
-            }
-        }
-        if background { library.assertBackgroundTime(for: selection.id) }
-        return write != nil
+        handleSaveEvent(.flush(background: background))
+    }
+
+    @discardableResult
+    private func handleSaveEvent(_ event: ReaderSaveLifecycle<UInt64>.Event) -> Bool {
+        let effects = saveLifecycle.handle(event, recoveryPending: fileReplacement == .recoveryPending)
+        return saveWork.apply(
+            effects, library: library, bookID: selection.id,
+            onEvent: { [weak self] event in self?.handleSaveEvent(event) },
+            showNotice: { notice = String(localized: "읽던 위치를 저장하지 못했어요.") },
+            reserveFinal: nil
+        )
     }
 
     func close() {
         speech.stop()
         autoScroll.stop()
         guard active else { return }
-        active = false
-        flushProgress()
+        handleSaveEvent(.close)
         closeDocument()
     }
 
@@ -2115,23 +2134,22 @@ final class TextViewerViewModel {
     }
 
     private func showPosition(_ offset: UInt64) {
-        withMutation(keyPath: \.byteOffset) { progressBuffer.show(offset) }
+        withMutation(keyPath: \.byteOffset) { saveLifecycle.show(offset) }
     }
 
     private func setPosition(_ offset: UInt64, immediately: Bool = false) {
         guard fileSize > 0, fileReplacement != .recoveryPending else { return }
         let next = min(offset, fileSize)
-        guard next != byteOffset || immediately && progressBuffer.pending != nil else { return }
-        if next != byteOffset {
-            showPosition(next)
-            progressBuffer.schedule(ReadingProgress(bookID: selection.id, byteOffset: next, fraction: fraction), at: next)
-        }
-        guard let progress = progressBuffer.pending else { return }
-        if immediately || progress.isFinished(format: .plainText, fileSize: fileSize) {
-            flushProgress()
+        guard next != byteOffset else {
+            if immediately && saveLifecycle.pending != nil { flushProgress() }
             return
         }
-        progressDebounce.schedule { [weak self] in self?.flushProgress(background: $0) }
+        showPosition(next)
+        let progress = ReadingProgress(bookID: selection.id, byteOffset: next, fraction: fraction)
+        handleSaveEvent(.changed(
+            progress, at: next, now: saveWork.now, isForeground: saveWork.isForeground,
+            immediately: immediately || progress.isFinished(format: .plainText, fileSize: fileSize)
+        ))
     }
 
     private static func message(for error: Error) -> String {

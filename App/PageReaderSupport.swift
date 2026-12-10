@@ -21,38 +21,76 @@ enum PageReaderFile {
 }
 
 @MainActor
-final class ReaderProgressDebounce {
+final class ReaderSaveWork {
     private let clock = ContinuousClock()
-    private var firstChange: ContinuousClock.Instant?
     private var task: Task<Void, Never>?
 
-    func schedule(_ flush: @escaping @MainActor (Bool) -> Void) {
-        guard UIApplication.shared.applicationState == .active else {
-            flush(true)
-            return
+    var now: ContinuousClock.Instant { clock.now }
+    var isForeground: Bool { UIApplication.shared.applicationState == .active }
+
+    @discardableResult
+    func apply<Position>(
+        _ effects: [ReaderSaveLifecycle<Position>.Effect], library: LibrarySession, bookID: UUID,
+        onEvent: @escaping @MainActor (ReaderSaveLifecycle<Position>.Event) -> Void,
+        showNotice: () -> Void, reserveFinal: ((ReadingProgress?) -> Void)?
+    ) -> Bool {
+        var enqueued = false
+        for effect in effects {
+            switch effect {
+            case let .enqueue(write):
+                enqueued = true
+                library.enqueueReaderProgress(write.progress) { onEvent(.writeFailed(write)) }
+            case let .reserveFinal(known):
+                reserveFinal?(known)
+            case .assertBackground:
+                library.assertBackgroundTime(for: bookID)
+            case let .armTimer(deadline):
+                armTimer(until: deadline) { onEvent(.timerFired) }
+            case .cancelTimer:
+                task?.cancel()
+                task = nil
+            case .showNotice:
+                showNotice()
+            }
         }
-        let now = clock.now
-        let first = firstChange ?? now
-        firstChange = first
+        return enqueued
+    }
+
+    private func armTimer(until deadline: ContinuousClock.Instant, fire: @escaping @MainActor () -> Void) {
         task?.cancel()
-        let deadline = min(now.advanced(by: .seconds(3)), first.advanced(by: .seconds(15)))
-        if deadline <= now {
-            flush(false)
-            return
-        }
         task = Task { [clock] in
             do {
                 try await clock.sleep(until: deadline, tolerance: .zero)
                 try Task.checkCancellation()
-                flush(false)
+                fire()
             } catch {}
         }
     }
+}
 
-    func cancel() {
-        task?.cancel()
-        task = nil
-        firstChange = nil
+@MainActor
+struct ReaderSceneSaveModifier: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var saveScene = ReaderSaveSceneState()
+    let flush: @MainActor () -> Void
+    let onSceneChange: @MainActor (ScenePhase) -> Void
+    let onWillResignActive: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: scenePhase) { _, phase in
+                if saveScene.shouldFlush(phase == .active ? .sceneBecameActive : .sceneBecameInactive) {
+                    flush()
+                }
+                onSceneChange(phase)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                if saveScene.shouldFlush(.willResignActive) { flush() }
+                onWillResignActive()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                _ = saveScene.shouldFlush(.sceneBecameActive)
+            }
     }
 }
 
@@ -63,18 +101,18 @@ final class PageReaderSession {
     var notice: String?
 
     let library: LibrarySession
-    private let progressDebounce = ReaderProgressDebounce()
+    private let saveWork = ReaderSaveWork()
     private enum ShownPosition: Equatable, Sendable {
         case unknown
         case page(ReaderPagePosition)
         case chapter(EPUBLocation)
     }
 
-    @ObservationIgnored private var progressBuffer = ReaderProgressBuffer<ShownPosition>(shown: .unknown)
+    @ObservationIgnored private var saveLifecycle = ReaderSaveLifecycle<ShownPosition>(shown: .unknown)
     @ObservationIgnored private var hasCurrentSnapshot = false
     @ObservationIgnored private var markedOpened = false
     @ObservationIgnored private var seededProgress = false
-    @ObservationIgnored private(set) var isActive = true
+    var isActive: Bool { saveLifecycle.isOpen }
 
     init(selection: ReadingSelection, library: LibrarySession) {
         self.selection = selection
@@ -85,17 +123,17 @@ final class PageReaderSession {
     var completedPage: Int? { shownPageIsComplete ? shownPage : nil }
 
     private var shownPage: Int? {
-        if case let .page(page) = progressBuffer.shown { return page.index }
+        if case let .page(page) = saveLifecycle.shown { return page.index }
         return nil
     }
 
     private var shownPageIsComplete: Bool {
-        if case let .page(page) = progressBuffer.shown { return page.isComplete }
+        if case let .page(page) = saveLifecycle.shown { return page.isComplete }
         return false
     }
 
     private var shownLocation: EPUBLocation? {
-        if case let .chapter(location) = progressBuffer.shown { return location }
+        if case let .chapter(location) = saveLifecycle.shown { return location }
         return nil
     }
 
@@ -116,7 +154,7 @@ final class PageReaderSession {
     func restoredPage(pageCount: Int) -> Int {
         guard pageCount > 0 else { return 0 }
         let page = min(max(selection.progress?.pageIndex ?? 0, 0), pageCount - 1)
-        progressBuffer.show(.page(ReaderPagePosition(index: page, isComplete: selection.progress?.fraction == 1)))
+        saveLifecycle.show(.page(ReaderPagePosition(index: page, isComplete: selection.progress?.fraction == 1)))
         return page
     }
 
@@ -135,7 +173,7 @@ final class PageReaderSession {
     }
 
     func didConfirmDisplay(page: Int, pageCount: Int) {
-        guard isActive, !seededProgress, selection.progress == nil, progressBuffer.pending == nil,
+        guard isActive, !seededProgress, selection.progress == nil, saveLifecycle.pending == nil,
               page == shownPage else { return }
         seededProgress = true
         scheduleSave(page: page, pageCount: pageCount, showsFinalPage: false)
@@ -153,24 +191,26 @@ final class PageReaderSession {
             bookID: selection.id, pageIndex: page, pageCount: pageCount, showsFinalPage: showsFinalPage
         )
         let position = ReaderPagePosition(progress)
-        progressBuffer.show(.page(ReaderPagePosition(index: page, isComplete: position.isComplete)))
-        progressBuffer.schedule(progress, at: .page(position))
-        scheduleProgressFlush(for: progress)
+        saveLifecycle.show(.page(ReaderPagePosition(index: page, isComplete: position.isComplete)))
+        scheduleProgressFlush(for: progress, at: .page(position))
     }
 
     @discardableResult
     func flushProgress(background: Bool = true) -> Bool {
-        progressDebounce.cancel()
-        let write = progressBuffer.take()
-        if let write {
-            library.enqueueReaderProgress(write.progress) { [weak self] in
-                guard let self else { return }
-                progressBuffer.restore(write, isActive: isActive)
-                notice = String(localized: "읽던 위치를 저장하지 못했어요.")
-            }
-        }
-        if background { library.assertBackgroundTime(for: selection.id) }
-        return write != nil
+        handleSaveEvent(.flush(background: background))
+    }
+
+    @discardableResult
+    private func handleSaveEvent(
+        _ event: ReaderSaveLifecycle<ShownPosition>.Event, reserveFinal: ((ReadingProgress?) -> Void)? = nil
+    ) -> Bool {
+        let effects = saveLifecycle.handle(event)
+        return saveWork.apply(
+            effects, library: library, bookID: bookID,
+            onEvent: { [weak self] event in self?.handleSaveEvent(event) },
+            showNotice: { notice = String(localized: "읽던 위치를 저장하지 못했어요.") },
+            reserveFinal: reserveFinal
+        )
     }
 
     func addBookmark(page: Int, preview: String) {
@@ -196,20 +236,18 @@ final class PageReaderSession {
     }
 
     func close() {
-        guard isActive else { return }
-        flushProgress()
-        isActive = false
+        handleSaveEvent(.close)
     }
 
     func restoredLocation(chapterCount: Int) -> EPUBLocation {
         let stored = selection.progress?.epubLocation ?? EPUBLocation(chapterIndex: 0, chapterProgress: 0)
         let location = stored.clamped(chapterCount: chapterCount)
-        progressBuffer.show(.chapter(location))
+        saveLifecycle.show(.chapter(location))
         return location
     }
 
     func didConfirmDisplay(location: EPUBLocation, chapterCount: Int) {
-        guard isActive, !seededProgress, selection.progress == nil, progressBuffer.pending == nil,
+        guard isActive, !seededProgress, selection.progress == nil, saveLifecycle.pending == nil,
               location.packed == shownLocation?.packed else { return }
         seededProgress = true
         scheduleSave(ReadingProgress(bookID: selection.id, location: location, chapterCount: chapterCount))
@@ -220,41 +258,34 @@ final class PageReaderSession {
         if let shownLocation, location.chapterIndex != shownLocation.chapterIndex {
             flushProgress()
         }
-        progressBuffer.show(.chapter(location))
+        saveLifecycle.show(.chapter(location))
         scheduleSave(ReadingProgress(bookID: selection.id, location: location, chapterCount: chapterCount))
     }
 
     // Reserve the final write before sampling so a reopen cannot overtake it.
     func closeChapterReader(finalLocation: Task<EPUBLocation?, Never>?, chapterCount: Int) {
-        guard isActive else { return }
-        isActive = false
-        progressDebounce.cancel()
-        let known = progressBuffer.latestSequenced
-        progressBuffer.discardPending()
-        guard known != nil || finalLocation != nil else { return }
         let bookID = selection.id
         let shown = shownLocation
-        library.enqueueFinalReaderProgress(for: bookID) {
-            if let location = await finalLocation?.value, chapterCount > 0, location.packed != shown?.packed {
-                return ReadingProgress(bookID: bookID, location: location, chapterCount: chapterCount)
+        handleSaveEvent(.closeChapter(hasFinalSample: finalLocation != nil)) { known in
+            self.library.enqueueFinalReaderProgress(for: bookID) {
+                if let location = await finalLocation?.value, chapterCount > 0, location.packed != shown?.packed {
+                    return ReadingProgress(bookID: bookID, location: location, chapterCount: chapterCount)
+                }
+                return known
             }
-            return known
         }
-        library.assertBackgroundTime(for: bookID)
     }
 
     private func scheduleSave(_ progress: ReadingProgress) {
-        progressBuffer.scheduleSequenced(progress, at: .chapter(progress.epubLocation))
-        scheduleProgressFlush(for: progress)
+        scheduleProgressFlush(for: progress, at: .chapter(progress.epubLocation))
     }
 
-    private func scheduleProgressFlush(for progress: ReadingProgress) {
+    private func scheduleProgressFlush(for progress: ReadingProgress, at position: ShownPosition) {
         let book = selection.book
-        if progress.isFinished(format: book.format, fileSize: book.fileSizeBytes) {
-            flushProgress()
-            return
-        }
-        progressDebounce.schedule { [weak self] in self?.flushProgress(background: $0) }
+        handleSaveEvent(.changed(
+            progress, at: position, now: saveWork.now, isForeground: saveWork.isForeground,
+            immediately: progress.isFinished(format: book.format, fileSize: book.fileSizeBytes)
+        ))
     }
 
     func addBookmark(location: EPUBLocation, preview: String) {
@@ -263,7 +294,7 @@ final class PageReaderSession {
             do {
                 try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) }
                 Self.announceBookmarkAdded()
-            } catch { notice = "책갈피를 저장하지 못했어요." }
+            } catch { notice = String(localized: "책갈피를 저장하지 못했어요.") }
         }
     }
 
@@ -286,6 +317,18 @@ struct PageReaderSpan: Equatable {
     let pageCount: Int
 }
 
+extension ReaderJumpReturn where Location == Int {
+    var pageHistoryLabels: [String] {
+        history.map(ReaderScrubberLabel.page)
+    }
+}
+
+extension ViewerSettings.Text {
+    mutating func stepFontSize(_ amount: Double) {
+        fontSize = min(max(fontSize + amount, Self.fontSizeRange.lowerBound), Self.fontSizeRange.upperBound)
+    }
+}
+
 @MainActor
 struct PageReaderControls: View {
     let page: Int
@@ -294,10 +337,12 @@ struct PageReaderControls: View {
     let rightToLeft: Bool
     let palette: ReaderPalette
     let go: (Int) -> Void
-    var step: ((Int) -> Void)? = nil
+    let step: (Int) -> Void
+    let stepTarget: (Int) -> Int?
     var scrubbingChanged: (Bool) -> Void = { _ in }
     var span: ((Int) -> PageReaderSpan)? = nil
     var showsSlider = true
+    var onTapPosition: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubbing = false
     @State private var scrubPage = 0.0
@@ -312,8 +357,8 @@ struct PageReaderControls: View {
         return "\(range) / \(covered.pageCount)"
     }
 
-    private var previousTargetPages: String { targetPages(page > 0 ? page - 1 : 0) }
-    private var nextTargetPages: String { targetPages(min(page + 1, max(pageCount - 1, 0))) }
+    private var previousTarget: Int? { stepTarget(-1) }
+    private var nextTarget: Int? { stepTarget(1) }
 
     private func targetPages(_ position: Int) -> String {
         let covered = pages(at: position)
@@ -370,14 +415,12 @@ struct PageReaderControls: View {
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
             positionSummary(shown: shown, percent: percent)
-                .accessibilityHidden(pageCount > 1)
         }
     }
 
     private func accessibilityLayout(shown: Int, percent: String) -> some View {
         VStack(spacing: ReadingSpacing.compact) {
             positionSummary(shown: shown, percent: percent)
-                .accessibilityHidden(pageCount > 1)
             if pageCount > 1 {
                 pageSlider(shown: shown, percent: percent)
             }
@@ -396,15 +439,20 @@ struct PageReaderControls: View {
     }
 
     private func pageSlider(shown: Int, percent: String) -> some View {
-        Slider(
+        ReaderScrubberBar(
             value: Binding(
                 get: { scrubbing ? scrubPage : Double(page) },
                 set: { value in
                     if scrubbing { scrubPage = value } else { go(Int(value.rounded())) }
                 }
             ),
-            in: 0...Double(pageCount - 1),
-            step: 1,
+            range: 0...Double(pageCount - 1),
+            accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: false,
+            accessibilityStep: 1,
+            previewDetail: { value in
+                let covered = pages(at: Int(value.rounded()))
+                return ReaderScrubberLabel.pages(covered.first + 1, through: covered.last + 1, total: covered.pageCount)
+            },
             onEditingChanged: { editing in
                 if editing { scrubPage = Double(page) }
                 scrubbing = editing
@@ -421,57 +469,59 @@ struct PageReaderControls: View {
     }
 
     private func positionSummary(shown: Int, percent: String) -> some View {
-        Text(verbatim: "\(positionText(shown)) · \(percent)")
-            .font(ReadingTypography.label.monospacedDigit())
-            .foregroundStyle(palette.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(Text("\(positionText(shown))쪽, \(percent)"))
+        ReaderScrubberBar.positionReadout(
+            onTapPosition: onTapPosition, hidesStaticLabel: showsSlider && pageCount > 1
+        ) {
+            Text(verbatim: "\(positionText(shown)) · \(percent)")
+                .font(ReadingTypography.label.monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text("\(positionText(shown))쪽, \(percent)"))
+        }
+        .foregroundStyle(palette.secondary)
+        .disabled(onTapPosition != nil && !enabled)
     }
 
     private var previousIconButton: some View {
-        Button {
-            (step ?? go)(page - 1)
-        } label: {
+        Button { step(-1) } label: {
             Image(systemName: rightToLeft ? "chevron.forward" : "chevron.backward")
         }
         .buttonStyle(ReaderHUDIconButtonStyle(palette: palette))
         .foregroundStyle(palette.accent)
-        .disabled(!enabled || page <= 0)
+        .disabled(!enabled || previousTarget == nil)
         .accessibilityLabel("이전 쪽")
-        .accessibilityHint(Text("\(previousTargetPages)쪽으로 이동해요."))
+        .accessibilityHint(stepHint(for: previousTarget))
     }
 
     private var nextIconButton: some View {
-        Button {
-            (step ?? go)(page + 1)
-        } label: {
+        Button { step(1) } label: {
             Image(systemName: rightToLeft ? "chevron.backward" : "chevron.forward")
         }
         .buttonStyle(ReaderHUDIconButtonStyle(palette: palette))
         .foregroundStyle(palette.accent)
-        .disabled(!enabled || page + 1 >= pageCount)
+        .disabled(!enabled || nextTarget == nil)
         .accessibilityLabel("다음 쪽")
-        .accessibilityHint(Text("\(nextTargetPages)쪽으로 이동해요."))
+        .accessibilityHint(stepHint(for: nextTarget))
     }
 
     private var previousTextButton: some View {
-        Button {
-            (step ?? go)(page - 1)
-        } label: {
+        Button { step(-1) } label: {
             navigationLabel("이전 쪽")
         }
-        .disabled(!enabled || page <= 0)
-        .accessibilityHint(Text("\(previousTargetPages)쪽으로 이동해요."))
+        .disabled(!enabled || previousTarget == nil)
+        .accessibilityHint(stepHint(for: previousTarget))
     }
 
     private var nextTextButton: some View {
-        Button {
-            (step ?? go)(page + 1)
-        } label: {
+        Button { step(1) } label: {
             navigationLabel("다음 쪽")
         }
-        .disabled(!enabled || page + 1 >= pageCount)
-        .accessibilityHint(Text("\(nextTargetPages)쪽으로 이동해요."))
+        .disabled(!enabled || nextTarget == nil)
+        .accessibilityHint(stepHint(for: nextTarget))
+    }
+
+    private func stepHint(for target: Int?) -> Text {
+        guard let target else { return Text(verbatim: "") }
+        return Text("\(targetPages(target))쪽으로 이동해요.")
     }
 
     private func navigationLabel(_ title: LocalizedStringKey) -> some View {
@@ -495,6 +545,7 @@ struct BookmarkList: View {
     let remove: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var bookmarks: [Bookmark] = []
+    @State private var pendingDeleteBookmarkID: UUID?
 
     var body: some View {
         List {
@@ -522,10 +573,20 @@ struct BookmarkList: View {
                     .accessibilityElement(children: .combine)
                 }
                 .accessibilityHint("책갈피 위치로 이동해요.")
+                .swipeActions(allowsFullSwipe: false) {
+                    Button("삭제") { pendingDeleteBookmarkID = bookmark.id }
+                        .tint(.red)
+                }
             }
-            .onDelete { indices in
-                for index in indices { remove(bookmarks[index].id) }
+        }
+        .confirmationDialog("책갈피", isPresented: Binding(
+            get: { pendingDeleteBookmarkID != nil },
+            set: { if !$0 { pendingDeleteBookmarkID = nil } }
+        ), titleVisibility: .visible, presenting: pendingDeleteBookmarkID) { id in
+            Button("삭제", role: .destructive) {
+                if bookmarks.contains(where: { $0.id == id }) { remove(id) }
             }
+            Button("취소", role: .cancel) {}
         }
         .overlay {
             if bookmarks.isEmpty {
@@ -592,6 +653,7 @@ extension View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
                 .foregroundStyle(ReadingColor.accent)
                 .padding(.horizontal, ReadingSpacing.gutter)
                 .padding(.vertical, ReadingSpacing.tight)

@@ -171,6 +171,28 @@ struct ReaderScrubberBar: View {
         dragPosition = nil
         onEditingChanged(false)
     }
+
+    @ViewBuilder
+    static func positionReadout<Label: View>(
+        onTapPosition: (() -> Void)? = nil, hidesStaticLabel: Bool = false, @ViewBuilder label: () -> Label
+    ) -> some View {
+        if let onTapPosition {
+            Button(action: onTapPosition) {
+                HStack(spacing: ReadingSpacing.tight) {
+                    label()
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint("이동할 위치를 입력해요.")
+        } else {
+            label().accessibilityHidden(hidesStaticLabel)
+        }
+    }
 }
 
 private struct ReaderScrubPreviewLayout: Layout {
@@ -192,6 +214,10 @@ private struct ReaderScrubPreviewLayout: Layout {
 }
 
 enum ReaderScrubberLabel {
+    static func page(_ index: Int) -> String {
+        String(localized: "\(index + 1)쪽")
+    }
+
     static func pages(_ first: Int, through last: Int? = nil, total: Int, estimated: Bool = false) -> String {
         let page = first.formatted()
         let position = if let last, last != first { "\(page)–\(last.formatted())" } else { page }
@@ -219,16 +245,21 @@ struct PageReaderScrubberControls: View {
     let scrubbingChanged: (Bool) -> Void
     var span: ((Int) -> PageReaderSpan)? = nil
     var showsSlider = true
+    var onTapPosition: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubPage: Double?
 
     var body: some View {
         let hasSlider = showsSlider && pageCount > 1
-        let summary = Text(verbatim: pageLabel(at: scrubPage ?? Double(page)))
-            .font(ReadingTypography.label.monospacedDigit())
-            .foregroundStyle(palette.secondary)
-            .accessibilityHidden(hasSlider)
+        let summary = ReaderScrubberBar.positionReadout(
+            onTapPosition: onTapPosition, hidesStaticLabel: hasSlider
+        ) {
+            Text(verbatim: pageLabel(at: scrubPage ?? Double(page)))
+                .font(ReadingTypography.label.monospacedDigit())
+        }
+        .foregroundStyle(palette.secondary)
+        .disabled(onTapPosition != nil && !enabled)
         Group {
             if hasSlider && dynamicTypeSize.isAccessibilitySize {
                 VStack(spacing: ReadingSpacing.tight) {

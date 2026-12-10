@@ -53,6 +53,7 @@ struct AnnotationDraft: Identifiable {
 final class ReaderAnnotations {
     private(set) var entries: [BookAnnotation] = []
     private(set) var loaded = false
+    @ObservationIgnored private var loadTarget: LoadTarget?
     var draft: AnnotationDraft?
     var dictionary: DictionaryTerm?
     var notice: String?
@@ -68,12 +69,24 @@ final class ReaderAnnotations {
         let text: String
     }
 
+    private struct LoadTarget: Equatable {
+        let bookID: UUID?
+        let scope: LibraryOrganizer.Scope
+    }
+
     func lookUp(_ string: String) {
         let term = string.trimmingCharacters(in: .whitespacesAndNewlines)
         if !term.isEmpty { dictionary = DictionaryTerm(text: term) }
     }
 
     func load(library: LibrarySession, bookID: UUID?, scope: LibraryOrganizer.Scope) async {
+        guard !Task.isCancelled else { return }
+        let target = LoadTarget(bookID: bookID, scope: scope)
+        if loadTarget != target {
+            loadTarget = target
+            entries = []
+            loaded = false
+        }
         guard library.canWrite, scope != .vaultUnlocked || library.isVaultUnlocked else {
             entries = []
             loaded = true
@@ -82,13 +95,14 @@ final class ReaderAnnotations {
         do {
             let result = try await library.annotations(bookID: bookID, scope: scope)
             try Task.checkCancellation()
+            guard loadTarget == target else { return }
             entries = result.sorted {
                 if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                 return $0.id.uuidString < $1.id.uuidString
             }
             loaded = true
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadTarget == target else { return }
             entries = []
             loaded = true
             notice = String(localized: "형광펜과 메모를 불러오지 못했어요.")
@@ -132,6 +146,8 @@ private struct AnnotationObservation: ViewModifier {
     @State private var revision = 0
 
     private struct LoadKey: Equatable {
+        let bookID: UUID?
+        let scope: LibraryOrganizer.Scope
         let writable: Bool
         let catalog: Int
         let revision: Int
@@ -144,6 +160,7 @@ private struct AnnotationObservation: ViewModifier {
                 revision += 1
             }
             .task(id: LoadKey(
+                bookID: bookID, scope: scope,
                 writable: library.canWrite, catalog: library.catalogVersion, revision: revision,
                 vaultAccess: scope == .vaultUnlocked && library.isVaultUnlocked
             )) {

@@ -47,7 +47,7 @@ struct EPUBViewerView: View {
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
-        case navigation, search, quickSettings, settings, pronunciation
+        case navigation, search, quickSettings, settings, pronunciation, goTo
         var id: String { rawValue }
     }
 
@@ -85,11 +85,15 @@ struct EPUBViewerView: View {
     private var styledReader: some View {
         let palette = settings.value.palette
         return readerSurface(palette)
+            .readerKeyboardShortcuts(keyboardShortcuts)
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
             .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
-            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+            .readerKeepsScreenAwake(
+                settings.value.reader.keepScreenAwake,
+                duringSpeech: model.speech.isSpeaking && settings.value.reader.speechKeepsScreenAwake
+            )
     }
 
     private var interactiveReader: some View {
@@ -134,7 +138,7 @@ struct EPUBViewerView: View {
             .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
             .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { model.resetReadingPaceSample(); model.flushProgress() }
+                if phase != .active { model.resetReadingPaceSample() }
             }
             .onChange(of: paceSamplingBlocked) { _, blocked in
                 if blocked { model.resetReadingPaceSample() }
@@ -235,6 +239,18 @@ struct EPUBViewerView: View {
             )
         case .pronunciation:
             TTSPronunciationSheet(speech: Binding(get: { settings.value.speech }, set: { settings.value.speech = $0 }))
+        case .goTo:
+            if let book = model.book {
+                ReaderGoToSheet(kinds: [.chapter(total: book.chapterCount), .percent], onCancel: { sheet = nil }) { target in
+                    sheet = nil
+                    switch target {
+                    case let .index(chapter):
+                        let location = EPUBLocation(chapterIndex: chapter, chapterProgress: 0)
+                        model.open(EPUBQuickJump(location: location, bookmark: nil))
+                    case let .fraction(fraction): model.go(toBookFraction: fraction)
+                    }
+                }
+            }
         case .navigation:
             navigationSheet.readerSheetChrome { sheet = nil }
         case .search:
@@ -333,7 +349,45 @@ struct EPUBViewerView: View {
         scenePhase == .active && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown
     }
 
-    private var rightToLeft: Bool { settings.value.text.writingDirection.turnsPagesRightToLeft }
+    private var keyboardShortcuts: ReaderKeyboardShortcuts {
+        guard !presentationActive, !scrubbing else { return .init() }
+        let canAct = pageKeysEnabled && model.canNavigate
+        return ReaderKeyboardShortcuts(
+            openSearch: canAct ? { sheet = .search } : nil,
+            toggleBookmark: canAct && canToggleBookmark ? {
+                toggleBookmark(ReaderBookmarkIntent(position: model.location.packed, bookmarks: bookmarks))
+            } : nil,
+            openNavigation: { sheet = .navigation },
+            increaseFont: canAct ? { changeFontSize(by: 1) } : nil,
+            decreaseFont: canAct ? { changeFontSize(by: -1) } : nil,
+            resetFont: canAct ? { changeFontSize(by: nil) } : nil,
+            dismissOverlay: escapeAction
+        )
+    }
+
+    private var escapeAction: (() -> Void)? {
+        if model.inlineSearch.isPresented {
+            return {
+                clearAnnotationSelection()
+                model.clearSearch()
+            }
+        }
+        if annotationSelection != nil { return clearAnnotationSelection }
+        return chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+    }
+
+    private func changeFontSize(by amount: Double?) {
+        if let amount {
+            settings.value.text.stepFontSize(amount)
+        } else {
+            settings.value.text.fontSize = ViewerSettings.Text.defaultFontSize
+        }
+        chrome.noteInteraction()
+    }
+
+    private var rightToLeft: Bool {
+        model.turnsPagesRightToLeft(verticalWriting: settings.value.text.writingDirection.turnsPagesRightToLeft)
+    }
 
     private var chapterFailed: Bool {
         if case .failed = model.chapterStatus { return true }
@@ -360,6 +414,10 @@ struct EPUBViewerView: View {
 
     private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
     private var showsFullChrome: Bool { chrome.isVisible && !model.hidesChromeForAutoScroll }
+    private var showsSpeechBar: Bool { model.speech.isActive && showsFullChrome }
+    private var showsAnnotationSelectionMenu: Bool {
+        annotationSelection != nil && !model.speech.isActive && !presentationActive && !model.showsRawMarkdown
+    }
     private var showsFloatingControls: Bool {
         !scrubbing && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown
     }
@@ -385,7 +443,10 @@ struct EPUBViewerView: View {
                     + ReaderStatusFooter.height(for: dynamicTypeSize)
                 : 0
             let topInset = max(safe.top, 20)
-            let bottomInset = model.speech.isActive ? safe.bottom + speechBarHeight : max(safe.bottom, footer)
+            let speechMaxHeight = max(0, proxy.size.height / 2)
+            let bottomInset = model.speech.isActive
+                ? safe.bottom + (showsSpeechBar ? min(speechBarHeight, speechMaxHeight) : 0)
+                : max(safe.bottom, footer)
             let screen = CGSize(width: proxy.size.width, height: proxy.size.height + safe.top + safe.bottom)
             let viewport = CGRect(
                 x: 0, y: topInset, width: screen.width,
@@ -433,7 +494,7 @@ struct EPUBViewerView: View {
                 if !chrome.isVisible {
                     edgeStrips(top: topInset, bottom: bottomInset, viewport: viewport, safeTop: safe.top)
                 }
-                chromeLayer(palette, safeBottom: safe.bottom)
+                chromeLayer(palette, safeBottom: safe.bottom, speechMaxHeight: speechMaxHeight)
                 ReaderToastOverlay(controller: toast)
             }
         }
@@ -512,29 +573,34 @@ struct EPUBViewerView: View {
         }
     }
 
-    private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat) -> some View {
+    private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat, speechMaxHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if showsFloatingControls {
                 floatingControls(palette)
             }
-            if showsFullChrome && model.book != nil && !model.showsRawMarkdown {
+            if showsFullChrome && model.book != nil && !model.showsRawMarkdown && !showsAnnotationSelectionMenu {
                 EPUBReaderProgressControls(
                     model: model, paged: settings.value.readingMode == .paged,
                     showsQuickNavigation: settings.value.reader.showQuickNavigationButtons,
                     bookmarks: bookmarks, palette: palette, hapticsEnabled: settings.value.comfort.hapticsEnabled,
                     scrubbing: $scrubbing,
-                    noteInteraction: { [chrome] in chrome.noteInteraction() }
+                    noteInteraction: { [chrome] in chrome.noteInteraction() },
+                    onTapPosition: { sheet = .goTo }
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
-            if model.speech.isActive && showsFullChrome {
-                TTSControlBar(reader: model.speech, palette: palette, onOpenPronunciation: { sheet = .pronunciation })
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: EPUBSpeechBarHeightKey.self, value: proxy.size.height)
-                        }
+            if showsSpeechBar {
+                ViewThatFits(in: .vertical) {
+                    speechControls(palette)
+                    ScrollView { speechControls(palette) }
+                }
+                .frame(maxHeight: speechMaxHeight)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: EPUBSpeechBarHeightKey.self, value: proxy.size.height)
                     }
+                }
             }
             if model.autoScroll.isActive {
                 SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) {
@@ -557,7 +623,7 @@ struct EPUBViewerView: View {
         }
         .overlay(alignment: .bottom) {
             if !model.autoScroll.isActive && settings.value.reader.showStatusFooter && !chrome.isVisible && !model.speech.isActive
-                        && model.book != nil && !model.showsRawMarkdown {
+                        && model.book != nil && !model.showsRawMarkdown && !showsAnnotationSelectionMenu {
                 EPUBReaderStatusFooter(model: model, palette: palette)
                     .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
                         safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
@@ -565,6 +631,10 @@ struct EPUBViewerView: View {
                     .transition(.opacity)
             }
         }
+    }
+
+    private func speechControls(_ palette: ReaderPalette) -> some View {
+        TTSControlBar(reader: model.speech, palette: palette, onOpenPronunciation: { sheet = .pronunciation })
     }
 
     private func floatingControls(_ palette: ReaderPalette) -> some View {
@@ -594,7 +664,18 @@ struct EPUBViewerView: View {
                 )
             }
             if let direction = jumpDirection {
-                ReaderJumpReturnButton(direction: direction, palette: palette) {
+                ReaderJumpReturnButton(
+                    direction: direction, palette: palette,
+                    historyLabels: model.jumpHistoryLabels,
+                    onSelectHistory: { index in
+                        chrome.noteInteraction()
+                        model.selectJumpHistory(index)
+                    },
+                    onClearHistory: {
+                        chrome.noteInteraction()
+                        model.clearJumpHistory()
+                    }
+                ) {
                     chrome.noteInteraction()
                     model.returnFromJump()
                 }
@@ -875,7 +956,7 @@ struct EPUBViewerView: View {
                 if !model.showsRawMarkdown { chapterOverlay(palette) }
             }
             .overlay(alignment: .bottom) {
-                if let selection = annotationSelection, !model.speech.isActive, !presentationActive, !model.showsRawMarkdown {
+                if let selection = annotationSelection, showsAnnotationSelectionMenu {
                     HStack(spacing: 0) {
                         AnnotationSelectionMenu(
                             canAnnotate: library.canWrite,
@@ -917,6 +998,7 @@ struct EPUBViewerView: View {
                         text: model.rawMarkdownSource,
                         isLoading: model.isLoadingRawMarkdown,
                         error: model.rawMarkdownError,
+                        isSecretVault: model.selection.book.isSecretVault,
                         palette: palette,
                         fontSize: settings.value.text.fontSize,
                         lineHeightMultiple: settings.value.text.lineHeightMultiple,
@@ -1007,6 +1089,7 @@ private struct EPUBReaderProgressControls: View {
     let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
+    let onTapPosition: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubFraction = 0.0
 
@@ -1021,7 +1104,10 @@ private struct EPUBReaderProgressControls: View {
                 if quick { quickJumpButton(step: 1, palette: palette) }
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
-            positionSummary(position, palette: palette)
+            ReaderScrubberBar.positionReadout(onTapPosition: onTapPosition) {
+                positionSummary(position, palette: palette)
+            }
+            .disabled(!model.canNavigate)
         }
         .padding(.horizontal, ReadingSpacing.item)
         .padding(.vertical, ReadingSpacing.tight)
@@ -1145,8 +1231,8 @@ private struct EPUBReaderProgressControls: View {
         }
         .font(ReadingTypography.label)
         .foregroundStyle(palette.secondary)
-        .frame(maxWidth: .infinity)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: position.spoken))
     }
 
     private func quickJumpButton(step: Int, palette: ReaderPalette) -> some View {
@@ -1434,6 +1520,7 @@ private struct RawMarkdownSourceView: View {
     let text: String?
     let isLoading: Bool
     let error: String?
+    let isSecretVault: Bool
     let palette: ReaderPalette
     let fontSize: Double
     let lineHeightMultiple: Double
@@ -1466,14 +1553,18 @@ private struct RawMarkdownSourceView: View {
                 }
             } else if let text {
                 ScrollView {
-                    Text(verbatim: text)
-                        .font(.system(size: CGFloat(fontSize), design: .monospaced))
-                        .lineSpacing(CGFloat(max(0, (lineHeightMultiple - 1) * fontSize)))
-                        .foregroundStyle(palette.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, ReadingSpacing.gutter)
-                        .padding(.vertical, ReadingSpacing.item)
+                    VStack(alignment: .leading, spacing: ReadingSpacing.item) {
+                        Button("복사", systemImage: "doc.on.doc") {
+                            ReaderClipboard.copy(text, isSensitive: isSecretVault)
+                        }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: ReadingSpacing.minTouchTarget)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        sourceText(text)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ReadingSpacing.gutter)
+                    .padding(.vertical, ReadingSpacing.item)
                 }
             } else if isLoading {
                 ProgressView("원문을 불러오는 중…")
@@ -1484,5 +1575,18 @@ private struct RawMarkdownSourceView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background)
+    }
+
+    @ViewBuilder
+    private func sourceText(_ text: String) -> some View {
+        let source = Text(verbatim: text)
+            .font(.system(size: CGFloat(fontSize), design: .monospaced))
+            .lineSpacing(CGFloat(max(0, (lineHeightMultiple - 1) * fontSize)))
+            .foregroundStyle(palette.text)
+        if isSecretVault {
+            source
+        } else {
+            source.textSelection(.enabled)
+        }
     }
 }

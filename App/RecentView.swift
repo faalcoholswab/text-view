@@ -127,6 +127,13 @@ struct RecentView: View {
                 if let failure = library.status.failure {
                     Text(failure.message)
                         .foregroundStyle(.secondary)
+                    Button {
+                        Task { await library.retryOpen() }
+                    } label: {
+                        Text("서재 다시 열기")
+                            .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
             }
         }

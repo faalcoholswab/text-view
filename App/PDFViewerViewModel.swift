@@ -19,6 +19,27 @@ struct PDFPageRequest: Equatable {
     let turnOrigin: Int?
 }
 
+struct PDFPageSpread: Equatable {
+    let displaysAsBook: Bool
+
+    func anchor(for page: Int) -> Int {
+        let firstPair = displaysAsBook ? 1 : 0
+        return page < firstPair ? page : page - (page - firstPair) % 2
+    }
+
+    func companion(for page: Int, pageCount: Int) -> Int? {
+        let first = anchor(for: page)
+        guard !displaysAsBook || first != 0 else { return nil }
+        let other = page == first ? first + 1 : first
+        return other < pageCount ? other : nil
+    }
+
+    func turnTarget(from page: Int, step: Int) -> Int {
+        let first = anchor(for: page)
+        return step < 0 ? anchor(for: first - 1) : first + (displaysAsBook && first == 0 ? 1 : 2)
+    }
+}
+
 @MainActor
 @Observable
 final class PDFViewerViewModel {
@@ -28,6 +49,7 @@ final class PDFViewerViewModel {
     private(set) var currentPage = 0
     private(set) var pageRequest: PDFPageRequest?
     private(set) var zoomScale: Double?
+    private(set) var turnSpread: PDFPageSpread?
     private(set) var fitResetRevision = 0
     private(set) var outline: [PDFOutlineRow] = []
     private(set) var isLoading = true
@@ -119,6 +141,13 @@ final class PDFViewerViewModel {
         go(to: target)
     }
 
+    func selectJumpHistory(_ index: Int) {
+        guard canNavigate, let target = jumpReturn.takeHistory(at: index, current: currentPage) else { return }
+        go(to: target)
+    }
+
+    func clearJumpHistory() { jumpReturn.clearHistory() }
+
     private func noteJump(to page: Int, minimumDistance: Int = 0) {
         guard canNavigate, abs(page - currentPage) > minimumDistance else { return }
         jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
@@ -129,9 +158,20 @@ final class PDFViewerViewModel {
         go(to: page)
     }
 
-    func turnPage(_ step: Int) {
-        guard canNavigate, (0..<pageCount).contains(currentPage + step) else { return }
-        go(to: currentPage + step, turnOrigin: currentPage)
+    func updateTurnSpread(_ spread: PDFPageSpread?) {
+        if turnSpread != spread { turnSpread = spread }
+    }
+
+    func turnTarget(_ step: Int) -> Int? {
+        guard canNavigate, step != 0 else { return nil }
+        let target = turnSpread?.turnTarget(from: currentPage, step: step) ?? currentPage + step
+        return (0..<pageCount).contains(target) ? target : nil
+    }
+
+    func turnPage(_ step: Int) -> Bool {
+        guard let target = turnTarget(step) else { return false }
+        go(to: target, turnOrigin: currentPage)
+        return true
     }
 
     func jump(toPage page: Int) {

@@ -17000,6 +17000,374 @@
         "ja": {"stringUnit": {"state": "translated", "value": "画面上の操作ボタン"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕控件"}}
       }
+    },
+    "%lld장 · %lld%%": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld장 · %lld%%"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapter %1$lld · %2$lld%%"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "第%1$lld章・%2$lld%%"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %1$lld 章 · %2$lld%%"}}
+      }
+    },
+    "iCloud에 올리는 중": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "iCloud에 올리는 중"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Uploading to iCloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "iCloudにアップロード中"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在上传到 iCloud"}}
+      }
+    },
+    "iCloud에 있음 (내려받지 않음)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "iCloud에 있음 (내려받지 않음)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "In iCloud (Not Downloaded)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "iCloud上（未ダウンロード）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 iCloud 中（未下载）"}}
+      }
+    },
+    "iCloud와 이 기기에 있음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "iCloud와 이 기기에 있음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "In iCloud and on This Device"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "iCloudとこのデバイス"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 iCloud 和此设备上"}}
+      }
+    },
+    "가로 화면에서 두 쪽": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "가로 화면에서 두 쪽"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Two Pages in Landscape"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "横向きで見開き"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "横屏双页"}}
+      }
+    },
+    "강하게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "강하게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Strong"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "強め"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "强"}}
+      }
+    },
+    "기기가 식을 때까지 글자 인식을 쉬어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기기가 식을 때까지 글자 인식을 쉬어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text recognition is paused until the device cools down."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本体が冷えるまで文字認識を一時停止します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备降温前将暂停文字识别。"}}
+      }
+    },
+    "기기가 식을 때까지 새 컷을 찾지 않아요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기기가 식을 때까지 새 컷을 찾지 않아요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Panel detection is paused until the device cools down."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本体が冷えるまでコマ検出を一時停止します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备降温前将暂停分镜检测。"}}
+      }
+    },
+    "기록 지우기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기록 지우기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Clear History"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "履歴を消去"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除历史记录"}}
+      }
+    },
+    "낮음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "낮음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Low"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "低"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "低"}}
+      }
+    },
+    "내려받는 중": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "내려받는 중"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Downloading"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダウンロード中"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在下载"}}
+      }
+    },
+    "높음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "높음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "High"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "高"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "高"}}
+      }
+    },
+    "다음 문단 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 문단 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read Next Paragraph"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次の段落を読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读下一段"}}
+      }
+    },
+    "두 쪽 연속": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 쪽 연속"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Two Pages Continuous"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "見開き連続スクロール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "双页连续"}}
+      }
+    },
+    "두 쪽씩": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 쪽씩"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Two Pages"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "見開きページ送り"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "双页翻页"}}
+      }
+    },
+    "바꿀 텍스트가 너무 길어요 (UTF-16 %lld단위 이하).": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "바꿀 텍스트가 너무 길어요 (UTF-16 %lld단위 이하)."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Replacement text is too long (%lld UTF-16 units max)."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "置換後のテキストが長すぎます（UTF-16 %lld単位以下）。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "替换文本过长（最多 %lld 个 UTF-16 单元）。"}}
+      }
+    },
+    "서재의 책 파일을 확인하는 중…": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "서재의 책 파일을 확인하는 중…"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Checking library book files…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリのブックファイルを確認中…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检查书库图书文件…"}}
+      }
+    },
+    "원본 서식이 줄 간격을 정해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "원본 서식이 줄 간격을 정해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Publisher styling controls line spacing."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "出版元の書式で行間が設定されています。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "行距由出版商样式控制。"}}
+      }
+    },
+    "위 형식과 범위에 맞게 입력해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "위 형식과 범위에 맞게 입력해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter a value matching the format and range above."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "上の形式と範囲に合わせて入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请按上述格式和范围输入。"}}
+      }
+    },
+    "이 기기에만 있음": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 기기에만 있음"}},
+        "en": {"stringUnit": {"state": "translated", "value": "On This Device Only"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このデバイスのみ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅在此设备上"}}
+      }
+    },
+    "이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Go"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "前往"}}
+      }
+    },
+    "이동할 위치": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동할 위치"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Go to Location"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動先"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "前往位置"}}
+      }
+    },
+    "이동할 위치를 입력해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동할 위치를 입력해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter a location to jump to."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動先の位置を入力します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "输入要跳转的位置。"}}
+      }
+    },
+    "이미지 공유": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이미지 공유"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Share Image"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画像を共有"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "分享图片"}}
+      }
+    },
+    "이미지 밝기 낮추기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이미지 밝기 낮추기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Dim Images"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画像を暗くする"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "调暗图片"}}
+      }
+    },
+    "이전 문단 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이전 문단 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read Previous Paragraph"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前の段落を読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读上一段"}}
+      }
+    },
+    "인용구 카드": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "인용구 카드"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Quote Card"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "引用カード"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "引文卡片"}}
+      }
+    },
+    "읽기 진행률: 0%–100% (예: 25%)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 진행률: 0%–100% (예: 25%)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading progress: 0%–100% (e.g. 25%)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書進捗: 0%〜100%（例: 25%）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度：0%–100%（例如 25%）"}}
+      }
+    },
+    "읽기 진행률: 0–100 (예: 25)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 진행률: 0–100 (예: 25)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading progress: 0–100 (e.g. 25)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書進捗: 0〜100（例: 25）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度：0–100（例如 25）"}}
+      }
+    },
+    "읽기 통계를 불러오지 못했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 통계를 불러오지 못했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load reading statistics."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書統計を読み込めませんでした。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载阅读统计。"}}
+      }
+    },
+    "장 번호": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 번호"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapter number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章番号"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节号"}}
+      }
+    },
+    "장 번호 또는 진행률(%)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 번호 또는 진행률(%)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapter number or progress (%)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章番号または進捗（%）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节号或进度（%）"}}
+      }
+    },
+    "장 번호: 1–%lld": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "장 번호: 1–%lld"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapter: 1–%lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "章番号: 1〜%lld"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节：1–%lld"}}
+      }
+    },
+    "전체 설정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전체 설정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "All Settings"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての設定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "全部设置"}}
+      }
+    },
+    "진행률(%)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "진행률(%)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Progress (%)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "進捗（%）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "进度（%）"}}
+      }
+    },
+    "쪽 번호": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページ番号"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码"}}
+      }
+    },
+    "쪽 번호 또는 진행률(%)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호 또는 진행률(%)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page number or progress (%)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページ番号または進捗（%）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码或进度（%）"}}
+      }
+    },
+    "쪽 번호: 1–%lld": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호: 1–%lld"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page: 1–%lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページ: 1〜%lld"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码：1–%lld"}}
+      }
+    },
+    "찾을 텍스트가 너무 길어요 (UTF-16 %lld단위 이하).": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "찾을 텍스트가 너무 길어요 (UTF-16 %lld단위 이하)."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search text is too long (%lld UTF-16 units max)."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索テキストが長すぎます（UTF-16 %lld単位以下）。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查找文本过长（最多 %lld 个 UTF-16 单元）。"}}
+      }
+    },
+    "책 파일 용량을 확인하지 못했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책 파일 용량을 확인하지 못했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t estimate the book file size."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ブックファイルの容量を確認できませんでした。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法估算图书文件大小。"}}
+      }
+    },
+    "카드 이미지를 만들지 못했어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "카드 이미지를 만들지 못했어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t create the quote card image."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "引用カード画像を作成できませんでした。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法生成引文卡片图片。"}}
+      }
+    },
+    "페이지 넘김 모드에서만 사용할 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "페이지 넘김 모드에서만 사용할 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Available only in paged mode."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページ送りモードでのみ使用できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅在翻页模式下可用。"}}
+      }
+    },
+    "한 쪽": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "한 쪽"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Single Page"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1ページ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "单页"}}
+      }
+    },
+    "한 쪽 연속": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "한 쪽 연속"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Single Page Continuous"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1ページ連続スクロール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "单页连续"}}
+      }
+    },
+    "한 쪽씩": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "한 쪽씩"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Single Page"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1ページ送り"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "单页翻页"}}
+      }
+    },
+    "항상 두 쪽": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "항상 두 쪽"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Always Two Pages"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "常に見開き"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "始终双页"}}
+      }
     }
   },
   "version": "1.0"

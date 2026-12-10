@@ -15,11 +15,36 @@ struct SmoothAutoScrollTarget {
         let isInteracting: Bool
     }
 
+    struct Run: Equatable {
+        let id: Int
+        let pointsPerSecond: Double
+    }
+
     let interactionView: @MainActor () -> UIView?
     let snapshot: @MainActor () -> Snapshot?
     let setOffset: @MainActor (CGFloat) -> Void
     var dwells = false
     var observeMaximum: (@MainActor ((@MainActor () -> Void)?) -> Void)?
+    // The page animates a moving run itself; `nil` halts it. Completion arrives through `bridgeRunDidEnd`.
+    var drive: (@MainActor (Run?) -> Void)?
+
+    static func bridge(
+        _ view: UIScrollView, extent: @escaping @MainActor () -> (offset: CGFloat, maximum: CGFloat)?,
+        drive: @escaping @MainActor (Run?) -> Void
+    ) -> Self {
+        var target = Self(
+            interactionView: { [weak view] in view },
+            snapshot: { [weak view] in
+                guard let view, view.window != nil, let extent = extent() else { return nil }
+                return Snapshot(
+                    offset: extent.offset, minimum: 0, maximum: extent.maximum, isInteracting: isInteracting(view)
+                )
+            },
+            setOffset: { _ in }
+        )
+        target.drive = drive
+        return target
+    }
 
     static func scrollView(_ view: UIScrollView) -> Self {
         Self(
@@ -43,8 +68,12 @@ struct SmoothAutoScrollTarget {
         return Snapshot(
             offset: view.contentOffset.y, minimum: minimum,
             maximum: max(minimum, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom),
-            isInteracting: view.isTracking || view.isDragging || view.isDecelerating || view.isZooming
+            isInteracting: isInteracting(view)
         )
+    }
+
+    private static func isInteracting(_ view: UIScrollView) -> Bool {
+        view.isTracking || view.isDragging || view.isDecelerating || view.isZooming
     }
 
     private static func scroll(_ view: UIScrollView, to offset: CGFloat) {
@@ -76,6 +105,8 @@ final class SmoothAutoScrollController {
     @ObservationIgnored private var dwellTask: Task<Void, Never>?
     @ObservationIgnored private var dwellStart: (time: ContinuousClock.Instant, offset: CGFloat)?
     @ObservationIgnored private var dwellGeneration = 0
+    @ObservationIgnored private var runID = 0
+    @ObservationIgnored private var bridgeRun: SmoothAutoScrollTarget.Run?
     private static let dwellRecheck = Duration.milliseconds(250)
 
     @discardableResult
@@ -105,6 +136,7 @@ final class SmoothAutoScrollController {
         self.onEnd = onEnd
         isActive = true
         isPaused = false
+        runID &+= 1
         refreshDriver()
         return true
     }
@@ -114,6 +146,12 @@ final class SmoothAutoScrollController {
         if rescheduled { commitDwell() }
         pointsPerSecond = ViewerSettings.AutoScroll(pointsPerSecond: speed).pointsPerSecond
         if rescheduled { scheduleDwell() }
+        if bridgeRun != nil { updateBridgeRun() }
+    }
+
+    func bridgeRunDidEnd(_ id: Int) {
+        guard isActive, bridgeRun?.id == id else { return }
+        finishAtEnd()
     }
 
     func togglePause() {
@@ -144,6 +182,11 @@ final class SmoothAutoScrollController {
     private func refreshDriver() {
         if isActive, ReaderPowerPolicy.shared.critical { stop(); return }
         guard isActive, !isPaused, !suspended else { removeDriver(); return }
+        if target?.drive != nil {
+            installTouchProbe()
+            updateBridgeRun()
+            return
+        }
         if target?.dwells == true {
             guard !dwelling else { return }
             dwelling = true
@@ -168,7 +211,12 @@ final class SmoothAutoScrollController {
         probe.delaysTouchesBegan = false
         probe.delaysTouchesEnded = false
         probe.onTouchChange = { [weak self] touching in
-            guard let self, dwelling else { return }
+            guard let self else { return }
+            if target?.drive != nil {
+                updateBridgeRun()
+                return
+            }
+            guard dwelling else { return }
             if touching {
                 commitDwell()
                 cancelDwellWait()
@@ -191,6 +239,27 @@ final class SmoothAutoScrollController {
         touchProbe = nil
         frameRateCap = nil
         resetMotion()
+        if bridgeRun != nil {
+            bridgeRun = nil
+            target?.drive?(nil)
+        }
+    }
+
+    private func updateBridgeRun() {
+        guard let target, let drive = target.drive else { return }
+        cancelDwellWait()
+        var next: SmoothAutoScrollTarget.Run?
+        if isActive, !isPaused, !suspended, touchProbe?.isTouching != true {
+            guard let state = target.snapshot() else { stop(); return }
+            if state.isInteracting {
+                wait(Self.dwellRecheck) { $0.updateBridgeRun() }
+            } else {
+                next = SmoothAutoScrollTarget.Run(id: runID, pointsPerSecond: pointsPerSecond)
+            }
+        }
+        guard next != bridgeRun else { return }
+        bridgeRun = next
+        drive(next)
     }
 
     private func resetMotion() {

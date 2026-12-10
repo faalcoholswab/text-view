@@ -122,10 +122,7 @@ struct PDFSearchSheet: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         case .failed:
-            ContentUnavailableView(
-                "본문을 검색하지 못했어요", systemImage: "exclamationmark.magnifyingglass",
-                description: Text("잠시 뒤 다시 시도해 주세요.")
-            )
+            ReaderSearchFailureView { updateQuery(controller.query) }
         }
     }
 }

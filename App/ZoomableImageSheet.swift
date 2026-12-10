@@ -356,15 +356,16 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     @objc private func doubleTapped(_ recognizer: UITapGestureRecognizer) {
+        let animated = !UIAccessibility.isReduceMotionEnabled
         if zoomScale > minimumZoomScale * 1.05 {
-            setZoomScale(minimumZoomScale, animated: true)
+            setZoomScale(minimumZoomScale, animated: animated)
             return
         }
         let scale = min(maximumZoomScale, minimumZoomScale * 2.5)
         let point = recognizer.location(in: imageView)
         let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
         zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height),
-             animated: true)
+             animated: animated)
     }
 }
 

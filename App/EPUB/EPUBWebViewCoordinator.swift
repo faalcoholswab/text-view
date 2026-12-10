@@ -1,3 +1,4 @@
+import ArchiveKit
 import Foundation
 import ReaderCore
 import UIKit
@@ -26,6 +27,9 @@ extension EPUBWebView {
         private var autoScrollLease: UUID?
         private var autoScrollToken: Task<Void, Never>?
         private var autoScrollScriptActive = false
+        private var autoScrollBridged = false
+        private var autoScrollRun: SmoothAutoScrollTarget.Run?
+        private var flowExtent: (token: Int, offset: CGFloat, maximum: CGFloat, horizontal: Bool)?
         private var loaded: Loaded?
         private var style: EPUBReaderStyle
         private var pageTurn: EPUBPageTurn
@@ -87,7 +91,8 @@ extension EPUBWebView {
             }
             configuration.userContentController = contentController
 
-            let webView = WKWebView(frame: .zero, configuration: configuration)
+            let webView = ReaderEPUBWebView(frame: .zero, configuration: configuration)
+            webView.isPrivateDocument = model.selection.book.isSecretVault
             webView.navigationDelegate = self
             webView.uiDelegate = self
             webView.allowsLinkPreview = false
@@ -134,23 +139,57 @@ extension EPUBWebView {
             scrollView.pinchGestureRecognizer?.isEnabled = !disablesWebZoom
         }
 
+        private var pageProgression: EPUBPageProgressionDirection { server.content.pageProgressionDirection }
+
         func syncAutoScroll(in webView: WKWebView, paged: Bool) {
             guard !paged else {
-                autoScrollToken?.cancel()
-                autoScrollToken = nil
-                if let id = autoScrollLease { Task { model.autoScroll.detach(id) } }
-                autoScrollLease = nil
+                releaseAutoScroll()
                 setAutoScrollFlag(false, in: webView)
                 return
             }
+            if autoScrollLease != nil, autoScrollBridged != wantsBridgedAutoScroll { releaseAutoScroll() }
             setAutoScrollFlag(model.autoScroll.isActive, in: webView)
             guard autoScrollLease == nil, autoScrollToken == nil else { return }
             autoScrollToken = Task { @MainActor [weak self, weak webView] in
                 guard let self, let webView, !Task.isCancelled else { return }
                 autoScrollToken = nil
                 guard !style.layout.paged else { return }
-                autoScrollLease = model.autoScroll.attach(.webView(webView))
+                attachAutoScroll(in: webView)
             }
+        }
+
+        // The shown document's own axis decides: a standalone SVG chapter of a vertical book still scrolls along Y.
+        private var wantsBridgedAutoScroll: Bool {
+            if let loaded, let extent = flowExtent, extent.token == loaded.token { return extent.horizontal }
+            return style.layout.verticalWriting
+        }
+
+        private func attachAutoScroll(in webView: WKWebView) {
+            autoScrollBridged = wantsBridgedAutoScroll
+            autoScrollLease = model.autoScroll.attach(autoScrollBridged ? bridgeTarget(webView) : .webView(webView))
+        }
+
+        private func releaseAutoScroll() {
+            autoScrollToken?.cancel()
+            autoScrollToken = nil
+            if let id = autoScrollLease {
+                let oldModel = model
+                Task { oldModel.autoScroll.detach(id) }
+            }
+            autoScrollLease = nil
+        }
+
+        // Continuous vertical-rl overflows along negative X, which UIKit's Y-only driver cannot follow.
+        private func bridgeTarget(_ webView: WKWebView) -> SmoothAutoScrollTarget {
+            .bridge(webView.scrollView, extent: { [weak self] in
+                guard let self, let loaded, loaded.bridgeReady, loaded.token == model.display?.token,
+                      let extent = flowExtent, extent.token == loaded.token, extent.horizontal else { return nil }
+                return (extent.offset, extent.maximum)
+            }, drive: { [weak self] run in
+                guard let self else { return }
+                autoScrollRun = run
+                if let webView = self.webView { sendAutoScroll(in: webView) }
+            })
         }
 
         func isBound(to candidate: EPUBContentServer) -> Bool {
@@ -162,19 +201,15 @@ extension EPUBWebView {
             modelGeneration &+= 1
             stableLoad?.cancel()
             stableLoad = nil
-            autoScrollToken?.cancel()
-            autoScrollToken = nil
-            if let id = autoScrollLease {
-                let oldModel = model
-                Task { oldModel.autoScroll.detach(id) }
-            }
-            autoScrollLease = nil
+            releaseAutoScroll()
             loaded = nil
+            flowExtent = nil
             appliedToken = nil
             renderedAnnotations = nil
             purgedGeneration = nil
             model.positionSampler = nil
             model.pageTurner = nil
+            model.flowSettler = nil
             dropCurl()
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
@@ -186,17 +221,13 @@ extension EPUBWebView {
             modelGeneration &+= 1
             stableLoad?.cancel()
             stableLoad = nil
-            autoScrollToken?.cancel()
-            autoScrollToken = nil
-            if let id = autoScrollLease {
-                let oldModel = model
-                Task { oldModel.autoScroll.detach(id) }
-            }
-            autoScrollLease = nil
+            releaseAutoScroll()
             model.positionSampler = nil
             model.pageTurner = nil
+            model.flowSettler = nil
             model = nextModel
             loaded = nil
+            flowExtent = nil
             appliedToken = nil
             renderedAnnotations = nil
             purgedGeneration = nil
@@ -208,6 +239,7 @@ extension EPUBWebView {
         func installSampler() {
             model.positionSampler = { [weak self] in self?.beginSample() }
             model.pageTurner = { [weak self] step in self?.turnPage(step) ?? false }
+            model.flowSettler = { [weak self] in await self?.awaitFlowSettled() ?? false }
         }
 
         func turnPage(_ step: Int) -> Bool {
@@ -237,10 +269,10 @@ extension EPUBWebView {
         }
 
         func detach(_ webView: WKWebView) {
-            autoScrollToken?.cancel()
-            autoScrollToken = nil
-            if let id = autoScrollLease { Task { model.autoScroll.detach(id) } }
-            autoScrollLease = nil
+            if let loaded, loaded.bridgeReady { setPageAutoScroll(active: false, run: nil, token: loaded.token, in: webView) }
+            autoScrollRun = nil
+            autoScrollScriptActive = false
+            releaseAutoScroll()
             model.webViewWillTearDown(beginSample())
             dropCurl()
             webView.stopLoading()
@@ -263,9 +295,11 @@ extension EPUBWebView {
             if !style.differsOnlyInColors(from: self.style) || pageTurn != self.pageTurn { dropCurl() }
             let pinchChanged = style.pinchFontSizeEnabled != self.style.pinchFontSizeEnabled
                 || style.layout.paged != self.style.layout.paged
+            let flowChanged = style.layout.verticalWriting != self.style.layout.verticalWriting
             self.style = style
             self.pageTurn = pageTurn
             if pinchChanged { configurePinch(in: webView) }
+            if flowChanged { syncAutoScroll(in: webView, paged: style.layout.paged) }
             guard let loaded, loaded.bridgeReady else { return }
             if style.differsOnlyInColors(from: loaded.style), pageTurn == loaded.pageTurn {
                 recolor(webView)
@@ -292,6 +326,7 @@ extension EPUBWebView {
 
         // May run inside a SwiftUI update; defer writes to the model.
         func show(_ display: EPUBDisplayRequest?, in webView: WKWebView) {
+            (webView as? ReaderEPUBWebView)?.isPrivateDocument = model.selection.book.isSecretVault
             guard !invalidated, let display else { return }
             if display.token == appliedToken {
                 syncPageKeys(in: webView)
@@ -359,7 +394,8 @@ extension EPUBWebView {
             let pageKeys = chapterPageKeys
             contentController.addUserScript(WKUserScript(
                 source: EPUBBridgeScript.source(
-                    token: token, style: style, pageTurn: pageTurn, target: display.target, pageKeys: pageKeys,
+                    token: token, style: style, pageTurn: pageTurn, pageProgression: pageProgression,
+                    target: display.target, pageKeys: pageKeys,
                     prePaginated: model.book?.prePaginated.contains(display.chapterIndex) == true
                 ),
                 injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
@@ -428,7 +464,8 @@ extension EPUBWebView {
                 "if (window.__tvApply) { window.__tvApply(css, family, layout, colors); } return null;",
                 arguments: [
                     "css": style.css, "family": style.customFontFamily.map { $0 as Any } ?? NSNull(),
-                    "layout": pageTurn.layoutObject(style), "colors": style.colors.object
+                    "layout": pageTurn.layoutObject(style, pageProgression: pageProgression),
+                    "colors": style.colors.object
                 ],
                 in: nil, in: .defaultClient
             )
@@ -437,11 +474,53 @@ extension EPUBWebView {
         private func setAutoScrollFlag(_ active: Bool, in webView: WKWebView) {
             guard active != autoScrollScriptActive else { return }
             autoScrollScriptActive = active
+            sendAutoScroll(in: webView)
+        }
+
+        private func sendAutoScroll(in webView: WKWebView) {
             guard let loaded, loaded.bridgeReady, loaded.token == model.display?.token else { return }
+            setPageAutoScroll(active: autoScrollScriptActive || autoScrollRun != nil, run: autoScrollRun,
+                              token: loaded.token, in: webView)
+        }
+
+        private func setPageAutoScroll(active: Bool, run: SmoothAutoScrollTarget.Run?, token: Int, in webView: WKWebView) {
+            var arguments: [String: Any] = ["active": active, "token": token, "run": NSNull()]
+            if let run { arguments["run"] = ["id": run.id, "speed": run.pointsPerSecond] as [String: Any] }
             webView.callAsyncJavaScript(
-                "window.__tvSetAutoScroll?.(active); return null;",
-                arguments: ["active": active], in: nil, in: .defaultClient
+                "window.__tvSetAutoScroll?.(active, token, run); return null;", arguments: arguments,
+                in: nil, in: .defaultClient
             )
+        }
+
+        private func noteFlowExtent(_ body: [String: Any], token: Int) {
+            guard let offset = (body["flowOffset"] as? NSNumber)?.doubleValue,
+                  let maximum = (body["flowMax"] as? NSNumber)?.doubleValue, offset.isFinite, maximum.isFinite,
+                  let horizontal = (body["flowHorizontal"] as? NSNumber)?.boolValue else { return }
+            flowExtent = (token, CGFloat(offset), CGFloat(maximum), horizontal)
+            // Re-attached synchronously, before this report starts the next chapter's run.
+            guard autoScrollLease != nil, autoScrollBridged != horizontal, token == loaded?.token,
+                  !style.layout.paged, let webView else { return }
+            autoScrollToken?.cancel()
+            autoScrollToken = nil
+            attachAutoScroll(in: webView)
+        }
+
+        func awaitFlowSettled() async -> Bool {
+            guard let webView, let loaded, loaded.bridgeReady, loaded.token == model.display?.token else { return false }
+            let token = loaded.token
+            let (settled, continuation) = AsyncStream<Bool>.makeStream()
+            webView.callAsyncJavaScript(
+                "return window.__tvFlowSettled ? await window.__tvFlowSettled(token) : null;",
+                arguments: ["token": token], in: nil, in: .defaultClient
+            ) { [weak self] result in
+                if let self, case let .success(value) = result, let body = value as? [String: Any],
+                   token == self.loaded?.token {
+                    noteFlowExtent(body, token: token)
+                    continuation.yield(true)
+                }
+                continuation.finish()
+            }
+            return await settled.first(where: { _ in true }) ?? false
         }
 
         func beginSample() -> Task<EPUBPositionSample?, Never>? {
@@ -543,10 +622,12 @@ extension EPUBWebView {
                 curl(step: step, id: id, token: token, in: webView)
             case "pages":
                 guard token == loaded?.token else { return }
+                noteFlowExtent(body, token: token)
                 reportPages(body, token: token)
             case "position":
                 guard token == loaded?.token, token == model.display?.token,
                       let progress = (body["progress"] as? NSNumber)?.doubleValue, progress.isFinite else { return }
+                noteFlowExtent(body, token: token)
                 let ready = (body["ready"] as? NSNumber)?.boolValue ?? false
                 if ready, var current = loaded, current.token == token {
                     current.bridgeReady = true
@@ -555,14 +636,9 @@ extension EPUBWebView {
                         if current.style != style || current.pageTurn != pageTurn { restyle(webView) }
                         syncPageKeys(in: webView)
                         paintAnnotations(in: webView)
-                        if autoScrollScriptActive {
-                        webView.callAsyncJavaScript(
-                            "window.__tvSetAutoScroll?.(active); return null;",
-                            arguments: ["active": true], in: nil, in: .defaultClient
-                        )
-                        }
+                        if autoScrollScriptActive || autoScrollRun != nil { sendAutoScroll(in: webView) }
                     }
-                    }
+                }
                 let text = String(((body["text"] as? String) ?? "").prefix(200))
                 let missed = (body["missed"] as? NSNumber)?.boolValue ?? false
                 model.didReport(
@@ -570,6 +646,10 @@ extension EPUBWebView {
                     paged: ((body["pageCount"] as? NSNumber)?.intValue ?? 0) > 0
                 )
                 reportPages(body, token: token)
+            case "autoScrollEnd":
+                guard token == loaded?.token, token == model.display?.token, loaded?.bridgeReady == true,
+                      let run = (body["run"] as? NSNumber)?.intValue else { return }
+                model.autoScroll.bridgeRunDidEnd(run)
             case "lastPage":
                 guard token == loaded?.token, loaded?.bridgeReady == true else { return }
                 model.didShowLastPage(token: token)
@@ -622,7 +702,8 @@ extension EPUBWebView {
             }
             model.activateFootnote(
                 href: href, url: url, fragment: fragment, chapter: loaded.chapter, label: String(label.prefix(256)),
-                bodyText: text, isTruncated: truncated, needsCrossChapterLookup: crossChapter
+                bodyText: text, isTruncated: truncated, needsCrossChapterLookup: crossChapter,
+                requiresFootnoteContext: (body["requiresFootnoteContext"] as? Bool) ?? false
             )
         }
 
@@ -633,7 +714,7 @@ extension EPUBWebView {
 
         private func confirmLongPress(_ body: [String: Any]) {
             guard (body["longPress"] as? NSNumber)?.boolValue == true, model.zoom == nil, model.canNavigate else { return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            ReaderHaptics.play(.quickAction, enabled: style.hapticsEnabled)
         }
 
         private func reportPages(_ body: [String: Any], token: Int) {
@@ -648,6 +729,7 @@ extension EPUBWebView {
                 css: currentStyle.css,
                 customFontFamily: currentStyle.customFontFamily,
                 paged: currentStyle.layout.paged,
+                verticalWriting: currentStyle.layout.verticalWriting,
                 horizontalMargin: currentStyle.layout.horizontalMargin,
                 verticalMargin: currentStyle.layout.verticalMargin,
                 renderMode: loaded?.mode ?? model.renderMode,
@@ -661,7 +743,7 @@ extension EPUBWebView {
 
         private func curl(step: Int, id: Int, token: Int, in webView: WKWebView) {
             let page = PageCurlView(
-                capturing: webView, liftsRightEdge: (step > 0) != style.layout.verticalWriting,
+                capturing: webView, liftsRightEdge: (step > 0) != style.layout.pageRTL(pageProgression),
                 paper: appliedBackground ?? webView.backgroundColor ?? .systemBackground
             )
             dropCurl()
@@ -758,6 +840,46 @@ extension EPUBWebView {
             return left.scheme?.lowercased() == right.scheme?.lowercased() && left.host?.lowercased() == right.host?.lowercased()
                 && left.percentEncodedPath == right.percentEncodedPath && left.percentEncodedQuery == right.percentEncodedQuery
         }
+    }
+}
+
+@MainActor
+private final class ReaderEPUBWebView: WKWebView {
+    var isPrivateDocument = false {
+        didSet { if isPrivateDocument != oldValue { syncDrags() } }
+    }
+    private let suppressedDrags = NSHashTable<UIDragInteraction>.weakObjects()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if isPrivateDocument { syncDrags() }
+    }
+
+    private func syncDrags() {
+        ReaderPrivateSelection.syncDrags(in: self, isPrivate: isPrivateDocument, suppressed: suppressedDrags)
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if isPrivateDocument, ReaderPrivateSelection.blocks(action) { return false }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func copy(_ sender: Any?) {
+        guard isPrivateDocument else {
+            super.copy(sender)
+            return
+        }
+        callAsyncJavaScript(
+            "return window.getSelection()?.toString() ?? '';", arguments: [:], in: nil, in: .defaultClient
+        ) { result in
+            guard case let .success(value) = result, let text = value as? String, !text.isEmpty else { return }
+            Task { @MainActor in ReaderClipboard.copy(text, isSensitive: true) }
+        }
+    }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if isPrivateDocument { ReaderPrivateSelection.strip(builder) }
     }
 }
 

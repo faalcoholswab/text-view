@@ -78,7 +78,6 @@ struct TTSControlBar: View {
         .foregroundStyle(palette.text)
         .tint(palette.accent)
         .background { palette.chromeBackground }
-        .readerKeepsScreenAwake(reader.isSpeaking && settings?.value.reader.speechKeepsScreenAwake == true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("읽어 주기 제어")
         .proUpgradeSheet($upgrade)
@@ -119,6 +118,8 @@ struct TTSControlBar: View {
 
     private var playbackButtons: some View {
         HStack(spacing: 2) {
+            control("이전 문단 읽기", icon: "backward.end", action: reader.previousParagraph)
+                .disabled(!reader.isActive || reader.isPreparing)
             control(
                 reader.isPaused ? "계속 읽기" : "일시 정지",
                 icon: reader.isPaused ? "play.fill" : "pause.fill",
@@ -129,6 +130,8 @@ struct TTSControlBar: View {
                     reader.toggle()
                 }
             )
+            control("다음 문단 읽기", icon: "forward.end", action: reader.nextParagraph)
+                .disabled(!reader.isActive || reader.isPreparing)
             control(
                 "읽어 주기 중지",
                 icon: "stop.fill",
@@ -359,12 +362,13 @@ struct TTSControlBar: View {
     private func control(
         _ title: LocalizedStringKey,
         icon: String,
-        value: String?,
-        hint: String,
+        value: String? = nil,
+        hint: String = "",
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
+                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
         }
         .buttonStyle(ReaderHUDIconButtonStyle(palette: palette))
         .foregroundStyle(palette.accent)

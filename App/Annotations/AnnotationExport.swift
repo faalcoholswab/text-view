@@ -11,6 +11,8 @@ struct AnnotationExport: Identifiable, Sendable {
     let bookIDs: Set<UUID>
     var id: URL { directory }
 
+    private static let directoryPrefix = "annotations-"
+
     enum Format: CaseIterable, Identifiable, Sendable {
         case markdown, obsidian, plainText, readwise, json
         var id: Self { self }
@@ -49,7 +51,7 @@ struct AnnotationExport: Identifiable, Sendable {
         let entries = entries.filter { allowedIDs.contains($0.bookID) }
         guard !entries.isEmpty else { throw CocoaError(.fileWriteUnknown) }
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("annotations-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent(directoryPrefix + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         do {
             func write(_ data: Data, name: String) throws -> URL {
@@ -90,6 +92,12 @@ struct AnnotationExport: Identifiable, Sendable {
 
     func removeFiles() {
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    static func removeLeftovers(createdBefore processStart: Date) {
+        FileManager.default.removeTemporaryItems(createdBefore: processStart) {
+            $0.lastPathComponent.hasPrefix(directoryPrefix)
+        }
     }
 
     private static func safeTitle(_ title: String) -> String {

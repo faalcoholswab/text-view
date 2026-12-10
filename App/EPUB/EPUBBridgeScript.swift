@@ -1,3 +1,4 @@
+import ArchiveKit
 import CoreGraphics
 import Foundation
 import ReaderCore
@@ -25,8 +26,8 @@ struct EPUBPageTurn: Equatable {
         spreadMinimumWidth > 0 && size.width > size.height && Double(size.width) >= spreadMinimumWidth
     }
 
-    func layoutObject(_ style: EPUBReaderStyle) -> [String: Any] {
-        style.layout.object.merging([
+    func layoutObject(_ style: EPUBReaderStyle, pageProgression: EPUBPageProgressionDirection) -> [String: Any] {
+        style.layout.object(pageProgression: pageProgression).merging([
             "spreadMinimumWidth": spreadMinimumWidth, "spreadSide": spreadSide, "curl": curl,
             "footnotePopupEnabled": style.footnotePopupEnabled
         ]) { $1 }
@@ -36,13 +37,13 @@ struct EPUBPageTurn: Equatable {
 // Book markup cannot see the app script or handler in `WKContentWorld.defaultClient`.
 enum EPUBBridgeScript {
     static func source(
-        token: Int, style: EPUBReaderStyle, pageTurn: EPUBPageTurn, target: EPUBScrollTarget, pageKeys: [String: Bool],
-        prePaginated: Bool
+        token: Int, style: EPUBReaderStyle, pageTurn: EPUBPageTurn, pageProgression: EPUBPageProgressionDirection,
+        target: EPUBScrollTarget, pageKeys: [String: Bool], prePaginated: Bool
     ) -> String {
         var config: [String: Any] = [
             "token": token, "css": style.css, "target": targetObject(target), "pageKeys": pageKeys,
             "prePaginated": prePaginated,
-            "layout": pageTurn.layoutObject(style), "colors": style.colors.object
+            "layout": pageTurn.layoutObject(style, pageProgression: pageProgression), "colors": style.colors.object
         ]
         config["family"] = style.customFontFamily
         let json = (try? JSONSerialization.data(withJSONObject: config)).flatMap { String(data: $0, encoding: .utf8) }
@@ -204,8 +205,8 @@ enum EPUBBridgeScript {
             event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && event.key !== ' ')) { return; }
         let step;
         switch (event.key) {
-          case 'ArrowLeft': step = layout.verticalWriting ? 1 : -1; break;
-          case 'ArrowRight': step = layout.verticalWriting ? -1 : 1; break;
+          case 'ArrowLeft': step = layout.pageRTL ? 1 : -1; break;
+          case 'ArrowRight': step = layout.pageRTL ? -1 : 1; break;
           case 'ArrowUp': case 'ArrowDown':
             if (!isPaged() || !verticalWriting() || !inlineScrollLimit()) { return; }
             break;
@@ -512,6 +513,14 @@ enum EPUBBridgeScript {
           overrideFlow(element, 'writing-mode', vertical ? 'vertical-rl' : 'horizontal-tb');
           if (vertical) { overrideFlow(element, 'text-orientation', 'mixed'); }
           if (vertical || (isPaged() && bookRTL)) { overrideFlow(element, 'direction', 'ltr'); }
+          // A publisher's own inline page color would otherwise hide the sepia page.
+          if (layout.rootBackground) {
+            // Setting the color drops an inline `background` shorthand written with var(); restoring
+            // runs in order, so the shorthand comes back after the color.
+            const shorthand = [element.style.getPropertyValue('background'), element.style.getPropertyPriority('background')];
+            overrideFlow(element, 'background-color', 'var(--tv-bg)');
+            if (shorthand[0]) { flowOverrides.push([element, 'background', ...shorthand]); }
+          }
         }
         if (vertical) {
           // Normalize prose, not inline typography (ruby, text-combine-upright, etc.) or artwork.
@@ -1397,8 +1406,12 @@ enum EPUBBridgeScript {
       // shows. A standalone SVG chapter in paged mode is one page.
       const pageReport = () => {
         if (!layout.paged) {
-          const readingScreens = Math.ceil(maxScroll() / Math.max(1, scrollSpan())) + 1;
-          return { pageIndex: 0, pageCount: 0, screenColumns: 1, readingScreens };
+          const max = maxScroll();
+          const readingScreens = Math.ceil(max / Math.max(1, scrollSpan())) + 1;
+          return {
+            pageIndex: 0, pageCount: 0, screenColumns: 1, readingScreens,
+            flowOffset: scrollDistance(max), flowMax: max, flowHorizontal: verticalWriting()
+          };
         }
         if (!isPaged()) { return { pageIndex: 0, pageCount: 1, screenColumns: 1 }; }
         return { pageIndex: currentPage * screenColumns, pageCount: columnCount, screenColumns };
@@ -1411,20 +1424,19 @@ enum EPUBBridgeScript {
       // Tells the app once per request when a paged chapter's settled layout shows its last page;
       // checked after every report and whenever a pending layout step finishes.
       let lastPageToken = null;
+      const layoutShowsEnd = (paged) => spreadPaging.showsEnd({
+        loaded: documentLoaded, relayoutDue: !!relayoutFrame || !!imageRelayoutTimer,
+        fontsLoading: !!document.fonts && document.fonts.status === 'loading',
+        get imagesPending() {
+          // A lazy image on a skipped spread may never load.
+          return Array.prototype.some.call(document.images || [], image => !image.complete &&
+            Array.prototype.some.call(image.getClientRects(), rect =>
+              rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 0 && rect.top < window.innerHeight));
+        },
+        paged, screen: currentPage, screens: pageCount });
       function checkLastPage() {
         if (!layout.paged) { return; }
-        const shows = spreadPaging.showsEnd({
-          loaded: documentLoaded, relayoutDue: !!relayoutFrame || !!imageRelayoutTimer,
-          fontsLoading: !!document.fonts && document.fonts.status === 'loading',
-          get imagesPending() {
-            // A lazy image on a skipped spread may never load.
-            return Array.prototype.some.call(document.images || [], image => !image.complete &&
-              Array.prototype.some.call(image.getClientRects(), rect =>
-                rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 0 && rect.top < window.innerHeight));
-          },
-          paged: isPaged(), screen: currentPage, screens: pageCount,
-        });
-        if (!shows) { lastPageToken = null; return; }
+        if (!layoutShowsEnd(isPaged())) { lastPageToken = null; return; }
         if (lastPageToken === token) { return; }
         lastPageToken = token;
         post({ type: 'lastPage', token });
@@ -1653,22 +1665,41 @@ enum EPUBBridgeScript {
       // Long-press zoom: one finger held still on a picture for 450 ms opens it; the touch then
       // neither turns the page nor toggles the controls, and its click is swallowed.
       let longPressTimer = 0;
-      // The released long-press touch, whose own click on the same target is swallowed.
-      let suppressedClick = null;
       const cancelLongPress = () => {
         if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = 0; }
+      };
+      // A handled touch swallows the one click WebKit may still send for it. That click can land on
+      // another node (an SVG child, say), so it is matched by request and point, not by target.
+      const CLICK_SLOP = 12;
+      let suppressedClick = null;
+      const suppressClick = (x, y) => { suppressedClick = { token, x, y, until: Date.now() + 600 }; };
+      const takeSuppressedClick = (event) => {
+        const pending = suppressedClick;
+        suppressedClick = null;
+        return !!pending && pending.token === token && Date.now() < pending.until &&
+          Math.abs(event.clientX - pending.x) <= CLICK_SLOP && Math.abs(event.clientY - pending.y) <= CLICK_SLOP;
       };
 
       // Taps and horizontal swipes turn pages; the middle of the page toggles the reader controls.
       // Links, form controls, and text selection keep their own behavior. Pictures open in the
-      // zoom view as the reader chose: on a long press (default), on a tap in the middle, or never.
+      // zoom view as the reader chose: on a long press (default), on a tap anywhere, or never.
       let touch = null;
-      const interactiveTarget = (node) => {
-        const origin = node?.nodeType === 1 ? node : node?.parentElement;
-        return origin?.closest('a, button, input, textarea, select, label, summary, video, audio, [contenteditable]');
-      };
+      const elementOf = (node) => node?.nodeType === 1 ? node : node?.parentElement || null;
+      const interactiveTarget = (node) =>
+        elementOf(node)?.closest('a, button, input, textarea, select, label, summary, video, audio, [contenteditable]');
+      const primaryClick = (event) => event.isTrusted && event.button === 0 &&
+        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      // What a tap at a release or click point means: the node there, or the event's own target where
+      // the point hits nothing. Either one being a link or control leaves the tap to it.
+      function tapHit(x, y, fallback) {
+        const target = elementOf(fallback);
+        const hit = elementOf(document.elementFromPoint(x, y));
+        return { element: hit || target, interactive: !!(interactiveTarget(hit) || interactiveTarget(target)) };
+      }
+      const tapContent = (hit, x, y) => annotationAt(x, y) ||
+        (zoomMode() === 'tap' && isPicture(hit.element) && openZoom(hit.element, false));
 
-      const hasToken = (value, token) => (value || '').toLowerCase().split(/\s+/).includes(token);
+      const hasToken = (value, token) => (value || '').toLowerCase().split(/[ \t\n\f\r]+/).includes(token);
       const hasEPUBType = (element, token) => hasToken(element.getAttribute('epub:type'), token) ||
         hasToken(element.getAttributeNS(OPS, 'type'), token);
       const hasRole = (element, token) => hasToken(element.getAttribute('role'), token);
@@ -1680,19 +1711,37 @@ enum EPUBBridgeScript {
       const noteContainers = 'p, li, aside, dd';
       const fallbackNoteContainers = 'div, section';
       const noteDefinitions = `a, ${noteContainers}, ${fallbackNoteContainers}`.split(', ')
-        .flatMap(name => [`${name}[id]`, `${name}[name]`]).join(', ');
+        .flatMap(name => [`${name}[id]`, `${name}[name]`]).concat('span[id]').join(', ');
+      // The same tokens as ArchiveKit's EPUBFootnoteExtractor, which reads notes in other files.
+      const noteTypes = ['footnote', 'footnotes', 'endnote', 'endnotes', 'rearnote', 'rearnotes'];
+      const noteRoles = ['doc-footnote', 'doc-endnote', 'doc-rearnote'];
+      const noteClasses = ['footnote', 'footnotes', 'endnote', 'endnotes'];
+      const hasNoteSemantics = (element) => noteTypes.some(type => hasEPUBType(element, type)) ||
+        noteRoles.some(role => hasRole(element, role)) ||
+        noteClasses.some(name => hasToken(element.getAttribute('class'), name));
 
-      function footnoteContainer(target) {
-        if (target.localName?.toLowerCase() !== 'a') { return target; }
+      // Destination evidence for a reference whose ID alone does not say it is a note.
+      function hasNoteContext(target, container) {
+        for (let node = target; node; node = node.parentElement) {
+          if (hasNoteSemantics(node)) { return true; }
+        }
+        return [container, ...container.querySelectorAll('a[href]')].some(link =>
+          link.localName?.toLowerCase() === 'a' && isBacklink(link) &&
+          /[^ \t\n\f\r]/.test(link.getAttribute('href') || ''));
+      }
+
+      // An <a>, or a <span> found by its id, only marks where its note starts: the note is the nearest
+      // p/li/aside/dd, else div/section, unless that also holds another definition.
+      function footnoteContainer(target, fragment) {
+        const name = target.localName?.toLowerCase();
+        if (name !== 'a' && !(name === 'span' && target.getAttribute('id') === fragment)) { return target; }
         const parent = target.parentElement;
-        const narrow = parent?.closest(noteContainers);
-        if (narrow) { return narrow; }
-        const broad = parent?.closest(fallbackNoteContainers);
-        if (!broad) { return target; }
-        for (const candidate of broad.querySelectorAll(noteDefinitions)) {
+        const container = parent?.closest(noteContainers) || parent?.closest(fallbackNoteContainers);
+        if (!container) { return target; }
+        for (const candidate of container.querySelectorAll(noteDefinitions)) {
           if (!candidate.contains(target) && !target.contains(candidate)) { return target; }
         }
-        return broad;
+        return container;
       }
 
       function footnoteText(target) {
@@ -1743,12 +1792,18 @@ enum EPUBBridgeScript {
           /noteref|footnote|endnote|fnref/.test(linkClasses(link));
         const superscript = hash === 0 && (link.closest('sup') || link.querySelector('sup'));
         if (!marked && !superscript && !/^(?:fn|footnote|note|endnote|nt|n)[-_]?[0-9]+$/i.test(fragment)) { return null; }
+        // Books also number ordinary sections `n1`, superscripted or not.
+        const requiresFootnoteContext = !marked && /^n[-_]?[0-9]+$/i.test(fragment);
         const label = cleanFootnoteLine(link.textContent);
         const sameFile = destination.pathname === current.pathname;
-        if (!sameFile) { return { href, label, bodyText: '', isTruncated: false, needsCrossChapterLookup: true }; }
+        if (!sameFile) {
+          return { href, label, bodyText: '', isTruncated: false, needsCrossChapterLookup: true, requiresFootnoteContext };
+        }
         const target = document.getElementById(fragment) || document.getElementsByName(fragment)[0];
         if (!target) { return null; }
-        const text = footnoteText(footnoteContainer(target));
+        const container = footnoteContainer(target, fragment);
+        if (requiresFootnoteContext && !hasNoteContext(target, container)) { return null; }
+        const text = footnoteText(container);
         if (!text) { return null; }
         let bodyText = '';
         let count = 0;
@@ -1761,12 +1816,10 @@ enum EPUBBridgeScript {
       }
 
       function openFootnote(event) {
-        if (layout.footnotePopupEnabled === false || event.defaultPrevented || !event.isTrusted ||
-            event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) { return false; }
+        if (layout.footnotePopupEnabled === false || event.defaultPrevented || !primaryClick(event)) { return false; }
         const handlers = window.webkit?.messageHandlers;
         if (!handlers?.footnoteActivated && !handlers?.linkActivated) { return false; }
-        const origin = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
-        const link = origin?.closest('a[href]');
+        const link = elementOf(event.target)?.closest('a[href]');
         if (!link || hasSelection()) { return false; }
         const payload = footnoteLink(link);
         if (!payload) { return false; }
@@ -1791,8 +1844,7 @@ enum EPUBBridgeScript {
           // A tap that stops a fling only stops it.
           stopsScroll: !layout.paged && Date.now() < flingUntil
         };
-        const node = event.target;
-        const origin = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        const origin = elementOf(event.target);
         if (zoomMode() === 'longPress' && isPicture(origin)) {
           const held = touch;
           longPressTimer = setTimeout(() => {
@@ -1833,73 +1885,49 @@ enum EPUBBridgeScript {
         cancelLongPress();
         const start = touch;
         touch = null;
-        if (start?.inlinePan) {
+        if (!start) { return; }
+        if (start.inlinePan) {
           if (event.cancelable) { event.preventDefault(); }
           return;
         }
-        if (start && start.zoomed) {
+        const point = event.changedTouches[0] || { clientX: start.x, clientY: start.y };
+        const consume = () => {
           if (event.cancelable) { event.preventDefault(); }
-          // WebKit may still synthesize a click on the held picture right after release.
-          suppressedClick = { target: start.target, until: Date.now() + 600 };
-          return;
-        }
-        if (!start || event.touches.length > 0 || event.changedTouches.length !== 1 || hasSelection()) { return; }
-        const point = event.changedTouches[0];
+          suppressClick(point.clientX, point.clientY);
+        };
+        if (start.zoomed) { consume(); return; }
+        if (event.touches.length > 0 || event.changedTouches.length !== 1) { return; }
         const dx = point.clientX - start.x;
         const dy = point.clientY - start.y;
         const elapsed = Date.now() - start.time;
         // A drag that scrolled the text may keep it moving after the finger lifts.
         if (!layout.paged && start.moved && start.scrolled) { flingUntil = Date.now() + 150; }
-        const node = start.target;
-        const origin = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
-        if (interactiveTarget(node)) { return; }
+        if (interactiveTarget(start.target) || hasSelection()) { return; }
         if (layout.paged && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.4 && elapsed < 800) {
           if (event.cancelable) { event.preventDefault(); }
-          turn((dx < 0) !== !!layout.verticalWriting ? 1 : -1);
+          turn((dx < 0) !== !!layout.pageRTL ? 1 : -1);
           return;
         }
-        if (start.moved || start.stopsScroll || Math.abs(dx) >= 12 || Math.abs(dy) >= 12 || elapsed >= 450) { return; }
-        if (annotationAt(point.clientX, point.clientY)) {
-          if (event.cancelable) { event.preventDefault(); }
-          return;
-        }
+        if (start.moved || Math.abs(dx) >= 12 || Math.abs(dy) >= 12 || elapsed >= 450) { return; }
+        const hit = tapHit(point.clientX, point.clientY, start.target);
+        if (hit.interactive) { return; }
+        if (start.stopsScroll || tapContent(hit, point.clientX, point.clientY)) { consume(); return; }
         const zone = zoneAt(point.clientX, point.clientY);
-        if (zone === 0) {
-          // In tap mode the click that follows opens the picture instead.
-          if (zoomMode() === 'tap' && isPicture(origin)) { return; }
-          if (event.cancelable) { event.preventDefault(); }
-          post({ type: 'toggleChrome', token });
-          return;
-        }
-        if (event.cancelable) { event.preventDefault(); }
-        turn(zone);
+        consume();
+        if (zone === 0) { post({ type: 'toggleChrome', token }); } else { turn(zone); }
       }, { capture: true, passive: false });
 
       document.addEventListener('click', (event) => {
-        // The click a long press leaves behind does nothing.
-        const pending = suppressedClick;
-        suppressedClick = null;
-        if (pending && Date.now() < pending.until && event.target && pending.target &&
-            (event.target === pending.target || (pending.target.contains && pending.target.contains(event.target)))) {
+        if (takeSuppressedClick(event) || openFootnote(event)) {
           event.preventDefault();
           event.stopPropagation();
           return;
         }
-        if (openFootnote(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-        if (!hasSelection() && !interactiveTarget(event.target) && annotationAt(event.clientX, event.clientY)) {
-          event.preventDefault();
-          return;
-        }
-        if (zoomMode() !== 'tap') { return; }
-        const origin = event.target;
-        if (openZoom(origin && origin.nodeType === 1 ? origin : null, false)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
+        if (!primaryClick(event)) { return; }
+        const hit = tapHit(event.clientX, event.clientY, event.target);
+        if (hit.interactive || hasSelection() || !tapContent(hit, event.clientX, event.clientY)) { return; }
+        event.preventDefault();
+        event.stopPropagation();
       }, true);
 
       window.__tvColors = (nextColors) => {
@@ -1915,6 +1943,7 @@ enum EPUBBridgeScript {
         const anchor = canKeepViewport() ? (savedAnchor || viewportAnchor()) : null;
         const sameFlow = !!nextLayout && !!nextLayout.paged === !!layout.paged &&
           !!nextLayout.verticalWriting === !!layout.verticalWriting;
+        if (!sameFlow) { stopAutoRun(); }
         // The position the reader moved to, measured in the outgoing layout before it changes.
         if (interacted) { lastProgress = measured(); }
         if (relayoutFrame) { cancelAnimationFrame(relayoutFrame); relayoutFrame = 0; }
@@ -1930,9 +1959,82 @@ enum EPUBBridgeScript {
         restoreAfterLayout(anchor, sameFlow);
         checkFullVisibility();
       };
-      window.__tvSetAutoScroll = (active) => {
+      // Continuous vertical-rl chapters scroll themselves along negative X: the app sends only run
+      // changes, never frames. A run belongs to the request it started in and ends once, after the
+      // chapter's settled end is on screen; a halted run restarts without the elapsed gap.
+      const AUTO_SCROLL_FRAME_MS = 50;
+      let autoRun = null;
+      let cancelFlowSettle = null;
+      function stopFlowSettle() {
+        const cancel = cancelFlowSettle;
+        cancelFlowSettle = null;
+        cancel?.();
+      }
+      function stopAutoRun() {
+        if (autoRun?.frame) { cancelAnimationFrame(autoRun.frame); }
+        autoRun = null;
+        stopFlowSettle();
+      }
+      function autoScrollFrame(run, time) {
+        if (autoRun !== run) { return; }
+        run.frame = 0;
+        if (run.token !== token || isPaged() || !verticalWriting() || !document.body) { stopAutoRun(); return; }
+        const elapsed = run.last === null ? 0 : Math.min(Math.max(0, time - run.last), AUTO_SCROLL_FRAME_MS);
+        run.last = time;
+        const max = maxScroll();
+        const offset = scrollDistance(max);
+        if (run.position === null || Math.abs(run.position - offset) >= 1) { run.position = offset; }
+        run.position = Math.min(max, run.position + elapsed / 1000 * run.speed);
+        if (max - run.position > 0.5) {
+          moveAlongFlow(run.position, false);
+        } else {
+          run.position = max;
+          if (offset !== max) { moveAlongFlow(max, false); }
+          if (max - scrollDistance(max) <= 0.5 && layoutShowsEnd(false)) {
+            autoRun = null;
+            if (timer) { clearTimeout(timer); timer = 0; }
+            report(false);
+            post({ type: 'autoScrollEnd', token, run: run.id });
+            return;
+          }
+        }
+        run.frame = requestAnimationFrame((next) => autoScrollFrame(run, next));
+      }
+      window.__tvSetAutoScroll = (active, displayToken, run) => {
+        if (displayToken !== token) { return; }
         window.__tvAutoScroll = !!active;
+        if (!active || !run) { stopAutoRun(); return; }
+        const speed = Math.max(0, Number(run.speed) || 0);
+        if (autoRun && autoRun.id === run.id) { autoRun.speed = speed; return; }
+        stopAutoRun();
+        const started = { id: run.id, token, speed, last: null, position: null, frame: 0 };
+        autoRun = started;
+        started.frame = requestAnimationFrame((time) => autoScrollFrame(started, time));
       };
+      // The scrolling chapter's extent once its document, fonts, visible images and relayouts have
+      // settled; null once another request or paged layout replaces it.
+      window.__tvFlowSettled = (displayToken) => new Promise((resolve) => {
+        stopFlowSettle();
+        let frame = 0;
+        let done = false;
+        const finish = (value) => {
+          if (done) { return; }
+          done = true;
+          if (frame) { cancelAnimationFrame(frame); frame = 0; }
+          if (cancelFlowSettle === cancel) { cancelFlowSettle = null; }
+          resolve(value);
+        };
+        const cancel = () => finish(null);
+        cancelFlowSettle = cancel;
+        const check = () => {
+          frame = 0;
+          if (done) { return; }
+          if (displayToken !== token || layout.paged) { finish(null); return; }
+          if (layoutShowsEnd(false)) { finish(pageReport()); return; }
+          frame = requestAnimationFrame(check);
+        };
+        check();
+      });
       window.__tvTurn = (step) => { turn(step < 0 ? -1 : 1); };
       window.__tvSpeechDidStart = () => { speechInput = inputSerial; };
       window.__tvCanFollowSpeech = (displayToken) => displayToken === token && !manualMovePending && !manualMoveSettling;
@@ -1991,6 +2093,7 @@ enum EPUBBridgeScript {
         flingUntil = 0;
         cancelLongPress();
         touch = null;
+        stopAutoRun();
         token = nextToken;
         window.getSelection()?.removeAllRanges();
         searchSelection = null;

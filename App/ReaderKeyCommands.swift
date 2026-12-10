@@ -12,6 +12,105 @@ extension View {
             enabled: enabled, focusRevision: focusRevision, direction: direction, turn: turn
         ))
     }
+
+    @MainActor
+    func readerKeyboardShortcuts(_ shortcuts: ReaderKeyboardShortcuts) -> some View {
+        ReaderShortcutHost(content: self, shortcuts: shortcuts)
+            .ignoresSafeArea()
+    }
+}
+
+@MainActor
+struct ReaderKeyboardShortcuts {
+    var openSearch: (() -> Void)? = nil
+    var toggleBookmark: (() -> Void)? = nil
+    var openNavigation: (() -> Void)? = nil
+    var increaseFont: (() -> Void)? = nil
+    var decreaseFont: (() -> Void)? = nil
+    var resetFont: (() -> Void)? = nil
+    var dismissOverlay: (() -> Void)? = nil
+
+    private typealias Binding = (
+        input: String, modifiers: UIKeyModifierFlags, handler: KeyPath<ReaderKeyboardShortcuts, (() -> Void)?>
+    )
+
+    private static let bindings: [Binding] = [
+        ("f", .command, \.openSearch), ("b", .command, \.toggleBookmark), ("l", .command, \.openNavigation),
+        ("=", .command, \.increaseFont), ("+", [.command, .shift], \.increaseFont),
+        ("-", .command, \.decreaseFont), ("0", .command, \.resetFont),
+        (UIKeyCommand.inputEscape, [], \.dismissOverlay)
+    ]
+
+    func commands(action: Selector, textInputActive: Bool) -> [UIKeyCommand] {
+        Self.bindings.compactMap { binding in
+            guard self[keyPath: binding.handler] != nil,
+                  !textInputActive || binding.input == UIKeyCommand.inputEscape else { return nil }
+            let command = UIKeyCommand(input: binding.input, modifierFlags: binding.modifiers, action: action)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    func handler(for command: UIKeyCommand) -> (() -> Void)? {
+        guard let binding = Self.bindings.first(where: {
+            $0.input == command.input && $0.modifiers == command.modifierFlags
+        }) else { return nil }
+        return self[keyPath: binding.handler]
+    }
+}
+
+@MainActor
+private struct ReaderShortcutHost<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+    let shortcuts: ReaderKeyboardShortcuts
+    @Environment(\.scenePhase) private var scenePhase
+
+    func makeUIViewController(context: Context) -> ReaderShortcutController {
+        let controller = ReaderShortcutController(rootView: AnyView(content.environment(\.self, context.environment)))
+        controller.view.backgroundColor = .clear
+        controller.shortcuts = scenePhase == .active ? shortcuts : .init()
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ReaderShortcutController, context: Context) {
+        controller.rootView = AnyView(content.environment(\.self, context.environment))
+        controller.shortcuts = scenePhase == .active ? shortcuts : .init()
+    }
+}
+
+@MainActor
+private final class ReaderShortcutController: UIHostingController<AnyView> {
+    var shortcuts = ReaderKeyboardShortcuts() {
+        didSet { setNeedsUpdateOfKeyCommands() }
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        shortcuts.commands(action: #selector(performReaderShortcut(_:)), textInputActive: textInputActive)
+            + (super.keyCommands ?? [])
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        guard action == #selector(performReaderShortcut(_:)) else {
+            return super.canPerformAction(action, withSender: sender)
+        }
+        guard let command = sender as? UIKeyCommand else { return false }
+        return handler(for: command) != nil
+    }
+
+    @objc private func performReaderShortcut(_ command: UIKeyCommand) {
+        guard let handler = handler(for: command) else { return }
+        handler()
+        ReadingInteractionObserver.noteKeyboardInteraction(in: viewIfLoaded?.window)
+    }
+
+    private func handler(for command: UIKeyCommand) -> (() -> Void)? {
+        guard command.input == UIKeyCommand.inputEscape || !textInputActive else { return nil }
+        return shortcuts.handler(for: command)
+    }
+
+    private var textInputActive: Bool {
+        viewIfLoaded?.window?.readerFirstResponder?.isReaderTextInput == true
+    }
 }
 
 @MainActor
@@ -41,7 +140,7 @@ struct ReaderNativePageKeys {
 
     func ownsInput(in view: UIView) -> Bool {
         guard enabled(), let responder = view.readerFirstResponder,
-              !(responder is UITextField), !(responder is UITextView), !(responder is UIKeyInput) else { return false }
+              !responder.isReaderTextInput, !(responder is UIKeyInput) else { return false }
         focusOwner.view = view
         return true
     }
@@ -79,6 +178,12 @@ struct ReaderNativePageKeys {
 }
 
 private extension UIView {
+    var isReaderTextInput: Bool {
+        if self is UITextField || self is UISearchBar { return true }
+        if let textView = self as? UITextView, textView.isEditable { return true }
+        return superview?.isReaderTextInput ?? false
+    }
+
     var readerFirstResponder: UIView? {
         for child in subviews {
             if let responder = child.readerFirstResponder { return responder }

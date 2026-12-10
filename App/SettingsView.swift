@@ -73,7 +73,7 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel(
                     "만화", systemImage: "book.pages",
-                    value: "\(value.comic.readingDirection.koreanName) · \(value.comic.fitMode.koreanName)"
+                    value: "\(value.comic.readingDirection.localizedName) · \(value.comic.fitMode.localizedName)"
                 )
             }
             NavigationLink {
@@ -83,7 +83,7 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel(
                     "PDF", systemImage: "doc.richtext",
-                    value: "\(value.pdf.displayMode.koreanName) · \(value.pdf.fitMode.koreanName)"
+                    value: "\(value.pdf.displayMode.localizedName) · \(value.pdf.fitMode.localizedName)"
                 )
             }
         }
@@ -106,7 +106,7 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel(
                     "넘김과 탭 영역", systemImage: "hand.tap",
-                    value: "\(mode) · \(reader.pageTransition.koreanName) · \(reader.tapZoneLayout.koreanName)"
+                    value: "\(mode) · \(reader.pageTransition.localizedName) · \(reader.tapZoneLayout.localizedName)"
                 )
             }
             NavigationLink {
@@ -288,14 +288,14 @@ struct SettingsView: View {
     private func themeSummary(_ value: ViewerSettings) -> String {
         let slot: ReaderThemeSlot = value.showsDarkChoice(systemIsDark: SystemAppearance.shared.isDark) ? .dark : .light
         return value.userPresets.first { $0.applies(to: slot, in: value) && $0.matches(value) }?.name
-            ?? value[keyPath: slot.theme].koreanName
+            ?? value[keyPath: slot.theme].localizedName
     }
 
     private func typographySummary(_ text: ViewerSettings.Text) -> String {
         let size = text.fontSize.formatted(.number.precision(.fractionLength(0...1)))
         let lineHeight = text.lineHeightMultiple.formatted(.number.precision(.fractionLength(1)))
         let margin = text.horizontalMargin.formatted(.number.precision(.fractionLength(0...1)))
-        return String(localized: "\(size)pt · 줄 \(lineHeight)배 · 여백 \(margin)pt · \(text.alignment.koreanName)")
+        return String(localized: "\(size)pt · 줄 \(lineHeight)배 · 여백 \(margin)pt · \(text.alignment.localizedName)")
     }
 }
 
@@ -429,6 +429,12 @@ struct LibraryBackupSettingsView: View {
     private struct EstimateKey: Equatable {
         let version: Int
         let includeVault: Bool
+        let canWrite: Bool
+        let retry: Int
+    }
+
+    private enum EstimateState {
+        case idle, loading, loaded(UInt64), failed
     }
 
     let library: LibrarySession
@@ -441,7 +447,8 @@ struct LibraryBackupSettingsView: View {
     @State private var includeVault = false
     @State private var showVaultUnlock = false
     @State private var showLockSettings = false
-    @State private var estimate: UInt64?
+    @State private var estimate: (key: EstimateKey, state: EstimateState)?
+    @State private var estimateRetry = 0
     @State private var showExport = false
     @State private var jsonExportIncludesVault = false
     @State private var archiveExport: ArchiveExport?
@@ -469,6 +476,16 @@ struct LibraryBackupSettingsView: View {
         includeVault && library.isVaultUnlocked
     }
 
+    private var estimateKey: EstimateKey {
+        EstimateKey(version: library.catalogVersion, includeVault: effectiveIncludeVault,
+                    canWrite: library.canWrite, retry: estimateRetry)
+    }
+
+    private var estimateState: EstimateState {
+        guard let estimate, estimate.key == estimateKey else { return .idle }
+        return estimate.state
+    }
+
     private var unavailable: Bool {
         work != nil || restorePicker.isActive || archiveExport != nil
             || !library.canWrite || library.backupPublicationRecoveryPending
@@ -483,6 +500,7 @@ struct LibraryBackupSettingsView: View {
     }
 
     var body: some View {
+        let key = estimateKey
         Form {
             if library.backupPublicationRecoveryPending { recoveryBanner }
             if library.backupPreferencesPending { preferencesBanner }
@@ -496,9 +514,8 @@ struct LibraryBackupSettingsView: View {
         .task {
             await remoteServers.loadIfNeeded()
         }
-        .task(id: EstimateKey(version: library.catalogVersion, includeVault: effectiveIncludeVault)) {
-            guard library.canWrite, let store = try? await library.store() else { return }
-            estimate = try? await store.fullBackupEstimatedBytes(includeVault: effectiveIncludeVault)
+        .task(id: key) {
+            await loadEstimate(for: key)
         }
         .onChange(of: library.isVaultUnlocked) { _, unlocked in
             guard !unlocked else { return }
@@ -612,6 +629,15 @@ struct LibraryBackupSettingsView: View {
                 Text(estimateText)
                     .font(ReadingTypography.label)
                     .foregroundStyle(ReadingColor.text)
+                if case .failed = estimateState {
+                    Button {
+                        estimateRetry += 1
+                    } label: {
+                        Text("다시 시도")
+                            .frame(minHeight: ReadingSpacing.minTouchTarget)
+                    }
+                    .disabled(!library.canWrite)
+                }
                 detail(String(localized: "기록과 책 파일을 함께 저장해요. 열 수 없는 파일은 건너뛰고 기록만 남겨요."))
             }
             Toggle(isOn: Binding(
@@ -784,9 +810,26 @@ struct LibraryBackupSettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func loadEstimate(for key: EstimateKey) async {
+        guard key == estimateKey, !Task.isCancelled else { return }
+        estimate = (key, .loading)
+        do {
+            let store = try await library.store()
+            let bytes = try await store.fullBackupEstimatedBytes(includeVault: key.includeVault)
+            guard key == estimateKey, !Task.isCancelled else { return }
+            estimate = (key, .loaded(bytes))
+        } catch {
+            guard key == estimateKey, !Task.isCancelled else { return }
+            estimate = (key, .failed)
+        }
+    }
+
     private var estimateText: String {
-        if let estimate { return String(localized: "예상 용량: 약 \(Self.bytes(estimate)) (압축 전 책 파일 기준)") }
-        return String(localized: "책 파일 용량을 확인하는 중이에요.")
+        switch estimateState {
+        case .idle, .loading: return String(localized: "책 파일 용량을 확인하는 중이에요.")
+        case .loaded(let bytes): return String(localized: "예상 용량: 약 \(Self.bytes(bytes)) (압축 전 책 파일 기준)")
+        case .failed: return String(localized: "책 파일 용량을 확인하지 못했어요.")
+        }
     }
 
     private var filesArchiveConfirmationText: String {

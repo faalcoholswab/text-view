@@ -6,6 +6,7 @@ import TextEngine
 @MainActor
 struct TextReaderProgressControls: View {
     let model: TextViewerViewModel
+    var exactPageIndex: TextPaginationIndex? = nil
     let quickJumps: Bool
     let bookmarks: [Bookmark]
     let palette: ReaderPalette
@@ -13,6 +14,7 @@ struct TextReaderProgressControls: View {
     let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
+    var onTapPosition: (() -> Void)? = nil
     @State private var scrubPosition = 0.0
 
     var body: some View {
@@ -31,7 +33,7 @@ struct TextReaderProgressControls: View {
                             }
                         }
                     ),
-                    chapterStarts: chapters.map { Double($0.byteOffset) / Double(max(model.fileSize, 1)) },
+                    chapterStarts: chapters.map { chapterPosition(at: $0.byteOffset) },
                     accentColor: palette.accent,
                     trackColor: palette.chromeBorder,
                     hapticsEnabled: hapticsEnabled,
@@ -50,12 +52,13 @@ struct TextReaderProgressControls: View {
                 .disabled(!model.canNavigate)
                 if quickJumps { bookmarkJump(1) }
             }
-            Text(verbatim: line)
-                .font(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(palette.secondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
+            ReaderScrubberBar.positionReadout(onTapPosition: onTapPosition, hidesStaticLabel: true) {
+                Text(verbatim: line)
+                    .font(.footnote.monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.secondary)
+            .disabled(!model.canNavigate)
         }
         .padding(.horizontal, ReadingSpacing.gutter)
         .padding(.vertical, ReadingSpacing.tight)
@@ -63,7 +66,18 @@ struct TextReaderProgressControls: View {
 
     private var currentPosition: Double {
         guard let page = model.pagePosition, page.isExact, page.count > 0 else { return model.fraction }
-        return Double(page.index) / Double(max(1, page.count - 1))
+        return pageFraction(index: page.index, count: page.count)
+    }
+
+    private func chapterPosition(at offset: UInt64) -> Double {
+        if let exactPageIndex, let page = exactPageIndex.pageIndex(forByteOffset: offset) {
+            return pageFraction(index: page, count: exactPageIndex.pageCount)
+        }
+        return Double(offset) / Double(max(model.fileSize, 1))
+    }
+
+    private func pageFraction(index: Int, count: Int) -> Double {
+        Double(index) / Double(max(1, count - 1))
     }
 
     private var currentLabel: String {

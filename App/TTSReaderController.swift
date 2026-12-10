@@ -118,6 +118,7 @@ final class TTSReaderController {
     @ObservationIgnored private var appliedOptions: SynthesisOptions?
     @ObservationIgnored private var bookTitle = ""
     @ObservationIgnored private var sectionTitle = ""
+    @ObservationIgnored private var isPrivate = false
     @ObservationIgnored private var bookLanguage: String?
     @ObservationIgnored private var playbackID = UUID()
     @ObservationIgnored private var registrations: PlaybackRegistrations?
@@ -235,6 +236,7 @@ final class TTSReaderController {
     func useSettings(_ settings: ViewerSettingsStore) { self.settings = settings }
 
     func useBook(_ book: Book, library: LibrarySession) {
+        if !isActive { isPrivate = book.isSecretVault }
         guard !isActive, bookID != book.id else { self.library = library; return }
         self.library = library
         bookID = book.id
@@ -262,7 +264,7 @@ final class TTSReaderController {
     }
 
     func start(
-        title: String, language: String? = nil, onPosition: PositionHandler? = nil,
+        title: String, isPrivate: Bool? = nil, language: String? = nil, onPosition: PositionHandler? = nil,
         previousSegment: SegmentProvider? = nil,
         provider: @escaping SegmentProvider,
         onError: @escaping (String) -> Void
@@ -286,6 +288,7 @@ final class TTSReaderController {
             return
         }
         self.bookTitle = title
+        if let isPrivate { self.isPrivate = isPrivate }
         self.bookLanguage = language
         self.provider = provider
         previousSegmentProvider = previousSegment
@@ -895,14 +898,21 @@ final class TTSReaderController {
 
     private func updateNowPlaying() {
         guard isActive else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: sectionTitle.isEmpty ? bookTitle : sectionTitle,
-            MPMediaItemPropertyAlbumTitle: bookTitle,
+        var info: [String: Any] = [
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: paragraphIndex,
             MPNowPlayingInfoPropertyPlaybackQueueCount: paragraphStarts.count,
             MPNowPlayingInfoPropertyPlaybackRate: isSpeaking ? rate : 0.0
         ]
+        let metadata = NowPlayingMetadata.make(
+            bookTitle: bookTitle, sectionTitle: sectionTitle,
+            privateTitle: String(localized: "비공개 책"), isPrivate: isPrivate
+        )
+        info[MPMediaItemPropertyTitle] = metadata.title
+        if let albumTitle = metadata.albumTitle {
+            info[MPMediaItemPropertyAlbumTitle] = albumTitle
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     nonisolated static func languageCode(_ language: String) -> String {

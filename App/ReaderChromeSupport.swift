@@ -172,6 +172,7 @@ private struct ReaderChromeModifier: ViewModifier {
 @MainActor
 private struct ReaderKeepAwakeModifier: ViewModifier {
     let enabled: Bool
+    let duringSpeech: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
@@ -181,6 +182,7 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
     private struct WakeRequest: Equatable {
         let policy: ReaderRemoteLifetimePolicy
         let localKeepAwake: Bool
+        let duringSpeech: Bool
         let interactionRevision: UInt
         let remoteActivityRevision: UInt
     }
@@ -194,6 +196,7 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
         let request = WakeRequest(
             policy: policy,
             localKeepAwake: enabled,
+            duringSpeech: duringSpeech,
             interactionRevision: policy.canKeepReaderAwake && enabled ? readingStats?.wakeInteractionRevision ?? 0 : 0,
             remoteActivityRevision: policy.canKeepReaderAwake && policy.keepsHostAlive
                 ? ReaderRemoteHost.shared.wakeActivityRevision : 0
@@ -207,6 +210,10 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
         let start = ProcessInfo.processInfo.systemUptime
         while !Task.isCancelled {
             let policy = lifetimePolicy
+            if policy.canKeepReaderAwake && duringSpeech {
+                update(true)
+                return
+            }
             let remaining = policy.wakeRemaining(
                 localKeepAwake: enabled, lastInteraction: readingStats?.lastInteractionUptime ?? start,
                 lastRemoteStatus: policy.keepsHostAlive ? ReaderRemoteHost.shared.lastRemoteStatusUptime : nil,
@@ -630,8 +637,8 @@ extension View {
     }
 
     @MainActor
-    func readerKeepsScreenAwake(_ enabled: Bool) -> some View {
-        modifier(ReaderKeepAwakeModifier(enabled: enabled))
+    func readerKeepsScreenAwake(_ enabled: Bool, duringSpeech: Bool = false) -> some View {
+        modifier(ReaderKeepAwakeModifier(enabled: enabled, duringSpeech: duringSpeech))
     }
 
     @MainActor
@@ -663,9 +670,30 @@ extension View {
 struct ReaderJumpReturnButton: View {
     let direction: ReaderJumpDirection
     let palette: ReaderPalette
+    var historyLabels: [String] = []
+    var onSelectHistory: ((Int) -> Void)? = nil
+    var onClearHistory: (() -> Void)? = nil
     let action: () -> Void
 
     var body: some View {
+        if !historyLabels.isEmpty, let onSelectHistory {
+            pill.contextMenu {
+                ForEach(historyLabels.indices, id: \.self) { index in
+                    Button { onSelectHistory(index) } label: { Text(verbatim: historyLabels[index]) }
+                }
+                if let onClearHistory {
+                    Button(role: .destructive, action: onClearHistory) {
+                        Label("기록 지우기", systemImage: "trash")
+                    }
+                }
+            }
+        } else {
+            pill
+        }
+    }
+
+    @ViewBuilder
+    private var pill: some View {
         let back = direction == .back
         let title: LocalizedStringKey = back ? "원래 자리로" : "이동한 곳으로"
         let hint: LocalizedStringKey = back ? "이동하기 전에 읽던 곳으로 돌아가요." : "돌아가기 전에 보던 곳으로 다시 가요."
@@ -688,13 +716,18 @@ struct ReaderJumpReturnButton: View {
 extension View {
     @MainActor
     func readerJumpReturn(
-        _ direction: ReaderJumpDirection?, enabled: Bool, palette: ReaderPalette, action: @escaping () -> Void
+        _ direction: ReaderJumpDirection?, enabled: Bool, palette: ReaderPalette,
+        historyLabels: [String] = [], onSelectHistory: ((Int) -> Void)? = nil,
+        onClearHistory: (() -> Void)? = nil, action: @escaping () -> Void
     ) -> some View {
         overlay(alignment: .topLeading) {
             // SwiftUI ignores an alignment guide set inside `if` (FB13676056), so the stack carries it.
             ZStack {
                 if enabled, let direction {
-                    ReaderJumpReturnButton(direction: direction, palette: palette, action: action)
+                    ReaderJumpReturnButton(
+                        direction: direction, palette: palette, historyLabels: historyLabels,
+                        onSelectHistory: onSelectHistory, onClearHistory: onClearHistory, action: action
+                    )
                         .transition(.opacity)
                 }
             }

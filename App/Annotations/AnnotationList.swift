@@ -17,6 +17,7 @@ struct AnnotationList: View {
     @State private var quickFilter: QuickFilter = .all
     @StateObject private var toast = ReaderToastController()
     @State private var edit: AnnotationDraft?
+    @State private var quoteCard: BookAnnotation?
     @State private var export: AnnotationExport?
     @State private var exportDirectory: URL?
     @State private var exportTask: Task<Void, Never>?
@@ -82,6 +83,13 @@ struct AnnotationList: View {
                     AnnotationEditor(draft: draft, bookID: entry.bookID, scope: scope, library: library)
                 }
             }
+            .sheet(item: $quoteCard) { entry in
+                if quoteCardBook(for: entry) != nil {
+                    QuoteCardShareSheet(scope: scope, excerpt: entry.selectedText) {
+                        quoteCardBook(for: entry)
+                    }
+                }
+            }
             .sheet(item: $export, onDismiss: cleanExport) { item in
                 if canSeeScope, item.bookIDs.isSubset(of: visibleIDs) {
                     AnnotationShareSheet(export: item) { export = nil }
@@ -94,7 +102,11 @@ struct AnnotationList: View {
             }
             .onChange(of: visibleIDs) { _, ids in
                 if let entry = edit?.existing, !ids.contains(entry.bookID) { edit = nil }
+                if let quoteCard, !ids.contains(quoteCard.bookID) { self.quoteCard = nil }
                 if let export, !export.bookIDs.isSubset(of: ids) { cancelExport() }
+            }
+            .onChange(of: scope) { _, scope in
+                if scope != .library { quoteCard = nil }
             }
             .onDisappear {
                 exportTask?.cancel()
@@ -188,6 +200,19 @@ struct AnnotationList: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("인용구 복사")
+
+                    if scope == .library, entry.kind == .highlight {
+                        Button {
+                            guard quoteCardBook(for: entry) != nil else { return }
+                            quoteCard = entry
+                        } label: {
+                            Image(systemName: "text.quote")
+                                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("인용구 카드")
+                    }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button { edit = AnnotationDraft(entry) } label: {
@@ -205,6 +230,11 @@ struct AnnotationList: View {
             }
             .listStyle(.plain)
         }
+    }
+
+    private func quoteCardBook(for entry: BookAnnotation) -> Book? {
+        guard scope == .library, entry.kind == .highlight else { return nil }
+        return books.first { $0.id == entry.bookID }
     }
 
     private func copy(_ entry: BookAnnotation) {

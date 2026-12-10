@@ -1,13 +1,18 @@
 import CoreGraphics
 import DesignSystem
 import Foundation
+import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
 
 @MainActor
 struct ReaderQuickSettingsSheet: View {
-    enum Mode { case text, epub }
+    enum Mode: Equatable {
+        case text, epub, pdf, comic
+
+        var showsTypography: Bool { self == .text || self == .epub }
+    }
 
     @Binding var settings: ViewerSettings
     let mode: Mode
@@ -15,9 +20,12 @@ struct ReaderQuickSettingsSheet: View {
     let onOpenReplacementRules: (() -> Void)?
     let onInteraction: (() -> Void)?
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var brightness = 0.0
     @State private var screen: UIScreen?
+    @State private var upgrade: ProFeature?
 
     init(
         settings: Binding<ViewerSettings>, mode: Mode, onOpenAllSettings: @escaping () -> Void,
@@ -33,16 +41,35 @@ struct ReaderQuickSettingsSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ReadingSpacing.gutter) {
-                Text("빠른 설정")
-                    .font(ReadingTypography.heading)
-                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    Text("빠른 설정")
+                        .font(ReadingTypography.heading)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: ReadingSpacing.minTouchTarget, height: ReadingSpacing.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("닫기")
+                    .keyboardShortcut(.cancelAction)
+                }
+                if !mode.showsTypography {
+                    formatControls
+                    Divider()
+                }
                 themeControls
                 Divider()
                 comfortControls
-                Divider()
-                typographyControls
-                Divider()
-                formatControls
+                if mode.showsTypography {
+                    Divider()
+                    typographyControls
+                    Divider()
+                    formatControls
+                }
             }
             .frame(maxWidth: 560)
             .padding(ReadingSpacing.gutter)
@@ -53,7 +80,7 @@ struct ReaderQuickSettingsSheet: View {
                 onInteraction?()
                 onOpenAllSettings()
             } label: {
-                Text("모든 설정 보기")
+                Text(mode.showsTypography ? LocalizedStringKey("모든 설정 보기") : "전체 설정")
                     .frame(maxWidth: 560, minHeight: ReadingSpacing.minTouchTarget)
             }
             .buttonStyle(.borderedProminent)
@@ -64,6 +91,7 @@ struct ReaderQuickSettingsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .proUpgradeSheet($upgrade)
         .onAppear {
             screen = ReaderScreenBrightness.activeScreen
             if let screen { brightness = Double(screen.brightness) }
@@ -99,8 +127,10 @@ struct ReaderQuickSettingsSheet: View {
                          range: ViewerSettings.Comfort.warmthIntensityRange)
             metricSlider("추가 어둡게", value: tracking($settings.comfort.extraDimOpacity),
                          range: ViewerSettings.Comfort.extraDimOpacityRange)
-            Toggle("읽기 가이드", isOn: tracking($settings.reader.readingGuideEnabled))
-                .frame(minHeight: ReadingSpacing.minTouchTarget)
+            if mode.showsTypography {
+                Toggle("읽기 가이드", isOn: tracking($settings.reader.readingGuideEnabled))
+                    .frame(minHeight: ReadingSpacing.minTouchTarget)
+            }
         }
     }
 
@@ -119,6 +149,10 @@ struct ReaderQuickSettingsSheet: View {
         }
     }
 
+    private var publisherControlsLineSpacing: Bool {
+        mode == .epub && settings.epubRenderMode == .richWithImages && settings.epubPreferences.respectPublisherStyle
+    }
+
     private var typographyControls: some View {
         VStack(alignment: .leading, spacing: ReadingSpacing.item) {
             heading("글자 크기")
@@ -132,6 +166,13 @@ struct ReaderQuickSettingsSheet: View {
                 fontStep("A+", accessibilityLabel: "글자 크기 늘리기", amount: 1)
             }
             presetPicker("줄 간격", value: $settings.text.lineHeightMultiple, presetValue: \.lineHeight)
+                .disabled(publisherControlsLineSpacing)
+            if publisherControlsLineSpacing {
+                Text("원본 서식이 줄 간격을 정해요.")
+                    .font(.caption)
+                    .foregroundStyle(ReadingColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             presetPicker("좌우 여백", value: $settings.text.horizontalMargin, presetValue: \.margin)
         }
     }
@@ -140,7 +181,7 @@ struct ReaderQuickSettingsSheet: View {
         let size = settings.text.fontSize
         let range = ViewerSettings.Text.fontSizeRange
         return Button {
-            settings.text.fontSize += amount
+            settings.text.stepFontSize(amount)
             onInteraction?()
         } label: {
             Text(verbatim: label)
@@ -218,6 +259,22 @@ struct ReaderQuickSettingsSheet: View {
     @ViewBuilder private var formatControls: some View {
         VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
             switch mode {
+            case .pdf:
+                formatPicker("보기 방식", selection: $settings.pdf.displayMode, name: \.localizedName)
+                formatPicker("쪽 맞춤", selection: $settings.pdf.fitMode, name: \.localizedName)
+            case .comic:
+                formatPicker("넘기는 방향", selection: $settings.comic.readingDirection, name: \.localizedName)
+                let pro = ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true)
+                Picker(selection: pro.binding(tracking($settings.comic.spreadMode), .twoPageSpread) { $0 != .single }) {
+                    ForEach(ComicSpreadMode.allCases, id: \.self) { spread in
+                        Text(spread.localizedName).tag(spread)
+                    }
+                } label: {
+                    ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .disabled(settings.comic.readingDirection == .vertical)
             case .epub:
                 Toggle("원본 서식 유지", isOn: tracking($settings.epubPreferences.respectPublisherStyle))
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
@@ -260,11 +317,23 @@ struct ReaderQuickSettingsSheet: View {
         }
     }
 
+    private func formatPicker<Option: CaseIterable & Hashable>(
+        _ title: LocalizedStringKey, selection: Binding<Option>, name: KeyPath<Option, String>
+    ) -> some View {
+        Picker(title, selection: tracking(selection)) {
+            ForEach(Array(Option.allCases), id: \.self) { option in
+                Text(option[keyPath: name]).tag(option)
+            }
+        }
+        .pickerStyle(.menu)
+        .frame(minHeight: ReadingSpacing.minTouchTarget)
+    }
+
     private var darkImagePicker: some View {
         Picker("다크 이미지", selection: tracking($settings.epubPreferences.darkModeImageMode)) {
-            Text("원본").tag(ViewerSettings.EPUBDarkImageMode.original)
-            Text("어둡게").tag(ViewerSettings.EPUBDarkImageMode.dimmed)
-            Text("도표 반전").tag(ViewerSettings.EPUBDarkImageMode.invertDiagrams)
+            ForEach(ViewerSettings.EPUBDarkImageMode.allCases, id: \.self) { imageMode in
+                Text(imageMode.localizedName).tag(imageMode)
+            }
         }
         .frame(minHeight: ReadingSpacing.minTouchTarget)
     }

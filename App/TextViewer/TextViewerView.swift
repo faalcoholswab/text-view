@@ -52,7 +52,7 @@ struct TextViewerView: View {
     private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
-        case navigation, quickSettings, settings, search, ttsPronunciation
+        case navigation, quickSettings, settings, search, ttsPronunciation, goTo
         var id: String { rawValue }
     }
 
@@ -164,11 +164,15 @@ struct TextViewerView: View {
 
     private func configuredReader(_ palette: ReaderPalette) -> some View {
         readerSurface(palette)
+            .readerKeyboardShortcuts(keyboardShortcuts)
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .preferredColorScheme(palette.isDark ? .dark : .light)
             .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
-            .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
+            .readerKeepsScreenAwake(
+                settings.value.reader.keepScreenAwake,
+                duringSpeech: model.speech.isSpeaking && settings.value.reader.speechKeepsScreenAwake
+            )
             .readerBookmarks(library: library, bookID: model.selection.id, publish: updateBookmarks)
             .readerAnnotationActions(annotations, book: model.selection.book, library: library)
             .opensReaderAnnotation(bookID: model.selection.id, when: model.canNavigate, jump: jumpToAnnotation)
@@ -189,7 +193,6 @@ struct TextViewerView: View {
                     paceAnchor = nil
                     samplingPageTurn = false
                     cancelPendingTap()
-                    model.flushProgress()
                 } else if let page = model.pagePosition {
                     updatePace(page)
                 }
@@ -273,6 +276,17 @@ struct TextViewerView: View {
             }
         case .quickSettings:
             quickSettingsSheet
+        case .goTo:
+            ReaderGoToSheet(
+                kinds: model.exactNavigationIndex.map { [.page(total: $0.pageCount), .percent] } ?? [.percent],
+                onCancel: { sheet = nil }
+            ) { target in
+                sheet = nil
+                switch target {
+                case let .index(page): model.seek(toPage: page)
+                case let .fraction(fraction): model.seek(to: fraction)
+                }
+            }
         case .settings:
             settingsSheet.readerSheetChrome { sheet = nil }
         case .ttsPronunciation:
@@ -318,6 +332,31 @@ struct TextViewerView: View {
     private func closeInlineSearch() {
         inlineSearch.dismiss(clearQuery: true)
         model.search.reset()
+    }
+
+    private var keyboardShortcuts: ReaderKeyboardShortcuts {
+        guard !hasPresentation, !scrubbing, !textInteraction else { return .init() }
+        return ReaderKeyboardShortcuts(
+            openSearch: model.canNavigate && model.searchFileURL != nil ? { sheet = .search } : nil,
+            toggleBookmark: canToggleBookmark ? {
+                guard let position = bookmarkPosition else { return }
+                toggleBookmark(ReaderBookmarkIntent(position: position, bookmarks: bookmarks))
+            } : nil,
+            openNavigation: { sheet = .navigation },
+            increaseFont: { changeFontSize(by: 1) },
+            decreaseFont: { changeFontSize(by: -1) },
+            resetFont: { changeFontSize(by: nil) },
+            dismissOverlay: inlineSearch.isPresented ? closeInlineSearch : (chrome.isVisible && !chrome.isPinned ? chrome.hide : nil)
+        )
+    }
+
+    private func changeFontSize(by amount: Double?) {
+        if let amount {
+            settings.value.text.stepFontSize(amount)
+        } else {
+            settings.value.text.fontSize = ViewerSettings.Text.defaultFontSize
+        }
+        chrome.noteInteraction()
     }
 
     private var navigationSheet: some View {
@@ -541,7 +580,18 @@ struct TextViewerView: View {
             }
             if settings.value.comfort.showsJumpReturn, chrome.isVisible, !hasAutoScroll,
                let direction = model.jumpReturnDirection {
-                ReaderJumpReturnButton(direction: direction, palette: palette) {
+                ReaderJumpReturnButton(
+                    direction: direction, palette: palette, historyLabels: model.jumpHistoryLabels,
+                    onSelectHistory: { index in
+                        chrome.noteInteraction()
+                        playHaptic(.quickAction)
+                        model.selectJumpHistory(index)
+                    },
+                    onClearHistory: {
+                        chrome.noteInteraction()
+                        model.clearJumpHistory()
+                    }
+                ) {
                     chrome.noteInteraction()
                     playHaptic(.quickAction)
                     model.returnFromJump()
@@ -738,11 +788,12 @@ struct TextViewerView: View {
         VStack(spacing: 0) {
             if chrome.isVisible && !model.chunks.isEmpty {
                 TextReaderProgressControls(
-                    model: model,
+                    model: model, exactPageIndex: model.exactNavigationIndex,
                     quickJumps: settings.value.reader.showQuickNavigationButtons && !bookmarks.isEmpty,
                     bookmarks: bookmarks, palette: palette, chapters: chapters,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
-                    noteInteraction: { [chrome] in chrome.noteInteraction() }
+                    noteInteraction: { [chrome] in chrome.noteInteraction() },
+                    onTapPosition: { sheet = .goTo }
                 )
                     .background { hudHeight(for: \.progress) }
                     .transition(.identity)

@@ -411,6 +411,13 @@ final class ComicViewerViewModel {
         go(to: target)
     }
 
+    func selectJumpHistory(_ index: Int) {
+        guard canNavigate, let target = jumpReturn.takeHistory(at: index, current: currentPage) else { return }
+        go(to: target)
+    }
+
+    func clearJumpHistory() { jumpReturn.clearHistory() }
+
     func rememberJump(to page: Int, minimumScreens: Int = 0) {
         guard canNavigate, slotDistance(to: page) > minimumScreens else { return }
         jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
@@ -418,6 +425,14 @@ final class ComicViewerViewModel {
 
     func notePageTurn() {
         jumpReturn.didTurnPage()
+    }
+
+    func jump(toPage page: Int) {
+        guard canNavigate, (0..<pageCount).contains(page) else { return }
+        if page != currentPage {
+            jumpReturn.willJump(from: currentPage, at: ProcessInfo.processInfo.systemUptime)
+        }
+        go(to: page)
     }
 
     func go(to page: Int) {

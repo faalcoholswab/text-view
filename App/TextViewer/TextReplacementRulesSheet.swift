@@ -162,6 +162,10 @@ private struct TextReplacementRuleEditor: View {
             return String(localized: "찾을 텍스트를 입력하세요.")
         case .failure(.patternTooLong(let max)):
             return String(localized: "찾을 텍스트는 \(max)자 이하여야 합니다.")
+        case .failure(.patternUTF16TooLong(let max)):
+            return String(localized: "찾을 텍스트가 너무 길어요 (UTF-16 \(max)단위 이하).")
+        case .failure(.replacementTooLong(let max)):
+            return String(localized: "바꿀 텍스트가 너무 길어요 (UTF-16 \(max)단위 이하).")
         case .failure(.invalidRegex):
             return String(localized: "정규식 문법을 확인하세요.")
         case .failure(.nestedQuantifierRisk):

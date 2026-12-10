@@ -1,27 +1,51 @@
+import ArchiveKit
 import DesignSystem
 import Foundation
 import ReaderCore
 import UIKit
+
+extension EPUBPageProgressionDirection {
+    func turnsPagesRightToLeft(verticalWriting: Bool) -> Bool {
+        switch self {
+        case .ltr: return false
+        case .rtl: return true
+        case .default: return verticalWriting
+        }
+    }
+}
+
+extension EPUBBookContent {
+    var pageProgressionDirection: EPUBPageProgressionDirection {
+        if case let .epub(package) = self { return package.pageProgressionDirection }
+        return .default
+    }
+}
 
 struct EPUBPageLayout: Equatable {
     let paged: Bool
     let verticalWriting: Bool
     let animated: Bool
     let smooth: Bool
-    let reversed: Bool
+    let reverseTapZones: Bool
     let tapLayout: ViewerSettings.ReaderBehavior.TapZoneLayout
     let horizontalMargin: Double
     let verticalMargin: Double
     let imageZoom: ViewerSettings.ReaderBehavior.ImageZoomTrigger
     let allowManualPageTurn: Bool
+    let forcesRootBackground: Bool
 
-    var object: [String: Any] {
-        [
-            "paged": paged, "verticalWriting": verticalWriting,
-            "animated": animated, "smooth": smooth, "reversed": reversed,
+    func pageRTL(_ progression: EPUBPageProgressionDirection) -> Bool {
+        progression.turnsPagesRightToLeft(verticalWriting: verticalWriting)
+    }
+
+    func object(pageProgression: EPUBPageProgressionDirection) -> [String: Any] {
+        let rtl = pageRTL(pageProgression)
+        return [
+            "paged": paged, "verticalWriting": verticalWriting, "pageRTL": rtl,
+            "animated": animated, "smooth": smooth, "reversed": reverseTapZones != rtl,
             "tapLayout": tapLayout.rawValue,
             "side": horizontalMargin, "vertical": verticalMargin, "imageZoom": imageZoom.rawValue,
-            "allowManualPageTurn": allowManualPageTurn
+            "allowManualPageTurn": allowManualPageTurn, "rootBackground": forcesRootBackground
         ]
     }
 }
@@ -60,6 +84,7 @@ struct EPUBReaderStyle: Equatable {
     let darkModeImageMode: ViewerSettings.EPUBDarkImageMode
     let footnotePopupEnabled: Bool
     let pinchFontSizeEnabled: Bool
+    let hapticsEnabled: Bool
 
     func differsOnlyInColors(from other: EPUBReaderStyle) -> Bool {
         css == other.css && customFontFamily == other.customFontFamily && layout == other.layout
@@ -88,9 +113,10 @@ struct EPUBReaderStyle: Equatable {
     ) {
         let reducedPower = ReaderPowerPolicy.shared.reduced
         let imported = ReaderFont.importedRecord(for: settings.text.customFontName)
+        let palette = settings.palette
         let inputs = Inputs(
             settings: settings, textScale: textScale, reduceMotion: reduceMotion, reducedPower: reducedPower,
-            importedFontID: imported?.id, colors: EPUBReaderColors(settings.palette),
+            importedFontID: imported?.id, colors: EPUBReaderColors(palette),
             respectPublisherStyle: respectPublisherStyle, darkModeImageMode: darkModeImageMode,
             footnotePopupEnabled: footnotePopupEnabled
         )
@@ -101,23 +127,26 @@ struct EPUBReaderStyle: Equatable {
         let text = settings.text
         let paged = settings.readingMode == .paged
         let verticalWriting = text.writingDirection.turnsPagesRightToLeft
+        let publisherStyled = respectPublisherStyle && settings.epubRenderMode == .richWithImages
         layout = EPUBPageLayout(
             paged: paged, verticalWriting: verticalWriting,
             animated: settings.reader.pageTransition == .slide && !reduceMotion && !reducedPower,
-            smooth: !reduceMotion, reversed: settings.reader.reverseTapZones != verticalWriting,
+            smooth: !reduceMotion, reverseTapZones: settings.reader.reverseTapZones,
             tapLayout: settings.reader.tapZoneLayout, horizontalMargin: text.horizontalMargin,
             verticalMargin: text.verticalMargin, imageZoom: settings.reader.imageZoomTrigger,
-            allowManualPageTurn: settings.speech.allowManualPageTurn
+            allowManualPageTurn: settings.speech.allowManualPageTurn,
+            forcesRootBackground: publisherStyled && palette.colors == ReaderPalette.sepia.colors
         )
         colors = inputs.colors
         self.respectPublisherStyle = respectPublisherStyle
         self.darkModeImageMode = darkModeImageMode
         self.footnotePopupEnabled = footnotePopupEnabled
         pinchFontSizeEnabled = settings.comfort.pinchFontSizeEnabled
+        hapticsEnabled = settings.comfort.hapticsEnabled
         let size = Self.number(max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1)))
         let writingMode = verticalWriting ? "vertical-rl" : "horizontal-tb"
         let mediaCSS = Self.mediaCSS(paged: paged, isDark: colors.dark, imageMode: darkModeImageMode)
-        if respectPublisherStyle && settings.epubRenderMode == .richWithImages {
+        if publisherStyled {
             customFontFamily = nil
             css = Self.publisherCSS(size: size, writingMode: writingMode, mediaCSS: mediaCSS, isDark: colors.dark)
             Self.last = (inputs, self)
@@ -204,7 +233,11 @@ struct EPUBReaderStyle: Equatable {
         let theme = isDark ? """
         html, body { background-color: var(--tv-bg) !important; color: var(--tv-text) !important; }
         body *:not(a):not(code):not(pre):not(mark) { color: inherit !important; }
-        body *:not(mark):not(img):not(svg) { background-color: transparent !important; background-image: none !important; }
+        body *:not(mark):not(img):not(svg) { background-color: transparent !important; }
+        body :is(p, li, dd, dt, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th, caption, figcaption), \
+        body:has(> :is(p, li, blockquote, h1, h2, h3, h4, h5, h6)), \
+        body :is(div, section, article, main):has(> :is(p, li, blockquote, h1, h2, h3, h4, h5, h6)) { \
+        background-image: none !important; }
         body a:any-link, body a:any-link * { color: var(--tv-accent) !important; }
         body pre, body code { color: inherit !important; }
         """ : """

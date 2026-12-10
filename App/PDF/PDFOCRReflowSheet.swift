@@ -45,7 +45,7 @@ struct PDFOCRReflowSheet: View {
         guard model.canNavigate, library.canPresent(book), let url = model.document?.documentURL else { return nil }
         return PDFOCRPage(
             bookID: book.id, url: url, index: model.currentPage, lease: model.selection.fileAccess,
-            persistsText: !book.isSecretVault
+            persistsText: !book.isSecretVault && model.document?.allowsCopying == true
         )
     }
 
@@ -108,8 +108,11 @@ struct PDFOCRReflowSheet: View {
         if let page = work.page {
             switch output(for: work) {
             case let .text(text)? where !text.isEmpty:
-                PDFOCRReflowText(pageIndex: page.index, text: text, typography: settings.value.text)
-                    .id(page.index)
+                PDFOCRReflowText(
+                    pageIndex: page.index, text: text, typography: settings.value.text,
+                    allowsTextSelection: !model.selection.book.isSecretVault && model.document?.allowsCopying == true
+                )
+                .id(page.index)
             case .text?:
                 ContentUnavailableView("인식된 글자가 없어요", systemImage: "text.viewfinder",
                                        description: Text("스캔이 흐리거나 지원되지 않는 언어일 수 있어요."))
@@ -170,11 +173,14 @@ struct PDFOCRReflowSheet: View {
 
     @ViewBuilder
     private func textActions(_ text: String) -> some View {
-        Button {
-            UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
-            UIAccessibility.post(notification: .announcement, argument: String(localized: "본문을 복사했어요."))
-        } label: {
-            Label("본문 복사", systemImage: "doc.on.doc")
+        if model.document?.allowsCopying == true {
+            Button {
+                guard model.document?.allowsCopying == true else { return }
+                ReaderClipboard.copyLocal(text, expiringAfter: model.selection.book.isSecretVault ? 60 : nil)
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "본문을 복사했어요."))
+            } label: {
+                Label("본문 복사", systemImage: "doc.on.doc")
+            }
         }
         if self.speech.isActive {
             Button {
@@ -227,7 +233,7 @@ struct PDFOCRReflowSheet: View {
         speech.useBook(book, library: library)
         var delivered = false
         let title = String(localized: "\(model.currentPage + 1)쪽")
-        speech.start(title: book.title, provider: {
+        speech.start(title: book.title, isPrivate: book.isSecretVault, provider: {
             guard !delivered else { return nil }
             delivered = true
             return TTSReaderSegment(title: title, text: text)
@@ -246,6 +252,7 @@ private struct PDFOCRReflowText: View {
     let pageIndex: Int
     let text: String
     let typography: ViewerSettings.Text
+    let allowsTextSelection: Bool
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     @ViewBuilder
@@ -256,12 +263,16 @@ private struct PDFOCRReflowText: View {
                 Text("\(self.pageIndex + 1)쪽")
                     .font(.subheadline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(verbatim: self.text)
+                let recognized = Text(verbatim: self.text)
                     .font(Font(font as CTFont))
                     .lineSpacing(max(0, font.lineHeight * (CGFloat(self.typography.lineHeightMultiple) - 1)))
                     .tracking(font.pointSize * CGFloat(self.typography.letterSpacing))
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                if allowsTextSelection {
+                    recognized.textSelection(.enabled)
+                } else {
+                    recognized
+                }
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, ReadingSpacing.gutter)

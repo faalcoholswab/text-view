@@ -44,6 +44,7 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
     }
 
     private var isTextual: Bool { format.usesTextTypography }
+    private var usesEPUBReader: Bool { isTextual && format != .plainText }
 
     var body: some View {
         ReaderSettingsScopeSection(store: store)
@@ -80,8 +81,17 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
             comfortSlider("야간 어둡게", value: $store.value.comfort.extraDimOpacity,
                           range: ViewerSettings.Comfort.extraDimOpacityRange)
             Toggle("왼쪽 가장자리로 밝기 조절", isOn: $store.value.comfort.edgeBrightnessSwipeEnabled)
+                .disabled(usesEPUBReader && store.value.readingMode != .paged)
+            if usesEPUBReader && store.value.readingMode != .paged {
+                Text("페이지 넘김 모드에서만 사용할 수 있어요.")
+                    .font(.caption)
+                    .foregroundStyle(ReadingColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if isTextual {
                 Toggle("두 손가락으로 글자 크기 조절", isOn: $store.value.comfort.pinchFontSizeEnabled)
+            }
+            if format == .plainText {
                 Toggle("두 번 탭하여 이전 페이지", isOn: $store.value.comfort.doubleTapForPrevious)
             }
             Toggle("햅틱 피드백", isOn: $store.value.comfort.hapticsEnabled)
@@ -549,12 +559,12 @@ struct ReaderTypographyFields: View {
                 selection: $store.value.text.fontStyle
             ) {
                 ForEach(ViewerSettings.Text.FontStyle.allCases, id: \.self) { style in
-                    Text(style.koreanName).tag(style)
+                    Text(style.localizedName).tag(style)
                 }
             }
             Picker("글자 굵기", selection: $store.value.text.fontWeight) {
                 ForEach(ViewerSettings.Text.FontWeight.allCases, id: \.self) { weight in
-                    Text(weight.koreanName).tag(weight)
+                    Text(weight.localizedName).tag(weight)
                 }
             }
         } header: {
@@ -665,7 +675,7 @@ struct ReaderTypographyFields: View {
         .accessibilityValue(Text("\(paragraph)포인트"))
         Picker("정렬", selection: $store.value.text.alignment) {
             ForEach(ViewerSettings.Text.Alignment.allCases, id: \.self) { alignment in
-                Text(alignment.koreanName).tag(alignment)
+                Text(alignment.localizedName).tag(alignment)
             }
         }
     }
@@ -834,7 +844,7 @@ private struct ReaderTypographyPreview: View {
     private var metadataLine: String {
         let size = text.fontSize.formatted(.number.precision(.fractionLength(0...1)))
         let lineHeight = text.lineHeightMultiple.formatted(.number.precision(.fractionLength(1)))
-        return String(localized: "\(theme.koreanName) · \(size)pt · \(text.fontWeight.koreanName) · 줄 \(lineHeight)배")
+        return String(localized: "\(theme.localizedName) · \(size)pt · \(text.fontWeight.localizedName) · 줄 \(lineHeight)배")
     }
 
     private var accessibilitySummary: String {
@@ -846,7 +856,7 @@ private struct ReaderTypographyPreview: View {
         let indent = text.firstLineIndent < 0.01
             ? String(localized: "들여쓰기 없음")
             : String(localized: "첫 줄 들여쓰기 \(text.firstLineIndent.formatted(.number.precision(.fractionLength(0...1))))엠")
-        return String(localized: "\(theme.koreanName) 테마, 글자 \(size)포인트, \(text.fontWeight.koreanName), 줄 간격 \(lineHeight)배, \(spacing), \(indent), \(text.alignment.koreanName)")
+        return String(localized: "\(theme.localizedName) 테마, 글자 \(size)포인트, \(text.fontWeight.localizedName), 줄 간격 \(lineHeight)배, \(spacing), \(indent), \(text.alignment.localizedName)")
     }
 
     var body: some View {
@@ -1051,7 +1061,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(theme.koreanName)
+                Text(theme.localizedName)
                     .font(.caption.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? palette.text : palette.secondary)
                     .lineLimit(1)
@@ -1073,7 +1083,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(theme.koreanName)
+        .accessibilityLabel(theme.localizedName)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityHint("읽기 화면 테마를 변경해요.")
     }
@@ -1090,7 +1100,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
                     .font(.headline)
                     .foregroundStyle(palette.text)
                     .accessibilityHidden(true)
-                Text(theme.koreanName)
+                Text(theme.localizedName)
                     .font(.body.weight(selected ? .semibold : .regular))
                     .foregroundStyle(palette.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1113,7 +1123,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(theme.koreanName)
+        .accessibilityLabel(theme.localizedName)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityHint("읽기 화면 테마를 변경해요.")
     }
@@ -1142,13 +1152,13 @@ struct ReaderPageTurnSection: View {
             }
             Picker("페이지 전환", selection: $store.value.reader.pageTransition) {
                 ForEach(ViewerSettings.ReaderBehavior.PageTransition.allCases, id: \.self) { transition in
-                    Text(transition.koreanName).tag(transition)
+                    Text(transition.localizedName).tag(transition)
                 }
             }
             .disabled(!turnsPages)
             Picker(selection: pro.binding($store.value.text.pageSpread, .twoPageSpread) { $0 != .off }) {
                 ForEach(ViewerSettings.Text.PageSpread.allCases, id: \.self) { spread in
-                    Text(spread.koreanName).tag(spread)
+                    Text(spread.localizedName).tag(spread)
                 }
             } label: {
                 ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
@@ -1193,7 +1203,7 @@ struct ReaderReadingAidSection: View {
                 if store.value.reader.readingGuideEnabled {
                     Picker("가이드 바깥 어둡게", selection: $store.value.reader.readingGuideDimming) {
                         ForEach(ViewerSettings.ReaderBehavior.ReadingGuideDimming.allCases, id: \.self) { dimming in
-                            Text(dimming.koreanName).tag(dimming)
+                            Text(dimming.localizedName).tag(dimming)
                         }
                     }
                 }
@@ -1329,7 +1339,7 @@ struct ReaderTextCleanupSection: View {
         Section {
             Picker("줄바꿈 정리", selection: $store.value.text.lineBreakMode) {
                 ForEach(ViewerSettings.Text.LineBreakMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             }
             .accessibilityHint("자동은 파일을 살펴 화면 폭에 맞춰 끊긴 줄만 이어 붙이고, 줄넘김 제거는 문단 안의 줄바꿈을 모두 이어요.")
@@ -1367,7 +1377,7 @@ struct ComicLayoutSection: View {
         Section("넘기는 방향") {
             Picker("방향", selection: $store.value.comic.readingDirection) {
                 ForEach(ComicReadingDirection.allCases, id: \.self) { direction in
-                    Text(direction.koreanName).tag(direction)
+                    Text(direction.localizedName).tag(direction)
                 }
             }
             .pickerStyle(.inline)
@@ -1376,7 +1386,7 @@ struct ComicLayoutSection: View {
         Section("쪽 맞춤") {
             Picker("맞춤", selection: $store.value.comic.fitMode) {
                 ForEach(ComicFitMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             }
             .pickerStyle(.inline)
@@ -1385,7 +1395,7 @@ struct ComicLayoutSection: View {
         Section {
             Picker(selection: pro.binding($store.value.comic.spreadMode, .twoPageSpread) { $0 != .single }) {
                 ForEach(ComicSpreadMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             } label: {
                 ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
@@ -1406,7 +1416,7 @@ struct ComicLayoutSection: View {
         Section {
             Picker(selection: pro.binding($store.value.comic.marginCropMode, .marginCrop) { $0 != .off }) {
                 ForEach(ComicMarginCropMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             } label: {
                 ProLockedLabel("여백 자르기", locked: pro.isLocked(.marginCrop))
@@ -1446,7 +1456,7 @@ struct TextWritingDirectionSection: View {
         Section {
             Picker("글 방향", selection: pro.binding($store.value.text.writingDirection, .verticalText) { $0 == .vertical }) {
                 ForEach(ViewerSettings.Text.WritingDirection.allCases, id: \.self) { direction in
-                    Text(direction.koreanName).tag(direction)
+                    Text(direction.localizedName).tag(direction)
                 }
             }
             .pickerStyle(.segmented)
@@ -1473,7 +1483,7 @@ struct PDFLayoutSection: View {
         Section("보기 방식") {
             Picker("보기 방식", selection: $store.value.pdf.displayMode) {
                 ForEach(ViewerSettings.PDF.DisplayMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             }
             .pickerStyle(.inline)
@@ -1482,7 +1492,7 @@ struct PDFLayoutSection: View {
         Section {
             Picker("쪽 맞춤", selection: $store.value.pdf.fitMode) {
                 ForEach(ViewerSettings.PDF.FitMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
@@ -1531,15 +1541,15 @@ struct EPUBRenderModeSection: View {
         Section {
             Picker("표시 방식", selection: $store.value.epubRenderMode) {
                 ForEach(EPUBRenderMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanName).tag(mode)
+                    Text(mode.localizedName).tag(mode)
                 }
             }
             Toggle("원본 서식 유지", isOn: $store.value.epubPreferences.respectPublisherStyle)
             Toggle("각주 팝업으로 보기", isOn: $store.value.epubPreferences.footnotePopupEnabled)
             Picker("다크 모드 이미지", selection: $store.value.epubPreferences.darkModeImageMode) {
-                Text("원본").tag(ViewerSettings.EPUBDarkImageMode.original)
-                Text("어둡게").tag(ViewerSettings.EPUBDarkImageMode.dimmed)
-                Text("도표 반전").tag(ViewerSettings.EPUBDarkImageMode.invertDiagrams)
+                ForEach(ViewerSettings.EPUBDarkImageMode.allCases, id: \.self) { mode in
+                    Text(mode.localizedName).tag(mode)
+                }
             }
         } header: {
             Text("전자책 표시")
@@ -1560,13 +1570,13 @@ struct EPUBImageZoomSection: View {
         Section {
             Picker("삽화 확대", selection: $store.value.reader.imageZoomTrigger) {
                 ForEach(ViewerSettings.ReaderBehavior.ImageZoomTrigger.allCases, id: \.self) { trigger in
-                    Text(trigger.koreanName).tag(trigger)
+                    Text(trigger.localizedName).tag(trigger)
                 }
             }
             if store.value.reader.imageZoomTrigger != .off {
                 Picker("그림 뷰어 닫을 때", selection: $store.value.reader.imageGalleryExitBehavior) {
                     ForEach(ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior.allCases, id: \.self) { behavior in
-                        Text(behavior.koreanName).tag(behavior)
+                        Text(behavior.localizedName).tag(behavior)
                     }
                 }
             }
@@ -1577,7 +1587,7 @@ struct EPUBImageZoomSection: View {
 }
 
 extension EPUBRenderMode {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .richWithImages: return String(localized: "그림과 원래 서식")
         case .textOnly: return String(localized: "글자만 보기")
@@ -1586,7 +1596,7 @@ extension EPUBRenderMode {
 }
 
 extension ViewerSettings.Theme {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .light: return String(localized: "기본")
         case .sepia: return String(localized: "세피아")
@@ -1640,7 +1650,7 @@ enum ReaderThemeSlot: Hashable {
 }
 
 extension ViewerSettings.ReaderBehavior.ReadingGuideDimming {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .low: return String(localized: "약하게")
         case .medium: return String(localized: "보통")
@@ -1650,7 +1660,7 @@ extension ViewerSettings.ReaderBehavior.ReadingGuideDimming {
 }
 
 extension ViewerSettings.Text.LineBreakMode {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .original: return String(localized: "원문 유지")
         case .automatic: return String(localized: "자동")
@@ -1660,7 +1670,7 @@ extension ViewerSettings.Text.LineBreakMode {
 }
 
 extension ViewerSettings.Text.Alignment {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .leading: return String(localized: "왼쪽 맞춤")
         case .justified: return String(localized: "양쪽 맞춤")
@@ -1669,7 +1679,7 @@ extension ViewerSettings.Text.Alignment {
 }
 
 extension ViewerSettings.ReaderBehavior.ImageZoomTrigger {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .longPress: return String(localized: "길게 누르기")
         case .tap: return String(localized: "한 번 탭")
@@ -1679,7 +1689,7 @@ extension ViewerSettings.ReaderBehavior.ImageZoomTrigger {
 }
 
 extension ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .stayAtOriginal: return String(localized: "처음 누른 위치 유지")
         case .moveToLastViewed: return String(localized: "마지막으로 본 그림으로 이동")
@@ -1688,7 +1698,7 @@ extension ViewerSettings.ReaderBehavior.ImageGalleryExitBehavior {
 }
 
 extension ViewerSettings.ReaderBehavior.PageTransition {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .slide: return String(localized: "밀어서 넘김")
         case .instant: return String(localized: "바로 넘김")
@@ -1698,7 +1708,7 @@ extension ViewerSettings.ReaderBehavior.PageTransition {
 }
 
 extension ViewerSettings.Text.PageSpread {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .off: return String(localized: "끄기")
         case .automatic: return String(localized: "자동")
@@ -1707,7 +1717,7 @@ extension ViewerSettings.Text.PageSpread {
 }
 
 extension ViewerSettings.Text.FontStyle {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .system: return String(localized: "기본")
         case .serif: return String(localized: "명조")
@@ -1727,7 +1737,7 @@ extension ViewerSettings.Text.FontStyle {
 }
 
 extension ViewerSettings.Text.FontWeight {
-    var koreanName: String {
+    var localizedName: String {
         switch self {
         case .light: return String(localized: "가늘게")
         case .regular: return String(localized: "보통")

@@ -98,6 +98,7 @@ struct EPUBPageLayoutKey: Equatable, Sendable {
     let css: String
     let customFontFamily: String?
     let paged: Bool
+    let verticalWriting: Bool
     let horizontalMargin: Double
     let verticalMargin: Double
     let renderMode: EPUBRenderMode
@@ -240,6 +241,7 @@ final class EPUBViewerViewModel {
 
     @ObservationIgnored var positionSampler: (@MainActor () -> Task<EPUBPositionSample?, Never>?)?
     @ObservationIgnored var pageTurner: (@MainActor (Int) -> Bool)?
+    @ObservationIgnored var flowSettler: (@MainActor () async -> Bool)?
     @ObservationIgnored private var finalSample: Task<EPUBPositionSample?, Never>?
     @ObservationIgnored private var outgoingSample: Task<EPUBPositionSample?, Never>?
     @ObservationIgnored private var active = false
@@ -431,6 +433,22 @@ final class EPUBViewerViewModel {
     func returnFromJump() {
         guard canNavigate, displayConfirmed, let target = jumpReturn.take(current: location) else { return }
         go(to: target)
+    }
+
+    var jumpHistoryLabels: [String] {
+        jumpReturn.history.map { entry in
+            let percent = Int((min(max(entry.chapterProgress, 0), 1) * 100).rounded())
+            return String(localized: "\(entry.chapterIndex + 1)장 · \(percent)%")
+        }
+    }
+
+    func selectJumpHistory(_ index: Int) {
+        guard canNavigate, displayConfirmed, let target = jumpReturn.takeHistory(at: index, current: location) else { return }
+        go(to: target)
+    }
+
+    func clearJumpHistory() {
+        jumpReturn.clearHistory()
     }
 
     private func noteJump() {
@@ -650,14 +668,26 @@ final class EPUBViewerViewModel {
                 autoScrollDwell = nil
                 return
             }
-            let height = Double(pageLayoutKey?.height ?? 0)
-            let seconds = (height > 0 ? height : 600) / max(autoScroll.pointsPerSecond, 1)
+            let key = pageLayoutKey
+            let span = Double((key?.verticalWriting == true ? key?.width : key?.height) ?? 0)
+            let seconds = (span > 0 ? span : 600) / max(autoScroll.pointsPerSecond, 1)
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard !Task.isCancelled else { return }
+            // Late images or fonts can widen the chapter past the screen; its settled extent decides.
+            guard let flowSettler, await flowSettler(), !Task.isCancelled else {
+                autoScrollDwell = nil
+                return
+            }
             autoScrollDwell = nil
+            if shownChapter == chapter, canAutoScroll,
+               beginAutoScroll(pointsPerSecond: autoScroll.pointsPerSecond, in: chapter) { return }
             advanceAutoScroll(from: chapter)
         }
         return true
+    }
+
+    func turnsPagesRightToLeft(verticalWriting: Bool) -> Bool {
+        (book?.server.content.pageProgressionDirection ?? .default).turnsPagesRightToLeft(verticalWriting: verticalWriting)
     }
 
     private func beginAutoScroll(pointsPerSecond: Double, in chapter: Int?) -> Bool {
@@ -773,7 +803,7 @@ final class EPUBViewerViewModel {
             awaitMoveOnDisplay: nil
         )
         speech.start(
-            title: selection.book.title, language: book.server.language,
+            title: selection.book.title, isPrivate: selection.book.isSecretVault, language: book.server.language,
             onPosition: { [weak self] position in
                 guard let position else { bridge.clear(); return }
                 guard let self, let display, position.sourceID == UInt64(display.chapterIndex),
@@ -945,7 +975,7 @@ final class EPUBViewerViewModel {
 
     func activateFootnote(
         href: String, url: URL, fragment: String, chapter: Int, label: String, bodyText: String,
-        isTruncated: Bool, needsCrossChapterLookup: Bool
+        isTruncated: Bool, needsCrossChapterLookup: Bool, requiresFootnoteContext: Bool = false
     ) {
         guard canNavigate, let server = book?.server, let token = display?.token else { return }
         linkTask?.cancel()
@@ -973,7 +1003,10 @@ final class EPUBViewerViewModel {
                   ["application/xhtml+xml", "text/html"].contains(EPUBServePolicy.baseType(mime)) else { return nil }
             let resource = try package.resource(atPath: path, maxBytes: 2 * 1_024 * 1_024)
             try Task.checkCancellation()
-            return EPUBFootnoteExtractor.extract(fragmentID: fragment, fromHTML: resource.data, sourceHref: href, label: label)
+            return EPUBFootnoteExtractor.extract(
+                fragmentID: fragment, fromHTML: resource.data, sourceHref: href, label: label,
+                requiresFootnoteContext: requiresFootnoteContext
+            )
         }
         footnoteTask = Task { [weak self] in
             let preview = await withTaskCancellationHandler {
@@ -1230,6 +1263,7 @@ final class EPUBViewerViewModel {
     func webViewWillTearDown(_ sampling: Task<EPUBPositionSample?, Never>?) {
         positionSampler = nil
         pageTurner = nil
+        flowSettler = nil
         finalSample = sampling
     }
 
@@ -1566,6 +1600,7 @@ final class EPUBViewerViewModel {
         }
         positionSampler = nil
         pageTurner = nil
+        flowSettler = nil
         finalSample = nil
         outgoingSample = nil
         confirmedToken = nil

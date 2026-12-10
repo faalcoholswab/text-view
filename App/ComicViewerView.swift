@@ -20,6 +20,7 @@ struct ComicViewerView: View {
     @State private var chrome = ReaderChromeController()
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
+    @State private var opensFullSettings = false
     @State private var bookmarks: [Bookmark] = []
     @State private var pendingBookmark: ReaderBookmarkIntent?
     @State private var brightnessPercent: Int?
@@ -34,7 +35,7 @@ struct ComicViewerView: View {
     private var aiPro: ProGate { ProGate(store: aiProAccess, upgrade: $upgrade) }
 
     private enum Sheet: String, Identifiable {
-        case bookmarks, settings
+        case bookmarks, quickSettings, settings, goTo
         var id: String { rawValue }
     }
 
@@ -55,6 +56,7 @@ struct ComicViewerView: View {
         let palette = settings.value.palette
         let aiProAccess = self.aiProAccess
         reader(palette, comic: settings.value.comic, behavior: settings.value.reader)
+        .readerKeyboardShortcuts(keyboardShortcuts)
         .overlay(alignment: .top) {
             if model.panelInferenceDeferredForHeat {
                 ReaderStatusFooter(
@@ -83,10 +85,8 @@ struct ComicViewerView: View {
         .task(id: aiProAccess.map { ObjectIdentifier($0) }) {
             if !Task.isCancelled { model.start(proAccess: aiProAccess) }
         }
-        .onChange(of: scenePhase, initial: true) { previous, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             model.setBackground(phase == .background)
-            guard previous != phase else { return }
-            if phase == .inactive || phase == .background { model.flushProgress() }
         }
         .onChange(of: model.loadError) { _, error in
             if error != nil { chrome.show() }
@@ -115,6 +115,10 @@ struct ComicViewerView: View {
         .sheet(item: $sheet, onDismiss: {
             sheetVisible = false
             keyFocusRevision += 1
+            if opensFullSettings {
+                opensFullSettings = false
+                sheet = .settings
+            }
         }) { presentation in
             Group {
                 switch presentation {
@@ -126,13 +130,29 @@ struct ComicViewerView: View {
                             model.go(to: bookmark.pageIndex)
                         } remove: { model.deleteBookmark($0) }
                         .navigationTitle("책갈피")
+                        .readerSheetChrome { sheet = nil }
                     }
                 case .settings:
                     ComicSettingsForm(store: settings)
                         .navigationTitle("보기 설정")
+                        .readerSheetChrome { sheet = nil }
+                case .quickSettings:
+                    ReaderQuickSettingsSheet(
+                        settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+                        mode: .comic, onOpenAllSettings: {
+                            opensFullSettings = true
+                            sheet = nil
+                        }, onInteraction: { chrome.noteInteraction() }
+                    )
+                case .goTo:
+                    ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
+                        guard case let .index(page) = target else { return }
+                        sheet = nil
+                        chrome.noteInteraction()
+                        model.jump(toPage: page)
+                    }
                 }
             }
-            .readerSheetChrome { sheet = nil }
             .onAppear { sheetVisible = true }
         }
         .alert("읽기 기록", isPresented: Binding(
@@ -193,6 +213,20 @@ struct ComicViewerView: View {
 
     private var readerInputEnabled: Bool {
         !readerObstructed && !isScrubbing && model.canNavigate
+    }
+
+    private var keyboardShortcuts: ReaderKeyboardShortcuts {
+        guard readerInputEnabled else { return .init() }
+        return ReaderKeyboardShortcuts(
+            toggleBookmark: canToggleBookmark ? {
+                toggleBookmark(ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks))
+            } : nil,
+            openNavigation: model.bookmarkBookID != nil ? {
+                noteQuickAction()
+                sheet = .bookmarks
+            } : nil,
+            dismissOverlay: chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+        )
     }
 
     private var canAdjustBrightness: Bool {
@@ -266,7 +300,17 @@ struct ComicViewerView: View {
         return ComicPositionChrome(
             model: model, palette: palette, direction: direction, visible: showsTopBar,
             showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive,
-            showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing, go: go,
+            showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing,
+            onTapPosition: { sheet = .goTo },
+            onSelectHistory: { index in
+                chrome.noteInteraction()
+                model.selectJumpHistory(index)
+            },
+            onClearHistory: {
+                chrome.noteInteraction()
+                model.clearJumpHistory()
+            },
+            go: go,
             returnFromJump: { [chrome] in
                 chrome.noteInteraction()
                 model.returnFromJump()
@@ -294,7 +338,7 @@ struct ComicViewerView: View {
             }
             Button {
                 noteQuickAction()
-                sheet = .settings
+                sheet = .quickSettings
             } label: {
                 ReaderTopBarIcon(title: "보기 설정", systemImage: "slider.horizontal.3")
             }
@@ -518,6 +562,9 @@ private struct ComicPositionChrome: View {
     let visible: Bool
     let showsStatusFooter: Bool
     let showsJumpReturn: Bool
+    let onTapPosition: () -> Void
+    let onSelectHistory: (Int) -> Void
+    let onClearHistory: () -> Void
     let go: (Int) -> Void
     let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
@@ -542,12 +589,15 @@ private struct ComicPositionChrome: View {
                             go(page)
                         },
                         scrubbingChanged: scrubbingChanged,
-                        span: { slot in model.pageSpan(forSlot: slot) }
+                        span: { slot in model.pageSpan(forSlot: slot) },
+                        onTapPosition: onTapPosition
                     )
                     .padding(.vertical, ReadingSpacing.tight)
                     .readerHUDSurface(palette, edge: .bottom)
                     .readerJumpReturn(
-                        model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette, action: returnFromJump
+                        model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette,
+                        historyLabels: model.jumpReturn.pageHistoryLabels, onSelectHistory: onSelectHistory,
+                        onClearHistory: onClearHistory, action: returnFromJump
                     )
                     .onDisappear { scrubbingChanged(false) }
                     .transition(.opacity)
@@ -842,6 +892,7 @@ private struct ComicPageView: View {
     let clearPanelFocus: () -> Void
     let zoomChanged: (Bool) -> Void
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var zoom: CGFloat = 1
     @State private var zoomBase: CGFloat = 1
     @State private var offset: CGSize?
@@ -1066,7 +1117,7 @@ private struct ComicPageView: View {
     }
 
     private func toggleZoom(base: CGSize, frame: CGSize) {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             if isZoomed {
                 resetZoom()
             } else {

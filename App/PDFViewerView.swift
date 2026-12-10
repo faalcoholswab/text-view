@@ -19,6 +19,7 @@ struct PDFViewerView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
+    @State private var opensFullSettings = false
     @State private var bookmarks: [Bookmark] = []
     @State private var pendingBookmark: ReaderBookmarkIntent?
     @StateObject private var toast = ReaderToastController()
@@ -45,7 +46,7 @@ struct PDFViewerView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case search, navigation, settings, ocrReflow
+        case search, navigation, quickSettings, settings, ocrReflow, goTo
         var id: String { rawValue }
     }
 
@@ -59,6 +60,7 @@ struct PDFViewerView: View {
         let palette = settings.value.palette
         let behavior = settings.value.reader
         readingSurface(palette)
+        .readerKeyboardShortcuts(keyboardShortcuts)
         .readerChrome(
             chrome, autoHide: behavior.autoHideChrome,
             blocked: readingObstructed || isScrubbing || model.document == nil
@@ -78,9 +80,6 @@ struct PDFViewerView: View {
         }
         .task(id: marginCropMode) { [mode = marginCropMode] in
             await model.prepareMarginCrop(mode)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .inactive || phase == .background { model.flushProgress() }
         }
         .onChange(of: autoScrollSuspended, initial: true) { _, suspended in
             model.autoScroll.setSuspended(suspended)
@@ -104,9 +103,12 @@ struct PDFViewerView: View {
         .sheet(item: $sheet, onDismiss: {
             sheetVisible = false
             keyFocusRevision += 1
+            if opensFullSettings {
+                opensFullSettings = false
+                sheet = .settings
+            }
         }) { presentation in
             sheetContent(presentation)
-                .readerSheetChrome { sheet = nil }
                 .onAppear { sheetVisible = true }
         }
         .alert("읽기 기록", isPresented: Binding(
@@ -162,7 +164,9 @@ struct PDFViewerView: View {
         ZStack {
             VStack(spacing: 0) {
                 content(palette, showsBottomChrome: showsBottomChrome)
-                    .readerKeyCommands(enabled: pageKeysEnabled, focusRevision: keyFocusRevision) { step in
+                    .readerKeyCommands(
+                        enabled: pageKeysEnabled, focusRevision: keyFocusRevision
+                    ) { step in
                         !nativeKeyFocus.ownsKeys && turnPage(step)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,14 +227,20 @@ struct PDFViewerView: View {
             showsThumbnails: settings.value.pdf.showsThumbnails,
             thumbnailsObscured: readingObstructed,
             showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing,
+            onTapPosition: { present(.goTo) },
+            onSelectHistory: { index in
+                chrome.noteInteraction()
+                model.selectJumpHistory(index)
+            },
+            onClearHistory: {
+                chrome.noteInteraction()
+                model.clearJumpHistory()
+            },
             go: { page in
                 chrome.noteInteraction()
                 model.scrub(to: page)
             },
-            step: { page in
-                chrome.noteInteraction()
-                model.turnPage(page - model.currentPage)
-            },
+            step: { _ = turnPage($0) },
             returnFromJump: {
                 chrome.noteInteraction()
                 model.returnFromJump()
@@ -264,7 +274,7 @@ struct PDFViewerView: View {
                     bookmarkToggle
                 }
                 Button {
-                    present(.settings)
+                    present(.quickSettings)
                 } label: {
                     ReaderTopBarIcon(title: "보기 설정", systemImage: "slider.horizontal.3")
                 }
@@ -410,19 +420,37 @@ struct PDFViewerView: View {
     @ViewBuilder
     private func sheetContent(_ presentation: Sheet) -> some View {
         switch presentation {
+        case .goTo:
+            ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
+                guard case let .index(page) = target else { return }
+                sheet = nil
+                model.jump(toPage: page)
+            }
+        case .quickSettings:
+            ReaderQuickSettingsSheet(
+                settings: Binding(get: { settings.value }, set: { settings.value = $0 }),
+                mode: .pdf, onOpenAllSettings: {
+                    opensFullSettings = true
+                    sheet = nil
+                }, onInteraction: { chrome.noteInteraction() }
+            )
         case .search:
             if let url = model.document?.documentURL {
                 PDFSearchSheet(
                     controller: model.search, fileURL: url, pick: selectSearchHit,
                     recordsHistory: !model.selection.book.isSecretVault
                 )
+                .readerSheetChrome { sheet = nil }
             }
         case .navigation:
             navigationSheet
+                .readerSheetChrome { sheet = nil }
         case .settings:
             PDFViewerSettingsSheet(store: settings)
+                .readerSheetChrome { sheet = nil }
         case .ocrReflow:
             PDFOCRReflowSheet(model: model, settings: settings, library: library)
+                .readerSheetChrome { sheet = nil }
         }
     }
 
@@ -497,14 +525,32 @@ struct PDFViewerView: View {
         scenePhase == .active && !readingObstructed && annotationSelection == nil
     }
 
+    private var keyboardShortcuts: ReaderKeyboardShortcuts {
+        guard !readingObstructed, !isScrubbing else { return .init() }
+        let canAct = pageKeysEnabled && model.canNavigate
+        return ReaderKeyboardShortcuts(
+            openSearch: canAct && model.document?.documentURL != nil ? { present(.search) } : nil,
+            toggleBookmark: canAct && library.canWrite && pendingBookmark == nil ? {
+                toggleBookmark(ReaderBookmarkIntent(position: bookmarkPosition, bookmarks: bookmarks))
+            } : nil,
+            openNavigation: { present(.navigation) },
+            dismissOverlay: escapeAction
+        )
+    }
+
+    private var escapeAction: (() -> Void)? {
+        if inlineSearch.isPresented { return closeSearch }
+        if annotationSelection != nil { return clearAnnotationSelection }
+        return chrome.isVisible && !chrome.isPinned ? chrome.hide : nil
+    }
+
     private func canTurnPage(_ step: Int) -> Bool {
-        model.canNavigate && (0..<model.pageCount).contains(model.currentPage + step)
+        model.turnTarget(step) != nil
     }
 
     private func turnPage(_ step: Int) -> Bool {
-        guard canTurnPage(step) else { return false }
+        guard model.turnPage(step) else { return false }
         chrome.noteInteraction()
-        model.turnPage(step)
         return true
     }
 
@@ -635,6 +681,9 @@ private struct PDFBottomChrome: View {
     let showsThumbnails: Bool
     let thumbnailsObscured: Bool
     let showsJumpReturn: Bool
+    let onTapPosition: () -> Void
+    let onSelectHistory: (Int) -> Void
+    let onClearHistory: () -> Void
     let go: (Int) -> Void
     let step: (Int) -> Void
     let returnFromJump: () -> Void
@@ -652,15 +701,20 @@ private struct PDFBottomChrome: View {
                 )
                 .id(url)
             }
-            PageReaderScrubberControls(
+            PageReaderControls(
                 page: model.currentPage, pageCount: model.pageCount, enabled: model.canNavigate,
-                rightToLeft: false, palette: palette, go: go, step: step, scrubbingChanged: scrubbingChanged,
-                showsSlider: thumbnailURL == nil
+                rightToLeft: false, palette: palette, go: go, step: step, stepTarget: model.turnTarget,
+                scrubbingChanged: scrubbingChanged,
+                showsSlider: thumbnailURL == nil, onTapPosition: onTapPosition
             )
         }
         .padding(.vertical, ReadingSpacing.tight)
         .readerHUDSurface(palette, edge: .bottom)
-        .readerJumpReturn(model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette, action: returnFromJump)
+        .readerJumpReturn(
+            model.jumpReturnDirection, enabled: showsJumpReturn, palette: palette,
+            historyLabels: model.jumpReturn.pageHistoryLabels, onSelectHistory: onSelectHistory,
+            onClearHistory: onClearHistory, action: returnFromJump
+        )
     }
 }
 
@@ -791,6 +845,10 @@ private struct PDFOutlineList: View {
 final class ReaderPDFView: PDFView {
     var onLayout: (@MainActor () -> Void)?
     var pageKeys: ReaderNativePageKeys?
+    var isPrivateDocument = false {
+        didSet { if isPrivateDocument != oldValue { syncDrags() } }
+    }
+    private let suppressedDrags = NSHashTable<UIDragInteraction>.weakObjects()
 
     private var activePageKeys: ReaderNativePageKeys? {
         guard let pageKeys, pageKeys.ownsInput(in: self) else { return nil }
@@ -804,14 +862,71 @@ final class ReaderPDFView: PDFView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(turnReaderPage(_:)) { return activePageKeys?.allows(sender) ?? false }
+        if isPrivateDocument {
+            if action == #selector(UIResponderStandardEditActions.copy(_:)) {
+                return document?.allowsCopying == true && currentSelection?.string?.isEmpty == false
+            }
+            if ReaderPrivateSelection.blocks(action) { return false }
+        }
         return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func copy(_ sender: Any?) {
+        guard isPrivateDocument else {
+            super.copy(sender)
+            return
+        }
+        guard document?.allowsCopying == true, let text = currentSelection?.string, !text.isEmpty else { return }
+        ReaderClipboard.copy(text, isSensitive: true)
+    }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if isPrivateDocument { ReaderPrivateSelection.strip(builder) }
     }
 
     @objc private func turnReaderPage(_ command: UIKeyCommand) { activePageKeys?.perform(command) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if isPrivateDocument { syncDrags() }
         onLayout?()
+    }
+
+    private func syncDrags() {
+        ReaderPrivateSelection.syncDrags(in: self, isPrivate: isPrivateDocument, suppressed: suppressedDrags)
+    }
+}
+
+@MainActor
+enum ReaderPrivateSelection {
+    private static let exposingActions: Set<String> = ["_define:", "_translate:", "_lookup:"]
+
+    static func blocks(_ action: Selector) -> Bool {
+        let name = NSStringFromSelector(action)
+        return name.hasPrefix("_share") || exposingActions.contains(name)
+    }
+
+    static func strip(_ builder: any UIMenuBuilder) {
+        builder.remove(menu: .share)
+        builder.remove(menu: .lookup)
+        builder.remove(menu: .learn)
+    }
+
+    static func syncDrags(in root: UIView, isPrivate: Bool, suppressed: NSHashTable<UIDragInteraction>) {
+        guard isPrivate else {
+            for drag in suppressed.allObjects { drag.isEnabled = true }
+            suppressed.removeAllObjects()
+            return
+        }
+        var pending = [root]
+        while let view = pending.popLast() {
+            for case let drag as UIDragInteraction in view.interactions where drag.isEnabled {
+                drag.isEnabled = false
+                suppressed.add(drag)
+            }
+            pending.append(contentsOf: view.subviews)
+        }
     }
 }
 
@@ -872,6 +987,7 @@ private struct PDFKitView: UIViewRepresentable {
     func updateUIView(_ view: ReaderPDFView, context: Context) {
         if view.backgroundColor != background { view.backgroundColor = background }
         view.pageKeys = pageKeys
+        view.isPrivateDocument = model.selection.book.isSecretVault
         if context.coordinator.model !== model {
             context.coordinator.detachAutoScroll()
             context.coordinator.model = model
@@ -1268,6 +1384,11 @@ private struct PDFKitView: UIViewRepresentable {
             if waitingForJump { applyPendingRequest(to: view) }
             if model.pageRequest == settled { applyCropIfNeeded(in: view) }
             annotationOverlay.sync(in: view)
+            let showsSpread = view.displayMode == .twoUp || view.displayMode == .twoUpContinuous
+            let turnSpread = fittedScale.flatMap { scale in
+                showsSpread && view.scaleFactor <= scale * 1.001 ? PDFPageSpread(displaysAsBook: view.displaysAsBook) : nil
+            }
+            model.updateTurnSpread(turnSpread)
             if view.document != nil { model.didZoom(to: view.scaleFactor) }
             if reportedManualZoom != hasManualZoom {
                 reportedManualZoom = hasManualZoom
@@ -1300,8 +1421,8 @@ private struct PDFKitView: UIViewRepresentable {
             view.document = document
             let index = model.currentPage
             let fittedPage = document.page(at: index) ?? replacement
-            let geometry = spreadGeometry(at: index, page: fittedPage, box: view.displayBox, document: document)
-            fittedAnchor = spreadAnchor(for: index)
+            let geometry = spreadGeometry(at: index, page: fittedPage, in: view, document: document)
+            fittedAnchor = spreadAnchor(for: index, in: view)
             fittedGeometry = geometry
             applyFitScale(geometry, in: view, preserving: scale)
             if let fittedScale { hasManualZoom = abs(scale - fittedScale) > fittedScale * 0.001 }
@@ -1354,12 +1475,12 @@ private struct PDFKitView: UIViewRepresentable {
             guard size.width > 0, size.height > 0, let document = view.document else { return }
             guard !hasManualZoom || reconfigure || resized else { return }
             let index = model.currentPage
-            let anchor = spreadAnchor(for: index)
+            let anchor = spreadAnchor(for: index, in: view)
             guard reconfigure || resized || anchor != fittedAnchor else { return }
             guard let page = document.page(at: index) else { return }
             fittedAnchor = anchor
             if reconfigure { hasManualZoom = false }
-            let geometry = spreadGeometry(at: index, page: page, box: view.displayBox, document: document)
+            let geometry = spreadGeometry(at: index, page: page, in: view, document: document)
             guard reconfigure || resized || geometry != fittedGeometry else { return }
 
             applyingFit = true
@@ -1395,14 +1516,16 @@ private struct PDFKitView: UIViewRepresentable {
             }
         }
 
-        private func spreadGeometry(at index: Int, page: PDFPage, box: PDFDisplayBox, document: PDFDocument) -> SpreadGeometry {
+        private func spreadGeometry(at index: Int, page: PDFPage, in view: PDFView, document: PDFDocument) -> SpreadGeometry {
+            let box = view.displayBox
             func displayedSize(_ page: PDFPage) -> CGSize {
                 page.bounds(for: box).applying(page.transform(for: box)).size
             }
             let size = displayedSize(page)
-            let anchor = spreadAnchor(for: index)
-            let otherIndex = (anchor == index) ? anchor + 1 : anchor
-            guard layout.display.isTwoUp, otherIndex < document.pageCount,
+            guard layout.display.isTwoUp,
+                  let otherIndex = PDFPageSpread(displaysAsBook: view.displaysAsBook).companion(
+                      for: index, pageCount: document.pageCount
+                  ),
                   let companion = document.page(at: otherIndex) else {
                 return SpreadGeometry(size: size, pageCount: 1)
             }
@@ -1510,12 +1633,14 @@ private struct PDFKitView: UIViewRepresentable {
             let index = document.index(for: page)
             guard let measured = readingPage(in: view, document: document) else { return false }
             if measured == index { return true }
-            if layout.display.isTwoUp { return spreadAnchor(for: measured) == spreadAnchor(for: index) }
+            if layout.display.isTwoUp {
+                return spreadAnchor(for: measured, in: view) == spreadAnchor(for: index, in: view)
+            }
             return layout.display.isContinuous && measured == document.pageCount - 1
         }
 
-        private func spreadAnchor(for index: Int) -> Int {
-            layout.display.isTwoUp ? index - index % 2 : index
+        private func spreadAnchor(for index: Int, in view: PDFView) -> Int {
+            layout.display.isTwoUp ? PDFPageSpread(displaysAsBook: view.displaysAsBook).anchor(for: index) : index
         }
 
         private func pageFrame(_ page: PDFPage, in view: PDFView) -> CGRect {
@@ -1532,7 +1657,7 @@ private struct PDFKitView: UIViewRepresentable {
             let lastIndex = document.pageCount - 1
             guard let last = finalPage(in: document) else { return false }
             let bottom = pageFrame(last, in: view).maxY
-            let anchor = spreadAnchor(for: lastIndex)
+            let anchor = spreadAnchor(for: lastIndex, in: view)
             if anchor != lastIndex, let companion = document.page(at: anchor) {
                 return max(bottom, pageFrame(companion, in: view).maxY) <= view.bounds.maxY + 1
                     && (pageIsVisible(last, in: view) || pageIsVisible(companion, in: view))
@@ -1563,11 +1688,11 @@ private struct PDFKitView: UIViewRepresentable {
             }
 
             let currentRow = !layout.display.isContinuous
-                ? view.currentPage.map { spreadAnchor(for: document.index(for: $0)) } : nil
+                ? view.currentPage.map { spreadAnchor(for: document.index(for: $0), in: view) } : nil
             func visibleIndex(_ page: PDFPage) -> Int? {
                 let index = document.index(for: page)
                 guard (0..<document.pageCount).contains(index),
-                      currentRow == nil || spreadAnchor(for: index) == currentRow,
+                      currentRow == nil || spreadAnchor(for: index, in: view) == currentRow,
                       pageIsVisible(page, in: view) else { return nil }
                 return index
             }
