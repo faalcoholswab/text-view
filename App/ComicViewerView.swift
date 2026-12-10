@@ -53,15 +53,36 @@ struct ComicViewerView: View {
     }
 
     var body: some View {
+        observedReader
+            .sheet(item: $sheet, onDismiss: handleSheetDismiss, content: sheetContent)
+            .alert("읽기 기록", isPresented: sessionNoticePresented) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text(model.sessionNotice ?? "")
+            }
+            .obstructsReading(when: readerObstructed)
+            .readerInputs(commandHandler, settings: settings)
+            .proUpgradeSheet($upgrade)
+            .onChange(of: upgrade) { previous, current in
+                if previous != nil && current == nil { keyFocusRevision += 1 }
+            }
+    }
+
+    private var baseReader: some View {
         let palette = settings.value.palette
-        let aiProAccess = self.aiProAccess
-        reader(palette, comic: settings.value.comic, behavior: settings.value.reader)
+        return reader(palette, comic: settings.value.comic, behavior: settings.value.reader)
             .readerKeyboardShortcuts(keyboardShortcuts)
             .overlay(alignment: .top) { heatOverlay(palette) }
             .background { metadataBackground }
             .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
             .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
-            .task(id: aiProAccess.map { ObjectIdentifier($0) }) {
+    }
+
+    private var lifecycleReader: some View {
+        let aiProAccess = self.aiProAccess
+        let taskID: ObjectIdentifier? = aiProAccess.map { ObjectIdentifier($0) }
+        return baseReader
+            .task(id: taskID) {
                 if !Task.isCancelled { model.start(proAccess: aiProAccess) }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
@@ -76,6 +97,10 @@ struct ComicViewerView: View {
             .onChange(of: model.sessionNotice) { _, notice in
                 if notice != nil { pendingBookmark = nil }
             }
+    }
+
+    private var observedReader: some View {
+        lifecycleReader
             .onChange(of: canAdjustBrightness) { _, enabled in
                 if !enabled { brightnessPercent = nil }
             }
@@ -91,18 +116,6 @@ struct ComicViewerView: View {
                 model.autoScroll.setSpeed(speed)
             }
             .onDisappear { model.close() }
-            .sheet(item: $sheet, onDismiss: handleSheetDismiss, content: sheetContent)
-            .alert("읽기 기록", isPresented: sessionNoticePresented) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text(model.sessionNotice ?? "")
-            }
-            .obstructsReading(when: readerObstructed)
-            .readerInputs(commandHandler, settings: settings)
-            .proUpgradeSheet($upgrade)
-            .onChange(of: upgrade) { previous, current in
-                if previous != nil && current == nil { keyFocusRevision += 1 }
-            }
     }
 
     @ViewBuilder
