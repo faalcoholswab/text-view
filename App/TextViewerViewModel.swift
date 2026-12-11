@@ -349,7 +349,6 @@ struct TextExactPages: Sendable {
 struct TextViewerDocument: Sendable {
     let text: String
     let leadingContinuation: NSRange?
-    let leadingContext: [UInt16]
     let encoding: TextEncodingKind
     let firstByteOffset: UInt64
     let nextWindowByteOffset: UInt64
@@ -357,13 +356,9 @@ struct TextViewerDocument: Sendable {
     private let byteOffsets: [UInt64]
     private(set) var exactPages: TextExactPages?
 
-    fileprivate init(
-        window: TextDisplayWindow, encoding: TextEncodingKind, exactPages: TextExactPages? = nil,
-        leadingContext: [UInt16] = []
-    ) {
+    fileprivate init(window: TextDisplayWindow, encoding: TextEncodingKind, exactPages: TextExactPages? = nil) {
         let text = String(decoding: window.units, as: UTF16.self)
         self.text = text
-        self.leadingContext = leadingContext
         self.encoding = encoding
         byteOffsets = window.offsets
         firstByteOffset = window.firstByte
@@ -1663,7 +1658,6 @@ final class TextViewerViewModel {
         let targetVertical = verticalWriting
         let targetLineBreakMode = lineBreakMode
         let cleanupOptions = cleanup.options
-        let readsLeadingContext = pageLayout?.hasTextStyling == true
         let exactRequest: (result: TextBackgroundPaginator.Result, generation: Int, wholeSpreads: Bool)? = {
             guard case .exact = movement, let exactPagination, exactNavigationIndex != nil else { return nil }
             return (exactPagination, paginationGeneration, pagesPerScreen > 1)
@@ -1731,8 +1725,7 @@ final class TextViewerViewModel {
                     }
                     (page, pageAnchors, document) = try await Self.loadExactWindow(
                         from: loader, result: exactRequest.result, start: start, open: open, reflow: reflow,
-                        cleanup: cleanupOptions, encoding: detection.encoding, wholeSpreads: exactRequest.wholeSpreads,
-                        readsLeadingContext: readsLeadingContext
+                        cleanup: cleanupOptions, encoding: detection.encoding, wholeSpreads: exactRequest.wholeSpreads
                     )
                     try Task.checkCancellation()
                     guard exactRequest.generation == paginationGeneration else {
@@ -2050,8 +2043,7 @@ final class TextViewerViewModel {
 
     private nonisolated static func loadExactWindow(
         from loader: FileTextChunkLoader, result: TextBackgroundPaginator.Result, start requestedStart: Int, open: Int,
-        reflow: TextReflow.Plan, cleanup: TextDisplayTransform.Options, encoding: TextEncodingKind, wholeSpreads: Bool,
-        readsLeadingContext: Bool
+        reflow: TextReflow.Plan, cleanup: TextDisplayTransform.Options, encoding: TextEncodingKind, wholeSpreads: Bool
     ) async throws -> ([TextChunk], [SourceTextAnchor], TextViewerDocument) {
         let index = result.index
         let pages = index.pages
@@ -2085,30 +2077,12 @@ final class TextViewerViewModel {
                 layoutPageStart: pages[last].startByteOffset
             )
         }
-        var leadingContext: [UInt16] = []
-        if readsLeadingContext, start > 0 {
-            let reach = UInt64(TextPageTypesetting.contextLimit * 8)
-            var from = start - 1
-            while from > 0, first - pages[from].startByteOffset < reach { from -= 1 }
-            let lower = pages[from].startByteOffset
-            let preceding: TextDisplayWindow
-            if result.cleanupSegments.isEmpty {
-                preceding = try await TextDisplayWindow.read(loader: loader, reflow: reflow, from: lower, to: first)
-            } else {
-                preceding = try await TextBackgroundPaginator.readCleanedWindow(
-                    from: loader, reflow: reflow, options: cleanup, segments: result.cleanupSegments,
-                    bytes: lower..<first, layoutPageStart: first
-                )
-            }
-            leadingContext = Array(preceding.units.prefix(preceding.navigableCount))
-        }
         let document = TextViewerDocument(
             window: window, encoding: encoding,
             exactPages: TextExactPages(
                 typesetting: index.fingerprint.typesetting, firstPageIndex: start, bookPageCount: index.pageCount,
                 ranges: pages[start...last].map { $0.startByteOffset..<$0.endByteOffset }
-            ),
-            leadingContext: leadingContext
+            )
         )
         let anchors = try SourceTextAnchors.read(chunks).filter { $0.id >= first && $0.id < end }
         return (chunks, anchors, document)

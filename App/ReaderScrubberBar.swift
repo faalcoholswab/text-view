@@ -64,7 +64,6 @@ struct ReaderScrubberBar: View {
                     .fill(accentColor)
                     .frame(width: abs(thumb - start), height: 4)
                     .position(x: (thumb + start) / 2, y: trackCenter)
-                chapterDots(inset: inset, trackWidth: trackWidth)
                 Circle()
                     .fill(accentColor)
                     .overlay { Circle().strokeBorder(.background, lineWidth: 2) }
@@ -109,21 +108,6 @@ struct ReaderScrubberBar: View {
                 .accessibilityValue(Text(verbatim: previewDetail(value)))
             }
         }
-    }
-
-    private func chapterDots(inset: CGFloat, trackWidth: CGFloat) -> some View {
-        let positions = ScrubberTickLayout.coalesce(positions: chapterStarts).map { physicalPosition($0.position) }
-        return Canvas { context, size in
-            let y = size.height / 2 + 6
-            for position in positions {
-                let center = inset + trackWidth * position
-                context.fill(
-                    Path(ellipseIn: CGRect(x: center - 1.5, y: y, width: 3, height: 3)),
-                    with: .color(accentColor.opacity(0.42))
-                )
-            }
-        }
-        .allowsHitTesting(false)
     }
 
     private func preview(at value: Double) -> some View {

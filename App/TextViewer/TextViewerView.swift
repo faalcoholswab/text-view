@@ -936,9 +936,7 @@ struct TextViewerView: View {
             paper: UIColor(palette.background),
             landscape: TextSpreadLayout.isLandscape(
                 readerWidth: Double(frame.screen.width), readerHeight: Double(frame.screen.height)
-            ),
-            highlightDialogue: settings.value.textCleanup.highlightDialogue,
-            bionicReadingEnabled: settings.value.textCleanup.bionicReadingEnabled
+            )
         )
     }
 

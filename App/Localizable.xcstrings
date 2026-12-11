@@ -16129,14 +16129,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "反转对角线点击区域"}}
       }
     },
-    "대사 강조": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "대사 강조"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Highlight Dialogue"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "会話文を強調"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "突出显示对话"}}
-      }
-    },
     "대소문자": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "대소문자"}},
@@ -16703,14 +16695,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Progress"}},
         "ja": {"stringUnit": {"state": "translated", "value": "進捗順"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "按进度"}}
-      }
-    },
-    "집중 읽기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "집중 읽기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Focused Reading"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "集中読書"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "专注阅读"}}
       }
     },
     "찾을 텍스트": {

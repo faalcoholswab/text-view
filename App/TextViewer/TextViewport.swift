@@ -66,7 +66,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var shownPage: NSRange?
     private var storageBase = 0
     private var storageHoldsWindow = false
-    private var preparedText: (typesetting: TextPageTypesetting, colors: TextPageColors)?
+    private var preparedText: (typesetting: TextPageTypesetting, color: UIColor)?
     var preparedPages: TextPreparedPages?
     private var shownPageOversized = false
     private var pageTop: CGFloat = 0
@@ -116,7 +116,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
             readerStorage = parts.storage
             pageLayout = parts.manager
             container = parts.container
-            preparedText = (prepared.typesetting, prepared.colors)
+            preparedText = (prepared.typesetting, prepared.color)
             storageHoldsWindow = true
         } else {
             let storage = NSTextStorage()
@@ -289,7 +289,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
             if let preparedText, preparedText.typesetting == TextPageTypesetting(
                 style: style, vertical: false, pageSize: preparedText.typesetting.pageSize
             ) {
-                if preparedText.colors != style.pageColors { recolorStorage(style) }
+                if preparedText.color != style.text { pageLayout.overrideTextColor = style.text }
             } else {
                 let attributes = style.attributes
                 readerStorage.beginEditing()
@@ -309,13 +309,6 @@ final class TextViewport: UITextView, UITextViewDelegate {
                     unindented.firstLineHeadIndent = 0
                     readerStorage.addAttribute(.paragraphStyle, value: unindented, range: continuation)
                 }
-                if style.hasTextStyling {
-                    TextPageTypesetting(style: style, vertical: false, pageSize: .zero).applyTextStyling(
-                        to: readerStorage, leadingContext: TextPageTypesetting.leadingContext(
-                            in: [], before: 0, prefix: document.leadingContext
-                        ), colors: style.pageColors
-                    )
-                }
                 readerStorage.endEditing()
             }
             updateAnnotationPaint()
@@ -329,24 +322,13 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private func applyColors(_ style: TextViewportStyle) {
         self.style = style
         tintColor = style.tint
-        recolorStorage(style)
+        pageLayout.overrideTextColor = style.text
         if let speechHighlight { pageLayout.speechHighlight = (speechHighlight, style.highlight) }
         let total = layoutManager.numberOfGlyphs
         guard total > 0 else { return }
         let all = NSRange(location: 0, length: total)
         let drawn = pageLayout.drawnGlyphs.map { NSIntersectionRange($0, all) } ?? all
         if drawn.length > 0 { layoutManager.invalidateDisplay(forGlyphRange: drawn) }
-    }
-
-    private func recolorStorage(_ style: TextViewportStyle) {
-        guard style.hasTextStyling else {
-            pageLayout.overrideTextColor = style.text
-            return
-        }
-        pageLayout.overrideTextColor = nil
-        readerStorage.beginEditing()
-        TextPageTypesetting.recolor(readerStorage, colors: style.pageColors)
-        readerStorage.endEditing()
     }
 
     override func layoutSubviews() {
@@ -642,7 +624,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
             storageBase = range.location
             readerStorage.setAttributedString(pager.typesetting.attributedString(
                 pager.text(pager.layoutRange(pageIndex)), beginsParagraph: pager.beginsParagraph(at: range.location),
-                leadingContext: pager.leadingContext(before: range.location), colors: style.pageColors
+                color: style.text
             ))
             pageLayout.overrideTextColor = nil
         }
@@ -1274,16 +1256,14 @@ final class TextViewport: UITextView, UITextViewDelegate {
 // TextKit 1 permits an off-main layout only while one thread owns the entire stack.
 final class TextPreparedScroll: @unchecked Sendable {
     let typesetting: TextPageTypesetting
-    let colors: TextPageColors
+    let color: UIColor
     private var parts: (storage: NSTextStorage, manager: PageLayoutManager, container: NSTextContainer)?
 
-    init(_ document: TextViewerDocument, typesetting: TextPageTypesetting, colors: TextPageColors) throws {
+    init(_ document: TextViewerDocument, typesetting: TextPageTypesetting, color: UIColor) throws {
         self.typesetting = typesetting
-        self.colors = colors
+        self.color = color
         let storage = NSTextStorage(attributedString: typesetting.attributedString(
-            document.text, beginsParagraph: document.leadingContinuation == nil,
-            leadingContext: TextPageTypesetting.leadingContext(in: [], before: 0, prefix: document.leadingContext),
-            colors: colors
+            document.text, beginsParagraph: document.leadingContinuation == nil, color: color
         ))
         let manager = PageLayoutManager()
         let container = NSTextContainer(

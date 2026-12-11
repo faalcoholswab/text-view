@@ -21,77 +21,8 @@ enum TextPageCutter: String, Sendable {
     case coreTextVertical = "coretext-vertical"
 }
 
-struct TextPageColors: Equatable {
-    let text: UIColor
-    let tint: UIColor
-    let paper: UIColor
-
-    var dialogue: UIColor {
-        let text = text
-        let tint = tint
-        let paper = paper
-        return UIColor { traits in
-            Self.dialogue(
-                text: text.resolvedColor(with: traits), tint: tint.resolvedColor(with: traits),
-                paper: paper.resolvedColor(with: traits)
-            )
-        }
-    }
-
-    private static func dialogue(text: UIColor, tint: UIColor, paper: UIColor) -> UIColor {
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 0
-        var tintRed: CGFloat = 0
-        var tintGreen: CGFloat = 0
-        var tintBlue: CGFloat = 0
-        guard text.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
-              tint.getRed(&tintRed, green: &tintGreen, blue: &tintBlue, alpha: nil) else { return tint }
-        let paperLum = relativeLuminance(paper)
-        let textLum = relativeLuminance(text)
-        let initialShare: CGFloat = paperLum < textLum ? 0.8 : 0.85
-        let target = min(4.5, contrastRatio(textLum, paperLum))
-        for step in stride(from: 10, through: 0, by: -1) {
-            let share = initialShare * CGFloat(step) / 10
-            let r = tintRed * share + red * (1 - share)
-            let g = tintGreen * share + green * (1 - share)
-            let b = tintBlue * share + blue * (1 - share)
-            if contrastRatio(relativeLuminance(red: r, green: g, blue: b), paperLum) >= target {
-                return UIColor(red: r, green: g, blue: b, alpha: alpha)
-            }
-        }
-        return text
-    }
-
-    private static func relativeLuminance(_ color: UIColor) -> CGFloat {
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        guard color.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return 0 }
-        return relativeLuminance(red: red, green: green, blue: blue)
-    }
-
-    private static func relativeLuminance(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGFloat {
-        func linear(_ value: CGFloat) -> CGFloat {
-            let clamped = min(max(value, 0), 1)
-            return clamped <= 0.04045 ? clamped / 12.92 : pow((clamped + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-    }
-
-    private static func contrastRatio(_ first: CGFloat, _ second: CGFloat) -> CGFloat {
-        (max(first, second) + 0.05) / (min(first, second) + 0.05)
-    }
-}
-
 // Off-main measurement shares only the immutable font and copied paragraph styles.
 struct TextPageTypesetting: @unchecked Sendable, Equatable {
-    static let contextLimit = 1_200
-    private static let dialogueKey = NSAttributedString.Key("ReaderDialogue")
-    private static let fallbackStrokeWidth: CGFloat = -2.8
-    private static let coreTextForeground = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
-
     let cutter: TextPageCutter
     let pageSize: CGSize
     let font: UIFont
@@ -99,9 +30,6 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
     let continuation: NSParagraphStyle
     let kern: CGFloat?
     let wordKern: CGFloat?
-    let highlightDialogue: Bool
-    let bionicReadingEnabled: Bool
-    let boldFont: UIFont?
     let key: TextPageTypesettingKey
 
     @MainActor
@@ -121,13 +49,9 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
         self.continuation = unindented.copy() as? NSParagraphStyle ?? .default
         kern = attributes[.kern] as? CGFloat
         wordKern = style.wordSpacingPoints
-        highlightDialogue = style.highlightDialogue
-        bionicReadingEnabled = style.bionicReadingEnabled
-        boldFont = style.hasTextStyling ? Self.distinctBold(of: font) : nil
-        let styling = (style.highlightDialogue ? "|dialogue" : "") + (style.bionicReadingEnabled ? "|bionic" : "")
-        let fontKey = (style.importedFontID.map {
+        let fontKey = style.importedFontID.map {
             "\(font.fontName)|\($0.uuidString)|\(style.settings.fontWeight.rawValue)"
-        } ?? font.fontName) + styling
+        } ?? font.fontName
         key = TextPageTypesettingKey(
             cutter: cutter.rawValue, pageWidth: Double(pageSize.width), pageHeight: Double(pageSize.height),
             fontName: fontKey, fontSize: Double(font.pointSize),
@@ -157,24 +81,14 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
     static func == (lhs: TextPageTypesetting, rhs: TextPageTypesetting) -> Bool { lhs.key == rhs.key }
 
     var vertical: Bool { cutter == .coreTextVertical }
-    var hasTextStyling: Bool { highlightDialogue || bionicReadingEnabled }
 
-    private static func distinctBold(of font: UIFont) -> UIFont? {
-        let descriptor = font.fontDescriptor
-        guard let bold = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitBold)) else { return nil }
-        let candidate = UIFont(descriptor: bold, size: font.pointSize)
-        return candidate.fontName != font.fontName ? candidate : nil
-    }
-
-    func attributedString(
-        _ text: String, beginsParagraph: Bool, leadingContext: String = "", colors: TextPageColors? = nil
-    ) -> NSAttributedString {
+    func attributedString(_ text: String, beginsParagraph: Bool, color: UIColor? = nil) -> NSAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph]
         if let kern { attributes[.kern] = kern }
         if vertical { attributes[NSAttributedString.Key(kCTVerticalFormsAttributeName as String)] = true }
-        if let color = colors?.text {
+        if let color {
             attributes[.foregroundColor] = color
-            if vertical { attributes[Self.coreTextForeground] = color.cgColor }
+            if vertical { attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color.cgColor }
         }
         let string = NSMutableAttributedString(string: text, attributes: attributes)
         if let wordKern { Self.widenWordSpaces(string, by: wordKern, kern: kern) }
@@ -182,93 +96,7 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
             let first = (text as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
             string.addAttribute(.paragraphStyle, value: continuation, range: first)
         }
-        applyTextStyling(to: string, leadingContext: leadingContext, colors: colors)
         return string
-    }
-
-    func applyTextStyling(to string: NSMutableAttributedString, leadingContext: String, colors: TextPageColors?) {
-        guard hasTextStyling, string.length > 0 else { return }
-        let shift = leadingContext.utf16.count
-        let length = string.length
-        let output = TextDisplayTransform.apply(
-            to: leadingContext + string.string,
-            options: .init(highlightDialogue: highlightDialogue, bionicReadingEnabled: bionicReadingEnabled)
-        )
-        func ranges(_ spans: [TextDisplayTransform.UTF16Span]) -> [NSRange] {
-            spans.compactMap { span -> NSRange? in
-                let lower = max(0, span.location - shift)
-                let upper = min(length, span.location + span.length - shift)
-                return lower < upper ? NSRange(location: lower, length: upper - lower) : nil
-            }
-        }
-        let dialogue = ranges(output.dialogueSpans)
-        let emphasized = bionicReadingEnabled ? ranges(output.bionicBoldSpans) : dialogue
-        for range in emphasized {
-            if let boldFont {
-                string.addAttribute(.font, value: boldFont, range: range)
-            } else {
-                string.addAttribute(.strokeWidth, value: Self.fallbackStrokeWidth, range: range)
-                if let color = colors?.text { string.addAttribute(.strokeColor, value: ink(color), range: range) }
-            }
-        }
-        let tint = colors?.dialogue
-        for range in dialogue {
-            string.addAttribute(Self.dialogueKey, value: true, range: range)
-            guard let tint else { continue }
-            string.addAttribute(.foregroundColor, value: tint, range: range)
-            if vertical { string.addAttribute(Self.coreTextForeground, value: tint.cgColor, range: range) }
-            if boldFont == nil { string.addAttribute(.strokeColor, value: ink(tint), range: range) }
-        }
-    }
-
-    private func ink(_ color: UIColor) -> Any { vertical ? color.cgColor : color }
-
-    static func recolor(_ string: NSMutableAttributedString, colors: TextPageColors) {
-        let full = NSRange(location: 0, length: string.length)
-        guard full.length > 0 else { return }
-        string.addAttribute(.foregroundColor, value: colors.text, range: full)
-        string.addAttribute(.strokeColor, value: colors.text, range: full)
-        let tint = colors.dialogue
-        string.enumerateAttribute(dialogueKey, in: full) { value, range, _ in
-            guard value != nil else { return }
-            string.addAttribute(.foregroundColor, value: tint, range: range)
-            string.addAttribute(.strokeColor, value: tint, range: range)
-        }
-    }
-
-    static func leadingContext(in units: [UInt16], before end: Int, prefix: [UInt16] = []) -> String {
-        let total = prefix.count + end
-        func unit(_ index: Int) -> UInt16 { index < prefix.count ? prefix[index] : units[index - prefix.count] }
-        var start = max(0, total - contextLimit)
-        var index = total
-        var closedLine = false
-        var blankLine = true
-        while index > start {
-            var lineBreak = index - 1
-            let current = unit(lineBreak)
-            guard current == 0x0A || current == 0x0D || current == 0x2028 || current == 0x2029 else {
-                if !isHorizontalSpace(current) { blankLine = false }
-                index = lineBreak
-                continue
-            }
-            if current == 0x2029 || (closedLine && blankLine) {
-                start = index
-                break
-            }
-            if current == 0x0A, lineBreak > start, unit(lineBreak - 1) == 0x0D { lineBreak -= 1 }
-            closedLine = true
-            blankLine = true
-            index = lineBreak
-        }
-        if start < total, UTF16.isTrailSurrogate(unit(start)) { start += 1 }
-        return String(decoding: (start..<total).map { unit($0) }, as: UTF16.self)
-    }
-
-    private static func isHorizontalSpace(_ unit: UInt16) -> Bool {
-        switch unit {
-        case 0x0009, 0x0020, 0x00A0, 0x1680, 0x2000...0x200A, 0x202F, 0x205F, 0x3000: return true
-        default: return false
-        }
     }
 
     struct VerticalPage {
@@ -340,12 +168,9 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
 
 struct TextKitPageFitter: TextPageFitting, Sendable {
     let typesetting: TextPageTypesetting
-    var leadingContext = ""
 
     func pageLength(of text: String, beginsParagraph: Bool) throws -> Int {
-        let storage = NSTextStorage(attributedString: typesetting.attributedString(
-            text, beginsParagraph: beginsParagraph, leadingContext: leadingContext
-        ))
+        let storage = NSTextStorage(attributedString: typesetting.attributedString(text, beginsParagraph: beginsParagraph))
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: typesetting.pageSize.width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -357,21 +182,17 @@ struct TextKitPageFitter: TextPageFitting, Sendable {
 
 struct CoreTextPageFitter: TextPageFitting, Sendable {
     let typesetting: TextPageTypesetting
-    var leadingContext = ""
 
     func pageLength(of text: String, beginsParagraph: Bool) throws -> Int {
-        typesetting.verticalPage(
-            typesetting.attributedString(text, beginsParagraph: beginsParagraph, leadingContext: leadingContext),
-            origin: .zero
-        ).length
+        typesetting.verticalPage(typesetting.attributedString(text, beginsParagraph: beginsParagraph), origin: .zero).length
     }
 }
 
 extension TextPageTypesetting {
-    func fitter(leadingContext: String = "") -> any TextPageFitting & Sendable {
+    var fitter: any TextPageFitting & Sendable {
         switch cutter {
-        case .textKit: return TextKitPageFitter(typesetting: self, leadingContext: leadingContext)
-        case .coreTextVertical: return CoreTextPageFitter(typesetting: self, leadingContext: leadingContext)
+        case .textKit: return TextKitPageFitter(typesetting: self)
+        case .coreTextVertical: return CoreTextPageFitter(typesetting: self)
         }
     }
 }
@@ -512,27 +333,24 @@ final class TextBackgroundPaginator {
             typesetting: job.typesetting.key,
             osVersionSalt: TextPaginationDiskCache.osVersionSalt
         )
-        let cache = TextPaginationDiskCache.shared
-        let saved = token.flatMap { cache.loadForPagination(fingerprint, token: $0) }
-        if let saved, saved.isComplete { return Result(index: saved) }
-        // Styled pages need the preceding text, which the streaming paginator does not hand to its fitter.
-        if job.cleanup.options.mutatesText || job.typesetting.hasTextStyling {
+        if job.cleanup.options.mutatesText {
             let loader = try FileTextChunkLoader(fileURL: job.fileURL, encodingOverride: job.encoding)
-            let result: Result?
             do {
-                result = try await cleanedIndex(job, loader: loader, fingerprint: fingerprint)
+                let result = try await cleanedIndex(job, loader: loader, fingerprint: fingerprint)
                 await loader.close()
+                return result
             } catch {
                 await loader.close()
                 throw error
             }
-            if let token, let index = result?.index { _ = try? cache.store(index, token: token) }
-            return result
         }
+        let cache = TextPaginationDiskCache.shared
+        let saved = token.flatMap { cache.loadForPagination(fingerprint, token: $0) }
+        if let saved, saved.isComplete { return Result(index: saved) }
         var lastCheckpoint = saved?.pageCount ?? 0
         let index = try await TextStreamingPaginator.paginate(
             fileURL: job.fileURL, encoding: job.encoding, reflow: job.reflow, fingerprint: fingerprint,
-            fitter: job.typesetting.fitter(), resumeFrom: saved, checkpoint: { prefix in
+            fitter: job.typesetting.fitter, resumeFrom: saved, checkpoint: { prefix in
                 let interval = max(64, lastCheckpoint / 32)
                 guard let token, lastCheckpoint == 0 || prefix.pageCount - lastCheckpoint >= interval else { return }
                 lastCheckpoint = prefix.pageCount
@@ -563,8 +381,7 @@ final class TextBackgroundPaginator {
         var pageStart = contentStart
         var beginsParagraph = true
         var totalUnits = 0
-        let typesetting = job.typesetting
-        let mutatesText = job.cleanup.options.mutatesText
+        let fitter = job.typesetting.fitter
         let span = TextStreamingPaginator.maximumSpanUnits
 
         func refill() async throws {
@@ -582,13 +399,11 @@ final class TextBackgroundPaginator {
             )
             units += window.units
             offsets += window.offsets
-            if mutatesText {
-                segments.append(CleanupSegment(
-                    bytes: bytes, previousUnit: previousUnit, initialState: checkpoint,
-                    isFinal: isFinal, fingerprint: CleanupSegment.fingerprint(of: window)
-                ))
-                consecutiveUnbroken = endedWithLineBreak ? 0 : consecutiveUnbroken + 1
-            }
+            segments.append(CleanupSegment(
+                bytes: bytes, previousUnit: previousUnit, initialState: checkpoint,
+                isFinal: isFinal, fingerprint: CleanupSegment.fingerprint(of: window)
+            ))
+            consecutiveUnbroken = endedWithLineBreak ? 0 : consecutiveUnbroken + 1
             previousEndedWithLineBreak = endedWithLineBreak
             previousUnit = window.units.last ?? previousUnit
             sourceStart = end
@@ -605,12 +420,9 @@ final class TextBackgroundPaginator {
                 index.append(startByteOffset: pageStart, endByteOffset: size)
                 break
             }
-            let context = typesetting.hasTextStyling
-                ? TextPageTypesetting.leadingContext(in: units, before: cursor) : ""
             let length = try TextStreamingPaginator.pageLength(
                 in: units, from: cursor, beginsParagraph: beginsParagraph,
-                estimate: index.pageCount > 0 ? max(64, totalUnits / index.pageCount) : 1024,
-                fitter: typesetting.fitter(leadingContext: context)
+                estimate: index.pageCount > 0 ? max(64, totalUnits / index.pageCount) : 1024, fitter: fitter
             )
             var next = cursor + length
             if next < units.count, offsets[next] == offsets[next - 1] {
@@ -631,10 +443,9 @@ final class TextBackgroundPaginator {
             pageStart = end
             cursor = next
             if cursor >= span {
-                let dropped = cursor - TextPageTypesetting.contextLimit
-                units.removeFirst(dropped)
-                offsets.removeFirst(dropped)
-                cursor -= dropped
+                units.removeFirst(cursor)
+                offsets.removeFirst(cursor)
+                cursor = 0
             }
             try await pace(index.pageCount)
         }

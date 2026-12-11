@@ -6,7 +6,7 @@ import UIKit
 struct TextWindowLayout: @unchecked Sendable {
     let typesetting: TextPageTypesetting
     let scrolls: Bool
-    let colors: TextPageColors
+    let color: UIColor
 
     @MainActor
     static func predicted(
@@ -19,7 +19,7 @@ struct TextWindowLayout: @unchecked Sendable {
             let area = VerticalTextPageView.textRects(style, size: size, top: top, bottom: bottom)[0].size
             return TextWindowLayout(
                 typesetting: TextPageTypesetting(style: style, vertical: true, pageSize: area), scrolls: false,
-                colors: style.pageColors
+                color: style.text
             )
         }
         let insets = TextViewport.columnInsets(style, width: size.width, top: style.paged ? top : 0).insets
@@ -28,7 +28,7 @@ struct TextWindowLayout: @unchecked Sendable {
             typesetting: TextPageTypesetting(
                 style: style, vertical: false, pageSize: style.paged ? area : CGSize(width: area.width, height: 0)
             ),
-            scrolls: !style.paged, colors: style.pageColors
+            scrolls: !style.paged, color: style.text
         )
     }
 }
@@ -113,7 +113,7 @@ struct TextPreparedWindow: Sendable {
         guard layout.typesetting.vertical == vertical, layout.scrolls == scrolling else { return nil }
         if layout.scrolls {
             return TextPreparedWindow(
-                pages: nil, scroll: try TextPreparedScroll(document, typesetting: layout.typesetting, colors: layout.colors)
+                pages: nil, scroll: try TextPreparedScroll(document, typesetting: layout.typesetting, color: layout.color)
             )
         }
         if let exact = document.exactPages, exact.typesetting == layout.typesetting.key, !exact.ranges.isEmpty {

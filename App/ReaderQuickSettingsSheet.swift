@@ -297,10 +297,6 @@ struct ReaderQuickSettingsSheet: View {
                 }
                 .pickerStyle(.menu)
                 .frame(minHeight: ReadingSpacing.minTouchTarget)
-                Toggle("대사 강조", isOn: tracking($settings.textCleanup.highlightDialogue))
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
-                Toggle("집중 읽기", isOn: tracking($settings.textCleanup.bionicReadingEnabled))
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
                 if let onOpenReplacementRules {
                     Button {
                         onInteraction?()

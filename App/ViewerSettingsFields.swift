@@ -124,8 +124,6 @@ struct ViewerSettingsFields<DocumentFields: View>: View {
             }
             Toggle("줄 끝 공백 제거", isOn: $store.value.textCleanup.trimTrailingWhitespace)
             Toggle("대화문 앞뒤에 빈 줄", isOn: $store.value.textCleanup.spaceAroundDialogue)
-            Toggle("대사 강조", isOn: $store.value.textCleanup.highlightDialogue)
-            Toggle("집중 읽기", isOn: $store.value.textCleanup.bionicReadingEnabled)
             Button {
                 showsReplacementRules = true
             } label: {

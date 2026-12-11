@@ -54,14 +54,11 @@ struct TextViewportStyle: Equatable {
     let highlight: UIColor
     let paper: UIColor
     let landscape: Bool
-    let highlightDialogue: Bool
-    let bionicReadingEnabled: Bool
     let importedFontID: UUID?
 
     @MainActor
     init(settings: ViewerSettings.Text, scale: CGFloat, rightToLeft: Bool, paged: Bool,
-         text: UIColor, tint: UIColor, highlight: UIColor, paper: UIColor, landscape: Bool,
-         highlightDialogue: Bool = false, bionicReadingEnabled: Bool = false) {
+         text: UIColor, tint: UIColor, highlight: UIColor, paper: UIColor, landscape: Bool) {
         self.settings = settings
         self.scale = scale
         self.rightToLeft = rightToLeft
@@ -71,13 +68,8 @@ struct TextViewportStyle: Equatable {
         self.highlight = highlight
         self.paper = paper
         self.landscape = landscape
-        self.highlightDialogue = highlightDialogue
-        self.bionicReadingEnabled = bionicReadingEnabled
         importedFontID = ReaderFont.importedRecord(for: settings.customFontName)?.id
     }
-
-    var hasTextStyling: Bool { highlightDialogue || bionicReadingEnabled }
-    var pageColors: TextPageColors { TextPageColors(text: text, tint: tint, paper: paper) }
 
     func columns(forWidth width: CGFloat) -> TextSpreadLayout.Columns {
         TextSpreadLayout.columns(
@@ -93,7 +85,6 @@ struct TextViewportStyle: Equatable {
     func hasSameLayout(as other: TextViewportStyle) -> Bool {
         settings == other.settings && scale == other.scale && rightToLeft == other.rightToLeft
             && paged == other.paged && importedFontID == other.importedFontID && landscape == other.landscape
-            && highlightDialogue == other.highlightDialogue && bionicReadingEnabled == other.bionicReadingEnabled
     }
 
     @MainActor
