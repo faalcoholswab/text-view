@@ -46,20 +46,15 @@ public enum TextDisplayTransform {
         public var blankLineMode: BlankLineMode
         public var trimTrailingWhitespace: Bool
         public var spaceAroundDialogue: Bool
-        public var highlightDialogue: Bool
-        public var bionicReadingEnabled: Bool
         public var replacementRules: [ReplacementRule]
 
         public init(
             blankLineMode: BlankLineMode = .original, trimTrailingWhitespace: Bool = false,
-            spaceAroundDialogue: Bool = false, highlightDialogue: Bool = false,
-            bionicReadingEnabled: Bool = false, replacementRules: [ReplacementRule] = []
+            spaceAroundDialogue: Bool = false, replacementRules: [ReplacementRule] = []
         ) {
             self.blankLineMode = blankLineMode
             self.trimTrailingWhitespace = trimTrailingWhitespace
             self.spaceAroundDialogue = spaceAroundDialogue
-            self.highlightDialogue = highlightDialogue
-            self.bionicReadingEnabled = bionicReadingEnabled
             self.replacementRules = replacementRules
         }
 
@@ -73,20 +68,12 @@ public enum TextDisplayTransform {
 
         public var isIdentity: Bool {
             blankLineMode == .original && !trimTrailingWhitespace && !spaceAroundDialogue
-                && !highlightDialogue && !bionicReadingEnabled
                 && !replacementRules.prefix(TextDisplayTransform.maxRules).contains(where: \.isEnabled)
         }
     }
 
-    public struct UTF16Span: Sendable, Equatable, Hashable {
-        public let location: Int
-        public let length: Int
-    }
-
     public struct Output: Sendable, Equatable {
         public let text: String
-        public let dialogueSpans: [UTF16Span]
-        public let bionicBoldSpans: [UTF16Span]
         public let appliedReplacementCount: Int
         public let skippedInvalidRules: Int
         public let textWasMutated: Bool
@@ -157,25 +144,16 @@ public enum TextDisplayTransform {
         to input: String, options: Options, lineState: inout LineFormatState, isFinal: Bool = true
     ) -> Output {
         if options.isIdentity {
-            return Output(text: input, dialogueSpans: [], bionicBoldSpans: [],
-                          appliedReplacementCount: 0, skippedInvalidRules: 0, textWasMutated: false)
+            return Output(text: input, appliedReplacementCount: 0, skippedInvalidRules: 0, textWasMutated: false)
         }
-        let result: (Buffer, Int, Int)
-        if options.formatsLines || options.replacementRules.prefix(maxRules).contains(where: \.isEnabled) {
-            result = transform(
-                Buffer(units: TextUnits.utf16(input)), fallbackByte: 0, anchorBounds: true, options: options,
-                lineState: &lineState, isFinal: isFinal
-            )
-        } else {
-            result = (Buffer(), 0, 0)
-        }
-        let (buffer, applied, skipped) = result
+        let (buffer, applied, skipped) = transform(
+            Buffer(units: TextUnits.utf16(input)), fallbackByte: 0, anchorBounds: true, options: options,
+            lineState: &lineState, isFinal: isFinal
+        )
         let text = options.formatsLines || applied > 0 ? TextUnits.string(buffer.units) : input
         let mutated = !text.utf8.elementsEqual(input.utf8)
         return Output(
             text: mutated ? text : input,
-            dialogueSpans: options.highlightDialogue ? dialogueSpans(in: text) : [],
-            bionicBoldSpans: options.bionicReadingEnabled ? bionicSpans(in: text) : [],
             appliedReplacementCount: applied,
             skippedInvalidRules: skipped,
             textWasMutated: mutated
@@ -692,95 +670,5 @@ public enum TextDisplayTransform {
             found = true
         }
         return found
-    }
-
-    private static func dialogueSpans(in text: String) -> [UTF16Span] {
-        let units = TextUnits.utf16(text)
-        let limit = 1_200
-        var openings = Array(repeating: [Int](), count: Quote.allCases.count)
-        var candidates: [UTF16Span] = []
-        forEachLine(in: units) { body, ending in
-            if units[body].allSatisfy(isBlankLineUnit) {
-                for index in openings.indices { openings[index].removeAll(keepingCapacity: true) }
-                return
-            }
-            var escaped = false
-            for index in body {
-                let unit = units[index]
-                if !escaped {
-                    if let quote = Quote(closing: unit),
-                       let start = openings[quote.rawValue].popLast(), index - start < limit {
-                        candidates.append(UTF16Span(location: start, length: index - start + 1))
-                    } else if let quote = Quote(opening: unit) {
-                        openings[quote.rawValue].append(index)
-                    }
-                }
-                escaped = !escaped && unit == 0x5C
-            }
-            if !ending.isEmpty, units[ending.lowerBound] == TextLineBreak.paragraphSeparator {
-                for index in openings.indices { openings[index].removeAll(keepingCapacity: true) }
-            }
-        }
-        candidates.sort { $0.location < $1.location }
-        var end = 0
-        return candidates.filter { span in
-            guard span.location >= end else { return false }
-            end = span.location + span.length
-            return true
-        }
-    }
-
-    private enum WordKind { case alphabetic, cjk }
-
-    private static func wordKind(_ character: Character) -> WordKind? {
-        guard let scalar = character.unicodeScalars.first, scalar.properties.isAlphabetic else { return nil }
-        switch scalar.value {
-        case 0x1100...0x11FF, 0x3040...0x30FF, 0x3130...0x318F, 0x31F0...0x31FF,
-             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xA960...0xA97F, 0xAC00...0xD7FF,
-             0xF900...0xFAFF, 0xFF66...0xFF9F, 0x1AFF0...0x1B16F, 0x20000...0x323AF,
-             0x3005, 0x3007:
-            return .cjk
-        default:
-            return .alphabetic
-        }
-    }
-
-    private static func bionicSpans(in text: String) -> [UTF16Span] {
-        var spans: [UTF16Span] = []
-        var wordStart = text.startIndex
-        var wordOffset = 0
-        var wordCount = 0
-        var wordKind: WordKind?
-        var offset = 0
-        func finishWord() {
-            guard wordCount >= 2, let wordKind else { return }
-            let count: Int
-            switch wordKind {
-            case .alphabetic: count = min(wordCount - 1, (wordCount * 2 + 4) / 5)
-            case .cjk:
-                if wordCount <= 3 { count = 1 }
-                else if wordCount <= 6 { count = 2 }
-                else { count = (wordCount * 38 + 99) / 100 }
-            }
-            let end = text.index(wordStart, offsetBy: count)
-            spans.append(UTF16Span(location: wordOffset, length: text[wordStart..<end].utf16.count))
-        }
-        var index = text.startIndex
-        while index < text.endIndex {
-            let character = text[index]
-            let kind = Self.wordKind(character)
-            if kind != wordKind {
-                finishWord()
-                wordStart = index
-                wordOffset = offset
-                wordCount = 0
-                wordKind = kind
-            }
-            if kind != nil { wordCount += 1 }
-            offset += character.utf16.count
-            text.formIndex(after: &index)
-        }
-        finishWord()
-        return spans
     }
 }

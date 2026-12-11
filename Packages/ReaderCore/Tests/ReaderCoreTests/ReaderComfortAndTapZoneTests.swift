@@ -24,9 +24,21 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         XCTAssertEqual(settings.textCleanup.blankLineMode, .original)
         XCTAssertFalse(settings.textCleanup.trimTrailingWhitespace)
         XCTAssertFalse(settings.textCleanup.spaceAroundDialogue)
-        XCTAssertFalse(settings.textCleanup.highlightDialogue)
-        XCTAssertFalse(settings.textCleanup.bionicReadingEnabled)
         XCTAssertTrue(settings.textCleanup.replacementRules.isEmpty)
+    }
+
+    func testSettingsSavedWithRetiredTextStylingTogglesStillOpen() throws {
+        let cleanup = #"{"blankLineMode":"collapseExcess","spaceAroundDialogue":true,"#
+            + #""highlightDialogue":true,"bionicReadingEnabled":true}"#
+        let expected = ViewerSettings.TextCleanup(blankLineMode: .collapseExcess, spaceAroundDialogue: true)
+        let decoder = JSONDecoder()
+        let settings = try decoder.decode(
+            ViewerSettings.self, from: Data(#"{"theme":"sepia","textCleanup":\#(cleanup)}"#.utf8)
+        )
+        XCTAssertEqual(settings.theme, .sepia)
+        XCTAssertEqual(settings.textCleanup, expected)
+        let layer = try decoder.decode(ViewerSettingsOverride.self, from: Data(#"{"textCleanup":\#(cleanup)}"#.utf8))
+        XCTAssertEqual(layer.applied(to: ViewerSettings()).textCleanup, expected)
     }
 
     func testMalformedFieldsDoNotDiscardValidSiblings() throws {
@@ -52,7 +64,6 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         XCTAssertEqual(settings.epubPreferences.darkModeImageMode, .original)
         XCTAssertTrue(settings.epubPreferences.footnotePopupEnabled)
         XCTAssertEqual(settings.textCleanup.blankLineMode, .original)
-        XCTAssertTrue(settings.textCleanup.bionicReadingEnabled)
         let rule = try XCTUnwrap(settings.textCleanup.replacementRules.first)
         XCTAssertEqual(rule.pattern, "a+")
         XCTAssertEqual(rule.replacement, "")
@@ -132,10 +143,10 @@ final class ReaderComfortAndTapZoneTests: XCTestCase {
         updatedDefaults.comfort.extraDimOpacity = 0.45
         updatedDefaults.comfort.hapticsEnabled = false
         updatedDefaults.epubPreferences.footnotePopupEnabled = false
-        updatedDefaults.textCleanup.highlightDialogue = true
+        updatedDefaults.textCleanup.trimTrailingWhitespace = true
         expected.comfort = updatedDefaults.comfort
         expected.epubPreferences.footnotePopupEnabled = false
-        expected.textCleanup.highlightDialogue = true
+        expected.textCleanup.trimTrailingWhitespace = true
         XCTAssertEqual(decoded.applied(to: updatedDefaults), expected)
     }
 

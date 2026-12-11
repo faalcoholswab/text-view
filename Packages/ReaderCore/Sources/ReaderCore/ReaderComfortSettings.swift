@@ -129,8 +129,6 @@ extension ViewerSettings {
         public var blankLineMode: BlankLineMode
         public var trimTrailingWhitespace: Bool
         public var spaceAroundDialogue: Bool
-        public var highlightDialogue: Bool
-        public var bionicReadingEnabled: Bool
         public var replacementRules: [TextDisplayReplacementRule] {
             didSet {
                 if replacementRules.count > Self.maxReplacementRules {
@@ -141,20 +139,16 @@ extension ViewerSettings {
 
         public init(
             blankLineMode: BlankLineMode = .original, trimTrailingWhitespace: Bool = false,
-            spaceAroundDialogue: Bool = false, highlightDialogue: Bool = false, bionicReadingEnabled: Bool = false,
-            replacementRules: [TextDisplayReplacementRule] = []
+            spaceAroundDialogue: Bool = false, replacementRules: [TextDisplayReplacementRule] = []
         ) {
             self.blankLineMode = blankLineMode
             self.trimTrailingWhitespace = trimTrailingWhitespace
             self.spaceAroundDialogue = spaceAroundDialogue
-            self.highlightDialogue = highlightDialogue
-            self.bionicReadingEnabled = bionicReadingEnabled
             self.replacementRules = Array(replacementRules.prefix(Self.maxReplacementRules))
         }
 
         private enum CodingKeys: String, CodingKey {
-            case blankLineMode, trimTrailingWhitespace, spaceAroundDialogue, highlightDialogue
-            case bionicReadingEnabled, replacementRules
+            case blankLineMode, trimTrailingWhitespace, spaceAroundDialogue, replacementRules
         }
 
         public init(from decoder: Decoder) throws {
@@ -163,8 +157,6 @@ extension ViewerSettings {
                 blankLineMode: (try? values.decode(BlankLineMode.self, forKey: .blankLineMode)) ?? .original,
                 trimTrailingWhitespace: (try? values.decode(Bool.self, forKey: .trimTrailingWhitespace)) ?? false,
                 spaceAroundDialogue: (try? values.decode(Bool.self, forKey: .spaceAroundDialogue)) ?? false,
-                highlightDialogue: (try? values.decode(Bool.self, forKey: .highlightDialogue)) ?? false,
-                bionicReadingEnabled: (try? values.decode(Bool.self, forKey: .bionicReadingEnabled)) ?? false,
                 replacementRules: (try? values.decode([TextDisplayReplacementRule].self, forKey: .replacementRules)) ?? []
             )
         }

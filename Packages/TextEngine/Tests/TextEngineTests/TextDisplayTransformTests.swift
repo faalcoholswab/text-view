@@ -13,8 +13,6 @@ final class TextDisplayTransformTests: XCTestCase {
         XCTAssertTrue(options.isIdentity)
         XCTAssertEqual(Array(output.text.utf8), Array(input.utf8))
         XCTAssertFalse(output.textWasMutated)
-        XCTAssertTrue(output.dialogueSpans.isEmpty)
-        XCTAssertTrue(output.bionicBoldSpans.isEmpty)
         XCTAssertEqual(output.appliedReplacementCount, 0)
         XCTAssertEqual(output.skippedInvalidRules, 0)
     }
@@ -146,12 +144,9 @@ final class TextDisplayTransformTests: XCTestCase {
             units: Array("가🔥".utf16), offsets: [31, 34, 34], beginsParagraph: false,
             firstByte: 31, endByte: 34, navigableCount: 1
         )
-        let presentationOnly = Transform.Options(
-            highlightDialogue: true, bionicReadingEnabled: true,
-            replacementRules: [Rule(pattern: "가", replacement: "나", isEnabled: false)]
-        )
-        XCTAssertFalse(presentationOnly.mutatesText)
-        XCTAssertEqual(window.applying(presentationOnly), window)
+        let disabledRule = Transform.Options(replacementRules: [Rule(pattern: "가", replacement: "나", isEnabled: false)])
+        XCTAssertFalse(disabledRule.mutatesText)
+        XCTAssertEqual(window.applying(disabledRule), window)
         let empty = TextDisplayWindow(units: [], offsets: [], beginsParagraph: false, firstByte: 31, endByte: 34)
         let cleanup = Transform.Options(replacementRules: [Rule(pattern: "^", replacement: "가", isRegex: true)])
         XCTAssertEqual(empty.applying(cleanup), empty)
@@ -254,51 +249,13 @@ final class TextDisplayTransformTests: XCTestCase {
         XCTAssertEqual(Transform.apply(to: output.text, options: options).text, expected)
     }
 
-    func testDialogueOffsetsFollowMutatedTextAndDoNotOverlapNestedQuotes() throws {
-        let input = "불🔥 “검 「시스템」 들어.” 『끝🔥』 \"잠깐!\" don't ‘한마디’\r\n"
-        let options = Transform.Options(highlightDialogue: true, replacementRules: [
-            Rule(pattern: "불", replacement: "불꽃")
-        ])
-        let output = Transform.apply(to: input, options: options)
-        XCTAssertEqual(output.dialogueSpans.first?.location, 5)
-        XCTAssertEqual(try slices(output.dialogueSpans, in: output.text),
-                       ["“검 「시스템」 들어.”", "『끝🔥』", "\"잠깐!\"", "‘한마디’"])
-    }
-
-    func testCurlySingleQuotesHighlightThoughtsWithoutPairingASCIIApostrophes() throws {
-        let output = Transform.apply(to: "‘속마음’ don't say can't", options: .init(highlightDialogue: true))
-        XCTAssertEqual(try slices(output.dialogueSpans, in: output.text), ["‘속마음’"])
-    }
-
-    func testUnicodeBlankLinesCollapseAndResetUnclosedDialogue() {
+    func testUnicodeBlankLinesCollapse() {
         for space in ["\u{00A0}", "\u{FEFF}", "\u{2003}"] {
-            let input = "“열린\n\(space)\n닫힌”"
-            let highlighted = Transform.apply(to: input, options: .init(highlightDialogue: true))
-            XCTAssertTrue(highlighted.dialogueSpans.isEmpty, space.debugDescription)
             let collapsed = Transform.apply(
                 to: "“열린\n\n\(space)\n닫힌”", options: .init(blankLineMode: .collapseExcess)
             )
             XCTAssertEqual(collapsed.text, "“열린\n\n닫힌”", space.debugDescription)
         }
-    }
-
-    func testDialogueDoesNotCrossBlankParagraphsOrHighlightRunawayQuotes() throws {
-        let input = "“열린\r\n　\r\n닫힌”\r\n「두\r\n줄🔥」\r\n“"
-            + String(repeating: "🔥", count: 601) + "” 『다음』 “미완성 「살아남음」"
-        let options = Transform.Options(highlightDialogue: true)
-        let output = Transform.apply(to: input, options: options)
-        XCTAssertEqual(try slices(output.dialogueSpans, in: output.text),
-                       ["「두\r\n줄🔥」", "『다음』", "「살아남음」"])
-        XCTAssertFalse(output.textWasMutated)
-    }
-
-    func testBionicOffsetsRespectGraphemeBoundariesAcrossScripts() throws {
-        let input = "Alpha, be! 사랑합니다 가나다 가가가가가가가 日本語です 𠮷野 👩🏽‍🚀 e\u{301}x 👍🏻 𝔘x!"
-        let options = Transform.Options(bionicReadingEnabled: true)
-        let output = Transform.apply(to: input, options: options)
-        XCTAssertEqual(try slices(output.bionicBoldSpans, in: output.text),
-                       ["Al", "b", "사랑", "가", "가가가", "日本", "𠮷", "e\u{301}", "𝔘"])
-        XCTAssertFalse(output.textWasMutated)
     }
 
     func testLiteralAndRegexRulesRunInOrderWithSafeCaptureTemplates() {
@@ -462,8 +419,7 @@ final class TextDisplayTransformTests: XCTestCase {
             + "“검을 내려놓아라.”\r\n그는 불꽃🔥 너머에서 웃었다. \r\n「시스템 알림」\r\n"
         let input = String(repeating: chapter, count: 100_000 / chapter.utf8.count)
         let options = Transform.Options(
-            blankLineMode: .collapseExcess, trimTrailingWhitespace: true, spaceAroundDialogue: true,
-            highlightDialogue: true, bionicReadingEnabled: true, replacementRules: [
+            blankLineMode: .collapseExcess, trimTrailingWhitespace: true, spaceAroundDialogue: true, replacementRules: [
                 Rule(pattern: "무사", replacement: "검객"),
                 Rule(pattern: "(시스템) 알림", replacement: "$1 메시지", isRegex: true)
             ]
@@ -482,28 +438,12 @@ final class TextDisplayTransformTests: XCTestCase {
         XCTAssertEqual(output.text, Array(repeating: expectedChapter, count: count).joined(separator: "\r\n"))
         XCTAssertEqual(output.appliedReplacementCount, count * 2)
         XCTAssertEqual(output.skippedInvalidRules, 0)
-        XCTAssertEqual(output.dialogueSpans.count, count * 2)
-        XCTAssertEqual(try slices(output.bionicBoldSpans.prefix(3), in: output.text), ["검", "무", "성"])
     }
 
     private func assertInvalid(_ pattern: String, as expected: Transform.RuleValidationError) {
         switch Transform.validate(Rule(pattern: pattern, replacement: "", isRegex: true)) {
         case .success: XCTFail("Accepted invalid pattern: \(pattern)")
         case .failure(let error): XCTAssertEqual(error, expected, pattern)
-        }
-    }
-
-    private func slices(
-        _ spans: some Sequence<Transform.UTF16Span>, in text: String
-    ) throws -> [String] {
-        var end = 0
-        return try spans.map { span in
-            XCTAssertGreaterThanOrEqual(span.location, end)
-            XCTAssertGreaterThan(span.length, 0)
-            end = span.location + span.length
-            XCTAssertLessThanOrEqual(end, text.utf16.count)
-            let range = try XCTUnwrap(Range(NSRange(location: span.location, length: span.length), in: text))
-            return String(text[range])
         }
     }
 }
