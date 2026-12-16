@@ -73,7 +73,7 @@ final class ReaderSaveLifecycleTests: XCTestCase {
         XCTAssertTrue(writes(save.handle(.close)).isEmpty)
         XCTAssertTrue(save.handle(.close).isEmpty)
         _ = save.handle(.open)
-        _ = save.handle(.writeFailed(beforeClose))
+        XCTAssertTrue(save.handle(.writeFailed(beforeClose)).isEmpty)
         XCTAssertTrue(writes(save.handle(.flush(background: false))).isEmpty)
         _ = change(60, at: 1, in: &save)
         XCTAssertEqual(writes(save.handle(.close)).map(\.progress.byteOffset), [60])
@@ -83,10 +83,10 @@ final class ReaderSaveLifecycleTests: XCTestCase {
         var save = ReaderSaveLifecycle<UInt64>(shown: 0)
         let old = try XCTUnwrap(writes(change(25, at: 0, in: &save, foreground: false)).first)
         _ = change(75, at: 1, in: &save)
-        _ = save.handle(.writeFailed(old))
+        XCTAssertTrue(save.handle(.writeFailed(old)).isEmpty)
         XCTAssertEqual(writes(save.handle(.timerFired)).map(\.progress.byteOffset), [75])
         let latest = try XCTUnwrap(writes(change(25, at: 2, in: &save, foreground: false)).first)
-        _ = save.handle(.writeFailed(old))
+        XCTAssertTrue(save.handle(.writeFailed(old)).isEmpty)
         XCTAssertTrue(writes(save.handle(.flush(background: false))).isEmpty)
         let failure = save.handle(.writeFailed(latest))
         XCTAssertTrue(failure.contains { if case .showNotice = $0 { return true }; return false })
@@ -130,6 +130,29 @@ final class ReaderSaveLifecycleTests: XCTestCase {
             XCTAssertEqual(predecessor, sampled)
             return progress
         }
+    }
+
+    func testChapterReservationCannotResurrectDiscardedOrClosedProgress() {
+        for boundary in [ReaderSaveLifecycle<UInt64>.Event.discardPending, .close, .closeChapter(hasFinalSample: true)] {
+            var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+            _ = change(40, at: 0, in: &save, foreground: false)
+            _ = save.handle(boundary)
+            if !save.isOpen { _ = save.handle(.open) }
+            let effects = save.handle(.closeChapter(hasFinalSample: true))
+            var reservations: [ReadingProgress?] = []
+            for case let .reserveFinal(position) in effects { reservations.append(position) }
+            XCTAssertEqual(reservations, [nil])
+            XCTAssertTrue(assertsBackground(effects))
+        }
+    }
+
+    func testPendingRecoveryCannotReserveAChapterWriteEvenWithASample() {
+        var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+        _ = change(32, at: 0, in: &save)
+        let effects = save.handle(.closeChapter(hasFinalSample: true), recoveryPending: true)
+        for case .reserveFinal in effects { XCTFail("Recovery must block the final write") }
+        XCTAssertTrue(writes(effects).isEmpty)
+        XCTAssertNil(save.pending)
     }
 
     func testFinalSpreadOnlyCompletesWhenItsDisplayIsConfirmed() throws {
@@ -188,11 +211,65 @@ final class ReaderSaveLifecycleTests: XCTestCase {
         let previous = try XCTUnwrap(writes(change(20, at: 0, in: &save, foreground: false)).first)
         _ = change(50, at: 1, in: &save)
         XCTAssertTrue(writes(save.handle(.flush(background: true), recoveryPending: true)).isEmpty)
-        _ = save.handle(.writeFailed(previous), recoveryPending: true)
+        XCTAssertTrue(save.handle(.writeFailed(previous), recoveryPending: true).isEmpty)
         XCTAssertTrue(writes(save.handle(.close, recoveryPending: true)).isEmpty)
         _ = save.handle(.open)
         XCTAssertTrue(writes(save.handle(.flush(background: false))).isEmpty)
         XCTAssertEqual(writes(change(80, at: 2, in: &save, foreground: false)).map(\.progress.byteOffset), [80])
+    }
+
+    func testDiscardIgnoresALateFailureEvenWhenThePositionIsStillShown() throws {
+        var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+        let write = try XCTUnwrap(writes(change(40, at: 0, in: &save, foreground: false)).first)
+        _ = save.handle(.discardPending)
+        XCTAssertTrue(save.handle(.writeFailed(write)).isEmpty)
+        XCTAssertTrue(writes(save.handle(.flush(background: false))).isEmpty)
+    }
+
+    func testLatestFailedWriteShowsOneNoticeAndRetriesOnceOnTheNextTimer() throws {
+        var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+        let write = try XCTUnwrap(writes(change(40, at: 0, in: &save, foreground: false)).first)
+        let failure = save.handle(.writeFailed(write))
+        XCTAssertEqual(failure.count, 1)
+        guard case .showNotice? = failure.first else { return XCTFail("Expected a save failure notice") }
+        let expected = ReadingProgress(bookID: book, byteOffset: 40, fraction: 0.4, updatedAt: date)
+        XCTAssertEqual(writes(save.handle(.timerFired)).map(\.progress), [expected])
+        XCTAssertTrue(writes(save.handle(.timerFired)).isEmpty)
+    }
+
+    func testRecoveryFlushForgetsInFlightProgressBeforeChapterClose() throws {
+        var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+        let write = try XCTUnwrap(writes(change(40, at: 0, in: &save, foreground: false)).first)
+        _ = save.handle(.flush(background: true), recoveryPending: true)
+        XCTAssertTrue(save.handle(.writeFailed(write)).isEmpty)
+        assertOnlyCancelsTimer(save.handle(.closeChapter(hasFinalSample: false)))
+    }
+
+    func testChangesWhileClosedOrRecoveringCannotSupplyALaterChapterReservation() {
+        let progress = ReadingProgress(bookID: book, byteOffset: 40, fraction: 0.4, updatedAt: date)
+        for recovering in [false, true] {
+            var save = ReaderSaveLifecycle<UInt64>(shown: 40, isOpen: recovering)
+            let effects = save.handle(
+                .changed(progress, at: 40, now: start, isForeground: true, immediately: false),
+                recoveryPending: recovering
+            )
+            XCTAssertTrue(effects.isEmpty)
+            if !recovering { _ = save.handle(.open) }
+            assertOnlyCancelsTimer(save.handle(.closeChapter(hasFinalSample: false)))
+        }
+    }
+
+    func testChapterCloseIgnoresFurtherClosesEvenWithAFinalSample() {
+        var save = ReaderSaveLifecycle<UInt64>(shown: 0)
+        _ = change(40, at: 0, in: &save)
+        _ = save.handle(.closeChapter(hasFinalSample: false))
+        XCTAssertTrue(save.handle(.closeChapter(hasFinalSample: true)).isEmpty)
+        XCTAssertTrue(save.handle(.close).isEmpty)
+    }
+
+    private func assertOnlyCancelsTimer(_ effects: [ReaderSaveLifecycle<UInt64>.Effect]) {
+        XCTAssertEqual(effects.count, 1)
+        guard case .cancelTimer? = effects.first else { return XCTFail("Expected timer cancellation") }
     }
 
     private func time(_ seconds: Int) -> ContinuousClock.Instant {

@@ -49,6 +49,16 @@ final class SharedEcosystemSnapshotTests: XCTestCase {
         XCTAssertNil(snapshot.currentBook)
     }
 
+    func testWidgetReadsPublishedV1StatsWithoutACurrentBook() throws {
+        let data = Data("""
+        {"version":1,"todayReadingMinutes":12,"streakDays":3,"dailyGoalMinutes":24,"goalProgress":0.5,"generatedAt":0}
+        """.utf8)
+        let snapshot = try SharedEcosystemStore.decode(data)
+        XCTAssertNil(snapshot.currentBook)
+        XCTAssertEqual(snapshot.todayReadingMinutes, 12)
+        XCTAssertEqual(snapshot.goalProgress, 0.5)
+    }
+
     func testStoreRejectsUnsupportedVersionAndUnsafeCoverPath() throws {
         let publicBook = book("Public", age: 0)
         let original = SharedEcosystemSnapshot.build(

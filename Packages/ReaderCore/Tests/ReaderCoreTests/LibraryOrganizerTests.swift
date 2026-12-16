@@ -13,13 +13,23 @@ final class LibraryOrganizerTests: XCTestCase {
         let input = [unopened, opened, started, finished]
         let progress = [
             unopened.id: ReadingProgress(bookID: finished.id, byteOffset: 99, fraction: 1),
-            started.id: ReadingProgress(bookID: started.id, byteOffset: 98, fraction: 0.989),
-            finished.id: ReadingProgress(bookID: finished.id, byteOffset: 99, fraction: 0.99),
+            started.id: ReadingProgress(bookID: started.id, pageIndex: 98, pageCount: 100),
+            finished.id: ReadingProgress(bookID: finished.id, pageIndex: 99, pageCount: 100),
         ]
         XCTAssertEqual(LibraryOrganizer.books(input, in: .unread, progressByBookID: progress), [unopened])
         XCTAssertEqual(LibraryOrganizer.books(input, in: .reading, progressByBookID: progress), [opened, started])
         XCTAssertEqual(LibraryOrganizer.books(input, in: .finished, progressByBookID: progress), [finished])
         XCTAssertEqual(LibraryOrganizer.books(input, in: .format(.pdf)), [started, finished])
+    }
+
+    func testNearEndStaysInReadingUntilTheLastByteOrChapter() {
+        let text = book("Text")
+        let epub = book("EPUB", format: .epub)
+        let progress = [
+            text.id: ReadingProgress(bookID: text.id, byteOffset: 99, fraction: 0.99),
+            epub.id: ReadingProgress(bookID: epub.id, location: .init(chapterIndex: 198, chapterProgress: 1), chapterCount: 200)
+        ]
+        XCTAssertEqual(LibraryOrganizer.books([text, epub], in: .reading, progressByBookID: progress), [text, epub])
     }
 
     func testRecentUsesOpenDateWindowAndSortsNewestFirst() {
@@ -144,6 +154,68 @@ final class LibraryOrganizerTests: XCTestCase {
         XCTAssertEqual(tree.breadcrumb(for: a.id), [])
         XCTAssertEqual(tree.descendants(of: a.id), [b])
         XCTAssertFalse(tree.canMoveFolder(separate.id, to: a.id))
+    }
+
+    func testMixedReadingCollectionsIgnoreAnotherBooksCompletionAndPartitionEveryBook() {
+        let unopened = book("Unopened")
+        let opened = book("Opened", lastOpenedAt: now)
+        let text = book("Text")
+        let epub = book("EPUB", format: .epub)
+        let comic = book("Comic", format: .comicArchive)
+        let input: [Book] = [text, unopened, epub, comic, opened]
+        let complete = ReadingProgress(bookID: text.id, byteOffset: 100, fraction: 1, updatedAt: now)
+        let location = EPUBLocation(chapterIndex: 1, chapterProgress: 0.5)
+        let progress: [UUID: ReadingProgress] = [
+            text.id: complete,
+            unopened.id: complete,
+            opened.id: complete,
+            epub.id: ReadingProgress(bookID: epub.id, location: location, chapterCount: 2, updatedAt: now),
+            comic.id: ReadingProgress(bookID: comic.id, pageIndex: 0, pageCount: 1, updatedAt: now),
+        ]
+        XCTAssertEqual(LibraryOrganizer.books(input, in: .unread, progressByBookID: progress), [unopened])
+        XCTAssertEqual(LibraryOrganizer.books(input, in: .reading, progressByBookID: progress), [epub, opened])
+        XCTAssertEqual(LibraryOrganizer.books(input, in: .finished, progressByBookID: progress), [text, comic])
+    }
+
+    func testTextCompletionRequiresTheExactEndOfANonemptyFileRegardlessOfFraction() {
+        var text = book("Text")
+        for offset in [UInt64(99), 101] {
+            let progress = ReadingProgress(bookID: text.id, byteOffset: offset, fraction: 1, updatedAt: now)
+            XCTAssertEqual(LibraryOrganizer.readingState(for: text, progress: progress), .reading)
+        }
+        let end = ReadingProgress(bookID: text.id, byteOffset: 100, fraction: 0.99, updatedAt: now)
+        XCTAssertEqual(LibraryOrganizer.readingState(for: text, progress: end), .finished)
+
+        text.fileSizeBytes = 0
+        let empty = ReadingProgress(bookID: text.id, byteOffset: 0, fraction: 1, updatedAt: now)
+        XCTAssertEqual(LibraryOrganizer.readingState(for: text, progress: empty), .reading)
+    }
+
+    func testChapterFormatsFinishAtTheLastChapterThresholdButNotOneUnitEarlier() {
+        let formats: [BookFormat] = [.epub, .html, .markdown, .fb2, .docx, .mobi]
+        let threshold = ReadingProgress.chapterEndProgress
+        let unit = 1.0 / Double(EPUBLocation.progressScale)
+        let before = EPUBLocation(chapterIndex: 1, chapterProgress: threshold - unit)
+        let end = EPUBLocation(chapterIndex: 1, chapterProgress: threshold)
+        for format in formats {
+            let item = book("Chapters", format: format)
+            let reading = ReadingProgress(bookID: item.id, location: before, chapterCount: 2, updatedAt: now)
+            let finished = ReadingProgress(bookID: item.id, location: end, chapterCount: 2, updatedAt: now)
+            XCTAssertEqual(LibraryOrganizer.readingState(for: item, progress: reading), .reading, format.rawValue)
+            XCTAssertEqual(LibraryOrganizer.readingState(for: item, progress: finished), .finished, format.rawValue)
+        }
+    }
+
+    func testPageFormatsFinishOnASinglePageOrASpreadShowingTheFinalPage() {
+        for format in [BookFormat.pdf, .comicArchive] {
+            let item = book("Pages", format: format)
+            let single = ReadingProgress(bookID: item.id, pageIndex: 0, pageCount: 1, updatedAt: now)
+            let spread = ReadingProgress(
+                bookID: item.id, pageIndex: 8, pageCount: 10, showsFinalPage: true, updatedAt: now
+            )
+            XCTAssertEqual(LibraryOrganizer.readingState(for: item, progress: single), .finished, format.rawValue)
+            XCTAssertEqual(LibraryOrganizer.readingState(for: item, progress: spread), .finished, format.rawValue)
+        }
     }
 
     private func book(

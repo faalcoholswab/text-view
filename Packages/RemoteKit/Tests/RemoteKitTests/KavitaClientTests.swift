@@ -63,6 +63,18 @@ final class KavitaClientTests: XCTestCase {
                                             serverVersion: "1970-01-01T00:01:40.125Z"))
     }
 
+    func testMalformedPaginationKeyFallsBackToSeriesCount() async throws {
+        let server = try makeServer(.kavita, "https://kavita.example.test")
+        let transport = MockHTTPTransport(replies: [
+            .text(200, #"{"token":"fixture.jwt"}"#),
+            .text(200, #"[{"id":17,"name":"Series"}]"#, headers: ["pagination": #"{"\q":1,"totalPages":2}"#]),
+        ])
+        let client = KavitaClient(for: server, transport: transport, credential: .init(kavitaAPIKey: "fixture"))
+        let page = try await client.list(.init(serverID: server.id, key: "library/5"), on: server)
+        XCTAssertEqual(page.items.map(\.name), ["Series"])
+        XCTAssertNil(page.nextPage)
+    }
+
     func testPluginAuthBrowseAndRoundTripProgress() async throws {
         let server = try makeServer(.kavita, "https://kavita.example.test/reader")
         let volumes = #"[{"id":23,"name":"Volume 1","chapters":[{"id":31,"titleName":"Chapter 1","format":1,"files":[{"bytes":4,"format":1,"extension":".cbz"}]}]}]"#

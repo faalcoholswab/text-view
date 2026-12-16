@@ -214,11 +214,14 @@ final class PageReaderSession {
     }
 
     func addBookmark(page: Int, preview: String) {
-        let bookmark = Bookmark(bookID: selection.id, pageIndex: page, previewText: preview)
+        addBookmark(Bookmark(bookID: selection.id, pageIndex: page, previewText: preview))
+    }
+
+    private func addBookmark(_ bookmark: Bookmark) {
         Task {
             do {
-                try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) }
-                Self.announceBookmarkAdded()
+                let inserted = try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) }
+                if inserted { Self.announceBookmarkAdded() }
             } catch { notice = String(localized: "책갈피를 저장하지 못했어요.") }
         }
     }
@@ -289,13 +292,7 @@ final class PageReaderSession {
     }
 
     func addBookmark(location: EPUBLocation, preview: String) {
-        let bookmark = Bookmark(bookID: selection.id, location: location, previewText: preview)
-        Task {
-            do {
-                try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) }
-                Self.announceBookmarkAdded()
-            } catch { notice = String(localized: "책갈피를 저장하지 못했어요.") }
-        }
+        addBookmark(Bookmark(bookID: selection.id, location: location, previewText: preview))
     }
 
     func openFailureMessage(for error: Error) async -> String {

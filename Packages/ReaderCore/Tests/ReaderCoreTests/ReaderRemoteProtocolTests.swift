@@ -778,6 +778,46 @@ final class ReaderRemoteProtocolTests: XCTestCase {
         XCTAssertEqual(session.admit(), .tooManyConnections)
     }
 
+    func testFramingAcceptsEncodedStringsButRejectsMalformedIgnoredValues() throws {
+        struct Text: Codable { let text: String }
+        let text = "\u{0}\u{1}\u{1F}\t\n\r\"\\/\u{8}\u{C}📚한글"
+        let encoded = try JSONEncoder().encode(Text(text: text))
+        for data in [encoded, Data([0xEF, 0xBB, 0xBF]) + encoded] {
+            XCTAssertEqual(try ReaderRemoteFraming.decode(Text.self, from: data).text, text)
+        }
+        let escaped = Data(#"{"text":"\uD83D\uDCDA\/\u001f"}"#.utf8)
+        XCTAssertEqual(try ReaderRemoteFraming.decode(Text.self, from: escaped).text, "📚/\u{1F}")
+        for value in [#"\q"#, #"\uZZZZ"#, #"\uD800"#, #"\uDC00"#, "\u{1}", #"\uD800\u0041"#] {
+            let malformed = Data(#"{"text":"ok","ignored":["\#(value)"]}"#.utf8)
+            XCTAssertThrowsError(try ReaderRemoteFraming.decode(Text.self, from: malformed)) {
+                XCTAssertEqual($0 as? ReaderRemoteFrameError, .malformed)
+            }
+        }
+    }
+
+    func testMalformedKeyInHelloClosesTheConnection() throws {
+        let keys = [#"\q"#, #"\uZZZZ"#, #"\uD800"#, #"\uDC00"#, "\u{1}"]
+        for key in [Data([0xFF])] + keys.map({ Data($0.utf8) }) {
+            try assertHelloRejected(key: key)
+        }
+    }
+
+    private func assertHelloRejected(key: Data) throws {
+        var (session, _) = makeSession()
+        let id = try admit(&session)
+        XCTAssertTrue(session.handshakeSucceeded(id))
+        let hello = try JSONEncoder().encode(enrollment("Phone"))
+        let payload = Data(#"{""#.utf8) + key + Data(#"":1,"#.utf8) + hello.dropFirst()
+        let frame = Data([0, 0, 0, try XCTUnwrap(UInt8(exactly: payload.count))]) + payload
+
+        let response = session.receive(frame, from: id, perform: { _ in .performed }, status: { .idle })
+        XCTAssertEqual(response, .init(replies: [.error(.malformedMessage)], closesConnection: true))
+        XCTAssertEqual(session.state(of: id), .closing)
+        XCTAssertThrowsError(try ReaderRemoteFraming.decode(ReaderRemoteClientMessage.self, from: payload)) {
+            XCTAssertEqual($0 as? ReaderRemoteFrameError, .malformed)
+        }
+    }
+
     func testMalformedOrOversizedInputClosesTheConnection() throws {
         var (session, _) = makeSession()
         let id = try authenticated(&session)

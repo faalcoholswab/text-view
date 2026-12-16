@@ -30,10 +30,8 @@ struct RemoteDirectoryView: View {
     @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var upgrade: ProFeature?
     @State private var activeLibrary: (any RemoteLibrary)?
-    @State private var baseListing: RemoteListing?
-    @State private var baseListingRevision = UUID()
-    @State private var searchListing: RemoteListing?
-    @State private var searchListingRevision = UUID()
+    @State private var basePages: RemoteListingPages?
+    @State private var searchPages: RemoteListingPages?
     @State private var isLoading = true
     @State private var isRefreshing = false
     @State private var searchRefreshToken: UUID?
@@ -133,8 +131,10 @@ struct RemoteDirectoryView: View {
         let message: String
     }
 
-    private var displayedListing: RemoteListing? {
-        activeSearchQuery != nil ? searchListing : baseListing
+    private var baseListing: RemoteListing? { basePages?.listing }
+
+    private var displayedPages: RemoteListingPages? {
+        activeSearchQuery != nil ? searchPages : basePages
     }
 
     private var navigationHeading: String {
@@ -223,7 +223,7 @@ struct RemoteDirectoryView: View {
             errorStateView(failure) {
                 reloadToken += 1
             }
-        } else if activeSearchQuery != nil && isSearching && searchListing == nil {
+        } else if activeSearchQuery != nil && isSearching && searchPages == nil {
             VStack(spacing: ReadingSpacing.item) {
                 ProgressView()
                 Text("검색하는 중…")
@@ -236,12 +236,12 @@ struct RemoteDirectoryView: View {
             .padding(ReadingSpacing.gutter)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("검색하는 중이에요")
-        } else if activeSearchQuery != nil, let failure = searchFailure, searchListing == nil {
+        } else if activeSearchQuery != nil, let failure = searchFailure, searchPages == nil {
             errorStateView(failure) {
                 submitSearch()
             }
-        } else if let listing = displayedListing {
-            listingList(listing)
+        } else if let pages = displayedPages {
+            listingList(pages)
         } else {
             ScrollView {
                 EmptyState(
@@ -256,8 +256,9 @@ struct RemoteDirectoryView: View {
         }
     }
 
-    private func listingList(_ listing: RemoteListing) -> some View {
-        List {
+    private func listingList(_ pages: RemoteListingPages) -> some View {
+        let listing = pages.listing
+        return List {
             if let query = activeSearchQuery, let failure = searchFailure {
                 Section {
                     VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
@@ -346,7 +347,6 @@ struct RemoteDirectoryView: View {
             }
 
             if let nextPage = listing.nextPage {
-                let listingRevision = activeSearchQuery != nil ? searchListingRevision : baseListingRevision
                 Section {
                     if isLoadingNextPage {
                         HStack(spacing: ReadingSpacing.item) {
@@ -365,7 +365,7 @@ struct RemoteDirectoryView: View {
                         .accessibilityLabel("다음 페이지를 불러오는 중이에요")
                     } else {
                         Button {
-                            loadNextPage(nextPage, forRevision: listingRevision)
+                            loadNextPage(nextPage, into: pages)
                         } label: {
                             HStack {
                                 Spacer(minLength: 0)
@@ -745,8 +745,7 @@ struct RemoteDirectoryView: View {
             let listing = try await remoteLibrary.list(directory, on: server)
             guard loadOperationToken == token, !Task.isCancelled else { return }
             activeLibrary = remoteLibrary
-            baseListing = listing
-            baseListingRevision = UUID()
+            basePages = RemoteListingPages(listing)
             cancelPagination()
             isLoading = false
         } catch {
@@ -786,8 +785,7 @@ struct RemoteDirectoryView: View {
             let listing = try await remoteLibrary.list(directory, on: server)
             guard loadOperationToken == token, !Task.isCancelled else { return }
             activeLibrary = remoteLibrary
-            baseListing = listing
-            baseListingRevision = UUID()
+            basePages = RemoteListingPages(listing)
             cancelPagination()
             loadFailure = nil
         } catch {
@@ -830,8 +828,7 @@ struct RemoteDirectoryView: View {
                 let listing = try await remoteLibrary.search(query, using: searchID, on: server)
                 guard searchOperationToken == token, !Task.isCancelled else { return }
                 activeLibrary = remoteLibrary
-                searchListing = listing
-                searchListingRevision = UUID()
+                searchPages = RemoteListingPages(listing)
                 cancelPagination()
             } catch {
                 guard searchOperationToken == token,
@@ -860,8 +857,7 @@ struct RemoteDirectoryView: View {
         searchOperationToken = token
 
         activeSearchQuery = trimmed
-        searchListing = nil
-        searchListingRevision = UUID()
+        searchPages = nil
         searchFailure = nil
         isSearching = true
 
@@ -884,8 +880,7 @@ struct RemoteDirectoryView: View {
                 }
                 let result = try await remoteLibrary.search(trimmed, using: searchID, on: server)
                 guard searchOperationToken == token, !Task.isCancelled else { return }
-                searchListing = result
-                searchListingRevision = UUID()
+                searchPages = RemoteListingPages(result)
             } catch {
                 guard searchOperationToken == token,
                       !Task.isCancelled,
@@ -893,8 +888,7 @@ struct RemoteDirectoryView: View {
                       !Self.isURLCancelled(error) else {
                     return
                 }
-                searchListing = nil
-                searchListingRevision = UUID()
+                searchPages = nil
                 searchFailure = LoadFailure.from(error)
             }
         }
@@ -913,18 +907,14 @@ struct RemoteDirectoryView: View {
         releaseSearchRefresh()
         cancelPagination()
         activeSearchQuery = nil
-        searchListing = nil
-        searchListingRevision = UUID()
+        searchPages = nil
         searchFailure = nil
         isSearching = false
     }
 
-    private func loadNextPage(_ nextPageID: RemoteItem.ID, forRevision expectedRevision: UUID) {
-        guard !isLoadingNextPage, !isRefreshing, !isSearching, !isLoading else { return }
-        let isInSearch = activeSearchQuery != nil
-        let expectedSearchToken = searchOperationToken
-        let expectedLoadToken = loadOperationToken
-        let expectedQuery = activeSearchQuery
+    private func loadNextPage(_ nextPageID: RemoteItem.ID, into pages: RemoteListingPages) {
+        guard !isLoadingNextPage, !isRefreshing, !isSearching, !isLoading,
+              displayedPages === pages, pages.listing.nextPage == nextPageID else { return }
 
         paginationTask?.cancel()
         let token = UUID()
@@ -953,32 +943,8 @@ struct RemoteDirectoryView: View {
                 guard paginationOperationToken == token,
                       !Task.isCancelled,
                       !isRefreshing,
-                      !isSearching else { return }
-
-                let nextCursor = page.nextPage == nextPageID ? nil : page.nextPage
-                if isInSearch {
-                    guard searchListingRevision == expectedRevision,
-                          searchOperationToken == expectedSearchToken,
-                          activeSearchQuery == expectedQuery,
-                          var current = searchListing,
-                          current.nextPage == nextPageID else { return }
-                    var seen = Set(current.items.map(\.id))
-                    let unique = page.items.filter { seen.insert($0.id).inserted }
-                    current.items.append(contentsOf: unique)
-                    current.nextPage = nextCursor
-                    searchListing = current
-                } else {
-                    guard baseListingRevision == expectedRevision,
-                          loadOperationToken == expectedLoadToken,
-                          activeSearchQuery == nil,
-                          var current = baseListing,
-                          current.nextPage == nextPageID else { return }
-                    var seen = Set(current.items.map(\.id))
-                    let unique = page.items.filter { seen.insert($0.id).inserted }
-                    current.items.append(contentsOf: unique)
-                    current.nextPage = nextCursor
-                    baseListing = current
-                }
+                      !isSearching, displayedPages === pages else { return }
+                pages.append(page, requested: nextPageID)
             } catch {
                 guard paginationOperationToken == token,
                       !Task.isCancelled,

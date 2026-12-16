@@ -196,10 +196,10 @@ final class TextSearchEngineTests: XCTestCase {
         try await withFixture(Data(repeating: 0x78, count: 4 * 1024 * 1024)) { url in
             let loader = try FileTextChunkLoader(fileURL: url, chunkSize: 256)
             do {
-                _ = try await TextSearchEngine.search(loader, query: "not present", limit: 500) { scanned in
+                _ = try await TextSearchEngine.search(loader, query: "not present", limit: 500, didScanChunk: { scanned in
                     XCTAssertEqual(scanned, 0..<256)
                     withUnsafeCurrentTask { $0?.cancel() }
-                }
+                })
                 XCTFail("Expected CancellationError after scanning the first chunk")
             } catch is CancellationError {} catch {
                 await loader.close()

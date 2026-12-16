@@ -87,7 +87,7 @@ public enum SharedEcosystemStore {
 
     public static func decode(_ data: Data) throws -> SharedEcosystemSnapshot {
         guard data.count <= maximumSnapshotBytes else { throw FormatError.invalidSnapshot }
-        let snapshot = try JSONDecoder().decode(SharedEcosystemSnapshot.self, from: data)
+        let snapshot = try JSONDecoder().decodeUTF8(SharedEcosystemSnapshot.self, from: data)
         guard snapshot.version == version, snapshot.generatedAt.timeIntervalSinceReferenceDate.isFinite,
               (0...Int(DailyReadingLog.maxSeconds / 60)).contains(snapshot.todayReadingMinutes), snapshot.streakDays >= 0,
               snapshot.dailyGoalMinutes >= 0, (0...1).contains(snapshot.goalProgress) else {

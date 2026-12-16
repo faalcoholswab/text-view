@@ -1,4 +1,5 @@
 import CoreGraphics
+import DesignSystem
 import MonetizationKit
 import ReaderAIKit
 import SwiftUI
@@ -23,7 +24,7 @@ private struct ComicPanelZoomModifier: ViewModifier {
         content
             .scaleEffect(transform.scale, anchor: .topLeading)
             .offset(x: transform.translation.x, y: transform.translation.y)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: transform)
+            .animation(FluidMotion.motion(FluidMotion.smooth, reduceMotion: reduceMotion), value: transform)
     }
 }
 

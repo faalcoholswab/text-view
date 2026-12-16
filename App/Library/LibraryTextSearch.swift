@@ -19,13 +19,44 @@ struct LibraryTextSearchMatch: Identifiable, Sendable {
     let snippet: String
 }
 
+@MainActor
+final class LibraryTextSearchIndex {
+    struct Entry: Sendable {
+        let book: Book
+        let file: FileIdentity
+        let limit: Int
+        let matches: [LibraryTextSearchMatch]
+
+        func reusable(for current: Book, file identity: FileIdentity, remaining: Int) -> Bool {
+            book == current && file == identity &&
+                (limit == remaining || (matches.count < limit && matches.count < remaining))
+        }
+    }
+
+    private var term = ""
+    private var entries: [UUID: Entry] = [:]
+
+    func begin(_ query: String) -> [UUID: Entry] {
+        let previous = term.utf8.elementsEqual(query.utf8) ? entries : [:]
+        term = query
+        entries = [:]
+        return previous
+    }
+
+    func record(_ entry: Entry) {
+        let book = entry.book
+        guard !book.isSecretVault, book.storageMode == .copied, book.format != .html else { return }
+        entries[book.id] = entry
+    }
+}
+
 enum LibraryTextSearch {
     static let limit = TextSearchEngine.defaultMaxResults
 
     static func search(
         _ query: String, book: Book, store: LibraryStoreActor, remaining: Int,
-        authorization: VaultAuthorization?
-    ) async throws -> [LibraryTextSearchMatch] {
+        authorization: VaultAuthorization?, previous: LibraryTextSearchIndex.Entry?
+    ) async throws -> LibraryTextSearchIndex.Entry {
         let checkpoint: @Sendable () async throws -> Void = {
             try await waitForPower()
             try authorize(book, using: authorization)
@@ -37,6 +68,7 @@ enum LibraryTextSearch {
         let selection = ReadingSelection(book: book, progress: nil, fileAccess: access)
         let (url, size) = try PageReaderFile.locate(selection)
         guard let file = try FileIdentity(of: url), file.size == size else { throw PageReaderError.fileUnavailable }
+        if let previous, previous.reusable(for: book, file: file, remaining: remaining) { return previous }
         let encoding = book.preferredEncodingID.flatMap(TextEncodingKind.init(rawValue:))
         let hits: [ReaderSearchHit<LibraryTextSearchTarget>]
         switch book.format {
@@ -53,7 +85,9 @@ enum LibraryTextSearch {
             if size <= UInt64(SharedInboxFormat.maximumWebBookmarkBytes),
                let data = SharedEcosystemStore.readRegularFile(url, maximumBytes: SharedInboxFormat.maximumWebBookmarkBytes),
                await SharedWebLinkOriginStore.matches(book.id, data: data),
-               SharedInboxManifest.webBookmarkURL(in: data) != nil { return [] }
+               SharedInboxManifest.webBookmarkURL(in: data) != nil {
+                return .init(book: book, file: file, limit: remaining, matches: [])
+            }
             let markup = try await HTMLBookDocument.decode(url, encodingOverride: encoding, beforeChunk: checkpoint)
             try await checkpoint()
             let results = try EPUBSearchEngine.search(
@@ -79,14 +113,15 @@ enum LibraryTextSearch {
         case .pdf:
             hits = try await pdfHits(query, url: url, limit: remaining, checkpoint: checkpoint)
         case .comicArchive:
-            return []
+            return .init(book: book, file: file, limit: remaining, matches: [])
         }
         try Task.checkCancellation()
         try authorize(book, using: authorization)
         guard try FileIdentity(of: url) == file else { throw PageReaderError.fileUnavailable }
-        return hits.map {
+        let matches = hits.map {
             LibraryTextSearchMatch(book: book, file: file, target: $0.location, label: $0.label, snippet: $0.snippet)
         }
+        return .init(book: book, file: file, limit: remaining, matches: matches)
     }
 
     private static func convertedSource(

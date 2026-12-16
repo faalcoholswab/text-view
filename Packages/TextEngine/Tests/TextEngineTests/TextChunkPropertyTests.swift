@@ -3,6 +3,75 @@ import XCTest
 @testable import TextEngine
 
 final class TextChunkPropertyTests: XCTestCase {
+    func testMixedUnicodeSearchMatchesSingleChunkAcrossByteSplits() async throws {
+        try await withMixedUnicodeFiles { url, encoding, text, label in
+            let sample = String(text.dropFirst(12).drop(while: \.isWhitespace).prefix(4))
+            for (query, limit) in [(sample, 500), ("ssfi", 1)] {
+                let reference = try await TextSearchEngine.search(
+                    fileURL: url, query: query, encodingOverride: encoding, maxResults: limit, chunkSize: 1 << 20
+                )
+                XCTAssertFalse(reference.matches.isEmpty, label)
+                for size in 1...11 {
+                    let result = try await TextSearchEngine.search(
+                        fileURL: url, query: query, encodingOverride: encoding, maxResults: limit, chunkSize: size
+                    )
+                    XCTAssertEqual(result, reference, "\(label), query \(query.debugDescription), chunk \(size)")
+                }
+            }
+        }
+    }
+
+    func testMixedUnicodeTraversalPreservesTextInBothDirections() async throws {
+        try await withMixedUnicodeFiles { url, encoding, text, label in
+            for size in 1...11 {
+                let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: encoding, chunkSize: size)
+                let context = "\(label), chunk \(size)"
+                var current = try await loader.chunk(at: 0)
+                var forward = current.text
+                while let next = try await loader.chunk(after: current) {
+                    guard next.byteRange.upperBound > current.byteRange.upperBound else {
+                        return XCTFail("Forward traversal stalled: \(context)")
+                    }
+                    forward += next.text
+                    current = next
+                }
+                XCTAssertEqual(Array(forward.utf8), Array(text.utf8), context)
+
+                var backward = current.text
+                while let previous = try await loader.chunk(before: current) {
+                    guard previous.byteRange.lowerBound < current.byteRange.lowerBound else {
+                        return XCTFail("Backward traversal stalled: \(context)")
+                    }
+                    backward = previous.text + backward
+                    current = previous
+                }
+                await loader.close()
+                XCTAssertEqual(Array(backward.utf8), Array(text.utf8), context)
+            }
+        }
+    }
+
+    private func withMixedUnicodeFiles(
+        _ check: (URL, TextEncodingKind, String, String) async throws -> Void
+    ) async throws {
+        let url = try propertyDirectory().appendingPathComponent("source")
+        let alphabet = ["가", "각", "漢", "😀", "\r\n", "\n", "\r", "\u{2028}", "e\u{301}", "\u{1100}\u{1161}", "ßﬁ", "A"]
+        let encodings: [(TextEncodingKind, String.Encoding)] = [
+            (.utf8, .utf8), (.utf16LE, .utf16LittleEndian), (.utf16BE, .utf16BigEndian)
+        ]
+        for seed in UInt64(0)..<8 {
+            var rng = PropertySeed(seed)
+            let text = (0..<5).map { _ in alphabet.shuffled(using: &rng).joined() }.joined()
+            for (encoding, format) in encodings {
+                for bom in [false, true] {
+                    let source = (bom ? "\u{FEFF}" : "") + text
+                    try XCTUnwrap(source.data(using: format)).write(to: url)
+                    try await check(url, encoding, text, "\(rng), \(encoding), BOM \(bom)")
+                }
+            }
+        }
+    }
+
     func testSmallUnicodeFilesHaveGapFreeScalarAlignedTraversalAndOffsets() async throws {
         let url = try propertyDirectory().appendingPathComponent("source")
         for scalars in propertyWords(["A", "한", "😀"], through: 2) {

@@ -166,16 +166,21 @@ struct TextPageTypesetting: @unchecked Sendable, Equatable {
     }
 }
 
-struct TextKitPageFitter: TextPageFitting, Sendable {
-    let typesetting: TextPageTypesetting
+final class TextKitPageFitter: TextPageFitting {
+    private let typesetting: TextPageTypesetting
+    private let storage = NSTextStorage()
+    private let manager = NSLayoutManager()
 
-    func pageLength(of text: String, beginsParagraph: Bool) throws -> Int {
-        let storage = NSTextStorage(attributedString: typesetting.attributedString(text, beginsParagraph: beginsParagraph))
-        let manager = NSLayoutManager()
+    init(typesetting: TextPageTypesetting) {
+        self.typesetting = typesetting
         let container = NSTextContainer(size: CGSize(width: typesetting.pageSize.width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
+    }
+
+    func pageLength(of text: String, beginsParagraph: Bool) throws -> Int {
+        storage.setAttributedString(typesetting.attributedString(text, beginsParagraph: beginsParagraph))
         return TextPageTypesetting.textKitPageLength(manager, height: typesetting.pageSize.height).length
     }
 }
@@ -189,7 +194,7 @@ struct CoreTextPageFitter: TextPageFitting, Sendable {
 }
 
 extension TextPageTypesetting {
-    var fitter: any TextPageFitting & Sendable {
+    var fitter: any TextPageFitting {
         switch cutter {
         case .textKit: return TextKitPageFitter(typesetting: self)
         case .coreTextVertical: return CoreTextPageFitter(typesetting: self)

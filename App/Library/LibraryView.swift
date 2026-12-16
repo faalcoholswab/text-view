@@ -182,7 +182,7 @@ struct LibraryView: View {
                 if reduceMotion {
                     displayModeRawValue = next.rawValue
                 } else {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(FluidMotion.snappy) {
                         displayModeRawValue = next.rawValue
                     }
                 }
@@ -577,7 +577,7 @@ struct LibraryView: View {
         if reduceMotion {
             formatFilterRawValue = raw
         } else {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(FluidMotion.snappy) {
                 formatFilterRawValue = raw
             }
         }
@@ -591,7 +591,7 @@ struct LibraryView: View {
         if reduceMotion {
             isSelecting = true
         } else {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(FluidMotion.snappy) {
                 isSelecting = true
             }
         }
@@ -604,7 +604,7 @@ struct LibraryView: View {
         if reduceMotion {
             isSelecting = false
         } else {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(FluidMotion.snappy) {
                 isSelecting = false
             }
         }
@@ -622,7 +622,7 @@ struct LibraryView: View {
         if reduceMotion {
             update()
         } else {
-            withAnimation(.easeOut(duration: 0.14), update)
+            withAnimation(FluidMotion.snappy, update)
         }
     }
 
@@ -638,7 +638,7 @@ struct LibraryView: View {
         if reduceMotion {
             update()
         } else {
-            withAnimation(.easeOut(duration: 0.16), update)
+            withAnimation(FluidMotion.snappy, update)
         }
     }
 

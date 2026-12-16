@@ -130,7 +130,7 @@ extension LibraryView {
     final class LibraryFilterCache {
         private struct QueryKey: Equatable {
             let catalogVersion: Int
-            let readingStateVersion: Int?
+            let readingRevision: Int?
             let searchTerm: String
             let sort: LibrarySort
             let storedFormat: BookFormat?
@@ -170,7 +170,8 @@ extension LibraryView {
             let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = QueryKey(
                 catalogVersion: catalog.version,
-                readingStateVersion: organization.usesReadingState || sort == .progress ? catalog.readingStateVersion : nil,
+                readingRevision: sort == .progress ? catalog.progressVersion
+                    : (organization.usesReadingState ? catalog.readingStateVersion : nil),
                 searchTerm: term,
                 sort: sort,
                 storedFormat: storedFormat,

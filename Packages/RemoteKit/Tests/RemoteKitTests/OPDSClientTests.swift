@@ -97,6 +97,28 @@ final class OPDSClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 2)
     }
 
+    func testFeedDoesNotOfferItselfAsTheNextPage() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let page = RemoteItem.ID(serverID: server.id, key: "https://opds.example.test/new?page=2")
+        let transport = MockHTTPTransport(replies: [.text(200, Self.acquisitions)])
+        let listing = try await OPDSClient(transport: transport, credential: nil).list(page, on: server)
+        XCTAssertNil(listing.nextPage)
+    }
+
+    @MainActor
+    func testReturningToFirstFeedEndsPaginationWithoutDuplicatingBooks() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/new")
+        let transport = MockHTTPTransport(replies: [.text(200, Self.acquisitions)])
+        let first = try await OPDSClient(transport: transport, credential: nil).list(nil, on: server)
+        let pages = RemoteListingPages(first)
+        let next = try XCTUnwrap(first.nextPage)
+        let extra = RemoteItem(id: .init(serverID: server.id, key: "/other"), name: "Other")
+        let root = RemoteItem.ID(serverID: server.id, key: "https://opds.example.test/new")
+        pages.append(.init(items: first.items + [extra, extra], nextPage: root), requested: next)
+        XCTAssertEqual(pages.listing.items, first.items + [extra])
+        XCTAssertNil(pages.listing.nextPage)
+    }
+
     func testListsNavigationThenAcquisitionsThenNextPage() async throws {
         let server = try makeServer(.opds, "https://opds.example.test/catalog")
         let transport = makeTransport()
@@ -310,6 +332,39 @@ final class OPDSClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.suffix(3).map(\.url), [start, step, otherPort])
     }
 
+    func testNotFoundErrorsRedactURLQueries() async throws {
+        let base = "https://opds.example.test"
+        let server = try makeServer(.opds, base + "/catalog")
+        let transport = MockHTTPTransport { _, _ in .status(404) }
+        let client = OPDSClient(transport: transport, credential: nil)
+        let directory = RemoteItem.ID(serverID: server.id, key: "/shelf?token=example")
+        let search = RemoteItem.ID(serverID: server.id, key: "template:\(base)/search?apiKey=example&q={searchTerms}")
+        let item = RemoteItem(id: .init(serverID: server.id, key: "/book?token=example"), name: "Book",
+                              thumbnailURL: URL(string: base + "/cover?apiKey=example"))
+        let target = try makeScratchDirectory().appendingPathComponent("book")
+
+        await assertThrows(.directoryNotFound(base + "/shelf")) {
+            _ = try await client.list(directory, on: server)
+        }
+        await assertThrows(.directoryNotFound(base + "/search")) {
+            _ = try await client.search("title", using: search, on: server)
+        }
+        await assertThrows(.itemNotFound(base + "/book")) {
+            try await client.download(item.id, from: server, to: target, maxBytes: 100)
+        }
+        await assertThrows(.itemNotFound(base + "/cover")) {
+            _ = try await client.thumbnail(for: item, on: server, maxBytes: 100)
+        }
+    }
+
+    func testRejectsInvalidUTF8KeyInJSONFeed() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let body = Data(#"{"navigation":[],""#.utf8) + Data([0xFF]) + Data(#"":1}"#.utf8)
+        let transport = MockHTTPTransport(replies: [.status(200, headers: ["content-type": "application/opds+json"], body: body)])
+        let client = OPDSClient(transport: transport, credential: nil)
+        await assertThrows(.invalidResponse) { _ = try await client.list(nil, on: server) }
+    }
+
     func testRejectsWrongKindForeignIDsBadKeysAndOversizedFeeds() async throws {
         let server = try makeServer(.opds, "https://opds.example.test/catalog")
         let webDAV = try makeServer(.webDAV, "https://opds.example.test/catalog")
@@ -339,6 +394,96 @@ final class OPDSClientTests: XCTestCase {
 
         XCTAssertTrue(RemoteLibraryFactory.make(for: server, credential: nil, transport: untouched) is OPDSClient)
         XCTAssertTrue(RemoteLibraryFactory.make(for: webDAV, credential: nil, transport: untouched) is WebDAVClient)
+    }
+
+    func testRedirectedFeedCannotOfferEitherItsOriginalOrFinalURLAsNext() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let cursor = RemoteItem.ID(serverID: server.id, key: "https://opds.example.test/alias")
+        let finalURL = "https://opds.example.test/books/page2"
+        for next in [finalURL, cursor.key] {
+            let transport = MockHTTPTransport(replies: [
+                .status(302, headers: ["location": finalURL]),
+                .text(200, Self.feed(next: next)),
+            ])
+            let listing = try await OPDSClient(transport: transport, credential: nil).list(cursor, on: server)
+            XCTAssertEqual(transport.requests.map(\.url.absoluteString), [cursor.key, finalURL])
+            XCTAssertEqual(listing.items.map(\.name), ["Shelf"], next)
+            XCTAssertNil(listing.nextPage, next)
+        }
+    }
+
+    @MainActor
+    func testRedirectedPageKeepsADistinctNextLinkButCannotBeRevisitedByItsFinalURL() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let cursor = RemoteItem.ID(serverID: server.id, key: "https://opds.example.test/alias")
+        let finalURL = "https://opds.example.test/books/page2"
+        let transport = MockHTTPTransport(replies: [
+            .status(302, headers: ["location": finalURL]),
+            .text(200, Self.feed(next: "page3")),
+            .text(200, Self.feed(next: "page2")),
+        ])
+        let client = OPDSClient(transport: transport, credential: nil)
+        let pages = RemoteListingPages(.init(items: [], nextPage: cursor))
+        let second = try await client.list(cursor, on: server)
+        pages.append(second, requested: cursor)
+        let next = try XCTUnwrap(pages.listing.nextPage)
+        XCTAssertEqual(next.key, "https://opds.example.test/books/page3")
+
+        let third = try await client.list(next, on: server)
+        XCTAssertEqual(third.nextPage?.key, finalURL)
+        pages.append(third, requested: next)
+        XCTAssertNil(pages.listing.nextPage)
+    }
+
+    func testUnsafeOrDowngradedNextLinksLeaveValidFeedItemsIntact() async throws {
+        let cases: [(String, String)] = [
+            ("http", "javascript:void(0)"),
+            ("http", "file:///books/page2"),
+            ("https", "http://opds.example.test/page2"),
+        ]
+        for (scheme, next) in cases {
+            let server = try makeServer(.opds, "\(scheme)://opds.example.test/catalog")
+            let transport = MockHTTPTransport(replies: [.text(200, Self.feed(next: next))])
+            let listing = try await OPDSClient(transport: transport, credential: nil).list(nil, on: server)
+            XCTAssertEqual(listing.items.map(\.id.key), ["\(scheme)://opds.example.test/shelf"], next)
+            XCTAssertNil(listing.nextPage, next)
+        }
+    }
+
+    func testTruncatedAtomFeedFailsWithInvalidResponseInsteadOfReturningPartialItems() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let feed = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry><title>Shelf</title><link rel="subsection" href="/shelf"/></entry>
+          <entry><title>Incomplete
+        """
+        let transport = MockHTTPTransport(replies: [.text(200, feed)])
+        let client = OPDSClient(transport: transport, credential: nil)
+        await assertThrows(.invalidResponse) { _ = try await client.list(nil, on: server) }
+    }
+
+    func testAcquisitionPreservesKoreanAndSupplementaryTitleCharactersAndEncodedKoreanPath() async throws {
+        let server = try makeServer(.opds, "https://opds.example.test/catalog")
+        let feed = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry><title>한글 𠀀 만화</title>
+            <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/%EB%A7%8C%ED%99%94.epub"/>
+          </entry>
+        </feed>
+        """
+        let transport = MockHTTPTransport(replies: [.text(200, feed)])
+        let listing = try await OPDSClient(transport: transport, credential: nil).list(nil, on: server)
+        XCTAssertEqual(listing.items.map(\.name), ["한글 𠀀 만화"])
+        XCTAssertEqual(listing.items.map(\.id.key), ["https://opds.example.test/%EB%A7%8C%ED%99%94.epub"])
+    }
+
+    private static func feed(next: String) -> String {
+        """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <link rel="next" href="\(next)"/>
+          <entry><title>Shelf</title><link rel="subsection" href="/shelf"/></entry>
+        </feed>
+        """
     }
 }
 

@@ -129,7 +129,7 @@ public enum SharedInboxFormat {
 
     public static func decode(_ data: Data) throws -> SharedInboxManifest {
         guard data.count <= maximumManifestBytes else { throw FormatError.invalidManifest }
-        return try JSONDecoder().decode(SharedInboxManifest.self, from: data)
+        return try JSONDecoder().decodeUTF8(SharedInboxManifest.self, from: data)
     }
 
     public static func isRealDirectory(_ directory: URL) -> Bool {

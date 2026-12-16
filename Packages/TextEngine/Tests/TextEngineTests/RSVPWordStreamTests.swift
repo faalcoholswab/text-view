@@ -51,7 +51,7 @@ final class RSVPWordStreamTests: XCTestCase {
         }
         let word = String(repeating: "가", count: 10_000)
         XCTAssertEqual(
-            try RSVPWordStream(text: word + " 나", wordsPerMinute: 300, checkpointCharacters: 7) {}.tokens,
+            RSVPWordStream(text: word + " 나", wordsPerMinute: 300, checkpointCharacters: 7) {}.tokens,
             RSVPWordStream(text: word + " 나", wordsPerMinute: 300).tokens
         )
     }

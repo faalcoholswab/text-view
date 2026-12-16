@@ -2,8 +2,8 @@ import Foundation
 
 extension OPDSParser {
     static func parseJSONFeed(_ data: Data, baseURL: URL) throws -> OPDSFeed {
-        guard let catalog = try? JSONDecoder().decode(JSONFields.self, from: data),
-              catalog.array(.navigation) != nil || catalog.array(.publications) != nil || catalog.array(.groups) != nil
+        let catalog = try RemoteCatalogHTTP.decode(data, as: JSONFields.self)
+        guard catalog.array(.navigation) != nil || catalog.array(.publications) != nil || catalog.array(.groups) != nil
         else { throw RemoteLibraryError.invalidResponse }
 
         var result = OPDSFeed(kind: .navigation, title: nonempty(catalog.object(.metadata)?.string(.title)))

@@ -4,6 +4,11 @@ name: Swift package tests
 # Actions quota is used up; pushes and pull requests no longer start it.
 on:
   workflow_dispatch:
+    inputs:
+      comment_base:
+        description: "Base commit (40 hex digits) for a comment-only Apple source cleanup"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,24 +20,16 @@ concurrency:
 jobs:
   swift-test:
     runs-on: ubuntu-latest
-    container: swift:6.0-bookworm
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Run package tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          swift test --package-path Packages/ReaderCore
-          swift test --package-path Packages/TextEngine
-          swift test --package-path Packages/ArchiveKit
-          swift test --package-path Packages/RemoteKit
-          swift test --package-path Packages/TransferKit
-          swift test --package-path Packages/DesignSystem
-          swift test --package-path Packages/ReaderAIKit
-          swift test --package-path Packages/MonetizationKit
-          swift test --package-path Tests/RemoteStreamingIntegration
+          fetch-depth: 0
+      - run: make check
+      - if: inputs.comment_base != ''
+        env:
+          COMMENT_BASE: ${{ inputs.comment_base }}
+        run: python3 scripts/verify_swift_token_invariance.py
 
   # macOS minutes count ten times against the free Actions quota, so this job runs only when the
   # workflow is started by hand, also if push and pull request triggers come back.
@@ -43,16 +40,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Run package tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          swift test --package-path Packages/ReaderCore
-          swift test --package-path Packages/TextEngine
-          swift test --package-path Packages/ArchiveKit
-          swift test --package-path Packages/RemoteKit
-          swift test --package-path Packages/TransferKit
-          swift test --package-path Packages/DesignSystem
-          swift test --package-path Packages/ReaderAIKit
-          swift test --package-path Packages/MonetizationKit
-          swift test --package-path Tests/RemoteStreamingIntegration
+      - run: make swift-test
+      - run: brew install xcodegen
+      - run: make apple-test

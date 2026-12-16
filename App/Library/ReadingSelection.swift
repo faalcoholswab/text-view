@@ -61,12 +61,28 @@ final class LibraryCatalogScope {
     private(set) var rows: [LibraryCatalogRow] = []
     private(set) var version = 0
     private(set) var readingStateVersion = 0
+    private(set) var progressVersion = 0
+    @ObservationIgnored private var neighborCache: (id: UUID, value: BookNeighbors)?
+
+    func neighbors(of id: UUID) -> BookNeighbors {
+        _ = version
+        if let neighborCache, neighborCache.id == id { return neighborCache.value }
+        let value = BookNeighbors.around(id, in: rows.map(\.book))
+        neighborCache = (id, value)
+        return value
+    }
 
     func replaceRows(_ next: [LibraryCatalogRow]) {
         guard !rows.elementsEqual(next, by: { $0 === $1 }) else { return }
+        neighborCache = nil
         rows = next
         version += 1
     }
 
-    func readingStateDidChange() { readingStateVersion += 1 }
+    func updateProgress(_ progress: ReadingProgress?, for row: LibraryCatalogRow) {
+        let previousFraction = row.savedProgress?.fraction
+        let changedState = row.updateProgress(progress)
+        if changedState { readingStateVersion += 1 }
+        if changedState || previousFraction != progress?.fraction { progressVersion += 1 }
+    }
 }

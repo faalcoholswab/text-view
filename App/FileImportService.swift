@@ -338,7 +338,10 @@ enum StagingCopy {
                 guard count <= maximum - written else { throw limitError }
                 guard count <= diskBudget - written else { throw FileImportError.insufficientStorage }
                 if written + count >= nextCapacityCheck {
-                    guard capacityCheckInterval <= (try availableBudget(in: directory)) else {
+                    let required = ImportCopyBudget.requiredBytes(
+                        reportedSize: reportedSize, written: written, blockCount: count, interval: capacityCheckInterval
+                    )
+                    guard required <= (try availableBudget(in: directory)) else {
                         throw FileImportError.insufficientStorage
                     }
                     nextCapacityCheck = written + count + capacityCheckInterval

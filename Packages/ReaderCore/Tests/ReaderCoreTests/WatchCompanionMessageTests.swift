@@ -86,6 +86,17 @@ final class WatchCompanionMessageTests: XCTestCase {
         XCTAssertEqual(snapshot.progress, 1)
     }
 
+    func testPhoneAcceptsExistingWatchV1CommandAndReturnsReadableOutcome() throws {
+        let command = Data(#"{"version":1,"command":"requestProgress"}"#.utf8)
+        XCTAssertEqual(try WatchCompanionMessage(dictionary: ["textview.watch": command]), .command(.requestProgress))
+        let response = WatchCompanionMessage.progress(.init(status: .idle), outcome: .noActiveReader)
+        let data = try XCTUnwrap(response.dictionary()["textview.watch"] as? Data)
+        let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(packet["version"] as? Int, 1)
+        XCTAssertEqual(packet["outcome"] as? String, "noActiveReader")
+        XCTAssertEqual((packet["progress"] as? [String: Any])?["hasActiveReader"] as? Bool, false)
+    }
+
     func testVaultProgressIsIndistinguishableFromIdleOnWireAndOnDecode() throws {
         let idle = WatchProgressSnapshot(status: .idle)
         let vault = WatchProgressSnapshot(status: .init(

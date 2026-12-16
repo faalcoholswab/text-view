@@ -105,7 +105,7 @@ public struct KavitaClient: RemoteHTTPDownloadLibrary {
                              thumbnail: cover, on: server)
         }
         let totalPages = response[header: "pagination"].flatMap {
-            try? JSONDecoder().decode(Pagination.self, from: Data($0.utf8)).totalPages
+            try? JSONDecoder().decodeUTF8(Pagination.self, from: Data($0.utf8)).totalPages
         }
         let hasMore = totalPages.map { page < $0 } ?? (series.count == Self.pageSize)
         let next: RemoteItem.ID? = hasMore && page < Int(Int32.max)

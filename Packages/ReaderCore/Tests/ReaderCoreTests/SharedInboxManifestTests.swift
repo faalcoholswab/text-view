@@ -3,6 +3,15 @@ import XCTest
 @testable import ReaderCore
 
 final class SharedInboxManifestTests: XCTestCase {
+    func testFileFromPreviousShareExtensionStillResolvesToItsPayload() throws {
+        let bytes = Data("""
+        {"version":1,"id":"01234567-89AB-4CDE-8012-3456789ABCDE","kind":"file","originalName":"Book.txt","stagedAt":0}
+        """.utf8)
+        let manifest = try SharedInboxFormat.decode(bytes)
+        let slot = SharedInboxFormat.slot(2, in: URL(fileURLWithPath: "/inbox"))
+        XCTAssertEqual(SharedInboxFormat.payload(for: manifest, in: slot).path, "/inbox/item-2/Payload/Book.txt")
+    }
+
     func testFileManifestRoundTripsOriginalNameAndDate() throws {
         let original = try SharedInboxManifest(kind: .file, originalName: "나의 책.epub", stagedAt: Date(timeIntervalSince1970: 12345))
         XCTAssertEqual(try SharedInboxFormat.decode(SharedInboxFormat.encode(original)), original)
@@ -85,5 +94,62 @@ final class SharedInboxManifestTests: XCTestCase {
         XCTAssertFalse(budget.canRetryAutomatically)
         budget.recordRetryableFailure()
         XCTAssertEqual(budget.failures, 3)
+    }
+
+    func testFileNameLimitCountsUTF8BytesOfHangulAndFourByteScalars() {
+        let hangul = String(repeating: "한", count: 80)
+        XCTAssertTrue(SharedInboxFormat.isSafeFileName(hangul))
+        XCTAssertFalse(SharedInboxFormat.isSafeFileName(hangul + "a"))
+        let prefix = String(repeating: "한", count: 78)
+        XCTAssertTrue(SharedInboxFormat.isSafeFileName(prefix + "ab📚"))
+        XCTAssertFalse(SharedInboxFormat.isSafeFileName(prefix + "한📚"))
+    }
+
+    func testWebTitleLeavesFiveUTF8BytesForTheHTMLSuffix() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/book"))
+        let title = String(repeating: "한", count: 78) + "a"
+        let item = try SharedInboxManifest(kind: .webURL, originalName: title, url: url)
+        XCTAssertEqual(item.payloadFileName, title + ".html")
+        XCTAssertThrowsError(try SharedInboxManifest(kind: .webURL, originalName: title + "b", url: url))
+    }
+
+    func testEscapedKoreanBookmarkRoundTripsButCorruptedDocumentsHaveNoDestination() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/book?a=1&b=2"))
+        let title = "제목 & < > \" <title><head>"
+        let item = try SharedInboxManifest(kind: .webURL, originalName: title, url: url)
+        let html = try XCTUnwrap(item.webBookmarkHTML())
+        XCTAssertEqual(SharedInboxManifest.webBookmarkURL(in: html), url)
+
+        var tampered = html
+        let link = try XCTUnwrap(html.range(of: Data("book?".utf8)))
+        tampered[link.lowerBound] = 0x63
+        XCTAssertNil(SharedInboxManifest.webBookmarkURL(in: tampered))
+        XCTAssertNil(SharedInboxManifest.webBookmarkURL(in: Data(html.dropLast())))
+
+        var invalid = html
+        let korean = try XCTUnwrap(html.range(of: Data("제목".utf8)))
+        invalid[korean.lowerBound] = 0xFF
+        XCTAssertNil(SharedInboxManifest.webBookmarkURL(in: invalid))
+    }
+
+    func testDecodeAcceptsValidJSONAtTheManifestLimitButNotOneSpaceOver() throws {
+        let item = try SharedInboxManifest(kind: .file, originalName: "한.txt", stagedAt: Date(timeIntervalSince1970: 0))
+        var bytes = try SharedInboxFormat.encode(item)
+        let padding = SharedInboxFormat.maximumManifestBytes - bytes.count
+        bytes.append(Data(repeating: 0x20, count: padding))
+        XCTAssertEqual(try SharedInboxFormat.decode(bytes), item)
+        bytes.append(0x20)
+        XCTAssertThrowsError(try SharedInboxFormat.decode(bytes))
+    }
+
+    func testDecodeRejectsFileWithURLAndWebBookmarkWithoutURL() throws {
+        let item = try SharedInboxManifest(kind: .file, originalName: "Book.txt")
+        let bytes = try SharedInboxFormat.encode(item)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        fields["url"] = "https://example.com/book"
+        XCTAssertThrowsError(try SharedInboxFormat.decode(JSONSerialization.data(withJSONObject: fields)))
+        fields["url"] = nil
+        fields["kind"] = "webURL"
+        XCTAssertThrowsError(try SharedInboxFormat.decode(JSONSerialization.data(withJSONObject: fields)))
     }
 }

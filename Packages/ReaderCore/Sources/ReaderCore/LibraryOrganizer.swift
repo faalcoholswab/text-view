@@ -21,13 +21,14 @@ public enum LibraryOrganizer {
         case all, any
     }
 
-    public static let finishedFraction = 0.99
     public static let recentInterval: TimeInterval = 30 * 24 * 60 * 60
 
     public static func readingState(for book: Book, progress: ReadingProgress? = nil) -> ReadingState {
-        let fraction = progress.flatMap { $0.bookID == book.id ? $0.fraction : nil } ?? 0
-        if fraction >= finishedFraction { return .finished }
-        return fraction > 0 || book.lastOpenedAt != nil ? .reading : .unread
+        if let progress, progress.bookID == book.id {
+            if progress.isFinished(format: book.format, fileSize: book.fileSizeBytes) { return .finished }
+            if progress.fraction > 0 { return .reading }
+        }
+        return book.lastOpenedAt == nil ? .unread : .reading
     }
 
     public static func books(

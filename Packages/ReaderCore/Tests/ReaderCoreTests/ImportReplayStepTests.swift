@@ -3,6 +3,18 @@ import ReaderCore
 import XCTest
 
 final class ImportReplayStepTests: XCTestCase {
+    func testRestartAfterInstallIndexesOnlyOnceThenOnlyVerifies() {
+        func decision(record: String?, installed: Bool) -> ImportReplayStep {
+            ImportReplayStep(
+                journalPath: "Library/book.txt", replacesMissing: false, recordPath: record,
+                recordFileMissing: { !installed }, destinationExists: installed, candidateExists: { true }
+            )
+        }
+        XCTAssertEqual(decision(record: nil, installed: false), .install)
+        XCTAssertEqual(decision(record: nil, installed: true), .indexInstalled)
+        XCTAssertEqual(decision(record: "Library/book.txt", installed: true), .checkInstalled)
+    }
+
     func testLosingCBZRemainsAConflictAfterSecondReplay() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -128,5 +140,54 @@ final class ImportReplayStepTests: XCTestCase {
 
         XCTAssertFalse(lost)
         XCTAssertEqual(step, .discard)
+    }
+
+    func testReplacementCannotReinstallOrReindexAfterTheRecordWasDeleted() {
+        func decision(installed: Bool) -> ImportReplayStep {
+            ImportReplayStep(
+                journalPath: "Library/book.cbz", replacesMissing: true, recordPath: nil,
+                recordFileMissing: { true }, destinationExists: installed, candidateExists: { true }
+            )
+        }
+        XCTAssertEqual(decision(installed: false), .discard)
+        XCTAssertEqual(decision(installed: true), .checkInstalled)
+    }
+
+    func testReplacementAtAnotherPathCanInstallWhileTheRecordedFileIsStillMissing() {
+        let journal = "Library/book.cbz"
+        let record = "Library/book.zip"
+        XCTAssertFalse(ImportReplayStep.lostToInstalledReplacement(
+            journalPath: journal, replacesMissing: true, recordPath: record,
+            recordFileMissing: { true }, candidateExists: { true }
+        ))
+        let step = ImportReplayStep(
+            journalPath: journal, replacesMissing: true, recordPath: record,
+            recordFileMissing: { true }, destinationExists: false, candidateExists: { true }
+        )
+        XCTAssertEqual(step, .install)
+    }
+
+    func testReplayPropagatesFileProbeErrorsDuringConflictAndInstallChecks() {
+        enum ProbeError: Error, Equatable { case record, candidate }
+        let journal = "Library/book.cbz"
+        let record = "Library/book.zip"
+        XCTAssertThrowsError(try ImportReplayStep(
+            journalPath: journal, replacesMissing: true, recordPath: record,
+            recordFileMissing: { throw ProbeError.record }, destinationExists: false, candidateExists: { true }
+        )) { error in
+            XCTAssertEqual(error as? ProbeError, .record)
+        }
+        XCTAssertThrowsError(try ImportReplayStep(
+            journalPath: journal, replacesMissing: true, recordPath: record,
+            recordFileMissing: { false }, destinationExists: true, candidateExists: { throw ProbeError.candidate }
+        )) { error in
+            XCTAssertEqual(error as? ProbeError, .candidate)
+        }
+        XCTAssertThrowsError(try ImportReplayStep(
+            journalPath: journal, replacesMissing: true, recordPath: record,
+            recordFileMissing: { true }, destinationExists: false, candidateExists: { throw ProbeError.candidate }
+        )) { error in
+            XCTAssertEqual(error as? ProbeError, .candidate)
+        }
     }
 }

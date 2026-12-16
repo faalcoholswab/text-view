@@ -85,29 +85,27 @@ public struct ReaderSaveLifecycle<Position: Equatable & Sendable>: Sendable {
             guard isOpen else { return [] }
             isOpen = false
             let effects = flush(background: true, recoveryPending: recoveryPending)
-            buffer.discardPending()
+            buffer.endSequence()
             return effects
         case let .closeChapter(hasFinalSample):
             guard isOpen else { return [] }
             isOpen = false
             debounce.reset()
-            let known = buffer.latestSequenced
-            buffer.discardPending()
-            guard known != nil || hasFinalSample else { return [.cancelTimer] }
+            let known = buffer.endSequence()
+            guard !recoveryPending, known != nil || hasFinalSample else { return [.cancelTimer] }
             return [.cancelTimer, .reserveFinal(known), .assertBackground]
         case .discardPending:
             debounce.reset()
-            buffer.discardPending()
+            buffer.endSequence()
             return [.cancelTimer]
         case let .writeFailed(write):
-            buffer.restore(write, isActive: isOpen && !recoveryPending)
-            return [.showNotice]
+            return buffer.restore(write, isActive: isOpen && !recoveryPending) ? [.showNotice] : []
         }
     }
 
     private mutating func flush(background: Bool, recoveryPending: Bool) -> [Effect] {
         debounce.reset()
-        if recoveryPending { buffer.discardPending() }
+        if recoveryPending { buffer.endSequence() }
         var effects: [Effect] = [.cancelTimer]
         if let write = buffer.take() { effects.append(.enqueue(write)) }
         if background { effects.append(.assertBackground) }

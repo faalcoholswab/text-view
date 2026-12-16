@@ -288,12 +288,19 @@ extension LibraryView {
 
         private func seriesHeader(id: String, title: String, volumes: [LibraryCatalogRow]) -> some View {
             let collapsed = collapsedSeries.contains(id)
-            let fractions = volumes.map { $0.selection.progress?.fraction ?? 0 }
-            let finished = fractions.filter { $0 >= LibraryOrganizer.finishedFraction }.count
-            let progress = fractions.reduce(0, +) / Double(volumes.count)
+            var finished = 0
+            var total = 0.0
+            for row in volumes {
+                let selection = row.selection
+                if LibraryOrganizer.readingState(for: selection.book, progress: selection.progress) == .finished {
+                    finished += 1
+                }
+                total += selection.progress?.fraction ?? 0
+            }
+            let progress = total / Double(volumes.count)
             let percentage = progress.formatted(.percent.precision(.fractionLength(0)).locale(locale))
             return Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) {
                     if collapsedSeries.remove(id) == nil { collapsedSeries.insert(id) }
                 }
             } label: {
@@ -749,7 +756,7 @@ struct BookReadingRow: View {
             .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FluidPressButtonStyle(pressedScale: 0.98))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
         .accessibilityHint(
@@ -842,7 +849,7 @@ private struct BookGridCard: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FluidPressButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
         .accessibilityHint(

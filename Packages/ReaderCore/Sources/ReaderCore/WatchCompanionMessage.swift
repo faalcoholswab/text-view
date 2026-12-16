@@ -83,7 +83,7 @@ public enum WatchCompanionMessage: Equatable, Sendable {
 
     public init(data: Data) throws {
         guard data.count <= Self.maximumBytes else { throw FormatError.invalidMessage }
-        let packet = try JSONDecoder().decode(Packet.self, from: data)
+        let packet = try JSONDecoder().decodeUTF8(Packet.self, from: data)
         guard packet.version == 1 else { throw FormatError.invalidMessage }
         switch (packet.command, packet.progress) {
         case let (.some(command), .none) where packet.outcome == nil: self = .command(command)

@@ -19,7 +19,7 @@ final class TextWindowPager {
     var starts: [Int] { cuts.starts }
     var isComplete: Bool { cuts.isComplete }
     var end: Int { cuts.end }
-    private let fitter: any TextPageFitting & Sendable
+    private let fitter: any TextPageFitting
 
     init(document: TextViewerDocument, typesetting: TextPageTypesetting, prepared: TextPreparedPages? = nil) {
         self.document = document
@@ -143,7 +143,8 @@ final class TextWindowPager {
 
     func finish(_ completion: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
         guard !isComplete else { return nil }
-        let worker = Task.detached(priority: .utility) { [document, units, fitter, initial = cuts] in
+        let worker = Task.detached(priority: .utility) { [document, units, typesetting, initial = cuts] in
+            let fitter = typesetting.fitter
             var result = initial
             while !result.isComplete {
                 try Task.checkCancellation()

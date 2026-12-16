@@ -83,7 +83,7 @@ struct ReaderEdgeBrightnessGestureModifier: ViewModifier {
                 if enabled, let metric {
                     ReaderFloatingMetricHUD(systemImage: metric.image, label: metric.label)
                         .padding(ReadingSpacing.gutter)
-                        .transition(.opacity)
+                        .transition(FluidMotion.materialize(anchor: .top, reduceMotion: reduceMotion))
                 }
             }
             .background {
@@ -128,7 +128,7 @@ struct ReaderEdgeBrightnessGestureModifier: ViewModifier {
                     ? Metric(image: "moon", label: String(localized: "야간 어둡게 \(percent)"))
                     : Metric(image: "sun.max", label: percent)
                 if metric == nil {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { metric = newMetric }
+                    withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) { metric = newMetric }
                 } else {
                     metric = newMetric
                 }
@@ -137,6 +137,6 @@ struct ReaderEdgeBrightnessGestureModifier: ViewModifier {
 
     private func endDrag() {
         session = nil
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { metric = nil }
+        withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) { metric = nil }
     }
 }

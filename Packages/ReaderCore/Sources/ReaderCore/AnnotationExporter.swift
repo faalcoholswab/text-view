@@ -92,7 +92,7 @@ public enum AnnotationExporter {
     }
 
     public static func decodeJSON(_ data: Data) throws -> [BookAnnotation] {
-        try JSONDecoder().decode([BookAnnotation].self, from: data)
+        try JSONDecoder().decodeUTF8([BookAnnotation].self, from: data)
     }
 
     public static func location(for anchor: AnnotationAnchor) -> String {

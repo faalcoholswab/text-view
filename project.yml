@@ -219,6 +219,19 @@ targets:
       - target: TextViewWidgets
         embed: true
 
+  TextViewTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/TextViewTests
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.textview.tests
+      GENERATE_INFOPLIST_FILE: "YES"
+      SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: TextView
+
   TextViewShareExtension:
     type: app-extension
     platform: iOS
@@ -270,6 +283,9 @@ schemes:
     build:
       targets:
         TextView: all
+    test:
+      targets:
+        - TextViewTests
     run:
       # Local StoreKit testing in Xcode only; the file is outside every target's sources, so it is never bundled.
       storeKitConfiguration: Configuration/TextView.storekit

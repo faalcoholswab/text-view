@@ -146,6 +146,59 @@ final class RemoteKitTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 0)
     }
 
+    func testExactLimitDownloadsPreserveBytesAndReportCumulativeChunkTotals() async throws {
+        let cases: [(Int, [UInt64])] = [
+            (65_535, [65_535]),
+            (65_536, [65_536]),
+            (65_537, [65_536, 65_537]),
+            (131_072, [65_536, 131_072]),
+            (131_073, [65_536, 131_072, 131_073]),
+        ]
+        for (size, totals) in cases {
+            let bytes = Data((0..<size).map { UInt8($0 % 251) })
+            try await assertDownload(bytes, totals: totals)
+        }
+    }
+
+    func testOneByteOverTheLimitAfterTwoFullChunksRemovesThePartialDownload() async throws {
+        let target = try makeScratchDirectory().appendingPathComponent("download")
+        let (server, item, fixture) = try makeDownloadFixture(Data(repeating: 0x61, count: 131_073))
+        let totals = LockedBox<[UInt64]>([])
+        let library = InMemoryRemoteLibrary(fixturesByServerID: [server.id: fixture], didWriteChunk: {
+            totals.value.append($0)
+        })
+        await assertThrows(.byteLimitExceeded(limit: 131_072)) {
+            try await library.download(item.id, from: server, to: target, maxBytes: 131_072)
+        }
+        XCTAssertEqual(totals.value, [65_536, 131_072])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    func testDownloadWritesOnlyTheRequestedDataSliceAcrossAChunkBoundary() async throws {
+        let bytes = Data((0..<65_541).map { UInt8(truncatingIfNeeded: $0) })
+        let slice = bytes[3..<65_540]
+        try await assertDownload(slice, totals: [65_536, 65_537])
+    }
+
+    func testDownloadPreservesAKoreanScalarSplitAcrossChunks() async throws {
+        var bytes = Data(repeating: 0x61, count: 65_535)
+        bytes.append(Data("한글".utf8))
+        try await assertDownload(bytes, totals: [65_536, 65_541])
+    }
+
+    private func assertDownload(_ bytes: Data, totals expected: [UInt64],
+                                file: StaticString = #filePath, line: UInt = #line) async throws {
+        let target = try makeScratchDirectory().appendingPathComponent("download")
+        let (server, item, fixture) = try makeDownloadFixture(bytes)
+        let totals = LockedBox<[UInt64]>([])
+        let library = InMemoryRemoteLibrary(fixturesByServerID: [server.id: fixture], didWriteChunk: {
+            totals.value.append($0)
+        })
+        try await library.download(item.id, from: server, to: target, maxBytes: UInt64(bytes.count))
+        XCTAssertEqual(try Data(contentsOf: target), bytes, "size=\(bytes.count)", file: file, line: line)
+        XCTAssertEqual(totals.value, expected, "size=\(bytes.count)", file: file, line: line)
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

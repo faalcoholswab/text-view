@@ -196,7 +196,7 @@ public struct LibraryBackupSnapshot: Codable, Hashable, Sendable {
             let value = try decoder.singleValueContainer().decode(String.self)
             return try Self.parseTimestamp(value)
         }
-        guard let header = try? decoder.decode(Header.self, from: data) else { throw BackupError.malformed }
+        guard let header = try? decoder.decodeUTF8(Header.self, from: data) else { throw BackupError.malformed }
         guard header.version <= currentVersion else { throw BackupError.unsupportedVersion(header.version) }
         guard header.version > 0, let snapshot = try? decoder.decode(Self.self, from: data) else {
             throw BackupError.malformed

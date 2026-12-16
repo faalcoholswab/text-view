@@ -134,7 +134,7 @@ public enum CloudSyncCoding {
     }
 
     public static func decode<Value: Decodable>(_ type: Value.Type, from data: Data) throws -> Value {
-        try JSONDecoder().decode(type, from: data)
+        try JSONDecoder().decodeUTF8(type, from: data)
     }
 }
 

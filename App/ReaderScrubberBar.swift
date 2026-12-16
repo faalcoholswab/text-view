@@ -144,7 +144,10 @@ struct ReaderScrubberBar: View {
         let previous = dragPosition ?? normalized(value)
         let isStarting = dragPosition == nil
         dragPosition = progress
-        if isStarting { onEditingChanged(true) }
+        if isStarting {
+            ReaderHaptics.prepare(.sliderChapterTick, enabled: hapticsEnabled)
+            onEditingChanged(true)
+        }
         if ScrubberTickLayout.crossedChapterBoundary(
             from: previous, to: progress, chapterStarts: chapterStarts
         ) != nil {

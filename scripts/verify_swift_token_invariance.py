@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare HEAD with the working tree's App, WatchApp, and Extensions Swift files.
+"""Compare HEAD or COMMENT_BASE with App, WatchApp, and Extensions Swift files.
 
 Run with host Python 3, Git, and Docker: python3 scripts/verify_swift_token_invariance.py
 This compares tokens and syntax structure, not compilation or source-location changes.
@@ -8,6 +8,7 @@ This compares tokens and syntax structure, not compilation or source-location ch
 import base64
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -22,8 +23,11 @@ def git(*args, cwd=None):
 
 
 def head_files(root):
+    base = os.environ.get("COMMENT_BASE")
+    if base is not None and not re.fullmatch(r"[0-9a-fA-F]{40}", base):
+        raise ValueError("COMMENT_BASE must be a full commit SHA")
     files = {}
-    for entry in git("ls-tree", "-rz", "HEAD", "--", *SCOPES, cwd=root).split(b"\0"):
+    for entry in git("ls-tree", "-rz", (base or "HEAD") + "^{commit}", "--", *SCOPES, cwd=root).split(b"\0"):
         if not entry:
             continue
         metadata, name = entry.split(b"\t", 1)

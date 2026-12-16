@@ -32,11 +32,10 @@ public struct OPDSClient: RemoteLibrary {
     public func list(_ directory: RemoteItem.ID?, on server: RemoteServer) async throws -> RemoteListing {
         try requireKind(server)
         guard let directory else {
-            return try await listing(at: server.endpoint, notFound: .directoryNotFound(server.endpoint.absoluteString), on: server)
+            return try await listing(at: server.endpoint, on: server)
         }
         try directory.requireServer(server)
-        return try await listing(at: Self.httpURL(directory.key, relativeTo: server.endpoint),
-                                 notFound: .directoryNotFound(directory.key), on: server)
+        return try await listing(at: Self.httpURL(directory.key, relativeTo: server.endpoint), on: server)
     }
 
     public func search(_ query: String, using search: RemoteItem.ID, on server: RemoteServer) async throws -> RemoteListing {
@@ -58,7 +57,7 @@ public struct OPDSClient: RemoteLibrary {
         guard baseURL.scheme?.lowercased() != "https" || url.scheme?.lowercased() == "https" else {
             throw RemoteLibraryError.accessDenied
         }
-        return try await listing(at: url, notFound: .directoryNotFound(url.absoluteString), on: server)
+        return try await listing(at: url, on: server)
     }
 
     public func download(_ item: RemoteItem.ID, from server: RemoteServer, to temporaryFileURL: URL,
@@ -68,8 +67,8 @@ public struct OPDSClient: RemoteLibrary {
         let url = try Self.httpURL(item.key, relativeTo: server.endpoint)
         let allows = try destinationPolicy(for: url, on: server)
         let request = RemoteHTTPRequest(url: url, headerFields: ["accept": "*/*"])
-        try await http.download(request, on: server, notFound: .itemNotFound(item.key), to: temporaryFileURL,
-                                maxBytes: maxBytes, progress: progress, allowsRedirect: allows)
+        try await http.download(request, on: server, notFound: .itemNotFound(url.remoteDiagnosticString),
+                                to: temporaryFileURL, maxBytes: maxBytes, progress: progress, allowsRedirect: allows)
     }
 
     public func thumbnail(for item: RemoteItem, on server: RemoteServer, maxBytes: Int,
@@ -82,7 +81,7 @@ public struct OPDSClient: RemoteLibrary {
         let limit = max(0, maxBytes)
         let (_, data) = try await http.fetch(
             RemoteHTTPRequest(url: url, headerFields: ["accept": "image/*"]), on: server, accept: [200],
-            notFound: .itemNotFound(url.absoluteString), maxBytes: limit, oversize: .byteLimitExceeded(limit: UInt64(limit)),
+            notFound: .itemNotFound(url.remoteDiagnosticString), maxBytes: limit, oversize: .byteLimitExceeded(limit: UInt64(limit)),
             allowsRedirect: allowsCoverURL
         )
         return data
@@ -171,14 +170,20 @@ public struct OPDSClient: RemoteLibrary {
         }
     }
 
-    private func listing(at url: URL, notFound: RemoteLibraryError, on server: RemoteServer) async throws -> RemoteListing {
+    private func listing(at url: URL, on server: RemoteServer) async throws -> RemoteListing {
         let allows = try destinationPolicy(for: url, on: server)
         let request = RemoteHTTPRequest(url: url, headerFields: ["accept": Self.feedAccept])
-        let (response, data) = try await http.fetch(request, on: server, accept: [200], notFound: notFound,
+        let (response, data) = try await http.fetch(request, on: server, accept: [200],
+                                                    notFound: .directoryNotFound(url.remoteDiagnosticString),
                                                     maxBytes: OPDSParser.maxFeedBytes, oversize: .invalidResponse,
                                                     allowsRedirect: allows)
         let feed = try OPDSParser.parseFeed(data, contentType: response[header: "content-type"], baseURL: response.url)
-        return Self.listing(from: feed, serverID: server.id, requiresHTTPS: response.url.scheme?.lowercased() == "https")
+        var listing = Self.listing(from: feed, serverID: server.id, requiresHTTPS: response.url.scheme?.lowercased() == "https")
+        listing.pageID = RemoteItem.ID(serverID: server.id, key: response.url.absoluteString)
+        if listing.nextPage == listing.pageID || listing.nextPage?.key == url.absoluteString {
+            listing.nextPage = nil
+        }
+        return listing
     }
 
     static func listing(from feed: OPDSFeed, serverID: UUID, requiresHTTPS: Bool = false) -> RemoteListing {

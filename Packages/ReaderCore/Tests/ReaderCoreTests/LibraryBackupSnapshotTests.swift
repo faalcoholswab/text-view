@@ -69,6 +69,16 @@ final class LibraryBackupSnapshotTests: XCTestCase {
         XCTAssertEqual(decoded.exportedAt, Date(timeIntervalSince1970: 0))
     }
 
+    func testBackupAcceptsUTF8BOMButRejectsInvalidUTF8Key() throws {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        var data = bom + Data(#"{"version":1,"exportedAt":"1970-01-01T00:00:00Z","books":[],"viewerSettings":{}}"#.utf8)
+        XCTAssertNoThrow(try LibraryBackupSnapshot.decode(fromJSON: data))
+        data.insert(contentsOf: [0x22, 0xFF, 0x22, 0x3A, 0x31, 0x2C], at: bom.count + 1)
+        XCTAssertThrowsError(try LibraryBackupSnapshot.decode(fromJSON: data)) {
+            XCTAssertEqual($0 as? LibraryBackupSnapshot.BackupError, .malformed)
+        }
+    }
+
     func testRejectsFutureVersionBeforeReadingItsPayload() {
         let next = LibraryBackupSnapshot.currentVersion + 1
         let bytes = Data("{\"version\":\(next),\"futureSchema\":true}".utf8)

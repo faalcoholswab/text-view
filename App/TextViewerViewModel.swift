@@ -1,3 +1,4 @@
+import ArchiveKit
 import CryptoKit
 import Darwin
 import Foundation
@@ -48,12 +49,34 @@ private final class TextReaderSnapshot: Sendable {
 
     let url: URL
     private let fileName: String
-    private let digest: OSAllocatedUnfairLock<(size: UInt64, sha256: String)?>
+    private typealias Digest = (size: UInt64, sha256: String)
+    private let copiedDigest: Digest?
+    private let digest = EPUBCoalescingCache<URL, Digest>(maxCost: 1, maxEntries: 1, cost: { _ in 1 })
+    private let unpacedRequests = OSAllocatedUnfairLock(initialState: Set<UUID>())
 
-    func contentDigest(
-        pace: (Int) async throws -> Void = { _ in try Task.checkCancellation() }
-    ) async throws -> (size: UInt64, sha256: String) {
-        if let cached = digest.withLock({ $0 }) { return cached }
+    func contentDigest(forPagination: Bool = false) async throws -> (size: UInt64, sha256: String) {
+        try Task.checkCancellation()
+        if let copiedDigest { return copiedDigest }
+        if forPagination { return try await sharedDigest() }
+        let request = UUID()
+        unpacedRequests.withLock { _ = $0.insert(request) }
+        defer { unpacedRequests.withLock { _ = $0.remove(request) } }
+        return try await withTaskCancellationHandler {
+            try await sharedDigest()
+        } onCancel: {
+            self.unpacedRequests.withLock { _ = $0.remove(request) }
+        }
+    }
+
+    private func sharedDigest() async throws -> Digest {
+        try await digest.value(for: url) { [self] in try await computeDigest() }
+    }
+
+    private func computeDigest() async throws -> Digest {
+        func pace(_ block: Int) async throws {
+            try Task.checkCancellation()
+            if unpacedRequests.withLock({ $0.isEmpty }) { try await TextBackgroundPaginator.pace(block) }
+        }
         guard let before = try FileIdentity(of: url) else { throw TextLoadingError.readFailed }
         let handle: FileHandle
         do { handle = try FileHandle(forReadingFrom: url) } catch { throw TextLoadingError.readFailed }
@@ -69,9 +92,7 @@ private final class TextReaderSnapshot: Sendable {
             try await pace(blocks)
         }
         guard size == before.size, try FileIdentity(of: url) == before else { throw TextLoadingError.readFailed }
-        let value = (size: size, sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
-        digest.withLock { $0 = value }
-        return value
+        return (size, hash.finalize().map { String(format: "%02x", $0) }.joined())
     }
 
     private static var directoryURL: URL {
@@ -112,7 +133,7 @@ private final class TextReaderSnapshot: Sendable {
         }
         url = copy
         fileName = name
-        digest = OSAllocatedUnfairLock(initialState: copiedDigest)
+        self.copiedDigest = copiedDigest
     }
 
     private static func clone(from source: URL, to copy: URL) throws -> Bool {
@@ -1232,7 +1253,7 @@ final class TextViewerViewModel {
             generation: generation, documentID: selection.id.uuidString, fileURL: snapshot.url, encoding: encoding,
             reflow: reflow, typesetting: layout, cleanup: cleanup, persistsToDisk: !selection.book.isSecretVault,
             diskLease: paginationDiskLease,
-            content: { try await snapshot.contentDigest(pace: TextBackgroundPaginator.pace) }
+            content: { try await snapshot.contentDigest(forPagination: true) }
         )
         backgroundPaginator.run(job) { [weak self] generation, result in
             self?.didFinishPagination(result, generation: generation)
@@ -1438,7 +1459,7 @@ final class TextViewerViewModel {
             bookID: selection.id, byteOffset: visibleOffset, previewText: anchor.text
         )
         Task {
-            do { try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) } }
+            do { _ = try await library.write(refresh: .bookmarks) { try await $0.addBookmark(bookmark) } }
             catch { notice = String(localized: "책갈피를 저장하지 못했어요.") }
         }
     }
@@ -2178,23 +2199,22 @@ final class TextViewerViewModel {
 
 extension TextViewerViewModel {
     func translationParagraphs(maxCharacters: Int) -> [String] {
-        guard canNavigate, let document, !document.text.isEmpty else { return [] }
+        guard maxCharacters > 0, canNavigate, let document, !document.text.isEmpty else { return [] }
         let anchor = visibleOffset ?? byteOffset
         let text = document.text as NSString
         let start = document.contains(anchor) ? min(document.characterIndex(atOrAfter: anchor), text.length) : 0
-        var location = text.paragraphRange(for: NSRange(location: start, length: 0)).location
-        var paragraphs: [String] = []
-        var total = 0
-        while location < text.length, total < maxCharacters {
+        let first = text.paragraphRange(for: NSRange(location: start, length: 0)).location
+        let prefix = text.substring(with: NSRange(location: first, length: start - first))
+        let offset = prefix.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted).map {
+            prefix[$0.lowerBound...].count
+        } ?? 0
+        let paragraphs = sequence(state: first) { location -> String? in
+            guard location < text.length else { return nil }
             let range = text.paragraphRange(for: NSRange(location: location, length: 0))
-            guard range.length > 0 else { break }
-            let paragraph = text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !paragraph.isEmpty {
-                paragraphs.append(paragraph)
-                total += paragraph.count
-            }
+            guard range.length > 0 else { return nil }
             location = NSMaxRange(range)
-        }
-        return paragraphs
+            return text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        }.lazy.filter { !$0.isEmpty }
+        return TranslationParagraphBudget.slice(paragraphs, maxCharacters: maxCharacters, firstParagraphOffset: offset)
     }
 }

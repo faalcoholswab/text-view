@@ -161,7 +161,7 @@ public enum ReaderRemoteFraming {
 
     public static func decode<Message: Decodable>(_ type: Message.Type, from payload: Data) throws -> Message {
         do {
-            return try JSONDecoder().decode(type, from: payload)
+            return try JSONDecoder().decodeUTF8(type, from: payload)
         } catch {
             throw ReaderRemoteFrameError.malformed
         }

@@ -302,10 +302,10 @@ struct ComicViewerView: View {
                     label: isExtraDim ? String(localized: "야간 어둡게 \(percent)") : percent
                 )
                 .padding(ReadingSpacing.gutter)
-                .transition(.opacity)
+                .transition(FluidMotion.materialize(anchor: .top, reduceMotion: reduceMotion))
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: brightnessPercent != nil)
+        .animation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion), value: brightnessPercent != nil)
         .overlay(alignment: .bottom) {
             if model.autoScroll.isActive {
                 SmoothAutoScrollControlBar(controller: model.autoScroll, palette: palette) { speed in
@@ -492,7 +492,7 @@ struct ComicViewerView: View {
         chrome.noteInteraction()
         let slides = settings.value.reader.pageTransition == .slide && !reduceMotion
             && model.slotDistance(to: page) == 1
-        withAnimation(slides ? .default : nil) { model.go(to: page) }
+        withAnimation(slides ? FluidMotion.snappy : nil) { model.go(to: page) }
     }
 
     private func advance(_ step: Int) -> Bool {
@@ -597,6 +597,7 @@ private struct ComicPositionChrome: View {
     let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Color.clear
@@ -628,7 +629,7 @@ private struct ComicPositionChrome: View {
                         onClearHistory: onClearHistory, action: returnFromJump
                     )
                     .onDisappear { scrubbingChanged(false) }
-                    .transition(.opacity)
+                    .transition(FluidMotion.edgeTransition(.bottom, reduceMotion: reduceMotion))
                 } else if !visible, showsStatusFooter {
                     statusFooter.transition(.opacity)
                 }
@@ -925,6 +926,10 @@ private struct ComicPageView: View {
     @State private var zoomBase: CGFloat = 1
     @State private var offset: CGSize?
     @State private var dragStart: CGSize?
+    @State private var overshoot: CGSize = .zero
+    @State private var settledEdgeOvershoot: CGFloat?
+    @GestureState private var panActive = false
+    @GestureState private var pinchActive = false
 
     private static let maxZoom: CGFloat = 4
     private static let doubleTapZoom: CGFloat = 2.5
@@ -937,27 +942,7 @@ private struct ComicPageView: View {
         let content = CGSize(width: base.width * zoom, height: base.height * zoom)
         let ready = isReady
         let pannable = ready && (content.width > frame.width + 0.5 || content.height > frame.height + 0.5)
-        let widths = itemWidths(total: content.width)
-        ZStack {
-            HStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.index) { position, item in
-                    itemView(item)
-                        .frame(width: widths[position], height: content.height)
-                        .background {
-                            if item.index == trackedPage, case .ready? = item.image {
-                                GeometryReader { proxy in
-                                    let frame = proxy.frame(in: .named(ComicPager.scrollSpace))
-                                    Color.clear
-                                        .onChange(of: frame, initial: true) { _, value in trackedPageFrame(value) }
-                                }
-                                .onDisappear { trackedPageFrame(nil) }
-                            }
-                        }
-                }
-            }
-            .frame(width: content.width, height: content.height)
-            .offset(ready ? resolvedOffset(content: content, frame: frame) : .zero)
-        }
+        positionedPage(content: content, frame: frame, ready: ready)
         .frame(width: frame.width, height: frame.height)
         .comicPanelZoom(ready ? panelZoom : nil, imageFrame: panelImageFrame(content: content, frame: frame), viewport: frame)
         .clipped()
@@ -992,6 +977,40 @@ private struct ComicPageView: View {
         .onChange(of: base) { _, _ in resetZoom() }
         .onChange(of: panelZoom) { _, panel in
             if panel != nil { resetZoom() }
+        }
+    }
+
+    private func positionedPage(content: CGSize, frame: CGSize, ready: Bool) -> some View {
+        let widths = itemWidths(total: content.width)
+        return ZStack {
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.index) { position, item in
+                    itemView(item)
+                        .frame(width: widths[position], height: content.height)
+                        .background {
+                            if item.index == trackedPage, case .ready? = item.image {
+                                GeometryReader { proxy in
+                                    let frame = proxy.frame(in: .named(ComicPager.scrollSpace))
+                                    Color.clear
+                                        .onChange(of: frame, initial: true) { _, value in trackedPageFrame(value) }
+                                }
+                                .onDisappear { trackedPageFrame(nil) }
+                            }
+                        }
+                }
+            }
+            .frame(width: content.width, height: content.height)
+            .offset(ready ? renderedOffset(content: content, frame: frame) : .zero)
+        }
+        .onChange(of: panActive) { _, active in
+            guard !active, overshoot != .zero || dragStart != nil else { return }
+            settledEdgeOvershoot = overshoot.width
+            settlePan()
+        }
+        .onChange(of: pinchActive) { _, active in
+            guard !active, isReady, zoom != zoomBase else { return }
+            let base = baseSize
+            settleZoom(base: base, frame: paged ? viewport : base)
         }
     }
 
@@ -1108,44 +1127,93 @@ private struct ComicPageView: View {
         return CGSize(width: startsAtTrailing ? -limit.width : limit.width, height: limit.height)
     }
 
+    private func renderedOffset(content: CGSize, frame: CGSize) -> CGSize {
+        let current = resolvedOffset(content: content, frame: frame)
+        guard !reduceMotion else { return current }
+        return current + CGSize(
+            width: CGFloat(FluidMotion.rubberBand(offset: Double(overshoot.width), dimension: Double(frame.width))),
+            height: CGFloat(FluidMotion.rubberBand(offset: Double(overshoot.height), dimension: Double(frame.height)))
+        )
+    }
+
     private func pan(content: CGSize, frame: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 10)
+            .updating($panActive) { _, active, _ in active = true }
             .onChanged { value in
                 let start = dragStart ?? resolvedOffset(content: content, frame: frame)
-                if dragStart == nil { dragStart = start }
-                let next = clamp(start + value.translation, content: content, frame: frame)
-                if offset != next { offset = next }
-            }
-            .onEnded { value in
-                let start = dragStart ?? resolvedOffset(content: content, frame: frame)
-                dragStart = nil
-                let proposed = start + value.translation
-                let limited = clamp(proposed, content: content, frame: frame)
-                offset = limited
-                let overshoot = proposed.width - limited.width
-                if paged, abs(overshoot) > Self.edgeTurnDistance,
-                   abs(value.translation.width) > abs(value.translation.height) {
-                    edgeSwipe(overshoot > 0)
+                let raw = start + value.translation
+                let next = clamp(raw, content: content, frame: frame)
+                withAnimation(FluidMotion.motion(FluidMotion.interactive, reduceMotion: reduceMotion)) {
+                    if dragStart == nil {
+                        dragStart = start
+                        settledEdgeOvershoot = nil
+                    }
+                    offset = next
+                    overshoot = CGSize(width: raw.width - next.width, height: raw.height - next.height)
                 }
             }
+            .onEnded { value in endPan(value, content: content, frame: frame) }
+    }
+
+    private func endPan(_ value: DragGesture.Value, content: CGSize, frame: CGSize) {
+        let velocity = value.velocity
+        let edge = settledEdgeOvershoot ?? overshoot.width
+        settledEdgeOvershoot = nil
+        let current = resolvedOffset(content: content, frame: frame)
+        let momentum = reduceMotion ? CGSize.zero : CGSize(
+            width: CGFloat(FluidMotion.project(velocity: Double(velocity.width))),
+            height: CGFloat(FluidMotion.project(velocity: Double(velocity.height)))
+        )
+        settlePan(at: clamp(current + momentum, content: content, frame: frame))
+        if paged, abs(value.translation.width) > abs(value.translation.height),
+           FluidMotion.shouldCommitGesture(
+               translation: Double(edge), velocity: Double(velocity.width), threshold: Double(Self.edgeTurnDistance),
+               minimumTranslation: 20, decelerationRate: FluidMotion.fastDecelerationRate
+           ) {
+            edgeSwipe(edge > 0)
+        }
+    }
+
+    private func settlePan(at target: CGSize? = nil) {
+        withAnimation(FluidMotion.motion(FluidMotion.smooth, reduceMotion: reduceMotion)) {
+            if let target { offset = target }
+            dragStart = nil
+            overshoot = .zero
+        }
     }
 
     private func magnify(base: CGSize, frame: CGSize) -> some Gesture {
         MagnifyGesture()
+            .updating($pinchActive) { _, active, _ in active = true }
             .onChanged { value in
                 guard isReady else { return }
-                let next = min(max(zoomBase * value.magnification, 1), Self.maxZoom)
+                let raw = max(zoomBase * value.magnification, 1)
+                let next = reduceMotion ? min(raw, Self.maxZoom) : CGFloat(FluidMotion.rubberBandClamp(
+                    Double(raw), lower: 1, upper: Double(Self.maxZoom), dimension: 1
+                ))
                 if next > 1.01, panelZoom != nil { clearPanelFocus() }
                 rescale(to: next, base: base, frame: frame)
             }
             .onEnded { _ in
                 guard isReady else { return }
-                if zoom < 1.01 { resetZoom() } else { zoomBase = zoom }
+                settleZoom(base: base, frame: frame)
             }
     }
 
+    private func settleZoom(base: CGSize, frame: CGSize) {
+        let animation = FluidMotion.motion(FluidMotion.smooth, reduceMotion: reduceMotion)
+        if zoom < 1.01 {
+            withAnimation(animation) { resetZoom() }
+        } else if zoom > Self.maxZoom {
+            withAnimation(animation) { rescale(to: Self.maxZoom, base: base, frame: frame) }
+            zoomBase = Self.maxZoom
+        } else {
+            zoomBase = zoom
+        }
+    }
+
     private func toggleZoom(base: CGSize, frame: CGSize) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+        withAnimation(FluidMotion.motion(FluidMotion.smooth, reduceMotion: reduceMotion)) {
             if isZoomed {
                 resetZoom()
             } else {
@@ -1170,6 +1238,8 @@ private struct ComicPageView: View {
         zoomBase = 1
         offset = nil
         dragStart = nil
+        overshoot = .zero
+        settledEdgeOvershoot = nil
     }
 }
 

@@ -75,9 +75,13 @@ struct TextContentsSheet: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("감지 규칙") { showsRules.toggle() }
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
-                    .accessibilityValue(showsRules ? "펼쳐짐" : "접힘")
+                Button("감지 규칙") {
+                    withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) {
+                        showsRules.toggle()
+                    }
+                }
+                .frame(minHeight: ReadingSpacing.minTouchTarget)
+                .accessibilityValue(showsRules ? "펼쳐짐" : "접힘")
             }
         }
     }
@@ -166,7 +170,7 @@ struct TextContentsSheet: View {
 
     private func scrollToCurrent(_ current: UInt64, proxy: ScrollViewProxy) {
         positionedAtCurrentChapter = true
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+        withAnimation(FluidMotion.motion(FluidMotion.smooth, reduceMotion: reduceMotion)) {
             proxy.scrollTo(current, anchor: .center)
         }
     }

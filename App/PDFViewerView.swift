@@ -205,7 +205,7 @@ struct PDFViewerView: View {
                     topBar(palette)
                         .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
                 }
-                .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22), value: chrome.isVisible)
+                .animation(FluidMotion.fade(FluidMotion.snappy, reduceMotion: reduceMotion), value: chrome.isVisible)
         }
         .overlay(alignment: .bottom) {
             if model.autoScroll.isActive {

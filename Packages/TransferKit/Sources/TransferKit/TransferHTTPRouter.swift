@@ -1,4 +1,5 @@
 import Foundation
+import ReaderCore
 
 public protocol TransferConnection: AnyObject, Sendable {
     // Return nil only on peer EOF; throw on transport failure or cancellation.
@@ -415,7 +416,7 @@ public final class TransferHTTPRouter: Sendable {
             return
         }
 
-        guard let payload = try? JSONDecoder().decode(AuthRequestPayload.self, from: body) else {
+        guard let payload = try? JSONDecoder().decodeUTF8(AuthRequestPayload.self, from: body) else {
             await sendErrorJSON(status: 400, message: "PIN 요청 형식이 올바르지 않습니다.", on: connection)
             return
         }

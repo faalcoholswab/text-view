@@ -66,6 +66,7 @@ public struct RemoteItem: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct RemoteListing: Sendable, Hashable {
+    var pageID: RemoteItem.ID?
     public var title: String?
     public var items: [RemoteItem]
     public var nextPage: RemoteItem.ID?
@@ -158,7 +159,7 @@ struct RemoteCatalogHTTP: Sendable {
     }
 
     static func decode<T: Decodable>(_ data: Data, as type: T.Type) throws -> T {
-        guard let decoded = try? JSONDecoder().decode(type, from: data) else { throw RemoteLibraryError.invalidResponse }
+        guard let decoded = try? JSONDecoder().decodeUTF8(type, from: data) else { throw RemoteLibraryError.invalidResponse }
         return decoded
     }
 

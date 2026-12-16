@@ -81,7 +81,7 @@ struct ReaderEndOfBookCard: View {
         }
         .overlay { shape.strokeBorder(palette?.chromeBorder ?? .primary.opacity(0.12)) }
         .accessibilityAction(.escape, onDismiss)
-        .transition(reduceMotion ? .opacity : .offset(y: 16).combined(with: .opacity).animation(.easeOut(duration: 0.22)))
+        .transition(FluidMotion.edgeTransition(.bottom, reduceMotion: reduceMotion))
     }
 
     private func nextBookButton(title: String) -> some View {
@@ -114,7 +114,7 @@ struct ReaderEndOfBookCard: View {
             .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
             .contentShape(.rect(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FluidPressButtonStyle())
     }
 
     private func secondaryButton(_ title: Text, action: @escaping () -> Void) -> some View {
@@ -126,7 +126,7 @@ struct ReaderEndOfBookCard: View {
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FluidPressButtonStyle())
     }
 }
 

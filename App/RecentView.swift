@@ -352,7 +352,7 @@ private struct RecentBookRow: View {
             .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FluidPressButtonStyle(pressedScale: 0.98))
         .accessibilityElement(children: .combine)
         .accessibilityHint("읽던 위치에서 계속 읽어요.")
     }

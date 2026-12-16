@@ -283,7 +283,7 @@ final class LibrarySession {
     func readerBookNeighbors(for id: UUID, isSecretVault: Bool) -> BookNeighbors {
         guard !isSecretVault || isVaultUnlocked else { return .none }
         let scope = isSecretVault ? vaultGrid : publicGrid
-        return BookNeighbors.around(id, in: scope.rows.map(\.book))
+        return scope.neighbors(of: id)
     }
 
     func publicBookForSpotlight(_ id: UUID) -> Book? {
@@ -624,8 +624,6 @@ final class LibrarySession {
     private struct CatalogChanges {
         var metadata = false
         var progress = false
-        var publicReadingState = false
-        var vaultReadingState = false
     }
 
     private func applyBookChanges(_ selections: [ReadingSelection]) {
@@ -660,19 +658,16 @@ final class LibrarySession {
     private func update(_ row: LibraryCatalogRow, with progress: ReadingProgress?, changes: inout CatalogChanges) {
         guard row.savedProgress != progress else { return }
         changes.progress = true
-        if row.updateProgress(progress) {
-            if row.book.isSecretVault {
-                if isVaultUnlocked { changes.vaultReadingState = true }
-            } else if !transferringToVault.contains(row.id) {
-                changes.publicReadingState = true
-            }
+        if row.book.isSecretVault ? isVaultUnlocked : !transferringToVault.contains(row.id) {
+            let grid = row.book.isSecretVault ? vaultGrid : publicGrid
+            grid.updateProgress(progress, for: row)
+        } else {
+            _ = row.updateProgress(progress)
         }
     }
 
     private func publishChanges(_ changes: CatalogChanges) {
         if changes.metadata || changes.progress { catalogVersion += 1 }
-        if changes.publicReadingState { publicGrid.readingStateDidChange() }
-        if changes.vaultReadingState { vaultGrid.readingStateDidChange() }
     }
 
     private func publishCatalogScopes() {
@@ -958,16 +953,19 @@ extension LibrarySession {
     ) async throws {
         let authorization = scope == .vaultUnlocked ? currentVaultAuthorization : nil
         guard scope == .library || authorization != nil else { throw LibraryOrganizationError.vaultLocked }
-        _ = try await write(refresh: .catalog) {
-            try await $0.updateBookMetadata(
-                id: id, title: title, author: author, seriesTitle: seriesTitle, seriesIndex: seriesIndex,
-                authorization: authorization
-            )
-        }
+        let writer = try await store()
+        let seriesChanged = try await writer.updateBookMetadata(
+            id: id, title: title, author: author, seriesTitle: seriesTitle, seriesIndex: seriesIndex,
+            authorization: authorization
+        )
+        if seriesChanged { await reconcileViewerSettingsLayers(using: writer) }
+        await refreshCatalogNow(bookID: id)
     }
 
     func clearLastOpened(_ id: UUID) async throws {
-        try await write { try await $0.clearLastOpened(id) }
+        let writer = try await store()
+        try await writer.clearLastOpened(id)
+        await refreshCatalogNow(bookID: id)
     }
 
     func readerHapticsEnabled() -> Bool {

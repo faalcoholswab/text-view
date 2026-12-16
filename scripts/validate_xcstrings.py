@@ -232,6 +232,20 @@ def check_localization(node, where, language, errors):
     return leaves, declared
 
 
+def translations(node):
+    if not isinstance(node, dict):
+        return
+    unit = node.get("stringUnit")
+    if isinstance(unit, dict) and isinstance(unit.get("value"), str):
+        yield unit["value"]
+    phrases = node.get("stringSet")
+    if isinstance(phrases, dict) and isinstance(phrases.get("values"), list):
+        yield from (s for s in phrases["values"] if isinstance(s, str))
+    for name, child in node.items():
+        if name not in ("stringUnit", "stringSet"):
+            yield from translations(child)
+
+
 def check_catalog(path, errors):
     try:
         data = json.loads(path.read_text(encoding="utf-8"),
@@ -255,6 +269,10 @@ def check_catalog(path, errors):
         if not isinstance(localizations, dict):
             errors.append(f"{where}: missing or invalid localizations")
             continue
+        korean = {s for s in translations(localizations.get("ko")) if re.search("[가-힣]", s)}
+        for language, node in localizations.items():
+            if language != "ko" and not korean.isdisjoint(translations(node)):
+                errors.append(f"{where} [{language}]: E_UNTRANSLATED_KOREAN copied Korean text")
         if path.name == "AppShortcuts.xcstrings":
             check_shortcut(key, localizations, where, errors)
             continue

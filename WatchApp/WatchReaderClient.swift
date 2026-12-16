@@ -1,28 +1,9 @@
 import Foundation
 import Observation
-// Without ReaderCore, the Watch target must compile WatchCompanionMessage.swift and ReaderRemoteCommand.swift directly.
 #if canImport(ReaderCore)
 import ReaderCore
 #endif
 @preconcurrency import WatchConnectivity
-
-#if !canImport(ReaderCore)
-private struct WatchSnapshotArbiter {
-    private(set) var contextEpoch: UInt64 = 0
-    private var hasQueuedProgressRefresh = false
-
-    mutating func receivedContext() { contextEpoch &+= 1 }
-
-    func acceptsReply(sentAt epoch: UInt64) -> Bool { epoch == contextEpoch }
-
-    mutating func queueProgressRefresh() { hasQueuedProgressRefresh = true }
-
-    mutating func takeQueuedProgressRefresh() -> Bool {
-        defer { hasQueuedProgressRefresh = false }
-        return hasQueuedProgressRefresh
-    }
-}
-#endif
 
 @MainActor
 @Observable

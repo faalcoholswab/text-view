@@ -55,6 +55,14 @@ public struct ReaderProgressBuffer<Position: Equatable & Sendable>: Sendable {
     }
 
     @discardableResult
+    mutating func endSequence() -> ReadingProgress? {
+        let final = latestSequenced
+        discardPending()
+        latestSequenced = nil
+        return final
+    }
+
+    @discardableResult
     public mutating func restore(_ write: Write, isActive: Bool) -> Bool {
         guard isActive, pendingWrite == nil, write.position == shown,
               write.sequence.map({ $0 == sequence }) ?? true else { return false }

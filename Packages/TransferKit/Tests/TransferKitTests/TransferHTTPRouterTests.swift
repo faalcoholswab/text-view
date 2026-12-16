@@ -1280,21 +1280,33 @@ final class TransferHTTPRouterTests: XCTestCase {
         XCTAssertEqual(auth.pin, pin)
     }
 
-    func testAuthRejectsMalformedJSONWithoutConsumingThePIN() async throws {
+    func testAuthRejectsMalformedJSONAndInvalidKeysWithoutConsumingAnAttempt() async throws {
         let tempRoot = try makeTempRoot()
-        let auth = TransferSessionAuth()
+        let auth = TransferSessionAuth(limits: .init(maxFailuresPerSession: 1))
         let pin = auth.startSession()
         let policy = UploadPolicy(allowedExtensions: ["txt"], maxBytes: 1024)
         let router = TransferHTTPRouter(auth: auth, policy: policy, temporaryDirectory: tempRoot) { _ in
             .accepted(message: "ok")
         }
 
-        for body in ["{", #"{"pin":123456}"#] {
-            let head = "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\n\r\n"
-            let conn = MockTransferConnection(chunks: [Data(head.utf8), Data(body.utf8)])
+        func post(_ body: Data) async throws -> ParsedHTTPResponse {
+            let head = "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\n\r\n"
+            let conn = MockTransferConnection(chunks: [Data(head.utf8), body])
             await router.serve(conn)
-            XCTAssertEqual(try parseResponse(conn.sentData).status, 400, "Body: \(body)")
+            return try parseResponse(conn.sentData)
+        }
+
+        let invalidKey = Data(#"{"pin"#.utf8) + Data([0xFF]) + Data(#"":"1","pin":"1"}"#.utf8)
+        let keys = [#"\q"#, #"\uZZZZ"#, #"\uD800"#, #"\uDC00"#, "\u{1}"]
+        let invalidKeys = keys.map { Data(#"{"\#($0)":"1","pin":"1"}"#.utf8) }
+        for body in [Data("{".utf8), Data(#"{"pin":123456}"#.utf8), invalidKey] + invalidKeys {
+            let response = try await post(body)
+            XCTAssertEqual(response.status, 400)
+            XCTAssertEqual(try response.jsonObject()["message"] as? String, "PIN 요청 형식이 올바르지 않습니다.")
             XCTAssertEqual(auth.pin, pin)
         }
+
+        let response = try await post(Data(#"{"pin":"\#(pin)"}"#.utf8))
+        XCTAssertEqual(response.status, 200)
     }
 }

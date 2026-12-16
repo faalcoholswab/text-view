@@ -94,7 +94,7 @@ private struct ReaderBookNavigationModifier: ViewModifier {
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsCompletion)
+            .animation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion), value: showsCompletion)
             .onChange(of: showsCompletion, initial: true) { _, offered in
                 guard offered, !celebrated else { return }
                 celebrated = true

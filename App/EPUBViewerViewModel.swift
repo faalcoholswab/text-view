@@ -603,7 +603,8 @@ final class EPUBViewerViewModel {
         let bridge = EPUBSpeechBridge(focus: focus)
         guard let segment = try? await bridge.rsvpSegment(
             title: book.server.chapterTitles[chapter], chapter: chapter, fromViewport: true
-        ), !segment.text.isEmpty, display?.token == token, confirmedToken == token else {
+        ), !segment.text.isEmpty, canNavigate, chapterStatus == .shown,
+           display?.token == token, confirmedToken == token else {
             bridge.clear()
             return nil
         }
@@ -961,6 +962,9 @@ final class EPUBViewerViewModel {
     }
 
     private func reloadTarget(for display: EPUBDisplayRequest) -> EPUBScrollTarget {
+        if let pendingSeek, pendingSeek.chapterIndex == display.chapterIndex {
+            return .progress(pendingSeek.chapterProgress)
+        }
         if displayConfirmed, location.chapterIndex == display.chapterIndex {
             return .progress(location.chapterProgress)
         }
@@ -1861,41 +1865,29 @@ final class EPUBViewerViewModel {
 
 extension EPUBViewerViewModel {
     func translationParagraphs(maxCharacters: Int) async -> [String] {
-        guard canNavigate, let book, let chapter = shownChapter else { return [] }
+        guard maxCharacters > 0, !Task.isCancelled, canNavigate, let book, let chapter = shownChapter else { return [] }
         let content = book.server.content
         let progress = chapterProgress
-        return await Task.detached(priority: .userInitiated) {
-            let paragraphs: [String]
+        let worker = Task.detached(priority: .userInitiated) { () async throws -> [String] in
+            try Task.checkCancellation()
+            let markup: [UInt8]
             switch content {
             case let .epub(package):
-                paragraphs = (try? EPUBTextAnchors.extract(fromMarkup: [UInt8](package.chapterData(at: chapter))).paragraphs) ?? []
+                markup = [UInt8](try package.chapterData(at: chapter))
             case let .html(document):
-                guard let markup = try? await document.markup() else { return [] }
-                paragraphs = (try? EPUBTextAnchors.extract(fromMarkup: Array(markup.utf8)).paragraphs) ?? []
+                let html = try await document.markup()
+                markup = Array(html.utf8)
             }
-            return Self.translationSlice(of: paragraphs, from: progress, maxCharacters: maxCharacters)
-        }.value
-    }
-
-    private nonisolated static func translationSlice(of paragraphs: [String], from progress: Double, maxCharacters: Int) -> [String] {
-        let lengths = paragraphs.map(\.count)
-        let position = Double(lengths.reduce(0, +)) * min(max(progress.isFinite ? progress : 0, 0), 1)
-        var seen = 0
-        var first = 0
-        for (index, length) in lengths.enumerated() {
-            if Double(seen + length) > position {
-                first = index
-                break
-            }
-            seen += length
-            first = index
+            try Task.checkCancellation()
+            let paragraphs = try EPUBTextAnchors.extract(fromMarkup: markup).paragraphs
+            try Task.checkCancellation()
+            return TranslationParagraphBudget.slice(paragraphs, from: progress, maxCharacters: maxCharacters)
         }
-        var result: [String] = []
-        var total = 0
-        for paragraph in paragraphs[first...] where total < maxCharacters {
-            result.append(paragraph)
-            total += paragraph.count
+        let result = await withTaskCancellationHandler {
+            try? await worker.value
+        } onCancel: {
+            worker.cancel()
         }
-        return result
+        return Task.isCancelled ? [] : (result ?? [])
     }
 }

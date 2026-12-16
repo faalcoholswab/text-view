@@ -29,6 +29,7 @@ struct LibraryTextSearchView: View {
     @State private var runID: UUID?
     @State private var authorization: VaultAuthorization?
     @State private var hits: [LibraryTextSearchMatch] = []
+    @State private var index = LibraryTextSearchIndex()
     @State private var current: Book?
     @State private var completed = 0
     @State private var total = 0
@@ -122,7 +123,10 @@ struct LibraryTextSearchView: View {
         .navigationTitle("서재 본문 검색")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
-        .onDisappear { stop() }
+        .onDisappear {
+            stop()
+            index = LibraryTextSearchIndex()
+        }
         .onChange(of: library.isVaultUnlocked) { _, unlocked in
             if !unlocked, authorization != nil { clear() }
         }
@@ -163,6 +167,7 @@ struct LibraryTextSearchView: View {
         opening = nil
         query = ""
         hits = []
+        index = LibraryTextSearchIndex()
         searched = false
         showsOpenError = false
     }
@@ -175,6 +180,7 @@ struct LibraryTextSearchView: View {
         let authorization = library.currentVaultAuthorization
         self.authorization = authorization
         let books = library.librarySearchBooks()
+        let previous = index.begin(query)
         hits = []
         completed = 0
         total = books.count
@@ -206,18 +212,21 @@ struct LibraryTextSearchView: View {
                 if canShow(book) {
                     current = book
                     let remaining = LibraryTextSearch.limit - hits.count
-                    let worker = Task.detached(priority: .utility) {
+                    let worker = Task.detached(priority: .utility) { [cached = previous[book.id]] in
                         try await LibraryTextSearch.search(query, book: book, store: store, remaining: remaining,
-                                                           authorization: authorization)
+                                                           authorization: authorization, previous: cached)
                     }
                     do {
-                        let matches = try await withTaskCancellationHandler {
+                        let result = try await withTaskCancellationHandler {
                             try await worker.value
                         } onCancel: {
                             worker.cancel()
                         }
                         guard runID == id else { return }
-                        if canShow(book) { hits.append(contentsOf: matches) }
+                        if canShow(book) {
+                            index.record(result)
+                            hits.append(contentsOf: result.matches)
+                        }
                     } catch {
                         guard runID == id else { return }
                         if canShow(book) { skipped += 1 }

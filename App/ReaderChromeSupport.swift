@@ -94,7 +94,7 @@ final class ReaderChromeController {
         if reduceMotion {
             isVisible = visible
         } else {
-            withAnimation(.easeInOut(duration: 0.22)) { isVisible = visible }
+            withAnimation(FluidMotion.snappy) { isVisible = visible }
         }
     }
 
@@ -437,7 +437,7 @@ private struct ReaderStatusFooterModifier: ViewModifier {
                         .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22), value: chromeVisible)
+            .animation(FluidMotion.fade(FluidMotion.snappy, reduceMotion: reduceMotion), value: chromeVisible)
         }
     }
 }
@@ -605,6 +605,7 @@ private struct ReaderHUDIconButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let palette: ReaderPalette
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         configuration.label
@@ -620,15 +621,31 @@ private struct ReaderHUDIconButtonBody: View {
             }
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.35)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(
+                configuration.isPressed ? nil : FluidMotion.fade(FluidMotion.snappy, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
+@MainActor
+private struct ReaderTopBarVisibilityModifier: ViewModifier {
+    let visible: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible || reduceMotion ? 0 : -ReadingSpacing.compact)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
     }
 }
 
 extension View {
+    @MainActor
     func readerTopBarVisibility(_ visible: Bool) -> some View {
-        opacity(visible ? 1 : 0)
-            .allowsHitTesting(visible)
-            .accessibilityHidden(!visible)
+        modifier(ReaderTopBarVisibilityModifier(visible: visible))
     }
 
     @MainActor

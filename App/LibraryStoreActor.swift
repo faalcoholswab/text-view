@@ -419,12 +419,25 @@ actor LibraryStoreActor {
         return try await scanInventory(pruneCovers: false)
     }
 
+    private struct InventoryBook {
+        let id: UUID
+        let relativePath: String
+        let format: BookFormat
+        let isPublicCopy: Bool
+    }
+
     private func scanInventory(pruneCovers: Bool) async throws -> LibraryInventory {
         let deletion = reconcileDeletionCleanup()
-        let books = try modelContext.fetch(FetchDescriptor<BookRecord>()).map(\.snapshot)
-        let ids = Set(books.map(\.id))
-        if pruneCovers { CoverStore.removeOrphans(keeping: ids) }
-        let paths = Set(books.map(\.relativePath))
+        var fetch = FetchDescriptor<BookRecord>()
+        fetch.propertiesToFetch = [\.bookID, \.relativePath, \.formatRaw, \.storageModeRaw, \.isSecretVault]
+        let books = Dictionary(uniqueKeysWithValues: try modelContext.fetch(fetch).map { record in
+            (record.bookID, InventoryBook(
+                id: record.bookID, relativePath: record.relativePath, format: record.format,
+                isPublicCopy: record.storageMode == .copied && !record.isSecretVault
+            ))
+        })
+        if pruneCovers { CoverStore.removeOrphans(keeping: Set(books.keys)) }
+        let paths = Set(books.values.lazy.map(\.relativePath))
         var result = LibraryInventory()
         let incoming = try LibraryPaths.incoming(create: true)
         let staging = try LibraryPaths.privateStaging(create: true)
@@ -476,14 +489,13 @@ actor LibraryStoreActor {
                 continue
             }
         }
-        for book in books where book.storageMode == .copied && !book.isSecretVault {
+        for book in books.values where book.isPublicCopy {
             if !Self.hasPresentRegularFile(for: book, in: regularFilesByName) {
                 result.missing.insert(book.id)
             }
         }
         for journal in journals {
-            guard let book = books.first(where: { $0.id == journal.bookID }),
-                  book.storageMode == .copied, !book.isSecretVault, book.format == journal.book.format,
+            guard let book = books[journal.bookID], book.isPublicCopy, book.format == journal.book.format,
                   try ImportReplayStep.lostToInstalledReplacement(
                       journalPath: journal.book.relativePath, replacesMissing: journal.replacesMissing,
                       recordPath: book.relativePath, recordFileMissing: { result.missing.contains(book.id) },
@@ -502,7 +514,7 @@ actor LibraryStoreActor {
             let path = "Library/\(name)"
             guard let format = BookFormat(importableExtension: extensionName),
                   let id = ImportJournal.transaction(at: file, extensionName: extensionName),
-                  !paths.contains(path), !ids.contains(id) || result.missing.contains(id),
+                  !paths.contains(path), books[id] == nil || result.missing.contains(id),
                   !deletion.fenced.contains(id), entry.size > 0 else { continue }
             if let journals = journalsByBook[id], journals.contains(where: { $0.book.relativePath != path }) {
                 conflicts.insert(id)
@@ -518,7 +530,7 @@ actor LibraryStoreActor {
     }
 
     private static func hasPresentRegularFile(
-        for book: Book, in files: [String: (url: URL, size: UInt64)]
+        for book: InventoryBook, in files: [String: (url: URL, size: UInt64)]
     ) -> Bool {
         guard book.relativePath.hasPrefix("Library/") else {
             Self.logger.error("A library row has an invalid file path; it is shown as missing.")
@@ -1088,13 +1100,14 @@ actor LibraryStoreActor {
         }
     }
 
-    func addBookmark(_ bookmark: Bookmark) throws {
+    func addBookmark(_ bookmark: Bookmark) throws -> Bool {
         try requireRecordedTextFile(bookmark.bookID)
         let book = try require(bookmark.bookID)
         let offset = Int64(clamping: normalizedBookmarkOffset(bookmark.byteOffset, for: book))
-        guard !book.bookmarks.contains(where: { $0.byteOffset == offset && $0.bookmarkID != bookmark.id }) else { return }
+        guard !book.bookmarks.contains(where: { $0.byteOffset == offset && $0.bookmarkID != bookmark.id }) else { return false }
         upsertBookmark(bookmark, on: book)
         try save()
+        return true
     }
 
     func deleteBookmark(_ bookmarkID: UUID, from bookID: UUID) throws {
@@ -1143,21 +1156,22 @@ actor LibraryStoreActor {
     func updateBookMetadata(
         id: UUID, title: String, author: String?, seriesTitle: String?, seriesIndex: Double?,
         authorization: VaultAuthorization? = nil
-    ) throws -> Book {
+    ) throws -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw LibraryStoreError.emptyTitle }
         if let seriesIndex, !seriesIndex.isFinite || seriesIndex < 0 { throw CocoaError(.formatting) }
         let book = try require(id)
         guard book.isSecretVault == (authorization != nil) else { throw LibraryOrganizationError.vaultLocked }
         try authorization?.check()
-        if book.title != trimmed || book.author != author || book.seriesTitle != seriesTitle || book.seriesIndex != seriesIndex {
+        let seriesChanged = book.seriesTitle != seriesTitle
+        if book.title != trimmed || book.author != author || seriesChanged || book.seriesIndex != seriesIndex {
             book.title = trimmed
             book.author = author
             book.seriesTitle = seriesTitle
             book.seriesIndex = seriesIndex
             try save()
         }
-        return book.snapshot
+        return seriesChanged
     }
 
     func clearLastOpened(_ id: UUID) throws {
@@ -1993,7 +2007,7 @@ extension LibraryStoreActor {
         }
         for book in books { book.folderID = parent }
         modelContext.delete(folder)
-        try save()
+        if !applyingCloudRecords { try save() }
     }
 
     func saveTag(_ tag: BookTag) throws {
@@ -2021,7 +2035,7 @@ extension LibraryStoreActor {
             book.tagIDs.removeAll { $0 == id }
         }
         modelContext.delete(record)
-        try save()
+        if !applyingCloudRecords { try save() }
     }
 
     func saveCollection(_ collection: BookCollection) throws {
@@ -2047,7 +2061,7 @@ extension LibraryStoreActor {
     func deleteCollection(_ id: UUID) throws {
         guard let record = try collectionRecord(id) else { return }
         modelContext.delete(record)
-        try save()
+        if !applyingCloudRecords { try save() }
     }
 
     func moveBooks(_ ids: Set<UUID>, toFolder folderID: UUID?) throws {
@@ -2604,16 +2618,31 @@ extension LibraryStoreActor {
         case deferred
     }
 
+    func withCloudBatch<T>(_ apply: () throws -> T) throws -> T {
+        applyingCloudRecords = true
+        defer { applyingCloudRecords = false }
+        do {
+            let result = try apply()
+            if modelContext.hasChanges { try save() }
+            return result
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+    }
+
     // Compare and apply in one actor turn so a cloud fetch cannot overwrite newer reader or server progress.
     func applyCloudRecords(_ requests: [CloudSyncApplyRequest], token: UInt64) throws -> [CloudSyncApplyResult] {
         let index = try cloudTracking(token).index
         guard !requests.isEmpty else { return [] }
-        applyingCloudRecords = true
-        defer { applyingCloudRecords = false }
+        return try withCloudBatch { try stageCloudRecords(requests, index: index) }
+    }
+
+    private func stageCloudRecords(_ requests: [CloudSyncApplyRequest], index: CloudBookIndex) throws -> [CloudSyncApplyResult] {
         var cache: [String: CloudBookRecordCache] = [:]
         var results: [CloudSyncApplyResult] = []
-        var changed = false
         for request in requests {
+            try Task.checkCancellation()
             let envelope = request.envelope
             let current = try localCloudRecord(envelope, index: index, cache: &cache)
             guard current?.digest == request.expectedLocalDigest else {
@@ -2629,13 +2658,11 @@ extension LibraryStoreActor {
                 results.append(.deferred(recordID: envelope.recordID))
                 continue
             }
-            changed = true
             let after = try localCloudRecord(envelope, index: index, cache: &cache)
             results.append(.applied(CloudSyncApplyOutcome(
                 appliedEnvelope: envelope, localDigest: after?.digest, unresolved: unresolved
             )))
         }
-        if changed { try save() }
         return results
     }
 
