@@ -35,7 +35,7 @@ jobs:
   # workflow is started by hand, also if push and pull request triggers come back.
   swift-test-darwin:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
