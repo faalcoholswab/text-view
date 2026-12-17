@@ -164,7 +164,7 @@ struct TextViewerView: View {
             }
     }
 
-    private func configuredReader(_ palette: ReaderPalette) -> some View {
+    private func styledReader(_ palette: ReaderPalette) -> some View {
         readerSurface(palette)
             .readerKeyboardShortcuts(keyboardShortcuts, avoidsKeyboard: !pagedReading)
             .background(palette.background.ignoresSafeArea())
@@ -212,12 +212,11 @@ struct TextViewerView: View {
                 else if let page = model.pagePosition { updatePace(page) }
             }
             .onChange(of: model.notice) { _, notice in if notice != nil { pendingBookmark = nil } }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
-                if $0.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false { keyboardShown = true }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-                keyboardShown = false
-            }
+    }
+
+    private func configuredReader(_ palette: ReaderPalette) -> some View {
+        styledReader(palette)
+            .modifier(TextReaderKeyboardObserver(shown: $keyboardShown))
             .onChange(of: model.searchFileURL) { oldURL, _ in
                 if oldURL != nil { closeInlineSearch() }
             }
@@ -1299,6 +1298,20 @@ struct TextViewerView: View {
                 : String(localized: "약 \(pageIndex + 1) / \(page.count)쪽 · \(percent)%")
         }
         return "\(percent)%"
+    }
+}
+
+private struct TextReaderKeyboardObserver: ViewModifier {
+    @Binding var shown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                if $0.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false { shown = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                shown = false
+            }
     }
 }
 
