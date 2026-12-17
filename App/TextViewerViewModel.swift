@@ -356,6 +356,7 @@ struct TextWindowPagination: Equatable, Sendable {
     let isExact: Bool
     var anchorByte: UInt64? = nil
     var pagesPerScreen = 1
+    var lastPageStartByte: UInt64? = nil
 }
 
 struct TextExactPages: Sendable {
@@ -1149,53 +1150,20 @@ final class TextViewerViewModel {
             }
         }
 
-        let start = min(contentStart, windowRange.lowerBound)
-        let end = max(fileSize, windowRange.upperBound)
-        let measuredBytes = measuredWindowPages.reduce(UInt64(0)) {
-            $0 + ($1.range.upperBound - $1.range.lowerBound)
-        }
-        let measuredPages = measuredWindowPages.reduce(0) { $0 + $1.count }
-        let windowBytes = max(UInt64(1), windowRange.upperBound - windowRange.lowerBound)
-        let bytesPerPage = (measuredBytes > 0 && measuredPages > 0)
-            ? Double(measuredBytes) / Double(measuredPages)
-            : Double(windowBytes) / Double(currentPages)
-
-        let prefixEntries = measuredWindowPages.filter {
-            $0.range.lowerBound >= start && $0.range.upperBound <= windowRange.lowerBound
-        }
-        let exactPrefixPages = prefixEntries.reduce(0) { $0 + $1.count }
-        let exactPrefixBytes = prefixEntries.reduce(UInt64(0)) {
-            $0 + ($1.range.upperBound - $1.range.lowerBound)
-        }
-        let totalPrefixBytes = windowRange.lowerBound > start ? (windowRange.lowerBound - start) : 0
-        let unmeasuredPrefixBytes = totalPrefixBytes > exactPrefixBytes ? (totalPrefixBytes - exactPrefixBytes) : 0
-        let estimatedPrefixPages = unmeasuredPrefixBytes == 0
-            ? 0
-            : max(1, Int((Double(unmeasuredPrefixBytes) / max(1, bytesPerPage)).rounded()))
-        let precedingPages = exactPrefixPages + estimatedPrefixPages
-
-        let suffixEntries = measuredWindowPages.filter {
-            $0.range.lowerBound >= windowRange.upperBound && $0.range.upperBound <= end
-        }
-        let exactSuffixPages = suffixEntries.reduce(0) { $0 + $1.count }
-        let exactSuffixBytes = suffixEntries.reduce(UInt64(0)) {
-            $0 + ($1.range.upperBound - $1.range.lowerBound)
-        }
-        let totalSuffixBytes = end > windowRange.upperBound ? (end - windowRange.upperBound) : 0
-        let unmeasuredSuffixBytes = totalSuffixBytes > exactSuffixBytes ? (totalSuffixBytes - exactSuffixBytes) : 0
-        let estimatedSuffixPages = unmeasuredSuffixBytes == 0
-            ? 0
-            : max(1, Int((Double(unmeasuredSuffixBytes) / max(1, bytesPerPage)).rounded()))
-        let followingPages = exactSuffixPages + estimatedSuffixPages
-
-        let totalPages = max(1, precedingPages + currentPages + followingPages)
-        let localIndex = min(max(0, pagination.pageIndex), currentPages - 1)
-        let bookIndex = min(max(0, precedingPages + localIndex), totalPages - 1)
-        let resolved = TextPagePosition(index: bookIndex, count: totalPages)
+        prefetchAdjacentWindowIfNeeded(
+            localIndex: min(max(0, pagination.pageIndex), currentPages - 1), localCount: currentPages
+        )
+        guard let estimate = TextPageEstimate.resolve(
+            TextPageEstimate.Window(
+                byteRange: windowRange, pageIndex: pagination.pageIndex, pageCount: currentPages,
+                isComplete: pagination.isComplete, lastPageStartByte: pagination.lastPageStartByte
+            ),
+            measured: measuredWindowPages, contentStart: contentStart, fileSize: fileSize
+        ) else { return pagePosition }
+        let resolved = TextPagePosition(index: estimate.index, count: estimate.count)
         if pagePosition != resolved {
             pagePosition = resolved
         }
-        prefetchAdjacentWindowIfNeeded(localIndex: localIndex, localCount: currentPages)
         return resolved
     }
 

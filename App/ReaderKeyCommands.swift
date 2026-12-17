@@ -14,8 +14,8 @@ extension View {
     }
 
     @MainActor
-    func readerKeyboardShortcuts(_ shortcuts: ReaderKeyboardShortcuts) -> some View {
-        ReaderShortcutHost(content: self, shortcuts: shortcuts)
+    func readerKeyboardShortcuts(_ shortcuts: ReaderKeyboardShortcuts, avoidsKeyboard: Bool = true) -> some View {
+        ReaderShortcutHost(content: self, shortcuts: shortcuts, avoidsKeyboard: avoidsKeyboard)
             .ignoresSafeArea()
     }
 }
@@ -63,19 +63,24 @@ struct ReaderKeyboardShortcuts {
 private struct ReaderShortcutHost<Content: View>: UIViewControllerRepresentable {
     let content: Content
     let shortcuts: ReaderKeyboardShortcuts
+    let avoidsKeyboard: Bool
     @Environment(\.scenePhase) private var scenePhase
 
     func makeUIViewController(context: Context) -> ReaderShortcutController {
         let controller = ReaderShortcutController(rootView: AnyView(content.environment(\.self, context.environment)))
         controller.view.backgroundColor = .clear
+        controller.safeAreaRegions = safeAreaRegions
         controller.shortcuts = scenePhase == .active ? shortcuts : .init()
         return controller
     }
 
     func updateUIViewController(_ controller: ReaderShortcutController, context: Context) {
         controller.rootView = AnyView(content.environment(\.self, context.environment))
+        if controller.safeAreaRegions != safeAreaRegions { controller.safeAreaRegions = safeAreaRegions }
         controller.shortcuts = scenePhase == .active ? shortcuts : .init()
     }
+
+    private var safeAreaRegions: SafeAreaRegions { avoidsKeyboard ? .all : .container }
 }
 
 @MainActor

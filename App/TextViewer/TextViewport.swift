@@ -60,6 +60,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var lastInteraction = false
     private var textRevision = 0
     private var pageGeometry: PageGeometry?
+    private var pageFrameHold = ReaderPageFrameHold<TextPageFrame>()
     private var pager: TextWindowPager?
     private var paginationTask: Task<Void, Never>?
     private var pageIndex = 0
@@ -167,6 +168,11 @@ final class TextViewport: UITextView, UITextViewDelegate {
     func stopPagination() {
         paginationTask?.cancel()
         paginationTask = nil
+    }
+
+    func setPageFrameHold(_ hold: ReaderPageFrameHold<TextPageFrame>, holding: Bool) {
+        pageFrameHold = hold
+        if hold.setHolding(holding), !holding, paged { setNeedsLayout() }
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -316,6 +322,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         preparedText = nil
         textRevision += 1
         pageGeometry = nil
+        if existing { pageFrameHold.recapture() }
         setNeedsLayout()
     }
 
@@ -341,9 +348,14 @@ final class TextViewport: UITextView, UITextViewDelegate {
         let wasUpdating = isUpdatingScrollGeometry
         isUpdatingScrollGeometry = true
         defer { isUpdatingScrollGeometry = wasUpdating }
+        let pageFrame = paged && bounds.width > 0 && bounds.height > 0
+            ? pageFrameHold.resolve(TextPageFrame(
+                size: bounds.size, top: retainedChrome ? shownTopCover : 0, bottom: pageBottomCover
+            ))
+            : nil
         if let style, bounds.width > 0 {
-            let top = paged && retainedChrome ? shownTopCover : 0
-            let layout = Self.columnInsets(style, width: bounds.width, top: top)
+            let top = pageFrame?.top ?? (paged && retainedChrome ? shownTopCover : 0)
+            let layout = Self.columnInsets(style, width: pageFrame?.size.width ?? bounds.width, top: top)
             let insets = layout.insets
             if textContainerInset != insets { textContainerInset = insets }
             if !paged, !textContainer.widthTracksTextView {
@@ -357,8 +369,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
         defer { updateSpeechFollowing() }
-        if paged {
-            layoutPages()
+        if let pageFrame {
+            layoutPages(in: pageFrame)
             pinPage()
             return
         }
@@ -385,9 +397,9 @@ final class TextViewport: UITextView, UITextViewDelegate {
         reportPosition()
     }
 
-    private func layoutPages() {
+    private func layoutPages(in frame: TextPageFrame) {
         guard let document, let style else { return }
-        let area = Self.textArea(insets: textContainerInset, size: bounds.size, bottom: pageBottomCover)
+        let area = Self.textArea(insets: textContainerInset, size: frame.size, bottom: frame.bottom)
         let geometry = PageGeometry(width: area.width, height: area.height, textRevision: textRevision)
         let position = pendingPosition
         guard geometry != pageGeometry || position != nil else { return }
@@ -972,7 +984,8 @@ final class TextViewport: UITextView, UITextViewDelegate {
                     layout: pager.typesetting, byteRange: lower..<upper, pageIndex: pageIndex,
                     pageCount: pager.count, pageStartByte: document.byteOffset(at: shownPage.location),
                     isComplete: pager.isComplete, isExact: pager.isExact,
-                    anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen
+                    anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen,
+                    lastPageStartByte: pager.starts.last.flatMap { document.byteOffset(at: $0) }
                 )
             )
         } else {

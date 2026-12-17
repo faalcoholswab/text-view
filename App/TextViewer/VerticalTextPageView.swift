@@ -198,6 +198,7 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     private var shownTopCover: CGFloat = 0
     private var chromeVisible = true
     private var retainedChrome = false
+    private var pageFrameHold = ReaderPageFrameHold<TextPageFrame>()
     var progressCover: CGFloat = 0
     var outgoingPage: UIView?
     private let readerTap = UITapGestureRecognizer()
@@ -311,12 +312,18 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
             return
         }
         needsTypesetting = true
+        if existing { pageFrameHold.recapture() }
         setNeedsLayout()
     }
 
     func stopPagination() {
         paginationTask?.cancel()
         paginationTask = nil
+    }
+
+    func setPageFrameHold(_ hold: ReaderPageFrameHold<TextPageFrame>, holding: Bool) {
+        pageFrameHold = hold
+        if hold.setHolding(holding), !holding { setNeedsLayout() }
     }
 
     func setObstructions(
@@ -349,10 +356,11 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     }
 
     private func textRects(_ style: TextViewportStyle) -> [CGRect] {
-        Self.textRects(
-            style, size: bounds.size, top: retainedChrome ? shownTopCover : 0,
+        let frame = pageFrameHold.resolve(TextPageFrame(
+            size: bounds.size, top: retainedChrome ? shownTopCover : 0,
             bottom: retainedChrome ? max(speechCover, shownBottomCover) : speechCover
-        )
+        ))
+        return Self.textRects(style, size: frame.size, top: frame.top, bottom: frame.bottom)
     }
 
     static func textRects(_ style: TextViewportStyle, size: CGSize, top: CGFloat, bottom: CGFloat) -> [CGRect] {
@@ -634,7 +642,8 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         let pagination = TextWindowPagination(
             layout: pager.typesetting, byteRange: lower..<upper, pageIndex: pageIndex, pageCount: pager.count,
             pageStartByte: offset, isComplete: pager.isComplete, isExact: pager.isExact,
-            anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen
+            anchorByte: readingCharacter.flatMap { document.byteOffset(at: $0) }, pagesPerScreen: pagesPerScreen,
+            lastPageStartByte: pager.starts.last.flatMap { document.byteOffset(at: $0) }
         )
         let report = userMoved || lastReport.map { $0.offset != offset || $0.atEnd != atEnd } ?? true
         if report { lastReport = (offset, atEnd) }
@@ -743,6 +752,7 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
     let shownTopCover: CGFloat
     let chromeVisible: Bool
     let chromePinned: Bool
+    let holdsPageFrame: Bool
     let style: TextViewportStyle
     let annotations: [BookAnnotation]
     let onLookup: (String) -> Void
@@ -767,6 +777,7 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
             handle.outgoingPage = nil
         }
         handle.view = view
+        view.setPageFrameHold(handle.pageFrameHold, holding: holdsPageFrame)
         view.onPosition = onPosition
         view.onPage = onPage
         view.onTap = onTap

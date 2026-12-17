@@ -28,6 +28,8 @@ struct TextViewerView: View {
     @State private var sheet: Sheet?
     @State private var pendingSearchQuery: String?
     @State private var sheetVisible = false
+    @State private var keyboardShown = false
+    @State private var goToPages: (total: Int, isExact: Bool)?
     @State private var opensFullSettings = false
     @State private var showsReplacementRules = false
     @State private var bookmarks: [Bookmark] = []
@@ -164,7 +166,7 @@ struct TextViewerView: View {
 
     private func configuredReader(_ palette: ReaderPalette) -> some View {
         readerSurface(palette)
-            .readerKeyboardShortcuts(keyboardShortcuts)
+            .readerKeyboardShortcuts(keyboardShortcuts, avoidsKeyboard: !pagedReading)
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .preferredColorScheme(palette.isDark ? .dark : .light)
@@ -210,6 +212,12 @@ struct TextViewerView: View {
                 else if let page = model.pagePosition { updatePace(page) }
             }
             .onChange(of: model.notice) { _, notice in if notice != nil { pendingBookmark = nil } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                if $0.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false { keyboardShown = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                keyboardShown = false
+            }
             .onChange(of: model.searchFileURL) { oldURL, _ in
                 if oldURL != nil { closeInlineSearch() }
             }
@@ -277,15 +285,13 @@ struct TextViewerView: View {
         case .quickSettings:
             quickSettingsSheet
         case .goTo:
-            let pageTotal = model.exactNavigationIndex?.pageCount
-                ?? model.pagePosition.flatMap { $0.count > 0 ? $0.count : nil }
             ReaderGoToSheet(
-                kinds: pageTotal.map { [.page(total: $0), .percent] } ?? [.percent],
+                kinds: goToPages.map { [.page(total: $0.total), .percent] } ?? [.percent],
                 onCancel: { sheet = nil }
             ) { target in
                 sheet = nil
                 switch target {
-                case let .index(page): model.seek(toPage: page)
+                case let .index(page): goTo(page: page)
                 case let .fraction(fraction): model.seek(to: fraction)
                 }
             }
@@ -407,6 +413,24 @@ struct TextViewerView: View {
             }
         }
         .navigationTitle("보기 설정")
+    }
+
+    private func openGoTo() {
+        if let index = model.exactNavigationIndex {
+            goToPages = (total: index.pageCount, isExact: true)
+        } else {
+            goToPages = model.pagePosition.flatMap { $0.count > 0 ? (total: $0.count, isExact: false) : nil }
+        }
+        sheet = .goTo
+    }
+
+    private func goTo(page: Int) {
+        guard let goToPages else { return }
+        if goToPages.isExact, model.exactNavigationIndex?.pageCount == goToPages.total {
+            model.seek(toPage: page)
+        } else {
+            model.seek(to: Double(min(page, goToPages.total - 1)) / Double(max(1, goToPages.total - 1)))
+        }
     }
 
     private func jumpToAnnotation(_ annotation: BookAnnotation) {
@@ -795,7 +819,7 @@ struct TextViewerView: View {
                     bookmarks: bookmarks, palette: palette, chapters: chapters,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() },
-                    onTapPosition: { sheet = .goTo }
+                    onTapPosition: openGoTo
                 )
                     .background { hudHeight(for: \.progress) }
                     .transition(.identity)
@@ -971,6 +995,7 @@ struct TextViewerView: View {
         let curl = pageTurn == .curl
         let shownBottomCover = covers.shownBottom
         let shownTopCover = covers.shownTop
+        let holdsPageFrame = hasPresentation || keyboardShown
         let style = viewportStyle(palette, frame: frame)
         let swipeSign = (reversed ? -1 : 1) * (vertical ? -1 : 1)
         let displayEffects = TextViewport.DisplayEffects(
@@ -986,7 +1011,8 @@ struct TextViewerView: View {
                     hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
-                    chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned, style: style,
+                    chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned,
+                    holdsPageFrame: holdsPageFrame, style: style,
                     annotations: annotations.entries,
                     onLookup: annotations.lookUp,
                     onPosition: { didReportPosition($0, moved: $1, atEnd: $2, displayID: displayID) },
@@ -1004,7 +1030,8 @@ struct TextViewerView: View {
                     hasPreceding: model.hasPrecedingSection, hasFollowing: model.hasFollowingSection, curl: curl,
                     speechActive: model.speech.isActive, speechCover: speechCover,
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
-                    chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned, style: style,
+                    chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned,
+                    holdsPageFrame: holdsPageFrame, style: style,
                     displayEffects: displayEffects, annotations: annotations.entries,
                     onHighlight: { annotations.highlight($0, color: $1, book: model.selection.book, library: library) },
                     onNote: { annotations.draft = AnnotationDraft($0) },

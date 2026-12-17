@@ -10,6 +10,7 @@ final class TextViewportHandle {
     var spokenBytes: Range<UInt64>?
     weak var autoScrollView: UIView?
     var autoScrollID: UUID?
+    let pageFrameHold = ReaderPageFrameHold<TextPageFrame>()
 }
 
 @MainActor
@@ -127,6 +128,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let shownTopCover: CGFloat
     let chromeVisible: Bool
     let chromePinned: Bool
+    let holdsPageFrame: Bool
     let style: TextViewportStyle
     let displayEffects: TextViewport.DisplayEffects
     let annotations: [BookAnnotation]
@@ -161,6 +163,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
             handle.outgoingPage = nil
         }
         handle.view = view
+        view.setPageFrameHold(handle.pageFrameHold, holding: holdsPageFrame)
         view.onPosition = onPosition
         view.onPage = onPage
         view.preparedPages = prepared?.pages

@@ -33,6 +33,12 @@ struct TextWindowLayout: @unchecked Sendable {
     }
 }
 
+struct TextPageFrame {
+    let size: CGSize
+    let top: CGFloat
+    let bottom: CGFloat
+}
+
 struct TextPageObstructions: Equatable {
     let speechActive: Bool
     let speech: CGFloat
