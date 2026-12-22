@@ -5,6 +5,7 @@ import Foundation
 import MonetizationKit
 import ReaderCore
 import SwiftUI
+import TextEngine
 import UIKit
 
 @MainActor
@@ -1426,7 +1427,6 @@ private struct EPUBSearchPanel: View {
     var recordsHistory = true
     var initialQuery: String? = nil
     let open: (EPUBSearchResult) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @ObservedObject private var history = ReaderSearchHistoryStore.shared
     private var hasHistory: Bool { recordsHistory && !history.entries.isEmpty }
@@ -1461,11 +1461,7 @@ private struct EPUBSearchPanel: View {
                         Button {
                             open(result)
                         } label: {
-                            Text(highlighted(result.snippet))
-                                .foregroundStyle(ReadingColor.text)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 4)
-                                .fixedSize(horizontal: false, vertical: true)
+                            SearchExcerptText(excerpt: SearchExcerpt(result.snippet, match: result.matchRange))
                                 .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
@@ -1502,16 +1498,6 @@ private struct EPUBSearchPanel: View {
         if value.trimmingCharacters(in: .whitespacesAndNewlines) != model.searchQuery || model.searchGroups.isEmpty {
             model.search(value)
         }
-    }
-
-    private func highlighted(_ snippet: String) -> AttributedString {
-        var text = AttributedString(snippet)
-        let needle = model.searchQuery
-        if !needle.isEmpty, let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
-            text[range].font = ReadingTypography.body.bold()
-            text[range].foregroundColor = ReadingColor.accent
-        }
-        return text
     }
 }
 

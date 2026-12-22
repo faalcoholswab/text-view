@@ -452,6 +452,18 @@ public struct CloudSyncJournal: Codable, Sendable, Hashable {
         self = CloudSyncJournal()
     }
 
+    /// Forgets what this device synced but still finishes taking vault books out of iCloud.
+    public mutating func resetKeepingWithdrawals() {
+        var next = CloudSyncJournal()
+        next.pendingDeletes = pendingDeletes
+        next.pendingAssetRemovals = pendingAssetRemovals
+        next.hiddenBookKeys = hiddenBookKeys
+        next.withdrawnBookKeys = withdrawnBookKeys
+        next.locallyWithdrawnRecordIDs = locallyWithdrawnRecordIDs
+        next.operationGeneration = operationGeneration
+        self = next
+    }
+
     public mutating func clearAssetRemoval(_ name: String) {
         pendingAssetRemovals.remove(name)
     }

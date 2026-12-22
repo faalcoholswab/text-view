@@ -68,6 +68,18 @@ enum CloudSyncStateFile {
         try data.write(to: fileURL(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    // Against an older library, the journal would report every newer record as deleted here.
+    static func forgetSyncedRecords() throws {
+        switch load() {
+        case .unreadable:
+            try discardUnreadable()
+        case var .loaded(state):
+            guard state.journal != CloudSyncJournal() else { return }
+            state.journal.resetKeepingWithdrawals()
+            try save(state)
+        }
+    }
+
     static func discardUnreadable() throws {
         let url = try fileURL()
         let aside = url.deletingLastPathComponent().appendingPathComponent("state.unreadable.json")

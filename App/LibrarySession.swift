@@ -53,6 +53,9 @@ final class LibrarySession {
     private(set) var backupPublicationRecoveryPending = false
     private(set) var backupPublicationRecoveryError: String?
     private(set) var backupPreferencesPending = false
+    private(set) var restorableBackupDate: Date?
+    private(set) var backupRestoreFailed = false
+    private(set) var restoredLibraryStaysClosed = false
     @ObservationIgnored private weak var attachedSettings: ViewerSettingsStore?
     @ObservationIgnored private var layerSync: Task<Void, Never>?
     @ObservationIgnored private weak var attachedReadingStats: ReadingStatsStore?
@@ -90,13 +93,15 @@ final class LibrarySession {
         }
         guard !canWrite else { return }
         status = .opening
+        restorableBackupDate = nil
+        restoredLibraryStaysClosed = false
         let task = Task {
             defer { opening = nil }
             do {
-                let (container, writer, wasExistingInstallation) = try await Task.detached(priority: .userInitiated) {
-                    let schema = Schema(versionedSchema: LibraryCurrentSchema.self)
-                    let configuration = ModelConfiguration(
-                        "TextViewLibrary", schema: schema, groupContainer: .none, cloudKitDatabase: .none
+                let (container, writer, wasExistingInstallation, isRestored) = try await Task.detached(priority: .userInitiated) {
+                    let (schema, configuration) = Self.storeConfiguration()
+                    let isRestored = try LibraryStoreRestore.resume(
+                        at: configuration.url, beforeReplacing: CloudSyncStateFile.forgetSyncedRecords
                     )
                     let defaults = UserDefaults.standard
                     let onboardingKey = "onboarding.wasExistingInstallation"
@@ -120,9 +125,15 @@ final class LibrarySession {
                         for: schema, migrationPlan: LibraryMigrationPlan.self, configurations: [configuration]
                     )
                     defaults.set(version, forKey: versionKey)
-                    return (container, LibraryStoreActor(modelContainer: container), existed)
+                    return (container, LibraryStoreActor(modelContainer: container), existed, isRestored)
                 }.value
                 self.wasExistingInstallation = wasExistingInstallation
+                if isRestored {
+                    try await writer.reconcileRestoredStore()
+                    try await Task.detached(priority: .userInitiated) {
+                        try LibraryStoreRestore.complete(at: Self.storeConfiguration().configuration.url)
+                    }.value
+                }
                 let (initialInventory, publicationReady) = try await writer.prepareOpening()
                 do {
                     try await applyPendingBackupPreferences(using: writer)
@@ -155,11 +166,48 @@ final class LibrarySession {
                 let openingError = error as? LibraryOpeningError
                 let underlying = openingError?.underlying ?? error
                 Self.logger.error("Persistent library could not open: \(String(describing: underlying), privacy: .private)")
-                status = .unavailable(openingError?.failure ?? .storeOpen)
+                let failure = openingError?.failure ?? .storeOpen
+                if failure == .storeOpen {
+                    let isUnfinished: Bool
+                    (restorableBackupDate, restoredLibraryStaysClosed, isUnfinished) = await Task.detached(priority: .userInitiated) {
+                        let store = Self.storeConfiguration().configuration.url
+                        let isInstalled = (try? LibraryStoreRestore.isInstalled(at: store)) == true
+                        return (
+                            LibraryStoreRestore.backupDate(at: store, targetVersion: LibraryMigrationPlan.targetVersion),
+                            isInstalled, !isInstalled && (try? LibraryStoreRestore.hasStarted(at: store)) == true
+                        )
+                    }.value
+                    if isUnfinished { backupRestoreFailed = true }
+                }
+                status = .unavailable(failure)
             }
         }
         opening = task
         await task.value
+    }
+
+    private nonisolated static func storeConfiguration() -> (schema: Schema, configuration: ModelConfiguration) {
+        let schema = Schema(versionedSchema: LibraryCurrentSchema.self)
+        return (schema, ModelConfiguration(
+            "TextViewLibrary", schema: schema, groupContainer: .none, cloudKitDatabase: .none
+        ))
+    }
+
+    func restoreBackupMadeBeforeUpdate() async {
+        guard opening == nil, status == .unavailable(.storeOpen), restorableBackupDate != nil else { return }
+        restorableBackupDate = nil
+        backupRestoreFailed = false
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try LibraryStoreRestore.prepare(
+                    at: Self.storeConfiguration().configuration.url, targetVersion: LibraryMigrationPlan.targetVersion
+                )
+            }.value
+        } catch {
+            Self.logger.error("The library backup could not be prepared: \(String(describing: error), privacy: .private)")
+            backupRestoreFailed = true
+        }
+        await retryOpen()
     }
 
     func store() async throws -> LibraryStoreActor {
@@ -858,6 +906,7 @@ extension LibrarySession {
                 aiEntry = try await AIVaultTransition.prepareVaultEntry(ids)
                 try await Task.detached(priority: .utility) {
                     try ConvertedBookStore.removePublicCopies(for: entering)
+                    try LibrarySearchSignatureStore.remove(Set(entering.map(\.id)))
                     for id in textIDs { try TextPaginationDiskCache.shared.purge(documentID: id) }
                     #if canImport(libarchive)
                     if archiveTransition != nil { try ArchiveEntryDiskCache.shared.purgeAll() }

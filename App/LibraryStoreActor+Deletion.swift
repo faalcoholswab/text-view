@@ -117,6 +117,7 @@ extension LibraryStoreActor {
                 leftovers.covers.insert(id)
                 idKeyedDone = false
             }
+            do { try LibrarySearchSignatureStore.remove([id]) } catch { idKeyedDone = false }
             if !entry.isSecretVault, entry.format.convertsToEPUB {
                 let book = Book(id: id, title: "", format: entry.format, relativePath: entry.relativePath,
                                 fileSizeBytes: 0, contentSHA256: entry.contentSHA256, storageMode: entry.storageMode)

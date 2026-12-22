@@ -106,7 +106,7 @@ struct LibraryTextSearchView: View {
                                 if !match.label.isEmpty {
                                     Text(match.label).font(.caption).foregroundStyle(.secondary)
                                 }
-                                Text(match.snippet)
+                                SearchExcerptText(excerpt: match.snippet)
                             }
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
@@ -181,6 +181,8 @@ struct LibraryTextSearchView: View {
         self.authorization = authorization
         let books = library.librarySearchBooks()
         let previous = index.begin(query)
+        let covered = Set(library.publicGrid.rows.map(\.id))
+        Task.detached(priority: .utility) { LibrarySearchSignatureStore.prune(keeping: covered) }
         hits = []
         completed = 0
         total = books.count

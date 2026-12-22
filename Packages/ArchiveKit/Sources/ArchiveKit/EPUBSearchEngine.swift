@@ -5,13 +5,18 @@ public struct EPUBSearchResult: Sendable, Hashable, Identifiable {
     public let chapterIndex: Int
     public let chapterTitle: String
     public let snippet: String
+    /// The match in `snippet`, in UTF-16 units.
+    public let matchRange: NSRange
     public let occurrenceIndex: Int
 
-    public init(id: Int, chapterIndex: Int, chapterTitle: String, snippet: String, occurrenceIndex: Int) {
+    public init(
+        id: Int, chapterIndex: Int, chapterTitle: String, snippet: String, matchRange: NSRange, occurrenceIndex: Int
+    ) {
         self.id = id
         self.chapterIndex = chapterIndex
         self.chapterTitle = chapterTitle
         self.snippet = snippet
+        self.matchRange = matchRange
         self.occurrenceIndex = occurrenceIndex
     }
 }
@@ -44,7 +49,7 @@ public enum EPUBSearchEngine {
 
     public static func search(
         _ query: String, in package: EPUBPackage, maxResults: Int = defaultMaxResults,
-        beforeChapter: (Int) async throws -> Void
+        didReadChapter: ((_ foldedText: String) -> Void)? = nil, beforeChapter: (Int) async throws -> Void
     ) async throws -> [EPUBSearchResult] {
         try await search(
             query, chapterCount: package.chapters.count,
@@ -52,7 +57,7 @@ public enum EPUBSearchEngine {
             preparedChapter: { index in
                 try drainingAutoreleasePool { try package.preparedSearchChapter(at: index) }
             },
-            maxResults: maxResults, beforeChapter: beforeChapter
+            maxResults: maxResults, didReadChapter: didReadChapter, beforeChapter: beforeChapter
         )
     }
 
@@ -95,7 +100,7 @@ public enum EPUBSearchEngine {
     private static func search(
         _ query: String, chapterCount: Int, chapterTitle: (Int) -> String,
         preparedChapter: (Int) async throws -> PreparedChapter, maxResults: Int,
-        beforeChapter: (Int) async throws -> Void
+        didReadChapter: ((String) -> Void)? = nil, beforeChapter: (Int) async throws -> Void
     ) async throws -> [EPUBSearchResult] {
         let needle = try folded(needleText(query))
         guard !needle.isEmpty, maxResults > 0 else { return [] }
@@ -104,6 +109,7 @@ public enum EPUBSearchEngine {
             try Task.checkCancellation()
             try await beforeChapter(chapter)
             let prepared = try await preparedChapter(chapter)
+            didReadChapter?(prepared.foldedText)
             try scanChapter(chapter, for: needle, into: &results, limit: maxResults,
                             chapterTitle: chapterTitle, preparedChapter: { _ in prepared })
             if results.count == maxResults { break }
@@ -114,7 +120,7 @@ public enum EPUBSearchEngine {
 
     public static func search(
         _ query: String, in source: ConvertedChapterSource, maxResults: Int,
-        beforeChapter: (Int) async throws -> Void
+        didReadChapter: ((_ foldedText: String) -> Void)? = nil, beforeChapter: (Int) async throws -> Void
     ) async throws -> [EPUBSearchResult] {
         let needle = try folded(needleText(query))
         guard !needle.isEmpty, maxResults > 0 else { return [] }
@@ -125,7 +131,11 @@ public enum EPUBSearchEngine {
             guard let chapter = try await source.next() else { break }
             try scanChapter(index, for: needle, into: &results, limit: maxResults,
                             chapterTitle: { _ in chapter.title }, preparedChapter: { _ in
-                try PreparedChapter(EPUBTextExtractor.plainText(fromMarkup: chapter.body, maxCharacters: .max))
+                let prepared = try PreparedChapter(
+                    EPUBTextExtractor.plainText(fromMarkup: chapter.body, maxCharacters: .max)
+                )
+                didReadChapter?(prepared.foldedText)
+                return prepared
             })
             index += 1
         }
@@ -155,10 +165,10 @@ public enum EPUBSearchEngine {
                 try Task.checkCancellation()
                 let resolvedTitle = title ?? chapterTitle(chapter)
                 title = resolvedTitle
+                let line = snippet(text, around: source.rangeOfComposedCharacterSequences(for: match))
                 results.append(EPUBSearchResult(
                     id: results.count, chapterIndex: chapter, chapterTitle: resolvedTitle,
-                    snippet: snippet(text, around: source.rangeOfComposedCharacterSequences(for: match)),
-                    occurrenceIndex: occurrence
+                    snippet: line.text, matchRange: line.match, occurrenceIndex: occurrence
                 ))
                 if results.count == limit { return }
                 occurrence += 1
@@ -171,6 +181,9 @@ public enum EPUBSearchEngine {
         "\u{0009}\u{000A}\u{000B}\u{000C}\u{000D}\u{0020}\u{00A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}" +
         "\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
     )
+
+    /// The query as it is compared with the text passed to `didReadChapter`.
+    public static func foldedQuery(_ query: String) throws -> String { try folded(needleText(query)) }
 
     private static func needleText(_ query: String) throws -> String {
         try cancellablyNormalized(query.trimmingCharacters(in: locatorWhitespace))
@@ -236,11 +249,30 @@ public enum EPUBSearchEngine {
         #endif
     }
 
-    static func snippet(_ text: String, around range: NSRange) -> String {
+    static func snippet(_ text: String, around range: NSRange) -> (text: String, match: NSRange) {
         let match = String.Index(utf16Offset: range.location, in: text)..<String.Index(utf16Offset: NSMaxRange(range), in: text)
         let start = text.index(match.lowerBound, offsetBy: -snippetContext, limitedBy: text.startIndex) ?? text.startIndex
         let end = text.index(match.upperBound, offsetBy: snippetContext, limitedBy: text.endIndex) ?? text.endIndex
-        let body = text[start..<end].split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        return (start > text.startIndex ? "…" : "") + body + (end < text.endIndex ? "…" : "")
+        var line = start > text.startIndex ? "…" : ""
+        var hasBody = false
+        var needsSpace = false
+        var matchStart: Int?
+        var matchEnd = 0
+        for index in text[start..<end].indices {
+            let character = text[index]
+            if character.isWhitespace {
+                needsSpace = hasBody
+                continue
+            }
+            if needsSpace { line.append(" ") }
+            needsSpace = false
+            hasBody = true
+            if index >= match.lowerBound, matchStart == nil { matchStart = line.utf16.count }
+            line.append(character)
+            if index < match.upperBound { matchEnd = line.utf16.count }
+        }
+        let location = matchStart ?? line.utf16.count
+        if end < text.endIndex { line += "…" }
+        return (line, NSRange(location: location, length: max(0, matchEnd - location)))
     }
 }

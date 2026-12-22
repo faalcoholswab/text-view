@@ -4,11 +4,15 @@ public struct TextSearchMatch: Sendable, Hashable {
     public let byteOffset: UInt64
     public let lineNumber: Int
     public let snippet: String
+    /// The match in `snippet`, in UTF-16 units.
+    public let matchRange: NSRange
 }
 
 public struct TextSearchResult: Sendable, Hashable {
     public let matches: [TextSearchMatch]
     public let isTruncated: Bool
+    /// Present only when requested and the whole file was read.
+    public internal(set) var signature: SearchSignature?
 }
 
 public enum TextSearchEngine {
@@ -18,7 +22,7 @@ public enum TextSearchEngine {
     // Pass the viewer's encoding so byte offsets match its open document.
     public static func search(
         fileURL: URL, query: String, encodingOverride: TextEncodingKind? = nil,
-        maxResults: Int = defaultMaxResults, chunkSize: Int = defaultChunkSize,
+        maxResults: Int = defaultMaxResults, chunkSize: Int = defaultChunkSize, recordsSignature: Bool = false,
         beforeChunk: (@Sendable () async throws -> Void)? = nil
     ) async throws -> TextSearchResult {
         try Task.checkCancellation()
@@ -28,7 +32,8 @@ public enum TextSearchEngine {
 
         let loader = try FileTextChunkLoader(fileURL: fileURL, encodingOverride: encodingOverride, chunkSize: chunkSize)
         do {
-            let result = try await search(loader, query: query, limit: max(1, maxResults), beforeChunk: beforeChunk)
+            let result = try await search(loader, query: query, limit: max(1, maxResults),
+                                          recordsSignature: recordsSignature, beforeChunk: beforeChunk)
             await loader.close()
             try Task.checkCancellation()
             return result
@@ -39,11 +44,11 @@ public enum TextSearchEngine {
     }
 
     static func search(
-        _ loader: FileTextChunkLoader, query: String, limit: Int,
+        _ loader: FileTextChunkLoader, query: String, limit: Int, recordsSignature: Bool = false,
         beforeChunk: (@Sendable () async throws -> Void)? = nil,
         didScanChunk: (@Sendable (Range<UInt64>) -> Void)? = nil
     ) async throws -> TextSearchResult {
-        var scan = try Scan(query: query, limit: limit)
+        var scan = try Scan(query: query, limit: limit, recordsSignature: recordsSignature)
         try await beforeChunk?()
         var nextChunk: TextChunk? = try await loader.chunk(at: 0, includeLineStarts: false)
         while let chunk = nextChunk {
@@ -82,6 +87,11 @@ public enum TextSearchEngine {
             nextChunk = try await loader.chunk(after: chunk, mappingOffsets: false, includeLineStarts: false)?.chunk
         }
         return try scan.finish()
+    }
+
+    /// The form of `query` to look up in a signature this engine recorded.
+    public static func signatureScalars(for query: String) -> [UInt32] {
+        canonicalFold(query).unicodeScalars.map(\.value)
     }
 
     private static func containsReplacement(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
@@ -123,6 +133,7 @@ struct FoldedPattern: Sendable {
     private var length = 0
 
     var count: Int { pattern.count }
+    var scalars: [UInt32] { pattern }
 
     init(_ query: String) throws {
         try self.init(folded: canonicalFold(query))
@@ -295,13 +306,15 @@ private struct Scan {
     private var pending: [Range<Int>] = []
     private var matches: [TextSearchMatch] = []
     private var truncated = false
+    private var signature: SearchSignature.Builder?
 
-    init(query: String, limit: Int) throws {
+    init(query: String, limit: Int, recordsSignature: Bool) throws {
         let pattern = try FoldedPattern(query)
         self.pattern = pattern
         self.limit = limit
         // Folding and decomposition never delete scalars, so the folded query bounds a match.
         capacity = pattern.count + 2 * Self.context + 1
+        signature = recordsSignature ? SearchSignature.Builder() : nil
     }
 
     private var atLimit: Bool { matches.count + pending.count == limit }
@@ -337,6 +350,8 @@ private struct Scan {
         // Reject before fetching history: a combining run can outgrow the ring.
         guard unit.count <= pattern.count else {
             pattern.skip()
+            // The unit was not folded, so a signature without it could hide a match from a longer query.
+            signature = nil
             return
         }
 
@@ -346,6 +361,7 @@ private struct Scan {
             let value = first.value
             if first.isASCII {
                 let folded = (0x41...0x5A).contains(value) ? value + 0x20 : value
+                signature?.append(folded)
                 if pattern.appendIdle(folded, 0, 0, count: 1) { return }
                 matchStart = pattern.append(folded, sourceStart: unit.lowerBound, canEndMatch: true)
             } else if (0xAC00...0xD7A3).contains(value) {
@@ -353,6 +369,11 @@ private struct Scan {
                 let l = 0x1100 + sIndex / 588
                 let v = 0x1161 + (sIndex % 588) / 28
                 let tIndex = sIndex % 28
+                if signature != nil {
+                    signature?.append(l)
+                    signature?.append(v)
+                    if tIndex > 0 { signature?.append(0x11A7 + tIndex) }
+                }
                 if pattern.appendIdle(l, v, 0x11A7 + tIndex, count: tIndex == 0 ? 2 : 3) { return }
                 _ = pattern.append(l, sourceStart: unit.lowerBound, canEndMatch: false)
                 if tIndex == 0 {
@@ -362,6 +383,7 @@ private struct Scan {
                     matchStart = pattern.append(0x11A7 + tIndex, sourceStart: nil, canEndMatch: true)
                 }
             } else if (0x4E00...0x9FFF).contains(value) {
+                signature?.append(value)
                 if pattern.appendIdle(value, 0, 0, count: 1) { return }
                 matchStart = pattern.append(value, sourceStart: unit.lowerBound, canEndMatch: true)
             } else {
@@ -394,6 +416,7 @@ private struct Scan {
         var start: Int?
         for (offset, value) in folded.enumerated() {
             if offset.isMultiple(of: 1024) { try Task.checkCancellation() }
+            signature?.append(value)
             start = pattern.append(value, sourceStart: offset == 0 ? unit.lowerBound : nil,
                                    canEndMatch: offset == folded.count - 1)
         }
@@ -402,8 +425,9 @@ private struct Scan {
 
     mutating func finish() throws -> TextSearchResult {
         if !atLimit { try closeUnit(endsBeforeEOF: false) }
+        let complete = atLimit ? nil : signature?.finish()
         while !pending.isEmpty { emitFirst() }
-        return TextSearchResult(matches: matches, isTruncated: truncated)
+        return TextSearchResult(matches: matches, isTruncated: truncated, signature: complete)
     }
 
     private func item(at index: Int) -> SourceScalar { history[index % capacity] }
@@ -427,10 +451,21 @@ private struct Scan {
         let prefix = text(in: left..<bodyEnd, flatten: true)
         let suffix = text(in: range.upperBound..<right, flatten: true)
         let middle = bodyEnd < range.upperBound ? "…" : ""
-        var snippet = (prefix + middle + suffix).trimmingCharacters(in: .whitespacesAndNewlines)
-        if left > 0 { snippet = "…" + snippet }
+        let context = prefix + middle + suffix
+        let leading = context.unicodeScalars.prefix { CharacterSet.whitespacesAndNewlines.contains($0) }
+        var snippet = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lead = text(in: left..<range.lowerBound, flatten: true).utf16.count - String(leading).utf16.count
+        let start = min(max(0, lead), snippet.utf16.count)
+        let matchEnd = min(max(start, lead + text(in: range.lowerBound..<bodyEnd, flatten: true).utf16.count), snippet.utf16.count)
+        var match = NSRange(location: start, length: matchEnd - start)
+        if left > 0 {
+            snippet = "…" + snippet
+            match.location += 1
+        }
         if right < end { snippet += "…" }
         let first = item(at: range.lowerBound)
-        matches.append(TextSearchMatch(byteOffset: first.byteOffset, lineNumber: first.line, snippet: snippet))
+        matches.append(TextSearchMatch(
+            byteOffset: first.byteOffset, lineNumber: first.line, snippet: snippet, matchRange: match
+        ))
     }
 }

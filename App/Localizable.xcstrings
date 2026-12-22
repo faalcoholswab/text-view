@@ -377,6 +377,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "将于 %@ 结束。届时仍可阅读书库中的书籍。"}}
       }
     },
+    "%@에 만든 백업이에요. 그 뒤에 바뀐 읽던 위치, 책갈피, 메모, 분류는 되돌아가요. 책 파일은 지우지 않고, 지금 저장소도 따로 보관해요. 백업 뒤에 추가한 책은 서재에서 복구할 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에 만든 백업이에요. 그 뒤에 바뀐 읽던 위치, 책갈피, 메모, 분류는 되돌아가요. 책 파일은 지우지 않고, 지금 저장소도 따로 보관해요. 백업 뒤에 추가한 책은 서재에서 복구할 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This backup was made on %@. Reading positions, bookmarks, notes, and organization changed since then will go back. Book files aren't deleted, and your current library data is kept separately. You can recover books added after the backup from the library."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@に作成されたバックアップです。それ以降に変わった読書位置、しおり、メモ、分類は元に戻ります。本のファイルは削除されず、現在のデータも別に保管されます。バックアップ後に追加した本はライブラリで復旧できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此备份创建于%@。之后更改的阅读位置、书签、笔记和分类会恢复到当时的状态。书籍文件不会被删除，当前的书库数据也会另行保留。备份之后添加的书可以在书库中恢复。"}}
+      }
+    },
     "%@에 연결하는 중…": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%@에 연결하는 중…"}},
@@ -5969,6 +5977,22 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "备份中没有文件的书籍：%lld 本"}}
       }
     },
+    "백업으로 되돌렸지만 이 버전에서는 아직 서재를 열지 못했어요. 앱을 업데이트한 뒤 다시 열어 보세요. 되돌리기 전 저장소도 그대로 보관하고 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "백업으로 되돌렸지만 이 버전에서는 아직 서재를 열지 못했어요. 앱을 업데이트한 뒤 다시 열어 보세요. 되돌리기 전 저장소도 그대로 보관하고 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "The backup was restored, but this version still can't open the library. Update the app, then try again. The library data from before the restore is also kept."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "バックアップに戻しましたが、このバージョンではまだライブラリを開けません。アプリをアップデートしてから、もう一度開いてください。戻す前のデータも保管しています。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已恢复备份，但此版本仍无法打开书库。请更新 App 后重试。恢复之前的数据也已保留。"}}
+      }
+    },
+    "백업으로 되돌리지 못했어요. 지금 저장소는 그대로 있어요. 여유 공간을 확인한 뒤 다시 시도해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "백업으로 되돌리지 못했어요. 지금 저장소는 그대로 있어요. 여유 공간을 확인한 뒤 다시 시도해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't restore the backup. Your current library data is unchanged. Check your free space and try again."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "バックアップに戻せませんでした。現在のデータはそのまま残っています。空き容量を確認して、もう一度お試しください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法恢复备份。当前的书库数据保持不变。请检查可用空间后重试。"}}
+      }
+    },
     "백업을 만드는 중…": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "백업을 만드는 중…"}},
@@ -6399,6 +6423,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Search"}},
         "ja": {"stringUnit": {"state": "translated", "value": "検索"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索"}}
+      }
+    },
+    "본문 검색 캐시": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "본문 검색 캐시"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text search cache"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本文検索キャッシュ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正文搜索缓存"}}
       }
     },
     "본문 검색어": {
@@ -12311,6 +12343,22 @@
         "en": {"stringUnit": {"state": "translated", "value": "No saved highlights or notes"}},
         "ja": {"stringUnit": {"state": "translated", "value": "保存したハイライトやメモがありません"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有已保存的高亮或笔记"}}
+      }
+    },
+    "업데이트 전 백업으로 되돌리기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "업데이트 전 백업으로 되돌리기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Restore Pre-Update Backup"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アップデート前のバックアップに戻す"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复更新前的备份"}}
+      }
+    },
+    "업데이트 전 백업으로 되돌릴까요?": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "업데이트 전 백업으로 되돌릴까요?"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Restore the backup made before the update?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アップデート前のバックアップに戻しますか？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要恢复更新前的备份吗？"}}
       }
     },
     "업데이트에 앞서 서재 저장소를 백업하지 못했어요. 여유 공간을 확인한 뒤 다시 시도해 주세요.": {

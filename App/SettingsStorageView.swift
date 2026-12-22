@@ -37,6 +37,7 @@ struct SettingsStorageView: View {
             LabeledContent("번역 캐시", value: storage.size(storage.usage?.translations))
             LabeledContent("변환 도서 캐시", value: storage.size(storage.usage?.convertedBooks))
             LabeledContent("PDF OCR 캐시", value: storage.size(storage.usage?.pdfOCR))
+            LabeledContent("본문 검색 캐시", value: storage.size(storage.usage?.searchSignatures))
             Button("캐시 비우기", role: .destructive) { confirmsClear = true }
                 .disabled(storage.isBusy)
         } header: {
@@ -75,10 +76,11 @@ final class SettingsCacheState {
         let translations: Int64
         let convertedBooks: Int64?
         let pdfOCR: Int64?
+        let searchSignatures: Int64?
 
         var total: Int64? {
-            guard let thumbnails, let convertedBooks, let pdfOCR else { return nil }
-            return thumbnails + superResolution + panels + translations + convertedBooks + pdfOCR
+            guard let thumbnails, let convertedBooks, let pdfOCR, let searchSignatures else { return nil }
+            return thumbnails + superResolution + panels + translations + convertedBooks + pdfOCR + searchSignatures
         }
     }
 
@@ -125,6 +127,7 @@ final class SettingsCacheState {
                 do { try CoverStore.clearDerivedCache() } catch { failed = true }
                 RemoteImportService.removeLeftovers()
                 do { try ConvertedBookStore.clearCache() } catch { failed = true }
+                do { try LibrarySearchSignatureStore.clearCache() } catch { failed = true }
                 return failed
             }.value
             clearFailed = clearFailed || failed
@@ -136,7 +139,8 @@ final class SettingsCacheState {
                 panels: ComicPanelDetector.diskUsage(),
                 translations: BookTranslationCache.usage(),
                 convertedBooks: try? SettingsCacheFiles.convertedBooks.size(),
-                pdfOCR: try? SettingsCacheFiles.pdfOCRSize()
+                pdfOCR: try? SettingsCacheFiles.pdfOCRSize(),
+                searchSignatures: try? SettingsCacheFiles.searchSignatures.size()
             )
         }.value
     }
@@ -144,6 +148,9 @@ final class SettingsCacheState {
 
 private struct SettingsCacheFiles: Sendable {
     static let convertedBooks = Self(directoryName: "ConvertedBooks", fileExtension: "epub")
+    static let searchSignatures = Self(
+        directoryName: LibrarySearchSignatureStore.directoryName, fileExtension: LibrarySearchSignatureStore.fileExtension
+    )
     static let currentOCR = Self(directoryName: "PDFOCR-v2", fileExtension: "txt")
     static let legacyOCR = Self(directoryName: "PDFOCR-v1", fileExtension: "txt")
     private let directoryName: String

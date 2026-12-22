@@ -29,6 +29,11 @@ struct FileIdentity: Equatable, Sendable {
         changedNanoseconds = attributes.st_ctimespec.tv_nsec
     }
 
+    var cacheKey: String {
+        [Int64(clamping: size), Int64(bitPattern: inode), Int64(device), Int64(modifiedSeconds), Int64(modifiedNanoseconds),
+         Int64(changedSeconds), Int64(changedNanoseconds)].map(String.init).joined(separator: ".")
+    }
+
     // rename(2) may update the change time.
     func matchesAfterRename(_ other: FileIdentity) -> Bool {
         size == other.size && inode == other.inode && device == other.device

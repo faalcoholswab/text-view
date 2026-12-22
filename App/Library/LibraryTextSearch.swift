@@ -16,7 +16,7 @@ struct LibraryTextSearchMatch: Identifiable, Sendable {
     let file: FileIdentity
     let target: LibraryTextSearchTarget
     let label: String
-    let snippet: String
+    let snippet: SearchExcerpt
 }
 
 @MainActor
@@ -70,16 +70,25 @@ enum LibraryTextSearch {
         guard let file = try FileIdentity(of: url), file.size == size else { throw PageReaderError.fileUnavailable }
         if let previous, previous.reusable(for: book, file: file, remaining: remaining) { return previous }
         let encoding = book.preferredEncodingID.flatMap(TextEncodingKind.init(rawValue:))
+        let known = LibrarySearchSignatureStore.load(for: book, file: file)
+        let scalars = LibrarySearchSignatureStore.covers(book) ? try signatureScalars(for: query, format: book.format) : []
+        if let known, !known.mayContain(scalars) {
+            return .init(book: book, file: file, limit: remaining, matches: [])
+        }
+        // Engines return without reading the book when nothing of the query is left after folding.
+        let recorder = known == nil && !scalars.isEmpty ? SignatureRecorder() : nil
         let hits: [ReaderSearchHit<LibraryTextSearchTarget>]
         switch book.format {
         case .plainText:
             let result = try await TextSearchEngine.search(
                 fileURL: url, query: query, encodingOverride: encoding, maxResults: remaining,
-                beforeChunk: checkpoint
+                recordsSignature: recorder != nil, beforeChunk: checkpoint
             )
+            recorder?.signature = result.signature
             hits = result.matches.enumerated().map { index, match in
                 ReaderSearchHit(id: index, location: .text(match.byteOffset),
-                                label: String(localized: "\(match.lineNumber)번째 줄"), snippet: match.snippet)
+                                label: String(localized: "\(match.lineNumber)번째 줄"),
+                                snippet: SearchExcerpt(match.snippet, match: match.matchRange))
             }
         case .html:
             if size <= UInt64(SharedInboxFormat.maximumWebBookmarkBytes),
@@ -98,30 +107,60 @@ enum LibraryTextSearch {
             hits = chapterHits(results, query: query, limit: remaining, label: { _ in "" })
         case .epub:
             let package = try EPUBParser.open(fileURL: url)
-            let results = try await EPUBSearchEngine.search(query, in: package, maxResults: remaining) { _ in
+            let results = try await EPUBSearchEngine.search(
+                query, in: package, maxResults: remaining, didReadChapter: recorder?.record
+            ) { _ in
                 try await checkpoint()
             }
+            if results.count < remaining { recorder?.finish() }
             hits = chapterHits(results, query: query, limit: remaining) { result in
                 package.chapters[result.chapterIndex].title ?? String(localized: "\(result.chapterIndex + 1)번째 장")
             }
         case .markdown, .mobi, .fb2, .docx:
             let source = try await convertedSource(url, size: size, format: book.format, encoding: encoding, checkpoint: checkpoint)
-            let results = try await EPUBSearchEngine.search(query, in: source, maxResults: remaining) { _ in
+            let results = try await EPUBSearchEngine.search(
+                query, in: source, maxResults: remaining, didReadChapter: recorder?.record
+            ) { _ in
                 try await checkpoint()
             }
+            if results.count < remaining { recorder?.finish() }
             hits = chapterHits(results, query: query, limit: remaining, label: \.chapterTitle)
         case .pdf:
-            hits = try await pdfHits(query, url: url, limit: remaining, checkpoint: checkpoint)
+            hits = try await pdfHits(query, url: url, limit: remaining, recorder: recorder, checkpoint: checkpoint)
         case .comicArchive:
             return .init(book: book, file: file, limit: remaining, matches: [])
         }
         try Task.checkCancellation()
         try authorize(book, using: authorization)
         guard try FileIdentity(of: url) == file else { throw PageReaderError.fileUnavailable }
+        if let signature = recorder?.signature {
+            LibrarySearchSignatureStore.save(signature, for: book, file: file, at: url)
+        }
         let matches = hits.map {
             LibraryTextSearchMatch(book: book, file: file, target: $0.location, label: $0.label, snippet: $0.snippet)
         }
         return .init(book: book, file: file, limit: remaining, matches: matches)
+    }
+
+    private final class SignatureRecorder {
+        var builder: SearchSignature.Builder? = SearchSignature.Builder()
+        var signature: SearchSignature?
+
+        func record(_ foldedChapter: String) {
+            builder?.append(utf16Of: foldedChapter)
+            builder?.endSection()
+        }
+
+        func finish() { signature = builder?.finish() }
+    }
+
+    private static func signatureScalars(for query: String, format: BookFormat) throws -> [UInt32] {
+        switch format {
+        case .plainText: return TextSearchEngine.signatureScalars(for: query)
+        case .pdf: return try PDFSearchMatcher(query: query).signatureScalars
+        case .epub, .markdown, .mobi, .fb2, .docx, .html, .comicArchive:
+            return SearchSignature.scalars(inUTF16Of: try EPUBSearchEngine.foldedQuery(query))
+        }
     }
 
     private static func convertedSource(
@@ -167,12 +206,14 @@ enum LibraryTextSearch {
                 expectedCount: result.chapterIndex == cappedChapter ? nil : counts[result.chapterIndex]
             )
             return ReaderSearchHit(id: result.id, location: .chapter(result.chapterIndex, target),
-                                   label: label(result), snippet: result.snippet)
+                                   label: label(result),
+                                   snippet: SearchExcerpt(result.snippet, match: result.matchRange))
         }
     }
 
     private static func pdfHits(
-        _ query: String, url: URL, limit: Int, checkpoint: @Sendable () async throws -> Void
+        _ query: String, url: URL, limit: Int, recorder: SignatureRecorder?,
+        checkpoint: @Sendable () async throws -> Void
     ) async throws -> [ReaderSearchHit<LibraryTextSearchTarget>] {
         let matcher = try PDFSearchMatcher(query: query)
         var pdf: PDFDocument?
@@ -187,27 +228,29 @@ enum LibraryTextSearch {
 
         let totalPages = try autoreleasepool { try open().pageCount }
         var hits: [ReaderSearchHit<LibraryTextSearchTarget>] = []
+        var builder = recorder?.builder
+        var isComplete = true
         for pageIndex in 0..<totalPages {
             try await checkpoint()
             if pageIndex > 0, pageIndex.isMultiple(of: 120) { pdf = nil }
             try autoreleasepool {
-                guard let text = try open().page(at: pageIndex)?.string else { return }
-                let matches = try matcher.matches(in: text, maxResults: limit - hits.count)
-                let source = text as NSString
+                guard let page = try open().page(at: pageIndex) else {
+                    isComplete = false
+                    return
+                }
+                guard let text = page.string else { return }
+                let matches = try matcher.matches(in: text, maxResults: limit - hits.count, recordingInto: &builder)
+                if matches.isTruncated { isComplete = false }
                 for range in matches.ranges {
-                    let start = max(0, range.location - 48)
-                    let end = min(source.length, NSMaxRange(range) + 68, start + 160)
-                    let bounds = source.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
-                    let context = source.substring(with: bounds).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                    let snippet = (bounds.location == 0 ? "" : "…") + context + (NSMaxRange(bounds) == source.length ? "" : "…")
                     hits.append(ReaderSearchHit(
                         id: hits.count, location: .pdf(PDFSearchLocation(pageIndex: pageIndex, range: range)),
-                        label: String(localized: "\(pageIndex + 1)쪽"), snippet: snippet
+                        label: String(localized: "\(pageIndex + 1)쪽"), snippet: SearchExcerpt(page: text, match: range)
                     ))
                 }
             }
-            if hits.count == limit { break }
+            if hits.count == limit { return hits }
         }
+        if isComplete { recorder?.signature = builder?.finish() }
         return hits
     }
 

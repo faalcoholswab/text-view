@@ -18,7 +18,6 @@ struct PDFSearchSheet: View {
     let pick: (PDFSearchLocation) -> Void
     var recordsHistory = true
     @ObservedObject private var history = ReaderSearchHistoryStore.shared
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -106,10 +105,7 @@ struct PDFSearchSheet: View {
                             Text(verbatim: hit.label)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text(verbatim: hit.snippet)
-                                .foregroundStyle(.primary)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                            SearchExcerptText(excerpt: hit.snippet)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
@@ -243,11 +239,10 @@ actor PDFTextSearch {
                     }
                 }
                 let matches = try matcher.matches(in: text, maxResults: Self.limit - hits.count)
-                let source = text as NSString
                 for range in matches.ranges {
                     hits.append(ReaderSearchHit(
                         id: hits.count, location: PDFSearchLocation(pageIndex: pageIndex, range: range),
-                        label: String(localized: "\(pageIndex + 1)쪽"), snippet: Self.snippet(in: source, around: range)
+                        label: String(localized: "\(pageIndex + 1)쪽"), snippet: SearchExcerpt(page: text, match: range)
                     ))
                 }
                 return matches.isTruncated
@@ -261,14 +256,5 @@ actor PDFTextSearch {
         if ReaderPowerPolicy.current.reduced { try await Task.sleep(for: .milliseconds(40)) }
         while ReaderPowerPolicy.current.critical { try await Task.sleep(for: .milliseconds(400)) }
         try Task.checkCancellation()
-    }
-
-    private static func snippet(in text: NSString, around match: NSRange) -> String {
-        let start = max(0, match.location - 48)
-        let after = min(text.length, NSMaxRange(match) + 68)
-        let end = min(start + 160, after)
-        let bounds = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
-        let context = text.substring(with: bounds).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return (bounds.location == 0 ? "" : "…") + context + (NSMaxRange(bounds) == text.length ? "" : "…")
     }
 }

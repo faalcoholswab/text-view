@@ -375,6 +375,19 @@ struct LibraryView: View {
                     Text(failure.message)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    if library.backupRestoreFailed {
+                        Text("백업으로 되돌리지 못했어요. 지금 저장소는 그대로 있어요. 여유 공간을 확인한 뒤 다시 시도해 주세요.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    if library.restoredLibraryStaysClosed {
+                        Text("백업으로 되돌렸지만 이 버전에서는 아직 서재를 열지 못했어요. 앱을 업데이트한 뒤 다시 열어 보세요. 되돌리기 전 저장소도 그대로 보관하고 있어요.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    if let backupDate = library.restorableBackupDate {
+                        LibraryBackupRestoreButton(library: library, backupDate: backupDate)
+                    }
                 }
                 .padding(ReadingSpacing.gutter)
             }

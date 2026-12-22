@@ -27,5 +27,4 @@ apple-test:
 		Packages/ReaderCore/Sources/ReaderCore/WatchSnapshotArbiter.swift WatchApp/*.swift
 	@set -e; device=$$(xcrun simctl list devices available -j | python3 -c \
 		'import json,sys; print(next(d["udid"] for runtime,ds in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")))'); \
-		xcodebuild test -project TextView.xcodeproj -scheme TextView -destination "platform=iOS Simulator,id=$$device" \
-			-only-testing:TextViewTests
+		xcodebuild test -project TextView.xcodeproj -scheme TextView -destination "platform=iOS Simulator,id=$$device"

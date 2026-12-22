@@ -56,7 +56,7 @@ final class LibraryStoreMigrationBackupTests: XCTestCase {
         try FileManager.default.createDirectory(at: wal, withIntermediateDirectories: false)
 
         XCTAssertThrowsError(
-            try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "5.0.0", lastOpenedVersion: nil)
+            try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "5.0.0", lastOpenedVersion: "4.0.0")
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
         XCTAssertThrowsError(
@@ -66,10 +66,32 @@ final class LibraryStoreMigrationBackupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: previous), Data("existing store".utf8))
         try FileManager.default.removeItem(at: wal)
         try Data("recovered WAL".utf8).write(to: wal)
-        try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "5.0.0", lastOpenedVersion: nil)
+        try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "5.0.0", lastOpenedVersion: "4.0.0")
         XCTAssertEqual(
             try Data(contentsOf: backup.appendingPathComponent(wal.lastPathComponent)), Data("recovered WAL".utf8)
         )
+    }
+
+    func testStoreThatNeverOpenedDoesNotReplaceTheLastGoodBackup() throws {
+        for lastOpened in [nil, "4.0.0"] {
+            let directory = try temporaryDirectory()
+            let store = directory.appendingPathComponent("TextViewLibrary.store")
+            let backups = directory.appendingPathComponent("LibraryMigrationBackups", isDirectory: true)
+            try Data("good".utf8).write(to: store)
+            try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "5.0.0", lastOpenedVersion: lastOpened)
+            try Data("broken by 5".utf8).write(to: store)
+            try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "10.0.0", lastOpenedVersion: lastOpened)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backups.path), ["5.0.0"])
+
+            XCTAssertNotNil(LibraryStoreRestore.backupDate(at: store, targetVersion: "10.0.0"))
+            try LibraryStoreRestore.prepare(at: store, targetVersion: "10.0.0")
+            XCTAssertTrue(try LibraryStoreRestore.resume(at: store) {})
+            XCTAssertEqual(try Data(contentsOf: store), Data("good".utf8))
+
+            try Data("opened by 10".utf8).write(to: store)
+            try LibraryStoreMigrationBackup.createIfNeeded(at: store, targetVersion: "11.0.0", lastOpenedVersion: "10.0.0")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backups.path), ["11.0.0"])
+        }
     }
 
     private func temporaryDirectory() throws -> URL {

@@ -5,16 +5,45 @@ public enum LibraryStoreMigrationBackup {
         case invalidItem(URL)
     }
 
-    public static func createIfNeeded(at store: URL, targetVersion: String, lastOpenedVersion: String?) throws {
-        guard targetVersion != lastOpenedVersion else { return }
-        try createBackup(at: store, targetVersion: targetVersion)
+    static let sidecarSuffixes = ["-wal", "-shm"]
+
+    private static func root(for store: URL) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("LibraryMigrationBackups", isDirectory: true)
     }
 
-    private static func createBackup(at store: URL, targetVersion: String) throws {
+    public static func createIfNeeded(at store: URL, targetVersion: String, lastOpenedVersion: String?) throws {
+        guard targetVersion != lastOpenedVersion else { return }
+        try createBackup(at: store, targetVersion: targetVersion, lastOpenedVersion: lastOpenedVersion)
+    }
+
+    /// The copy to go back to: the one for `targetVersion`, or an earlier one that was kept in its place.
+    static func usableBackup(for store: URL, targetVersion: String) throws -> URL? {
+        let root = root(for: store)
+        guard try itemType(root) == .typeDirectory else { return nil }
+        let versions = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { isVersion($0) && !isNewer($0, than: targetVersion) }
+            .sorted { isNewer($0, than: $1) }
+        return try versions.map { root.appendingPathComponent($0, isDirectory: true) }.first { try isComplete($0, for: store) }
+    }
+
+    private static func isVersion(_ name: String) -> Bool {
+        name.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
+    }
+
+    private static func isNewer(_ lhs: String, than rhs: String) -> Bool {
+        lhs.compare(rhs, options: .numeric) == .orderedDescending
+    }
+
+    private static func isComplete(_ backup: URL, for store: URL) throws -> Bool {
+        try itemType(backup) == .typeDirectory
+            && itemType(backup.appendingPathComponent(store.lastPathComponent)) == .typeRegular
+    }
+
+    private static func createBackup(at store: URL, targetVersion: String, lastOpenedVersion: String?) throws {
         guard let storeType = try itemType(store) else { return }
         guard storeType == .typeRegular else { throw BackupError.invalidItem(store) }
 
-        let root = store.deletingLastPathComponent().appendingPathComponent("LibraryMigrationBackups", isDirectory: true)
+        let root = root(for: store)
         let files = FileManager.default
         if let rootType = try itemType(root) {
             guard rootType == .typeDirectory else { throw BackupError.invalidItem(root) }
@@ -29,7 +58,7 @@ public enum LibraryStoreMigrationBackup {
             guard name != targetVersion, try itemType(entry) == .typeDirectory else { continue }
             if UUID(uuidString: name) != nil {
                 try files.removeItem(at: entry)
-            } else if name.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil {
+            } else if isVersion(name) {
                 olderBackups.append(entry)
             }
         }
@@ -39,6 +68,12 @@ public enum LibraryStoreMigrationBackup {
                 throw BackupError.invalidItem(backup)
             }
         } else {
+            // The store has not opened since such a backup was made, so it may be damaged and must not replace it.
+            let holdsLastGoodStore = try olderBackups.contains { older in
+                try lastOpenedVersion.map { isNewer(older.lastPathComponent, than: $0) } ?? true
+                    && isComplete(older, for: store)
+            }
+            guard !holdsLastGoodStore else { return }
             try publishBackup(at: backup, from: store)
         }
         for old in olderBackups { try files.removeItem(at: old) }
@@ -56,7 +91,7 @@ public enum LibraryStoreMigrationBackup {
             try directory.setResourceValues(values)
             #endif
             try copy(store, into: staging)
-            for suffix in ["-wal", "-shm"] {
+            for suffix in sidecarSuffixes {
                 let sidecar = store.deletingLastPathComponent().appendingPathComponent(store.lastPathComponent + suffix)
                 guard let type = try itemType(sidecar) else { continue }
                 guard type == .typeRegular else { throw BackupError.invalidItem(sidecar) }
@@ -69,7 +104,7 @@ public enum LibraryStoreMigrationBackup {
         }
     }
 
-    private static func itemType(_ url: URL) throws -> FileAttributeType? {
+    static func itemType(_ url: URL) throws -> FileAttributeType? {
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             guard let type = attributes[.type] as? FileAttributeType else { throw BackupError.invalidItem(url) }
@@ -80,7 +115,7 @@ public enum LibraryStoreMigrationBackup {
         }
     }
 
-    private static func copy(_ source: URL, into directory: URL) throws {
+    static func copy(_ source: URL, into directory: URL) throws {
         let destination = directory.appendingPathComponent(source.lastPathComponent)
         let files = FileManager.default
         try files.copyItem(at: source, to: destination)

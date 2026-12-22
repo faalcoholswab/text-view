@@ -15,7 +15,18 @@ public struct PDFSearchMatcher: Sendable {
         pattern = try FoldedPattern(folded: folded)
     }
 
+    /// The form of the query to look up in a signature recorded from page text.
+    public var signatureScalars: [UInt32] { pattern.scalars }
+
     public func matches(in page: String, maxResults: Int = TextSearchEngine.defaultMaxResults) throws -> Result {
+        var signature: SearchSignature.Builder?
+        return try matches(in: page, maxResults: maxResults, recordingInto: &signature)
+    }
+
+    /// The recorded page is complete only if the result is not truncated.
+    public func matches(
+        in page: String, maxResults: Int, recordingInto signature: inout SearchSignature.Builder?
+    ) throws -> Result {
         try Task.checkCancellation()
         guard pattern.count > 0 else { return Result(ranges: [], isTruncated: false) }
 
@@ -30,7 +41,7 @@ public struct PDFSearchMatcher: Sendable {
         var unitStart = 0
         var offset = 0
 
-        func closeUnit() throws -> Bool {
+        func closeUnit(_ signature: inout SearchSignature.Builder?) throws -> Bool {
             defer {
                 unit.removeAll(keepingCapacity: true)
                 unitScalarCount = 0
@@ -39,6 +50,7 @@ public struct PDFSearchMatcher: Sendable {
             if unitScalarCount == 1, let scalar = unitScalar, scalar.isASCII {
                 let value = scalar.value
                 let folded = (0x41...0x5A).contains(value) ? value + 0x20 : value
+                signature?.append(folded)
                 guard let start = scan.append(folded, sourceStart: unitStart, canEndMatch: true) else { return false }
                 if ranges.count == limit { return true }
                 ranges.append(NSRange(location: start, length: offset - start))
@@ -48,6 +60,7 @@ public struct PDFSearchMatcher: Sendable {
                 : PDFNormalizationProfile.fold(unit).unicodeScalars.map(\.value)
             for (index, value) in folded.enumerated() {
                 if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+                signature?.append(value)
                 if let start = scan.append(value, sourceStart: index == 0 ? unitStart : nil,
                                            canEndMatch: index == folded.count - 1) {
                     if ranges.count == limit { return true }
@@ -61,7 +74,7 @@ public struct PDFSearchMatcher: Sendable {
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
             let widthFolded = PDFNormalizationProfile.foldWidth(of: scalar)
             if boundary.startsUnit(widthFolded) {
-                if try closeUnit() { return Result(ranges: ranges, isTruncated: true) }
+                if try closeUnit(&signature) { return Result(ranges: ranges, isTruncated: true) }
                 unitStart = offset
             }
             unit.unicodeScalars.append(widthFolded)
@@ -69,7 +82,8 @@ public struct PDFSearchMatcher: Sendable {
             unitScalarCount += 1
             offset += scalar.value > 0xFFFF ? 2 : 1
         }
-        let truncated = try closeUnit()
+        let truncated = try closeUnit(&signature)
+        signature?.endSection()
         return Result(ranges: ranges, isTruncated: truncated)
     }
 }

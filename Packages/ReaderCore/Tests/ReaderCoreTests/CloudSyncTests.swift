@@ -53,6 +53,37 @@ final class CloudSyncTests: XCTestCase {
         CloudSyncApplyOutcome(appliedEnvelope: envelope, localDigest: digest, unresolved: unresolved)
     }
 
+    func testResetForAnOlderLibraryStillWithdrawsVaultBooks() throws {
+        let book = Book(title: "Hidden", format: .plainText, relativePath: "a.txt", fileSizeBytes: 4,
+                        contentSHA256: String(repeating: "a", count: 64))
+        let key = CloudSyncBookKey.make(contentSHA256: book.contentSHA256, bookID: book.id)
+        let meta = try CloudSyncEnvelope.make(
+            .bookMeta, key: key, payload: CloudBookMetaPayload(book: book, bookKey: key),
+            updatedAt: base, deviceID: "A", bookKey: key
+        )
+        let shared = try folder("Shared", id: UUID(), at: 0, device: "A")
+        var journal = CloudSyncJournal()
+        journal.receive(meta)
+        journal.receive(shared)
+        journal.engineState = Data([1])
+        _ = journal.captureLocalChanges(
+            [], scope: .partial(bookKeys: [], recordIDs: []), availableBookKeys: [], hiddenBookKeys: [key],
+            deviceID: "A", now: base
+        )
+        XCTAssertNotNil(journal.pendingDeletes[meta.recordID])
+        let removals = journal.pendingAssetRemovals
+        XCTAssertFalse(removals.isEmpty)
+
+        journal.resetKeepingWithdrawals()
+        XCTAssertNil(journal.engineState)
+        XCTAssertTrue(journal.mirror.isEmpty)
+        XCTAssertNotNil(journal.pendingDeletes[meta.recordID])
+        XCTAssertEqual(journal.pendingAssetRemovals, removals)
+        XCTAssertEqual(journal.receive(meta), .revoked)
+        journal.receive(shared)
+        XCTAssertNotNil(journal.mirror[shared.recordID])
+    }
+
     func testProgressConvergesInEveryArrivalOrder() throws {
         let saves = [try progress(0.9, at: 0, device: "A"), try progress(0.6, at: 4, device: "B"), try progress(0.3, at: 8, device: "C")]
         let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]

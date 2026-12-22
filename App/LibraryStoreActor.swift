@@ -337,7 +337,7 @@ actor LibraryStoreActor {
                     )
                     defer { verified.discard() }
                     try Task.checkCancellation()
-                    try commitSnapshot(verified, indexing: journal.book, replacing: existing, journal: journal)
+                    try commitSnapshot(verified, indexing: journal.book, replacing: existing)
                 } else {
                     let verified = try await Self.verifyReplay(journal, at: candidate, staging: staging)
                     cleanup.keepStagedCopy(transaction)
@@ -567,7 +567,7 @@ actor LibraryStoreActor {
         }
         var indexed = current
         indexed.fileSizeBytes = verified.content.identity.size
-        try commitSnapshot(verified, indexing: indexed, replacing: existing, journal: nil)
+        try commitSnapshot(verified, indexing: indexed, replacing: existing)
         for journal in journals { journal.discard() }
     }
 
@@ -589,11 +589,18 @@ actor LibraryStoreActor {
     private enum VerifiedAccess { case read, delete, replace }
 
     private func commitSnapshot(
-        _ verified: RecoveryContentCheck.VerifiedFile, indexing book: Book, replacing existing: BookRecord?,
-        journal: ImportJournal?
+        _ verified: RecoveryContentCheck.VerifiedFile, indexing book: Book, replacing existing: BookRecord?
+    ) throws {
+        try Self.replaceOriginal(with: verified, bookID: book.id) { _ = try indexImport(book, replacing: existing) }
+        if book.format == .epub { CoverStore.replace(for: book.id, jpeg: verified.content.coverJPEG) }
+    }
+
+    // The original path must keep a complete book even if recording it fails.
+    static func replaceOriginal(
+        with verified: RecoveryContentCheck.VerifiedFile, bookID: UUID, record: () throws -> Void
     ) throws {
         let destination = verified.original
-        let conflict = FileImportError.recoveryConflict(book.id)
+        let conflict = FileImportError.recoveryConflict(bookID)
         let staging = try LibraryPaths.privateStaging(create: false)
         guard verified.content.file.deletingLastPathComponent().standardizedFileURL == staging.standardizedFileURL else {
             throw conflict
@@ -622,20 +629,12 @@ actor LibraryStoreActor {
                     }
                     throw conflict
                 }
-                do {
-                    _ = try indexImport(book, replacing: existing)
-                } catch {
-                    if journal == nil {
-                        _ = try? FileManager.default.moveItem(at: original, to: staged)
-                    }
-                    throw error
-                }
+                try record()
             }
         }
         if let outcome { try outcome.get() }
         else if let coordinationError { throw coordinationError }
         else { throw conflict }
-        if book.format == .epub { CoverStore.replace(for: book.id, jpeg: verified.content.coverJPEG) }
     }
 
     private func withVerifiedIdentity<T>(
@@ -940,7 +939,9 @@ actor LibraryStoreActor {
         var annotations: [(record: AnnotationRecord, annotation: BookAnnotation)] = []
     }
 
-    private func remapPlan(for book: BookRecord, remap: ([UInt64]) throws -> [UInt64]) throws -> TextRemapPlan {
+    private func remapPlan(
+        for book: BookRecord, keepingDates: Bool = false, remap: ([UInt64]) throws -> [UInt64]
+    ) throws -> TextRemapPlan {
         let progress = book.progress?.byteOffset
         let bookmarks = book.bookmarks
         let annotations: [(AnnotationRecord, BookAnnotation, UInt64, UInt64)] = book.annotations.compactMap { record in
@@ -966,13 +967,15 @@ actor LibraryStoreActor {
             let end = max(start, next())
             var moved = annotation
             moved.anchor = .textByteRange(start: start, end: end)
-            moved.updatedAt = Date()
+            if !keepingDates { moved.updatedAt = Date() }
             plan.annotations.append((record, moved))
         }
         return plan
     }
 
-    private func apply(_ plan: TextRemapPlan, journal: TextConversionJournal, to book: BookRecord) throws {
+    private func apply(
+        _ plan: TextRemapPlan, journal: TextConversionJournal, to book: BookRecord, keepingDates: Bool = false
+    ) throws {
         let size = journal.toByteCount
         book.fileSizeBytes = Int64(clamping: size)
         book.preferredEncodingID = journal.toEncodingID
@@ -981,7 +984,7 @@ actor LibraryStoreActor {
         if let progress = plan.progress {
             let offset = min(progress, size)
             let now = Date()
-            let updatedAt = book.progressUpdatedAt.map { max(now, $0.addingTimeInterval(0.001)) } ?? now
+            let updatedAt = book.progressUpdatedAt.map { keepingDates ? $0 : max(now, $0.addingTimeInterval(0.001)) } ?? now
             setProgress(ReadingProgress(
                 bookID: book.bookID, byteOffset: offset, fraction: size > 0 ? Double(offset) / Double(size) : 0,
                 updatedAt: updatedAt
@@ -1536,6 +1539,86 @@ actor LibraryStoreActor {
 }
 
 extension LibraryStoreActor {
+    // Books moved in or out of the vault after the backup keep their files, so the files decide.
+    func reconcileRestoredStore() throws {
+        do {
+            try repairMismatchedVaultFlags()
+            let fenced = reconcileDeletionCleanup().fenced
+            let secret = try LibraryPaths.secretDirectory(create: true)
+            let vaultFiles = try FileManager.default.contentsOfDirectory(at: secret, includingPropertiesForKeys: nil)
+            for record in try modelContext.fetch(FetchDescriptor<BookRecord>()) where record.storageMode == .copied {
+                let book = record.snapshot
+                let moved = Self.vaultDestination(for: book, intoVault: !book.isSecretVault)
+                guard let expected = try? BookFileAccess.managedURL(for: book),
+                      let alternate = try? BookFileAccess.managedURL(for: moved) else { continue }
+                guard try !LibraryPaths.itemExists(expected), try LibraryPaths.regularSize(alternate) != nil else { continue }
+                record.relativePath = moved.relativePath
+                record.isSecretVault = moved.isSecretVault
+            }
+            for file in vaultFiles {
+                let name = file.lastPathComponent
+                guard let format = BookFormat(importableExtension: file.pathExtension),
+                      let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                      name == "\(id.uuidString).\(file.pathExtension)", !fenced.contains(id), try lookup(id) == nil,
+                      let size = try LibraryPaths.regularSize(file), size > 0,
+                      let digest = try FileDigest.sha256(at: file, byteCount: size, allowCancellation: false) else { continue }
+                modelContext.insert(BookRecord(Book(
+                    id: id, title: name, format: format, relativePath: "Library/.secret/" + name,
+                    fileSizeBytes: size, contentSHA256: Self.hexadecimal(digest), isSecretVault: true
+                )))
+            }
+            if modelContext.hasChanges { try save() }
+            for record in try modelContext.fetch(FetchDescriptor<BookRecord>()) where record.storageMode == .copied {
+                try matchRestoredRecordToFile(record)
+            }
+        } catch {
+            modelContext.rollback()
+            throw LibraryOpeningError(failure: .vaultRepair, underlying: error)
+        }
+    }
+
+    // A file replaced after the backup no longer has the size, encoding or offsets the old record describes.
+    // Dates stay as they were so that newer iCloud positions and notes still win over the restored ones.
+    private func matchRestoredRecordToFile(_ record: BookRecord) throws {
+        guard let file = try? BookFileAccess.managedURL(for: record.snapshot),
+              let size = try LibraryPaths.regularSize(file), size > 0 else { return }
+        let backups = record.format == .plainText ? try? TextConversionPaths.store(create: false) : nil
+        let key = record.bookID.uuidString
+        if let backups, backups.hasJournal(bookID: key) { return }
+        let conversion = backups.flatMap { $0.hasBackup(bookID: key) ? try? $0.info(bookID: key) : nil }
+        guard size != UInt64(clamping: record.fileSizeBytes) || conversion != nil,
+              let digest = try FileDigest.sha256(at: file, byteCount: size, allowCancellation: false) else { return }
+        let sha256 = Self.hexadecimal(digest)
+        guard record.contentSHA256?.lowercased() != sha256 else { return }
+        if let backups, let conversion, conversion.utf8SHA256 == sha256,
+           UInt64(clamping: record.fileSizeBytes) == conversion.sourceByteCount,
+           record.contentSHA256.map({ $0.lowercased() == conversion.sourceSHA256 }) ?? true,
+           let remapper = try? backups.verifiedRemapper(bookID: key),
+           let plan = try? remapPlan(for: record, keepingDates: true, remap: { try remapper.utf8Offsets(forSourceOffsets: $0) }) {
+            try apply(plan, journal: TextConversionJournal(
+                kind: .convert, bookID: key, transactionID: UUID(), fromByteCount: conversion.sourceByteCount,
+                fromSHA256: conversion.sourceSHA256, toByteCount: size, toSHA256: sha256,
+                toEncodingID: TextEncodingKind.utf8.rawValue
+            ), to: record, keepingDates: true)
+            return
+        }
+        let progress = record.progress
+        record.fileSizeBytes = Int64(clamping: size)
+        record.contentSHA256 = sha256
+        if record.format == .plainText {
+            record.preferredEncodingID = nil
+            if let progress {
+                setProgress(ReadingProgress(
+                    bookID: record.bookID, byteOffset: min(UInt64(progress.fraction * Double(size)), size),
+                    fraction: progress.fraction, updatedAt: progress.updatedAt
+                ), on: record)
+            }
+        }
+        try save()
+    }
+
+    private static func hexadecimal(_ digest: Data) -> String { digest.map { String(format: "%02x", $0) }.joined() }
+
     // V2 stores could set the vault flag without moving the file.
     func repairMismatchedVaultFlags() throws {
         let records = try modelContext.fetch(FetchDescriptor<BookRecord>(

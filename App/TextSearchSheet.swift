@@ -8,7 +8,29 @@ struct ReaderSearchHit<Location: Sendable>: Identifiable, Sendable {
     let id: Int
     let location: Location
     let label: String
-    let snippet: String
+    let snippet: SearchExcerpt
+}
+
+@MainActor
+struct SearchExcerptText: View {
+    let excerpt: SearchExcerpt
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Text(styled)
+            .foregroundStyle(ReadingColor.text)
+            .multilineTextAlignment(.leading)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var styled: AttributedString {
+        var match = AttributedString(excerpt.match)
+        match.font = ReadingTypography.body.bold()
+        match.foregroundColor = ReadingColor.accent
+        match.backgroundColor = ReadingColor.accent.opacity(0.16)
+        return AttributedString(excerpt.before) + match + AttributedString(excerpt.after)
+    }
 }
 
 struct ReaderSearchResults<Location: Sendable>: Sendable {
@@ -101,7 +123,6 @@ struct ReaderSearchSheet<Location: Sendable>: View {
     let search: ReaderSearchController<Location>.Search
     let pick: (Location) -> Void
     @ObservedObject private var history = ReaderSearchHistoryStore.shared
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -212,11 +233,7 @@ struct ReaderSearchSheet<Location: Sendable>: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(hit.snippet)
-                                .foregroundStyle(.primary)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
-                                .fixedSize(horizontal: false, vertical: true)
+                            SearchExcerptText(excerpt: hit.snippet)
                         }
                         .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
                         .contentShape(Rectangle())
@@ -275,7 +292,8 @@ struct TextSearchSheet: View {
         ) { query in
             let results = try await TextSearchEngine.search(fileURL: url, query: query, encodingOverride: encoding)
             return ReaderSearchResults(hits: results.matches.enumerated().map { index, match in
-                ReaderSearchHit(id: index, location: match.byteOffset, label: String(localized: "\(match.lineNumber)번째 줄"), snippet: match.snippet)
+                ReaderSearchHit(id: index, location: match.byteOffset, label: String(localized: "\(match.lineNumber)번째 줄"),
+                                snippet: SearchExcerpt(match.snippet, match: match.matchRange))
             }, isTruncated: results.isTruncated)
         } pick: { pick($0) }
     }
