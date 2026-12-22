@@ -30,8 +30,6 @@ packages:
     path: Packages/DesignSystem
   ReaderAIKit:
     path: Packages/ReaderAIKit
-  MonetizationKit:
-    path: Packages/MonetizationKit
   SwiftArchive:
     url: https://github.com/matteo-pacini/libarchive-for-swift.git
     exactVersion: "1.0.0"
@@ -208,7 +206,6 @@ targets:
       - package: TransferKit
       - package: DesignSystem
       - package: ReaderAIKit
-      - package: MonetizationKit
       - package: SwiftArchive
         product: libarchive
       - package: AMSMB2
@@ -286,10 +283,3 @@ schemes:
     test:
       targets:
         - TextViewTests
-    run:
-      # Local StoreKit testing in Xcode only; the file is outside every target's sources, so it is never bundled.
-      storeKitConfiguration: Configuration/TextView.storekit
-      # DEBUG-only switch read by ProRuntimeProbe (off by default): tick it in the scheme to enforce StoreKit
-      # against the local configuration instead of the sideload default.
-      commandLineArguments:
-        "-TextViewStoreKitTesting": false

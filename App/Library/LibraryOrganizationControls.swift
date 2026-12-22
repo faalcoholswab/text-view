@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 
@@ -148,7 +147,6 @@ extension LibraryView {
 
     func organizationPresentation<Content: View>(_ content: Content) -> some View {
         content
-            .proUpgradeSheet($upgradeFeature)
             .navigationDestination(isPresented: $showsPrivacyLockSettings) {
                 PrivacyLockSettingsView()
             }
@@ -310,8 +308,8 @@ extension LibraryView {
                     Label(String(localized: "정렬 · \(sort.wrappedValue.displayTitle)"), systemImage: "arrow.up.arrow.down")
                 }
                 .disabled(organization.smart == .recent || collection != nil)
-                Toggle(isOn: pro.toggle($groupsSeries, .autoSeries)) {
-                    ProMenuLabel("시리즈로 묶기", locked: !groupsSeries && pro.isLocked(.autoSeries))
+                Toggle(isOn: $groupsSeries) {
+                    Text("시리즈로 묶기")
                 }
             }
             Section {
@@ -555,26 +553,14 @@ extension LibraryView {
         }
     }
 
-    private func creation(_ kind: OrganizationItemKind) -> GateDecision {
-        let count: Int
-        switch kind {
-        case .folder: count = library.folders.count
-        case .collection: count = library.collections.count
-        case .tag: count = library.tags.count
-        }
-        return ProPolicy.creationDecision(kind, existingCount: count, isPro: pro.allows(.unlimitedOrganization))
-    }
-
     @ViewBuilder
     private var organizationManagementItems: some View {
         Button {
-            pro.run(creation(.folder)) {
-                organization.editor = OrganizationEditorItem(
-                    item: .folder(BookFolder(name: "", parentID: folder?.id)), isNew: true
-                )
-            }
+            organization.editor = OrganizationEditorItem(
+                item: .folder(BookFolder(name: "", parentID: folder?.id)), isNew: true
+            )
         } label: {
-            ProMenuLabel("새 폴더", locked: !creation(.folder).isAllowed)
+            Text("새 폴더")
         }
         .disabled(folder.map { folderTree.breadcrumb(for: $0.id).count >= LibraryOrganizer.FolderTree.maxDepth } ?? false)
         if let folder {
@@ -593,11 +579,9 @@ extension LibraryView {
         }
         Menu("태그 관리") {
             Button {
-                pro.run(creation(.tag)) {
-                    organization.editor = OrganizationEditorItem(item: .tag(BookTag(name: "")), isNew: true)
-                }
+                organization.editor = OrganizationEditorItem(item: .tag(BookTag(name: "")), isNew: true)
             } label: {
-                ProMenuLabel("새 태그", locked: !creation(.tag).isAllowed)
+                Text("새 태그")
             }
             ForEach(library.tags) { tag in
                 Menu(tag.name) { itemActions(.tag(tag)) }
@@ -605,30 +589,26 @@ extension LibraryView {
         }
         Menu("모음집 관리") {
             Button {
-                pro.run(creation(.collection)) {
-                    organization.editor = OrganizationEditorItem(item: .collection(BookCollection(name: "")), isNew: true)
-                }
+                organization.editor = OrganizationEditorItem(item: .collection(BookCollection(name: "")), isNew: true)
             } label: {
-                ProMenuLabel("새 모음집", locked: !creation(.collection).isAllowed)
+                Text("새 모음집")
             }
             ForEach(library.collections) { collection in
                 Menu(collection.name) { itemActions(.collection(collection)) }
             }
         }
         Button {
-            pro.run(.autoSeries) {
-                let currentScope = scope
-                runOrganizationWrite {
-                    let count = try await library.fillMissingSeries(scope: currentScope)
-                    if currentScope == .library || library.isVaultUnlocked {
-                        organization.message = count == 0
-                            ? String(localized: "새로 정리할 시리즈 정보가 없어요.")
-                            : String(localized: "\(count)권의 제목에서 시리즈 정보를 채웠어요.")
-                    }
+            let currentScope = scope
+            runOrganizationWrite {
+                let count = try await library.fillMissingSeries(scope: currentScope)
+                if currentScope == .library || library.isVaultUnlocked {
+                    organization.message = count == 0
+                        ? String(localized: "새로 정리할 시리즈 정보가 없어요.")
+                        : String(localized: "\(count)권의 제목에서 시리즈 정보를 채웠어요.")
                 }
             }
         } label: {
-            ProMenuLabel("시리즈 정보 정리", locked: pro.isLocked(.autoSeries))
+            Text("시리즈 정보 정리")
         }
     }
 
@@ -691,15 +671,13 @@ extension LibraryView {
             }
         } else {
             Button {
-                pro.run(.secretVault) {
-                    if scopedCatalog.contains(where: { ids.contains($0.id) && $0.book.storageMode == .linked }) {
-                        organization.message = LibraryOrganizationError.linkedCannotEnterVault.localizedDescription
-                    } else {
-                        requestVaultAccess(moving: ids)
-                    }
+                if scopedCatalog.contains(where: { ids.contains($0.id) && $0.book.storageMode == .linked }) {
+                    organization.message = LibraryOrganizationError.linkedCannotEnterVault.localizedDescription
+                } else {
+                    requestVaultAccess(moving: ids)
                 }
             } label: {
-                ProMenuLabel("비밀 서재로 옮기기", systemImage: "lock", locked: pro.isLocked(.secretVault))
+                Label("비밀 서재로 옮기기", systemImage: "lock")
             }
         }
     }

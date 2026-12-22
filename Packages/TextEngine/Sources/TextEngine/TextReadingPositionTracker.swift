@@ -32,10 +32,4 @@ public struct TextReadingPositionTracker: Sendable, Equatable {
         if finishesBook { return fileSize }
         return lands || userMoved || saved != fileSize ? offset : nil
     }
-
-    public func confirmedCursor(shownStart: UInt64?, in window: ClosedRange<UInt64>) -> UInt64? {
-        guard awaitingLanding == nil, let cursor, window.contains(cursor) else { return nil }
-        if let shownStart, shownStart > cursor { return nil }
-        return cursor
-    }
 }

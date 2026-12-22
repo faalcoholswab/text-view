@@ -1,6 +1,5 @@
 import CoreText
 import DesignSystem
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -17,10 +16,6 @@ struct FontPickerView: View {
     @State private var showsRemoval = false
     @State private var errorMessage: String?
     @State private var showsError = false
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private static let fontTypes = UserFontFormat.allCases.compactMap {
         UTType(filenameExtension: $0.rawValue, conformingTo: .font)
@@ -37,9 +32,9 @@ struct FontPickerView: View {
                             .frame(minHeight: ReadingSpacing.minTouchTarget)
                     }
                     Button {
-                        pro.run(.customFonts) { showsImporter = true }
+                        showsImporter = true
                     } label: {
-                        ProLockedLabel("파일에서 글꼴 가져오기", systemImage: "square.and.arrow.down", locked: pro.isLocked(.customFonts))
+                        Label("파일에서 글꼴 가져오기", systemImage: "square.and.arrow.down")
                             .frame(minHeight: ReadingSpacing.minTouchTarget)
                     }
                     .disabled(fonts.isChanging)
@@ -69,7 +64,6 @@ struct FontPickerView: View {
             }
         }
         .task { await fonts.registerSavedFonts(clearingIn: store) }
-        .proUpgradeSheet($upgrade)
         .fileImporter(isPresented: $showsImporter, allowedContentTypes: Self.fontTypes) { result in
             switch result {
             case .success(let url):

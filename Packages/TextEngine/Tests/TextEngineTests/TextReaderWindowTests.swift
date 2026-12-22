@@ -155,7 +155,7 @@ final class TextReaderWindowTests: XCTestCase {
         XCTAssertEqual(tracker.position(reportedAt: 900, displayID: 2, userMoved: false, finishesBook: true, saved: 640, fileSize: 1000), 1000)
     }
 
-    func testRSVPExitCursorIsSavedApartFromThePageStart() async throws {
+    func testPinnedCursorIsSavedApartFromThePageStart() async throws {
         let text = sample()
         let url = try file(text)
         let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: .utf8, chunkSize: 1024)
@@ -185,20 +185,15 @@ final class TextReaderWindowTests: XCTestCase {
         XCTAssertNil(tracker.cursor, "a turn back by the reader moves the position")
     }
 
-    func testRSVPExitOnTheFinalPageIsNotTheEndOfTheBook() {
+    func testPinnedCursorOnTheFinalPageIsNotTheEndOfTheBook() {
         var tracker = TextReadingPositionTracker()
         tracker.publish(displayID: 1, awaitsLanding: false)
         tracker.pin(950)
         tracker.request(opensAt: 950)
         tracker.publish(displayID: 2, awaitsLanding: true)
-        XCTAssertNil(tracker.confirmedCursor(shownStart: 900, in: 0...1000), "not before the landing")
         XCTAssertEqual(tracker.position(reportedAt: 900, displayID: 2, userMoved: false, finishesBook: true, saved: 950, fileSize: 1000), 950)
         XCTAssertEqual(tracker.position(reportedAt: 880, displayID: 2, userMoved: false, finishesBook: true, saved: 950, fileSize: 1000), 950)
-        XCTAssertEqual(tracker.confirmedCursor(shownStart: 880, in: 0...1000), 950)
-        XCTAssertNil(tracker.confirmedCursor(shownStart: 960, in: 0...1000))
-        XCTAssertNil(tracker.confirmedCursor(shownStart: 880, in: 1001...2000))
         XCTAssertEqual(tracker.position(reportedAt: 880, displayID: 2, userMoved: true, finishesBook: true, saved: 950, fileSize: 1000), 1000)
-        XCTAssertNil(tracker.confirmedCursor(shownStart: 880, in: 0...1000))
 
         tracker.pin(1000)
         XCTAssertEqual(tracker.position(reportedAt: 900, displayID: 2, userMoved: false, finishesBook: true, saved: 1000, fileSize: 1000), 1000)

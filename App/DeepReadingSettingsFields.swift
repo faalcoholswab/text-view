@@ -1,6 +1,5 @@
 import AVFoundation
 import DesignSystem
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -135,37 +134,21 @@ struct ReaderSpeechVoiceSection: View {
 @MainActor
 struct ReaderSpeechPlaybackSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
     @State private var showsPronunciation = false
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
-
-    private var effectivePitch: Double {
-        pro.isLocked(.advancedTTS) ? 1 : store.value.speech.pitchMultiplier
-    }
-
-    private var pitchBinding: Binding<Double> {
-        Binding(
-            get: { effectivePitch },
-            set: { pitch in pro.run(.advancedTTS) { store.value.speech.pitchMultiplier = pitch } }
-        )
-    }
 
     var body: some View {
         Section {
             Stepper(
-                value: pitchBinding,
+                value: $store.value.speech.pitchMultiplier,
                 in: ViewerSettings.Speech.pitchMultiplierRange,
                 step: 0.1
             ) {
-                let pitch = effectivePitch.formatted(.number.precision(.fractionLength(1...2)))
-                ProLockedLabel("음성 높이 \(pitch)배", locked: pro.isLocked(.advancedTTS))
+                let pitch = store.value.speech.pitchMultiplier.formatted(.number.precision(.fractionLength(1...2)))
+                Text("음성 높이 \(pitch)배")
                     .monospacedDigit()
             }
-            .proUpgradeSheet($upgrade)
-            if effectivePitch != 1 {
-                Button("기본 높이로 되돌리기") { pitchBinding.wrappedValue = 1 }
+            if store.value.speech.pitchMultiplier != 1 {
+                Button("기본 높이로 되돌리기") { store.value.speech.pitchMultiplier = 1 }
             }
             Toggle("낭독 중 손으로 페이지 넘기기", isOn: $store.value.speech.allowManualPageTurn)
         } header: {

@@ -1,7 +1,6 @@
 import Combine
 import DesignSystem
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderCore
 import SwiftData
@@ -43,7 +42,6 @@ struct RootTabView: View {
     @State private var foregroundInventoryRunning = false
     @State private var showsOnboarding = false
     @State private var onboardingFilesIntent: OnboardingFilesIntent?
-    @State private var importUpgrade: ImportUpgrade?
     private let ecosystemPublisher = EcosystemSnapshotPublisher.shared
     private let readerLaunch = ReaderLaunchCoordinator.shared
     private let launchRestore = ReaderLaunchRestore()
@@ -53,12 +51,6 @@ struct RootTabView: View {
     @State private var confirmsDiscardPausedShares = false
 
     private enum OnboardingFilesIntent { case dismissingGuide, ready }
-
-    private struct ImportUpgrade {
-        let feature: ProFeature
-        let readerID: UUID?
-        var isVisible = false
-    }
 
     private struct ShortcutTTS: Equatable {
         let id: UUID
@@ -164,7 +156,7 @@ struct RootTabView: View {
 
     var body: some View {
         let tabs = withLaunchRestore(withSpotlightOpening(tabContent))
-        return withOnboarding(withPresentations(withWatchObservers(withShortcutObservers(withEcosystemObservers(withLifecycleObservers(tabs))))))
+        return withOnboarding(withPresentations(withShortcutObservers(withEcosystemObservers(withLifecycleObservers(tabs)))))
     }
 
     private var tabContent: some View {
@@ -321,14 +313,6 @@ struct RootTabView: View {
         importIncoming()
     }
 
-    private func withWatchObservers<Content: View>(_ content: Content) -> some View {
-        content
-            .onChange(of: scenePhase == .active && !privacyLock.isLocked, initial: true) { _, available in
-                WatchCompanionBridge.shared.setReaderAvailable(available)
-            }
-            .onDisappear { WatchCompanionBridge.shared.setReaderAvailable(false) }
-    }
-
     private func withShortcutObservers<Content: View>(_ content: Content) -> some View {
         content
             .onAppear { readerLaunch.readingStats = readingStats }
@@ -434,8 +418,7 @@ struct RootTabView: View {
             !importPicker.isActive && !relinkPicker.isActive && !choosesImportMode &&
             importCount == 0 && !confirmsDiscardPausedShares &&
             !incoming.hasQueuedInteractive && readerLaunch.pending == nil &&
-            notice == nil && accessibleWebBookmark == nil && unavailableOriginalID == nil &&
-            importUpgrade == nil
+            notice == nil && accessibleWebBookmark == nil && unavailableOriginalID == nil
     }
 
     private var shouldCheckFirstLaunch: Bool {
@@ -453,7 +436,7 @@ struct RootTabView: View {
     private var hasFreePresentationSlot: Bool {
         notice == nil && reading == nil && !choosesImportMode && !importPicker.isActive && !relinkPicker.isActive
             && unavailableOriginalID == nil && !confirmsDiscardPausedShares && accessibleWebBookmark == nil
-            && !openingFresh && openingLinkedID == nil && !hasPresentedReader && importUpgrade == nil
+            && !openingFresh && openingLinkedID == nil && !hasPresentedReader
     }
 
     private func withOnboarding<Content: View>(_ content: Content) -> some View {
@@ -553,17 +536,10 @@ struct RootTabView: View {
                     .onAppear {
                         guard reading?.id == presentation.id else { return }
                         visibleReaderID = presentation.id
-                        WatchCompanionBridge.shared.bindSpeech(
-                            presentation.isSecretVault ? nil : presentation.model.speechController, readerID: presentation.id
-                        )
                         readingStats.noteInteraction()
                         updateReadingActivity()
                     }
-                    .onChange(of: presentation.isSecretVault ? nil : presentation.model.speechController?.ecosystemPlaybackRequested) { _, _ in
-                        WatchCompanionBridge.shared.publishProgress()
-                    }
                     .onDisappear {
-                        WatchCompanionBridge.shared.unbindSpeech(readerID: presentation.id)
                         guard visibleReaderID == presentation.id else { return }
                         visibleReaderID = nil
                         updateReadingActivity()
@@ -572,27 +548,25 @@ struct RootTabView: View {
                         "파일 가져오기",
                         isPresented: Binding(
                             get: { notice != nil },
-                            set: { if !$0 { importNoticeDismissed(readerID: presentation.id) } }
+                            set: { if !$0 { importNoticeDismissed() } }
                         )
                     ) {
-                        importNoticeActions(readerID: presentation.id)
+                        importNoticeActions
                     } message: {
                         Text(notice ?? "")
                     }
-                    .proUpgradeSheet(importUpgradeBinding(readerID: presentation.id), onDismiss: importUpgradeDidDismiss)
             }
             .alert(
                 "파일 가져오기",
                 isPresented: Binding(
                     get: { notice != nil && reading == nil },
-                    set: { if !$0 { importNoticeDismissed(readerID: nil) } }
+                    set: { if !$0 { importNoticeDismissed() } }
                 )
             ) {
-                importNoticeActions(readerID: nil)
+                importNoticeActions
             } message: {
                 Text(notice ?? "")
             }
-            .proUpgradeSheet(importUpgradeBinding(readerID: nil), onDismiss: importUpgradeDidDismiss)
             .alert("읽던 위치를 저장하지 못했어요.", isPresented: Binding(
                 get: { closedReaderSaveFailure != nil && notice == nil && scenePhase == .active && !privacyLock.isLocked },
                 set: { _ in }
@@ -636,52 +610,16 @@ struct RootTabView: View {
     }
 
     @ViewBuilder
-    private func importNoticeActions(readerID: UUID?) -> some View {
+    private var importNoticeActions: some View {
         if let notice, notice == copyRetryNotice {
             Button("복사해서 가져오기") { importPicker.present(mode: .copied) }
-        }
-        if let feature = ProImportUpgrade.feature(for: notice) {
-            Button("Pro 알아보기") { queueImportUpgrade(feature, readerID: readerID) }
         }
         Button("확인", role: .cancel) {}
     }
 
-    private func queueImportUpgrade(_ feature: ProFeature, readerID: UUID?) {
-        importUpgrade = ImportUpgrade(feature: feature, readerID: readerID)
-        // SwiftUI may close the alert before running the button's action.
-        if notice == nil { showQueuedImportUpgrade(readerID: readerID) }
-    }
-
-    private func importNoticeDismissed(readerID: UUID?) {
+    private func importNoticeDismissed() {
         notice = nil
         copyRetryNotice = nil
-        showQueuedImportUpgrade(readerID: readerID)
-    }
-
-    private func showQueuedImportUpgrade(readerID: UUID?) {
-        guard var upgrade = importUpgrade, !upgrade.isVisible, upgrade.readerID == readerID else { return }
-        let rootSlotFree = readerID != nil
-            || (!hasPresentedReader && !openingFresh && openingLinkedID == nil && !showsOnboarding)
-        guard readerID == reading?.id, rootSlotFree, !privacyLock.isLocked, scenePhase == .active else {
-            importUpgrade = nil
-            return
-        }
-        upgrade.isVisible = true
-        importUpgrade = upgrade
-    }
-
-    private func importUpgradeBinding(readerID: UUID?) -> Binding<ProFeature?> {
-        Binding(
-            get: {
-                guard let importUpgrade, importUpgrade.isVisible, importUpgrade.readerID == readerID else { return nil }
-                return importUpgrade.feature
-            },
-            set: { if $0 == nil, importUpgrade?.readerID == readerID { importUpgrade?.isVisible = false } }
-        )
-    }
-
-    private func importUpgradeDidDismiss() {
-        if importUpgrade?.isVisible == false { importUpgrade = nil }
     }
 
     private func pickOriginal(for bookID: UUID) {
@@ -780,7 +718,6 @@ struct RootTabView: View {
         var added: [Book] = []
         var reused = 0
         var errors: [String] = []
-        var proFeature: ProFeature?
         var offersCopyRetry = false
     }
 
@@ -800,11 +737,9 @@ struct RootTabView: View {
                 let reason = FileImportService.failureReport(for: file, error: error)
                 let handling = (await finished(index, .failure(error))).map { "\n\($0)" } ?? ""
                 report.errors.append(reason + handling)
-                report.proFeature = report.proFeature ?? ProImportUpgrade.feature(of: error)
                 if file.isLinkedOriginal {
                     switch error {
-                    case BookFileAccessError.bookmarkUnavailable, FileImportError.failed(.access, _),
-                         FileImportError.requiresPro(.openInPlace, _):
+                    case BookFileAccessError.bookmarkUnavailable, FileImportError.failed(.access, _):
                         report.offersCopyRetry = true
                     default: break
                     }
@@ -821,7 +756,6 @@ struct RootTabView: View {
             let reusedText = report.reused > 0 ? String(localized: " (이미 서재에 있던 책 \(report.reused)개)") : ""
             notice = String(localized: "추가 \(report.added.count)개\(reusedText) · 실패 \(report.errors.count)개\n\n\(examples)\(more)")
             copyRetryNotice = report.offersCopyRetry ? notice : nil
-            ProImportUpgrade.offer(report.proFeature, notice: notice)
         } else if openAfter, let book = report.added.first {
             openBook(book)
         } else if confirms, report.added.count > 1 {
@@ -1098,7 +1032,6 @@ struct RootTabView: View {
         let closed = presentedBookID
         if let closed { settings.endReading(bookID: closed) }
         if let closed, shortcutTTS?.bookID == closed, queuedBook?.book.id != closed { shortcutTTS = nil }
-        if importUpgrade?.readerID != nil { importUpgrade = nil }
         endReadingActivity()
         Task {
             if let closed, await library.readerDidClose(closed) == .failed {
@@ -1350,7 +1283,6 @@ private struct RootActivityObservers: View {
             .onChange(of: readingStats.revision) { _, _ in publishEcosystemSnapshot() }
             .onChange(of: readingStats.dailyGoalMinutes) { _, _ in publishEcosystemSnapshot() }
             .onChange(of: ecosystemPublisher.coverRevision) { _, _ in publishEcosystemSnapshot() }
-            .onChange(of: ReaderCommandCenter.shared.status) { _, _ in WatchCompanionBridge.shared.publishProgress() }
     }
 }
 

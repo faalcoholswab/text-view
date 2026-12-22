@@ -204,11 +204,6 @@ jobs:
             require_entry "$bundle/PlugIns/TextViewShareExtension.appex/$lang.lproj/Localizable.strings"
             require_entry "$bundle/PlugIns/TextViewWidgets.appex/$lang.lproj/Localizable.strings"
           done
-          if grep -Eq '\.storekit$' "$inspect/entries"; then
-            printf 'A StoreKit configuration file must never ship in the IPA\n' >&2
-            exit 1
-          fi
-
           file "$executable"
           printf 'Verified %d entries: %s (%s)\n' "$entry_count" "$display_name" "$bundle_id"
 

@@ -111,8 +111,6 @@ struct EPUBOpenedBook: Sendable {
     let toc: [EPUBTOCRow]
     let fileSize: UInt64
     let chapterSizes: [UInt64]
-    let chapterByteOffsets: [UInt64]
-    let totalChapterBytes: UInt64
     let sectionStarts: [Int]
     let chapterStarts: [Double]
     let prePaginated: Set<Int>
@@ -138,15 +136,6 @@ struct EPUBOpenedBook: Sendable {
             resolvedSizes = Array(repeating: fallback, count: count)
         }
         self.chapterSizes = resolvedSizes
-        var offsets: [UInt64] = [0]
-        offsets.reserveCapacity(resolvedSizes.count + 1)
-        var running: UInt64 = 0
-        for size in resolvedSizes {
-            running += size
-            offsets.append(running)
-        }
-        self.chapterByteOffsets = offsets
-        self.totalChapterBytes = running
         let anyLinear = linear.contains(true)
         var starts = Set(toc.compactMap(\.chapterIndex))
         for (chapter, isLinear) in linear.enumerated() where isLinear || !anyLinear { starts.insert(chapter) }
@@ -217,10 +206,6 @@ final class EPUBViewerViewModel {
     let speech = TTSReaderController()
     let autoScroll = SmoothAutoScrollController()
     @ObservationIgnored private var speechBridge: EPUBSpeechBridge?
-    @ObservationIgnored private var rsvpBridge: EPUBSpeechBridge?
-    @ObservationIgnored private var rsvpChapter: Int?
-    @ObservationIgnored private var rsvpBaseOffset = 0
-    @ObservationIgnored private var rsvpDisplayToken: Int?
     @ObservationIgnored private var speechDisplayWaiter: (Int, AsyncStream<Bool>.Continuation)?
     @ObservationIgnored private var manualMoveWaiter: (Int, AsyncStream<Bool>.Continuation)?
     @ObservationIgnored private var manualMoveToken: Int?
@@ -268,8 +253,6 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var processRetries = 0
     @ObservationIgnored private var pageLayoutKey: EPUBPageLayoutKey?
     private var measuredChapterPages: [Int: Int] = [:]
-    private var readingPace = ReadingPaceEstimator(unit: .pages)
-    @ObservationIgnored private var paceSampleStart: TimeInterval?
 
     init(selection: ReadingSelection, library: LibrarySession) {
         session = PageReaderSession(selection: selection, library: library)
@@ -311,107 +294,36 @@ final class EPUBViewerViewModel {
         return min(Int((clamped * Double(page.count - 1)).rounded()), page.count - 1)
     }
 
-    var bookPage: EPUBPageState? {
-        guard let chapter = shownChapter else { return nil }
-        if page.count > 0 {
-            return resolveBookPage(chapter: chapter, localPageIndex: page.index, chapterProgress: chapterProgress)
+    private var pageEstimate: ChapterPageEstimate? {
+        guard let book else { return nil }
+        var measured = measuredChapterPages
+        if let shownChapter, page.count > 0 {
+            measured[shownChapter] = page.count
+        } else if pageLayoutKey?.paged != true {
+            return nil
         }
-        guard pageLayoutKey?.paged == true, !measuredChapterPages.isEmpty else { return nil }
-        return resolveBookPage(chapter: chapter, localPageIndex: nil, chapterProgress: chapterProgress)
+        return ChapterPageEstimate(chapterSizes: book.chapterSizes, measuredPages: measured)
+    }
+
+    var bookPage: EPUBPageState? {
+        guard let chapter = shownChapter, let estimate = pageEstimate else { return nil }
+        let index = page.count > 0
+            ? estimate.pageIndex(chapter: chapter, localPage: page.index)
+            : estimate.pageIndex(chapter: chapter, progress: chapterProgress)
+        return index.map { EPUBPageState(index: $0, count: estimate.pageCount) }
     }
 
     func estimatedBookPage(for target: EPUBLocation) -> EPUBPageState? {
-        guard page.count > 0 || (pageLayoutKey?.paged == true && !measuredChapterPages.isEmpty) else {
-            return nil
-        }
-        let localIndex = target.chapterIndex == shownChapter
-            ? expectedPage(forChapterProgress: target.chapterProgress)
-            : nil
-        return resolveBookPage(
-            chapter: target.chapterIndex, localPageIndex: localIndex, chapterProgress: target.chapterProgress
-        )
+        guard let estimate = pageEstimate else { return nil }
+        return estimate.pageIndex(chapter: target.chapterIndex, progress: target.chapterProgress)
+            .map { EPUBPageState(index: $0, count: estimate.pageCount) }
     }
 
-    func estimatedReadingETA(for target: EPUBLocation) -> ReadingETADuration? {
-        guard !measuredChapterPages.isEmpty,
-              let position = resolveBookPage(chapter: target.chapterIndex, localPageIndex: nil,
-                                             chapterProgress: target.chapterProgress) else { return nil }
-        return readingPace.estimatedRemaining(units: Double(position.count - position.index - 1))
-    }
-
-    private func resolveBookPage(chapter: Int, localPageIndex: Int?, chapterProgress: Double) -> EPUBPageState? {
-        guard let book, book.chapterSizes.indices.contains(chapter) else { return nil }
-        var measuredTotalBytes: UInt64 = 0
-        var measuredTotalPages = 0
-        var exactPrefixPages = 0
-        var exactPrefixBytes: UInt64 = 0
-        var measuredPrefixChapters = 0
-        var exactSuffixPages = 0
-        var exactSuffixBytes: UInt64 = 0
-        var measuredSuffixChapters = 0
-
-        for (ch, pages) in measuredChapterPages where book.chapterSizes.indices.contains(ch) && pages > 0 {
-            let size = book.chapterSizes[ch]
-            measuredTotalBytes += size
-            measuredTotalPages += pages
-            if ch < chapter {
-                exactPrefixPages += pages
-                exactPrefixBytes += size
-                measuredPrefixChapters += 1
-            } else if ch > chapter {
-                exactSuffixPages += pages
-                exactSuffixBytes += size
-                measuredSuffixChapters += 1
-            }
-        }
-
-        let currentKnownPages: Int?
-        if chapter == shownChapter, page.count > 0 {
-            currentKnownPages = page.count
-        } else if let measured = measuredChapterPages[chapter], measured > 0 {
-            currentKnownPages = measured
-        } else {
-            currentKnownPages = nil
-        }
-
-        let fallbackPages = max(1, currentKnownPages ?? page.count)
-        let bytesPerPage = (measuredTotalBytes > 0 && measuredTotalPages > 0)
-            ? Double(measuredTotalBytes) / Double(measuredTotalPages)
-            : Double(book.chapterSizes[chapter]) / Double(fallbackPages)
-
-        let totalPrefixBytes = book.chapterByteOffsets[chapter]
-        let unmeasuredPrefixBytes = totalPrefixBytes > exactPrefixBytes ? (totalPrefixBytes - exactPrefixBytes) : 0
-        let unmeasuredPrefixChapters = max(0, chapter - measuredPrefixChapters)
-        let estimatedPrefixPages = unmeasuredPrefixChapters == 0
-            ? 0
-            : max(unmeasuredPrefixChapters, Int((Double(unmeasuredPrefixBytes) / max(1, bytesPerPage)).rounded()))
-        let precedingPages = exactPrefixPages + estimatedPrefixPages
-
-        let totalSuffixBytes = book.totalChapterBytes > book.chapterByteOffsets[chapter + 1]
-            ? (book.totalChapterBytes - book.chapterByteOffsets[chapter + 1])
-            : 0
-        let unmeasuredSuffixBytes = totalSuffixBytes > exactSuffixBytes ? (totalSuffixBytes - exactSuffixBytes) : 0
-        let unmeasuredSuffixChapters = max(0, (book.chapterCount - 1 - chapter) - measuredSuffixChapters)
-        let estimatedSuffixPages = unmeasuredSuffixChapters == 0
-            ? 0
-            : max(unmeasuredSuffixChapters, Int((Double(unmeasuredSuffixBytes) / max(1, bytesPerPage)).rounded()))
-        let followingPages = exactSuffixPages + estimatedSuffixPages
-
-        let currentChapterPages = currentKnownPages
-            ?? max(1, Int((Double(book.chapterSizes[chapter]) / max(1, bytesPerPage)).rounded()))
-        let resolvedLocalIndex: Int
-        if let localPageIndex {
-            resolvedLocalIndex = min(max(0, localPageIndex), currentChapterPages - 1)
-        } else {
-            let clamped = chapterProgress.isFinite ? min(max(chapterProgress, 0), 1) : 0
-            resolvedLocalIndex = min(
-                max(0, Int((clamped * Double(max(currentChapterPages - 1, 0))).rounded())),
-                currentChapterPages - 1
-            )
-        }
-        let totalBookPages = max(1, precedingPages + currentChapterPages + followingPages)
-        let bookPageIndex = min(max(0, precedingPages + resolvedLocalIndex), totalBookPages - 1)
-        return EPUBPageState(index: bookPageIndex, count: totalBookPages)
+    func go(toBookPage page: Int) {
+        guard canNavigate, let estimate = pageEstimate else { return }
+        let target = estimate.location(ofPage: page)
+        noteJump()
+        go(to: EPUBLocation(chapterIndex: target.chapter, chapterProgress: target.progress))
     }
 
     private func order(of point: EPUBLocation, tolerance: Double) -> Int {
@@ -437,8 +349,10 @@ final class EPUBViewerViewModel {
 
     var jumpHistoryLabels: [String] {
         jumpReturn.history.map { entry in
-            let percent = Int((min(max(entry.chapterProgress, 0), 1) * 100).rounded())
-            return String(localized: "\(entry.chapterIndex + 1)장 · \(percent)%")
+            if let page = estimatedBookPage(for: entry) { return ReaderScrubberLabel.page(page.index) }
+            let titles = book?.server.chapterTitles ?? []
+            return titles.indices.contains(entry.chapterIndex)
+                ? titles[entry.chapterIndex] : String(localized: "챕터 \(entry.chapterIndex + 1)")
         }
     }
 
@@ -460,17 +374,6 @@ final class EPUBViewerViewModel {
         guard canNavigate else { return }
         cancelFootnoteLookup()
         jumpReturn.didTurnPage()
-        guard !speech.isActive, !hasAutoScroll else { resetReadingPaceSample(); return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if step > 0, let start = paceSampleStart {
-            let units = page.count > 0 ? min(page.perScreen, page.count - page.index) : 1
-            readingPace.recordSample(deltaUnits: Double(units), elapsedSeconds: now - start)
-        }
-        paceSampleStart = now
-    }
-
-    func resetReadingPaceSample() {
-        paceSampleStart = nil
     }
 
     func go(toBookFraction fraction: Double) {
@@ -533,7 +436,6 @@ final class EPUBViewerViewModel {
         guard isMarkdownBook, show != showsRawMarkdown else { return }
         if show {
             stopAutoScroll()
-            clearRSVP()
             if speech.isActive { speech.stop() }
             showsRawMarkdown = true
             if rawMarkdownSource == nil && !isLoadingRawMarkdown {
@@ -595,56 +497,9 @@ final class EPUBViewerViewModel {
         }
     }
 
-    func prepareRSVP(focus: ReaderNativeKeyFocus) async -> (text: String, offset: Int)? {
-        guard canNavigate, chapterStatus == .shown, let book, let chapter = shownChapter,
-              let token = display?.token, confirmedToken == token else { return nil }
-        stopAutoScroll()
-        if speech.isActive { speech.stop() }
-        let bridge = EPUBSpeechBridge(focus: focus)
-        guard let segment = try? await bridge.rsvpSegment(
-            title: book.server.chapterTitles[chapter], chapter: chapter, fromViewport: true
-        ), !segment.text.isEmpty, canNavigate, chapterStatus == .shown,
-           display?.token == token, confirmedToken == token else {
-            bridge.clear()
-            return nil
-        }
-        rsvpBridge = bridge
-        rsvpChapter = chapter
-        rsvpBaseOffset = segment.sourceUTF16Offset
-        rsvpDisplayToken = token
-        return (segment.text, 0)
-    }
-
-    func commitRSVPExit(utf16Offset: Int) {
-        let bridge = rsvpBridge
-        let chapter = rsvpChapter
-        let baseOffset = rsvpBaseOffset
-        let token = rsvpDisplayToken
-        rsvpBridge = nil
-        rsvpChapter = nil
-        rsvpBaseOffset = 0
-        rsvpDisplayToken = nil
-        guard let bridge else { return }
-        Task { @MainActor [weak self] in
-            defer { bridge.clear() }
-            guard let self, let chapter, let token, canNavigate,
-                  shownChapter == chapter, display?.token == token, confirmedToken == token else { return }
-            _ = try? await bridge.revealRSVPPosition(utf16Offset: baseOffset + utf16Offset, token: token)
-        }
-    }
-
-    private func clearRSVP() {
-        rsvpBridge?.clear()
-        rsvpBridge = nil
-        rsvpChapter = nil
-        rsvpBaseOffset = 0
-        rsvpDisplayToken = nil
-    }
-
     func go(chapter: Int, target: EPUBScrollTarget) {
         guard canNavigate, let book else { return }
         stopAutoScroll()
-        clearRSVP()
         speech.stop()
         request(min(max(chapter, 0), book.chapterCount - 1), target, preservingSpeech: false)
     }
@@ -795,7 +650,6 @@ final class EPUBViewerViewModel {
         if speech.isActive { speech.toggle(); return }
         guard canNavigate, chapterStatus == .shown, let book, let chapter = shownChapter else { return }
         stopAutoScroll()
-        rsvpBridge = nil
         let bridge = EPUBSpeechBridge(focus: focus)
         speechBridge = bridge
         speech.useBook(selection.book, library: session.library)
@@ -1108,9 +962,6 @@ final class EPUBViewerViewModel {
         if ready {
             outgoingSample = nil
             confirmedToken = token
-            if paceSampleStart == nil, !speech.isActive, !hasAutoScroll {
-                paceSampleStart = ProcessInfo.processInfo.systemUptime
-            }
             finishSpeechDisplay(token, ready: true)
             if chapterStatus != .shown { chapterStatus = .shown }
             resumeAutoScrollAfterChapter(speed: autoScroll.pointsPerSecond)
@@ -1240,7 +1091,6 @@ final class EPUBViewerViewModel {
     func addBookmark() {
         guard canNavigate, chapterStatus == .shown, let display, location.chapterIndex == display.chapterIndex else { return }
         var preview = currentChapterTitle
-        preview += " · " + location.chapterProgress.formatted(.percent.precision(.fractionLength(0)))
         let words = visibleText.split(whereSeparator: \.isWhitespace).prefix(24).joined(separator: " ")
         if !words.isEmpty { preview += " · " + String(words.prefix(80)) }
         session.addBookmark(location: location, preview: preview)
@@ -1584,7 +1434,6 @@ final class EPUBViewerViewModel {
 
     func close(afterSavingPosition: Bool = false) {
         stopAutoScroll()
-        clearRSVP()
         speech.stop()
         leaveRawMarkdown()
         guard active else { return }
@@ -1624,14 +1473,11 @@ final class EPUBViewerViewModel {
         pendingSeek = nil
         pageLayoutKey = nil
         measuredChapterPages.removeAll()
-        readingPace = ReadingPaceEstimator(unit: .pages)
-        resetReadingPaceSample()
         cacheGeneration += 1
     }
 
     private func request(_ chapter: Int, _ target: EPUBScrollTarget, recoveringProcess: Bool = false, preservingSpeech: Bool = false) {
         cancelFootnoteLookup()
-        resetReadingPaceSample()
         if !recoveringProcess { processRetries = 0 }
         pendingSeek = nil
         finishWaiter(&manualMoveWaiter, token: display?.token ?? -1, ok: false)
@@ -1842,7 +1688,7 @@ final class EPUBViewerViewModel {
             if let title = chapter.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                 titles.append(title)
             } else {
-                titles.append(tocTitles[chapter.index] ?? String(localized: "\(chapter.index + 1)번째 장"))
+                titles.append(tocTitles[chapter.index] ?? String(localized: "챕터 \(chapter.index + 1)"))
             }
         }
         if rows.isEmpty {

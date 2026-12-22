@@ -540,7 +540,7 @@ private struct CustomThemePreview: View {
                     .foregroundStyle(palette.text)
                     .padding(.horizontal, 2)
                     .background(palette.highlight, in: RoundedRectangle(cornerRadius: 3))
-                Text("12 / 340쪽 · 4%")
+                Text("12 / 340쪽")
                     .font(ReadingTypography.statusFooter.monospacedDigit())
                     .foregroundStyle(palette.footerText)
             }

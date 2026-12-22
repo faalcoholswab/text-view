@@ -989,7 +989,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
     }
     public var speech: Speech
     public var autoScroll: AutoScroll
-    public var rsvp: RSVP
     public var customThemePresets: [CustomThemePreset] {
         didSet { customThemePresets = CustomThemePreset.normalized(customThemePresets) }
     }
@@ -1007,7 +1006,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         theme: Theme = .light, readingMode: ReadingMode = .paged, text: Text = Text(), comic: Comic = Comic(),
         epubRenderMode: EPUBRenderMode = .richWithImages, reader: ReaderBehavior = ReaderBehavior(),
         customColors: CustomThemeColors = .default, userPresets: [ReadingPreset] = [], pdf: PDF = PDF(),
-        speech: Speech = Speech(), autoScroll: AutoScroll = AutoScroll(), rsvp: RSVP = RSVP(),
+        speech: Speech = Speech(), autoScroll: AutoScroll = AutoScroll(),
         customThemePresets: [CustomThemePreset] = [], hardwareInput: HardwareInput = HardwareInput(),
         themePolicy: ThemePolicy = .fixed, darkTheme: Theme = .dark, darkCustomColors: CustomThemeColors? = nil,
         comfort: Comfort = Comfort(), epubPreferences: EPUBPreferences = EPUBPreferences(), textCleanup: TextCleanup = TextCleanup()
@@ -1026,7 +1025,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         self.userPresets = Self.normalizedPresets(userPresets)
         self.speech = speech
         self.autoScroll = autoScroll
-        self.rsvp = rsvp
         self.customThemePresets = CustomThemePreset.normalized(customThemePresets)
         self.hardwareInput = hardwareInput
         self.comfort = comfort
@@ -1041,7 +1039,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case theme, readingMode, text, comic, epubRenderMode, reader, customColors, userPresets, pdf
-        case speech, autoScroll, rsvp, customThemePresets, hardwareInput, themePolicy, darkTheme, darkCustomColors
+        case speech, autoScroll, customThemePresets, hardwareInput, themePolicy, darkTheme, darkCustomColors
         case comfort, epubPreferences, textCleanup
     }
 
@@ -1081,7 +1079,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             pdf: (try? values.decodeIfPresent(PDF.self, forKey: .pdf)) ?? PDF(),
             speech: (try? values.decodeIfPresent(Speech.self, forKey: .speech)) ?? Speech(),
             autoScroll: (try? values.decodeIfPresent(AutoScroll.self, forKey: .autoScroll)) ?? AutoScroll(),
-            rsvp: (try? values.decodeIfPresent(RSVP.self, forKey: .rsvp)) ?? RSVP(),
             customThemePresets: (try? values.decode([LenientElement<CustomThemePreset>].self, forKey: .customThemePresets))?
                 .compactMap(\.value) ?? [],
             hardwareInput: (try? values.decodeIfPresent(HardwareInput.self, forKey: .hardwareInput)) ?? HardwareInput(),

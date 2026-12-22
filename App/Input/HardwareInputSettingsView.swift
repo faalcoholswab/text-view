@@ -1,16 +1,11 @@
 import CoreMotion
 import DesignSystem
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 
 @MainActor
 struct HardwareInputSettingsView: View {
     let store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Form {
@@ -22,23 +17,13 @@ struct HardwareInputSettingsView: View {
                 ReaderRemotePairedDevicesSection()
             }
             Section {
-                if pro.allows(.bonjourRemote) {
-                    NavigationLink {
-                        ReaderRemoteControllerView()
-                    } label: {
-                        Label("다른 기기 조작하기", systemImage: "appletvremote.gen4")
-                            .frame(minHeight: ReadingSpacing.minTouchTarget)
-                    }
-                    .accessibilityHint("이 기기를 같은 Wi-Fi에 있는 다른 기기의 페이지 넘김 리모컨으로 써요.")
-                } else {
-                    Button {
-                        pro.present(.bonjourRemote)
-                    } label: {
-                        ProLockedLabel("다른 기기 조작하기", systemImage: "appletvremote.gen4", locked: true)
-                            .frame(minHeight: ReadingSpacing.minTouchTarget)
-                    }
-                    .proUpgradeSheet($upgrade)
+                NavigationLink {
+                    ReaderRemoteControllerView()
+                } label: {
+                    Label("다른 기기 조작하기", systemImage: "appletvremote.gen4")
+                        .frame(minHeight: ReadingSpacing.minTouchTarget)
                 }
+                .accessibilityHint("이 기기를 같은 Wi-Fi에 있는 다른 기기의 페이지 넘김 리모컨으로 써요.")
             } header: {
                 Text("리모컨으로 쓰기")
             }
@@ -61,20 +46,12 @@ struct HardwareInputSettingsView: View {
 @MainActor
 private struct VolumeKeySettingsSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Section {
-            Toggle(isOn: pro.toggle($store.value.hardwareInput.volumeKeysTurnPages, .hardwareInputs)) {
-                ProLockedLabel(
-                    "볼륨 버튼으로 페이지 넘기기",
-                    locked: !store.value.hardwareInput.volumeKeysTurnPages && pro.isLocked(.hardwareInputs)
-                )
+            Toggle(isOn: $store.value.hardwareInput.volumeKeysTurnPages) {
+                Text("볼륨 버튼으로 페이지 넘기기")
             }
-            .proUpgradeSheet($upgrade)
             Toggle("방향 반대로", isOn: $store.value.hardwareInput.volumeKeysInverted)
                 .disabled(!store.value.hardwareInput.volumeKeysTurnPages)
         } header: {
@@ -90,23 +67,16 @@ private struct VolumeKeySettingsSection: View {
 @MainActor
 private struct GamepadSettingsSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
 
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
     private var usesDefaultMapping: Bool {
         store.value.hardwareInput.gamepadMapping == ViewerSettings.HardwareInput.defaultGamepadMapping
     }
 
     var body: some View {
         Section {
-            Toggle(isOn: pro.toggle($store.value.hardwareInput.gamepadEnabled, .hardwareInputs)) {
-                ProLockedLabel(
-                    "게임 컨트롤러로 조작",
-                    locked: !store.value.hardwareInput.gamepadEnabled && pro.isLocked(.hardwareInputs)
-                )
+            Toggle(isOn: $store.value.hardwareInput.gamepadEnabled) {
+                Text("게임 컨트롤러로 조작")
             }
-            .proUpgradeSheet($upgrade)
             LabeledContent("버튼 프리셋") {
                 let label: LocalizedStringKey = usesDefaultMapping ? "기본 배정" : "직접 배정"
                 Text(label)
@@ -166,21 +136,13 @@ private struct BackTapSettingsSection: View {
     private static let accelerometerAvailable = CMMotionManager().isAccelerometerAvailable
 
     private var available: Bool { Self.accelerometerAvailable }
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Section {
-            Toggle(isOn: pro.toggle($store.value.hardwareInput.backTapEnabled, .hardwareInputs)) {
-                ProLockedLabel(
-                    "뒷면 두 번 두드리기",
-                    locked: !store.value.hardwareInput.backTapEnabled && pro.isLocked(.hardwareInputs)
-                )
+            Toggle(isOn: $store.value.hardwareInput.backTapEnabled) {
+                Text("뒷면 두 번 두드리기")
             }
             .disabled(!available)
-            .proUpgradeSheet($upgrade)
             Picker("감도", selection: $store.value.hardwareInput.backTapSensitivity) {
                 ForEach(BackTapSensitivity.allCases, id: \.self) { sensitivity in
                     Text(sensitivity.localizedName).tag(sensitivity)
@@ -205,20 +167,15 @@ private struct BackTapSettingsSection: View {
 
 @MainActor
 private struct RemoteHostSettingsSection: View {
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         let host = ReaderRemoteHost.shared
         let preference = ReaderRemoteHostPreference.shared
         let enabled = preference.isEnabled
         Section {
-            Toggle(isOn: pro.toggle(Binding(get: { preference.isEnabled }, set: { preference.setEnabled($0) }), .bonjourRemote)) {
-                ProLockedLabel("다른 기기에서 조작 허용", locked: !enabled && pro.isLocked(.bonjourRemote))
+            Toggle(isOn: Binding(get: { preference.isEnabled }, set: { preference.setEnabled($0) })) {
+                Text("다른 기기에서 조작 허용")
             }
-            .proUpgradeSheet($upgrade)
             if host.pairingStorageFailed {
                 Label("페어링 정보를 읽거나 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)

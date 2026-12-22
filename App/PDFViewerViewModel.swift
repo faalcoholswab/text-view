@@ -93,10 +93,7 @@ final class PDFViewerViewModel {
 
     var statusText: String {
         guard pageCount > 0 else { return "" }
-        let page = currentPage + 1
-        let progress = Double(page) / Double(pageCount)
-        let percent = progress.formatted(.percent.precision(.fractionLength(0)))
-        return "\(page) / \(pageCount) · \(percent)"
+        return ReaderScrubberLabel.pages(currentPage + 1, total: pageCount)
     }
 
     func resetFit() {

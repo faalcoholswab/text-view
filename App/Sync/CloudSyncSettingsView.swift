@@ -1,4 +1,3 @@
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 
@@ -108,19 +107,11 @@ private struct CloudSyncStatusRow: View {
 @MainActor
 private struct CloudSyncControls: View {
     let coordinator: CloudSyncCoordinator
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
-        Toggle(isOn: pro.toggle(metaBinding, .iCloudSync)) {
-            HStack(spacing: 6) {
-                CloudSyncToggleLabel(title: "메타 동기화", detail: String(localized: "읽은 위치, 책갈피, 주석, 폴더·태그·모음, 읽기 기록, 보기 설정"))
-                if !coordinator.metaSyncEnabled && pro.isLocked(.iCloudSync) { ProBadge() }
-            }
+        Toggle(isOn: metaBinding) {
+            CloudSyncToggleLabel(title: "메타 동기화", detail: String(localized: "읽은 위치, 책갈피, 주석, 폴더·태그·모음, 읽기 기록, 보기 설정"))
         }
-        .proUpgradeSheet($upgrade)
         Toggle(isOn: driveBinding) {
             CloudSyncToggleLabel(
                 title: "책 파일 iCloud Drive 동기화",

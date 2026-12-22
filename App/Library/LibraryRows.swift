@@ -39,7 +39,6 @@ extension LibraryView {
 
         @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @Environment(\.locale) private var locale
 
         private var gridColumns: [GridItem] {
             let minimum: CGFloat = dynamicTypeSize.isAccessibilitySize ? 148 : 106
@@ -298,7 +297,6 @@ extension LibraryView {
                 total += selection.progress?.fraction ?? 0
             }
             let progress = total / Double(volumes.count)
-            let percentage = progress.formatted(.percent.precision(.fractionLength(0)).locale(locale))
             return Button {
                 withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) {
                     if collapsedSeries.remove(id) == nil { collapsedSeries.insert(id) }
@@ -309,7 +307,7 @@ extension LibraryView {
                         Text(title)
                             .font(.headline)
                             .foregroundStyle(ReadingColor.text)
-                        Text("\(finished)/\(volumes.count)권 · \(percentage)")
+                        Text("\(finished)/\(volumes.count)권")
                             .font(ReadingTypography.label.monospacedDigit())
                             .foregroundStyle(ReadingColor.muted)
                         BookProgressTrack(fraction: progress)
@@ -726,7 +724,6 @@ struct BookReadingRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             metadata {
                                 FormatBadge(format: selection.book.format)
-                                ReadingProgressLabel(fraction: fraction)
                                 Text(displayDate, format: .dateTime.year().month().day())
                                     .font(ReadingTypography.label)
                                     .foregroundStyle(ReadingColor.muted)
@@ -817,7 +814,7 @@ private struct BookGridCard: View {
                                 }
                             }
                             .frame(height: 3.5)
-                            .accessibilityHidden(true)
+                            .readingProgressAccessibility(fraction)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -835,14 +832,11 @@ private struct BookGridCard: View {
                         .foregroundStyle(ReadingColor.text)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    HStack(spacing: 4) {
-                        ReadingProgressLabel(fraction: fraction)
-                        if selection.book.storageMode == .linked {
-                            Text("· 원본 연결")
-                                .font(.caption2)
-                                .foregroundStyle(ReadingColor.muted)
-                                .lineLimit(1)
-                        }
+                    if selection.book.storageMode == .linked {
+                        Text("원본 연결")
+                            .font(.caption2)
+                            .foregroundStyle(ReadingColor.muted)
+                            .lineLimit(1)
                     }
                 }
             }

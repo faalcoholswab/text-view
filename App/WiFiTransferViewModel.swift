@@ -1,17 +1,10 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderCore
 import TransferKit
 import UIKit
-
-private struct WiFiDownloadRequiresPro: LocalizedError {
-    var errorDescription: String? {
-        String(localized: "Wi-Fi로 내려받기는 Pro 기능이에요. 파일 보내기는 무료로 쓸 수 있어요.")
-    }
-}
 
 @MainActor
 @Observable
@@ -189,11 +182,8 @@ final class WiFiTransferViewModel: Identifiable {
         guard session == current else { throw CancellationError() }
     }
 
-    private var allowsDownload: Bool { ProAccessSnapshot.shared.allows(.wifiDownload) }
-
     private func listTransferBooks(session current: UUID) async throws -> [TransferLibraryBook] {
         try requireTransferSession(current)
-        guard allowsDownload else { return [] }
         let store = try await library.store()
         let books = try await store.wifiTransferBooks()
         try requireTransferSession(current)
@@ -202,7 +192,6 @@ final class WiFiTransferViewModel: Identifiable {
 
     private func openTransferBook(_ id: UUID, session current: UUID) async throws -> TransferBookDownload? {
         try requireTransferSession(current)
-        guard allowsDownload else { return nil }
         let store = try await library.store()
         let opened = try await store.openWiFiTransferBook(id)
         try requireTransferSession(current)
@@ -212,7 +201,6 @@ final class WiFiTransferViewModel: Identifiable {
 
     private func transferBackup(session current: UUID) async throws -> Data {
         try requireTransferSession(current)
-        guard allowsDownload else { throw WiFiDownloadRequiresPro() }
         let saved = UserDefaults.standard.data(forKey: "textview.viewer-settings.v1")
         let settings = saved.flatMap { try? JSONDecoder().decode(ViewerSettings.self, from: $0) } ?? ViewerSettings()
         let store = try await library.store()

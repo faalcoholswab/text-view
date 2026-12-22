@@ -6,42 +6,35 @@ import UIKit
 
 @MainActor
 struct ReaderGoToSheet: View {
-    let kinds: [ReaderJumpTargetKind]
+    let pageCount: Int
     let onCancel: () -> Void
-    let onSubmit: (ReaderJumpTargetResult) -> Void
+    let onSubmit: (Int) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var input = ""
     @FocusState private var inputFocused: Bool
 
     var body: some View {
-        let target = ReaderJumpTargetParser.parse(input, allowing: kinds)
-        let invalid = target == nil && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let page = ReaderJumpTargetParser.page(from: input, total: pageCount)
+        let invalid = page == nil && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ScrollView {
             VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
-                Text("이동할 위치")
+                Text("이동할 페이지")
                     .font(ReadingTypography.heading)
                     .accessibilityAddTraits(.isHeader)
-                TextField(placeholder, text: $input)
+                TextField(text: $input, prompt: Text(verbatim: range)) { Text("이동할 페이지") }
                     .textFieldStyle(.roundedBorder)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
+                    .keyboardType(.numberPad)
                     .focused($inputFocused)
                     .submitLabel(.go)
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
-                    .accessibilityLabel(Text(placeholder))
-                    .onSubmit { if let target { onSubmit(target) } }
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                    ForEach(kinds, id: \.self) { kind in
-                        hint(for: kind)
-                    }
-                    if invalid {
-                        Text("위 형식과 범위에 맞게 입력해 주세요.")
-                            .foregroundStyle(.red)
-                    }
+                    .accessibilityHint(Text(verbatim: range))
+                    .onSubmit { if let page { onSubmit(page) } }
+                if invalid {
+                    Text("\(range) 사이의 숫자를 입력해 주세요.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, ReadingSpacing.gutter)
@@ -59,14 +52,14 @@ struct ReaderGoToSheet: View {
                 .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button {
-                    if let target { onSubmit(target) }
+                    if let page { onSubmit(page) }
                 } label: {
                     Text("이동")
                         .padding(.horizontal, 12)
                         .frame(minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(target == nil)
+                .disabled(page == nil)
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, ReadingSpacing.gutter)
@@ -79,25 +72,5 @@ struct ReaderGoToSheet: View {
         .task { inputFocused = true }
     }
 
-    private var placeholder: LocalizedStringKey {
-        let allowsPercent = kinds.contains(.percent)
-        switch kinds.first {
-        case .page: return allowsPercent ? "쪽 번호 또는 진행률(%)" : "쪽 번호"
-        case .chapter: return allowsPercent ? "장 번호 또는 진행률(%)" : "장 번호"
-        case .percent, nil: return "진행률(%)"
-        }
-    }
-
-    private func hint(for kind: ReaderJumpTargetKind) -> Text {
-        switch kind {
-        case let .page(total): Text("쪽 번호: 1–\(total)")
-        case let .chapter(total): Text("장 번호: 1–\(total)")
-        case .percent:
-            if kinds.count == 1 {
-                Text("읽기 진행률: 0–100 (예: 25)")
-            } else {
-                Text("읽기 진행률: 0%–100% (예: 25%)")
-            }
-        }
-    }
+    private var range: String { "1–\(pageCount.formatted())" }
 }

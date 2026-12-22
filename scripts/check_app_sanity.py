@@ -781,7 +781,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = root if root is not None else Path(__file__).resolve().parent.parent
-    targets = [root / p for p in (args.paths or ("App", "WatchApp", "Extensions"))]
+    targets = [root / p for p in (args.paths or ("App", "Extensions"))]
     files: list[Path] = []
     for target in targets:
         if target.is_file() and target.suffix == ".swift":

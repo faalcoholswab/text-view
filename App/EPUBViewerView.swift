@@ -2,7 +2,6 @@ import ArchiveKit
 import Combine
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import TextEngine
@@ -39,13 +38,7 @@ struct EPUBViewerView: View {
     @State private var annotations = ReaderAnnotations()
     @State private var annotationSelection: ReaderAnnotationSelection?
     @State private var clearSelectionRevision = 0
-    @State private var rsvpSession: RSVPSession?
-    @State private var rsvpTask: Task<Void, Never>?
     @State private var showsTranslation = false
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
         case navigation, search, quickSettings, settings, pronunciation, goTo
@@ -55,12 +48,6 @@ struct EPUBViewerView: View {
     private var isMissingPremiumVoiceAlert: Bool {
         guard let notice = model.session.notice, let premiumNotice = model.speech.missingPremiumVoiceNotice else { return false }
         return notice == premiumNotice
-    }
-
-    private struct RSVPSession: Identifiable {
-        let id = UUID()
-        let text: String
-        let offset: Int
     }
 
     init(model: EPUBViewerViewModel, library: LibrarySession, settings: ViewerSettingsStore) {
@@ -77,10 +64,6 @@ struct EPUBViewerView: View {
             .onChange(of: showsTranslation) { wasPresented, isPresented in
                 if wasPresented && !isPresented { keyFocusRevision += 1 }
             }
-            .proUpgradeSheet($upgrade)
-            .onChange(of: upgrade) { previous, current in
-                if previous != nil && current == nil { keyFocusRevision += 1 }
-            }
     }
 
     private var styledReader: some View {
@@ -90,7 +73,7 @@ struct EPUBViewerView: View {
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
-            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerChrome(chrome, palette: palette, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
             .readerKeepsScreenAwake(
                 settings.value.reader.keepScreenAwake,
                 duringSpeech: model.speech.isSpeaking && settings.value.reader.speechKeepsScreenAwake
@@ -138,12 +121,6 @@ struct EPUBViewerView: View {
             .onChange(of: settings.value.epubRenderMode) { _, mode in model.setRenderMode(mode) }
             .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
             .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase != .active { model.resetReadingPaceSample() }
-            }
-            .onChange(of: paceSamplingBlocked) { _, blocked in
-                if blocked { model.resetReadingPaceSample() }
-            }
     }
 
     private var sessionReader: some View {
@@ -166,7 +143,7 @@ struct EPUBViewerView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 model.didReceiveMemoryWarning()
             }
-            .onDisappear { rsvpTask?.cancel(); model.close() }
+            .onDisappear { model.close() }
     }
 
     private var readerWithPresentations: some View {
@@ -194,14 +171,6 @@ struct EPUBViewerView: View {
                 Button("확인", role: .cancel) { model.speech.clearMissingPremiumVoiceNotice() }
             } message: {
                 Text(model.session.notice ?? "")
-            }
-            .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
-                RSVPReaderOverlay(
-                    text: session.text, startingUTF16Offset: session.offset, palette: settings.value.palette,
-                    settings: Binding(get: { settings.value.rsvp }, set: { settings.value.rsvp = $0 })
-                ) { exitOffset in
-                    model.commitRSVPExit(utf16Offset: exitOffset)
-                }
             }
     }
 
@@ -241,15 +210,10 @@ struct EPUBViewerView: View {
         case .pronunciation:
             TTSPronunciationSheet(speech: Binding(get: { settings.value.speech }, set: { settings.value.speech = $0 }))
         case .goTo:
-            if let book = model.book {
-                ReaderGoToSheet(kinds: [.chapter(total: book.chapterCount), .percent], onCancel: { sheet = nil }) { target in
+            if let pageCount = model.bookPage?.count {
+                ReaderGoToSheet(pageCount: pageCount, onCancel: { sheet = nil }) { page in
                     sheet = nil
-                    switch target {
-                    case let .index(chapter):
-                        let location = EPUBLocation(chapterIndex: chapter, chapterProgress: 0)
-                        model.open(EPUBQuickJump(location: location, bookmark: nil))
-                    case let .fraction(fraction): model.go(toBookFraction: fraction)
-                    }
+                    model.go(toBookPage: page)
                 }
             }
         case .navigation:
@@ -289,8 +253,7 @@ struct EPUBViewerView: View {
                 return model.turnPage(step)
             },
             toggleAutoScroll: {
-                guard showsAutoScroll, !presentationActive, canToggleAutoScroll,
-                      model.hasAutoScroll || pro.allows(.smoothAutoScroll) else { return false }
+                guard showsAutoScroll, !presentationActive, canToggleAutoScroll else { return false }
                 setAutoScrollEnabled(!model.hasAutoScroll)
                 return true
             },
@@ -405,8 +368,8 @@ struct EPUBViewerView: View {
 
     private var hasOtherPresentation: Bool {
         sheet != nil || sheetVisible || model.zoom != nil || zoomVisible
-            || rsvpSession != nil || model.session.notice != nil || annotations.hasPresentation || showsTranslation
-            || upgrade != nil || model.activeFootnote != nil
+            || model.session.notice != nil || annotations.hasPresentation || showsTranslation
+            || model.activeFootnote != nil
     }
 
     private var chromeBlocked: Bool {
@@ -414,6 +377,9 @@ struct EPUBViewerView: View {
     }
 
     private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
+    private var showsPageFooter: Bool {
+        settings.value.reader.showsPageFooter && settings.value.readingMode == .paged
+    }
     private var showsFullChrome: Bool { chrome.isVisible && !model.hidesChromeForAutoScroll }
     private var showsSpeechBar: Bool { model.speech.isActive && showsFullChrome }
     private var showsAnnotationSelectionMenu: Bool {
@@ -422,7 +388,6 @@ struct EPUBViewerView: View {
     private var showsFloatingControls: Bool {
         !scrubbing && !presentationActive && annotationSelection == nil && !model.showsRawMarkdown
     }
-    private var paceSamplingBlocked: Bool { presentationActive || scrubbing || model.speech.isActive || model.hasAutoScroll }
     private var autoScrollSuspended: Bool {
         chrome.isMoreMenuPresented || autoScrollStartBlocked
     }
@@ -439,7 +404,7 @@ struct EPUBViewerView: View {
     private func readerSurface(_ palette: ReaderPalette) -> some View {
         GeometryReader { proxy in
             let safe = proxy.safeAreaInsets
-            let footer = settings.value.reader.showStatusFooter
+            let footer = showsPageFooter
                 ? ReaderStatusFooter.bottomGap(safeBottom: safe.bottom, dynamicTypeSize: dynamicTypeSize)
                     + ReaderStatusFooter.height(for: dynamicTypeSize)
                 : 0
@@ -587,7 +552,7 @@ struct EPUBViewerView: View {
                     bookmarks: bookmarks, palette: palette, hapticsEnabled: settings.value.comfort.hapticsEnabled,
                     scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() },
-                    onTapPosition: { sheet = .goTo }
+                    onTapPosition: model.bookPage == nil ? nil : { sheet = .goTo }
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
@@ -623,7 +588,7 @@ struct EPUBViewerView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if !model.autoScroll.isActive && settings.value.reader.showStatusFooter && !chrome.isVisible && !model.speech.isActive
+            if !model.autoScroll.isActive && showsPageFooter && !chrome.isVisible && !model.speech.isActive
                         && model.book != nil && !model.showsRawMarkdown && !showsAnnotationSelectionMenu {
                 EPUBReaderStatusFooter(model: model, palette: palette)
                     .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
@@ -687,7 +652,7 @@ struct EPUBViewerView: View {
         .padding(.bottom, model.inlineSearch.isPresented || model.speech.isActive || jumpDirection != nil
                  ? ReadingSpacing.compact : 0)
         .padding(.bottom, !chrome.isVisible && !model.speech.isActive && !model.autoScroll.isActive
-                 && settings.value.reader.showStatusFooter ? ReaderStatusFooter.height(for: dynamicTypeSize) : 0)
+                 && showsPageFooter ? ReaderStatusFooter.height(for: dynamicTypeSize) : 0)
     }
 
     private var readAloudAccessibilityValue: String {
@@ -710,7 +675,7 @@ struct EPUBViewerView: View {
             && !ReaderPowerPolicy.shared.critical
     }
 
-    private var canStartRSVP: Bool {
+    private var canReadShownChapter: Bool {
         model.canNavigate && model.chapterStatus == .shown
     }
 
@@ -732,14 +697,11 @@ struct EPUBViewerView: View {
             })
         }
         actions.append(ReaderMenuAction(
-            title: String(localized: "빠르게 읽기"), systemImage: "bolt", isEnabled: canStartRSVP, action: openRSVP
-        ))
-        actions.append(ReaderMenuAction(
-            title: String(localized: "AI 번역"), systemImage: "character.bubble", isEnabled: canStartRSVP,
+            title: String(localized: "AI 번역"), systemImage: "character.bubble", isEnabled: canReadShownChapter,
             hint: String(localized: "지금 읽는 부분을 번역해 원문과 함께 보여 줘요.")
         ) {
             chrome.noteInteraction()
-            pro.run(.onDeviceAI) { showsTranslation = true }
+            showsTranslation = true
         })
         if model.isMarkdownBook && model.book != nil {
             let raw = model.showsRawMarkdown
@@ -762,11 +724,11 @@ struct EPUBViewerView: View {
         )
     }
 
-    private var canToggleBookmark: Bool { library.canWrite && canStartRSVP && pendingBookmark == nil }
+    private var canToggleBookmark: Bool { library.canWrite && canReadShownChapter && pendingBookmark == nil }
 
     @ViewBuilder
     private func bookmarkCorner(_ palette: ReaderPalette) -> some View {
-        if settings.value.comfort.showsCornerBookmark && canStartRSVP && !model.showsRawMarkdown {
+        if settings.value.comfort.showsCornerBookmark && canReadShownChapter && !model.showsRawMarkdown {
             let intent = ReaderBookmarkIntent(position: model.location.packed, bookmarks: bookmarks)
             ReaderBookmarkCornerTarget(
                 isBookmarked: intent.isRemoval, showsUnmarkedIcon: showsFullChrome, accentColor: palette.accent
@@ -813,11 +775,11 @@ struct EPUBViewerView: View {
         return ReaderMenuAction(
             title: String(localized: "읽어 주기"),
             systemImage: active ? "speaker.wave.2.fill" : "speaker.wave.2",
-            isEnabled: active || canStartRSVP, hint: readAloudAccessibilityHint,
+            isEnabled: active || canReadShownChapter, hint: readAloudAccessibilityHint,
             speechIntent: intent
         ) {
             guard intent.canPerform(isActive: model.speech.isActive, isPaused: model.speech.isPaused),
-                  intent != .start || canStartRSVP else { return }
+                  intent != .start || canReadShownChapter else { return }
             switch intent {
             case .start: model.startReadAloud(focus: nativeKeyFocus)
             case .pause: model.speech.pause()
@@ -877,23 +839,8 @@ struct EPUBViewerView: View {
         }
         guard canStartAutoScroll else { return }
         chrome.noteInteraction()
-        pro.run(.smoothAutoScroll) {
-            model.setAutoScrollSuspended(false)
-            _ = model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
-        }
-    }
-
-    private func openRSVP() {
-        chrome.noteInteraction()
-        guard pro.allows(.rsvp) else {
-            pro.present(.rsvp)
-            return
-        }
-        rsvpTask?.cancel()
-        rsvpTask = Task {
-            guard let loaded = await model.prepareRSVP(focus: nativeKeyFocus), !Task.isCancelled else { return }
-            rsvpSession = RSVPSession(text: loaded.text, offset: loaded.offset)
-        }
+        model.setAutoScrollSuspended(false)
+        _ = model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
     }
 
     @ViewBuilder
@@ -923,7 +870,7 @@ struct EPUBViewerView: View {
                     footnotePopupEnabled: preferences.footnotePopupEnabled
                 ),
                 pageTurn: EPUBPageTurn(
-                    settings: settings.value, textScale: textScale, allowsSpread: pro.allows(.twoPageSpread),
+                    settings: settings.value, textScale: textScale,
                     reduceMotion: reduceMotion
                 ),
                 background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
@@ -1090,7 +1037,7 @@ private struct EPUBReaderProgressControls: View {
     let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
-    let onTapPosition: () -> Void
+    let onTapPosition: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubFraction = 0.0
 
@@ -1160,13 +1107,12 @@ private struct EPUBReaderProgressControls: View {
             )
         } else if let chapterPage, chapterPage.count > 0 {
             metrics = ReaderScrubberLabel.pages(chapterPage.index + 1, total: chapterPage.count)
-        } else if count > 0 {
-            metrics = String(localized: "\(chapter + 1) / \(count)장")
         } else {
-            metrics = ReaderScrubberLabel.percent(fraction)
+            metrics = title.isEmpty ? ReaderScrubberLabel.percent(fraction) : ""
         }
         return PositionDescription(
-            title: title, metrics: metrics, spoken: title.isEmpty ? metrics : "\(title), \(metrics)"
+            title: title, metrics: metrics,
+            spoken: [title, metrics].filter { !$0.isEmpty }.joined(separator: ", ")
         )
     }
 
@@ -1185,7 +1131,10 @@ private struct EPUBReaderProgressControls: View {
             ),
             chapterStarts: model.book?.chapterStarts ?? [],
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: hapticsEnabled,
-            previewDetail: { positionDescription(count: count, previewFraction: $0).metrics },
+            previewDetail: {
+                let position = positionDescription(count: count, previewFraction: $0)
+                return position.metrics.isEmpty ? position.title : position.metrics
+            },
             onEditingChanged: { editing in
                 if editing {
                     scrubFraction = model.bookFraction
@@ -1223,12 +1172,14 @@ private struct EPUBReaderProgressControls: View {
                     .truncationMode(.tail)
                     .multilineTextAlignment(.center)
             }
-            Text(verbatim: position.metrics)
-                .monospacedDigit()
-                .lineLimit(large ? nil : 1)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: !large, vertical: true)
-                .layoutPriority(1)
+            if !position.metrics.isEmpty {
+                Text(verbatim: position.metrics)
+                    .monospacedDigit()
+                    .lineLimit(large ? nil : 1)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: !large, vertical: true)
+                    .layoutPriority(1)
+            }
         }
         .font(ReadingTypography.label)
         .foregroundStyle(palette.secondary)
@@ -1258,7 +1209,7 @@ private struct EPUBReaderProgressControls: View {
         }
         let titles = model.book?.server.chapterTitles ?? []
         let chapter = jump.location.chapterIndex
-        let title = titles.indices.contains(chapter) ? titles[chapter] : String(localized: "\(chapter + 1)번째 장")
+        let title = titles.indices.contains(chapter) ? titles[chapter] : String(localized: "챕터 \(chapter + 1)")
         return jump.bookmark != nil ? String(localized: "‘\(title)’에 있는 책갈피로 이동해요.") : String(localized: "‘\(title)’의 처음으로 이동해요.")
     }
 }
@@ -1269,24 +1220,9 @@ private struct EPUBReaderStatusFooter: View {
     let palette: ReaderPalette
 
     var body: some View {
-        ReaderStatusFooter(text: text, palette: palette, etaText: etaText)
-    }
-
-    private var etaText: String? {
-        guard let chapter = model.shownChapter else { return nil }
-        let progress = min(max(model.chapterProgress, 0), 1)
-        return model.estimatedReadingETA(for: EPUBLocation(chapterIndex: chapter, chapterProgress: progress))
-            .map(ReaderETALabel.format)
-    }
-
-    private var text: String {
-        let count = model.book?.chapterCount ?? 0
-        let chapter = (model.shownChapter ?? 0) + 1
-        let percent = Int((model.bookFraction * 100).rounded(.down))
-        if let bookPage = model.bookPage, bookPage.count > 0 {
-            return String(localized: "\(bookPage.index + 1) / \(bookPage.count)쪽 · \(chapter) / \(count)장 · \(percent)%")
-        }
-        return String(localized: "\(chapter) / \(count)장 · \(percent)%")
+        ReaderStatusFooter(
+            text: model.bookPage.map { ReaderScrubberLabel.pages($0.index + 1, total: $0.count) } ?? "", palette: palette
+        )
     }
 }
 
@@ -1341,7 +1277,7 @@ private struct EPUBContentsList: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("장 제목 또는 번호 검색", text: $query)
+            TextField("제목 또는 번호 검색", text: $query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if !query.isEmpty {

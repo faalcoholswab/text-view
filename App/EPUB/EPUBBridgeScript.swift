@@ -9,10 +9,10 @@ struct EPUBPageTurn: Equatable {
     let curl: Bool
 
     @MainActor
-    init(settings: ViewerSettings, textScale: Double, allowsSpread: Bool, reduceMotion: Bool) {
+    init(settings: ViewerSettings, textScale: Double, reduceMotion: Bool) {
         let text = settings.text
         let fontSize = max(8, text.fontSize * (textScale.isFinite && textScale > 0 ? textScale : 1))
-        let spreads = allowsSpread && text.pageSpread == .automatic && settings.readingMode == .paged
+        let spreads = text.pageSpread == .automatic && settings.readingMode == .paged
             && !text.writingDirection.turnsPagesRightToLeft
         spreadMinimumWidth = spreads
             ? TextSpreadLayout.minimumSpreadWidth(horizontalMargin: text.horizontalMargin, fontSize: fontSize) : 0
@@ -2066,18 +2066,6 @@ enum EPUBBridgeScript {
         // Retain only the newest range; a viewport rect would be stale after layout.
         pendingSpeechReveal = {range, displayToken, snapshot};
         if (!relayoutFrame && flushSpeechReveal()) { scheduleReport(); }
-      };
-      window.__tvRevealRSVP = (range, displayToken) => {
-        if (displayToken !== token || !range.startContainer.isConnected || !range.endContainer.isConnected) { return false; }
-        const rect = firstRect(range);
-        if (!rect || rect.width <= 0 || rect.height <= 0) { return false; }
-        userUntil = 0;
-        reveal(rect);
-        interacted = true;
-        savedAnchor = viewportAnchor();
-        if (timer) { clearTimeout(timer); timer = 0; }
-        report(false);
-        return true;
       };
       window.__tvSetPageKeys = (displayToken, availability) => {
         if (displayToken === token) { pageKeys = availability; }

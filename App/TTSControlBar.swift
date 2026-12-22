@@ -1,7 +1,6 @@
 import AVFoundation
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -14,10 +13,8 @@ struct TTSControlBar: View {
     var hapticsEnabled = true
     var onOpenPronunciation: (@MainActor () -> Void)? = nil
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var upgrade: ProFeature?
     @State private var showsPremiumGuide = false
     @State private var showsPronunciation = false
 
@@ -31,8 +28,6 @@ struct TTSControlBar: View {
         ReaderHaptics.play(.quickAction, enabled: hapticsEnabled && settings?.value.comfort.hapticsEnabled != false)
     }
 
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
-    private var pitchPro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .body) private var scaledSpacing = ReadingSpacing.tight
@@ -80,7 +75,6 @@ struct TTSControlBar: View {
         .background { palette.chromeBackground }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("읽어 주기 제어")
-        .proUpgradeSheet($upgrade)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reader.refreshVoices() }
         }
@@ -213,13 +207,13 @@ struct TTSControlBar: View {
 
     private func sleepMenu(detail: String?, value: String) -> some View {
         Menu {
-            Picker("수면 타이머", selection: pro.binding(Binding(
+            Picker("수면 타이머", selection: Binding(
                 get: { reader.sleepTimer }, set: { timer in
                     guard timer != reader.sleepTimer else { return }
                     playQuickAction()
                     reader.setSleepTimer(timer)
                 }
-            ), .advancedTTS) { $0 != .off }) {
+            )) {
                 Text("끄기").tag(TTSReaderController.SleepTimer.off)
                 ForEach(TTSReaderController.sleepDurations, id: \.self) { minutes in
                     Text("\(minutes)분").tag(TTSReaderController.SleepTimer.minutes(minutes))
@@ -240,7 +234,6 @@ struct TTSControlBar: View {
             }
             .foregroundStyle(palette.accent)
             .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-            .overlay(alignment: .topTrailing) { proDot(.advancedTTS) }
             .contentShape(Rectangle())
         }
         .accessibilityLabel("수면 타이머")
@@ -259,9 +252,7 @@ struct TTSControlBar: View {
                 }
             } else {
                 voicePicker(reader.remembersBookVoice ? "이 책의 프리미엄 음성" : "언어 기본 프리미엄 음성",
-                            selection: reader.remembersBookVoice
-                                ? pro.binding($reader.voiceID, .advancedTTS) { $0 != nil }
-                                : $reader.voiceID,
+                            selection: $reader.voiceID,
                             voices: reader.bookVoices)
                 if reader.remembersBookVoice {
                     voicePicker("언어 기본 프리미엄 음성", selection: $reader.preferredVoiceID, voices: reader.voices)
@@ -318,45 +309,29 @@ struct TTSControlBar: View {
     }
 
     private var pitchMenu: some View {
-        let pitch = reader.effectivePitch.formatted(.number.precision(.fractionLength(1...2)))
+        let pitch = reader.pitch.formatted(.number.precision(.fractionLength(1...2)))
         return Menu {
             Button("낮추기", systemImage: "minus") {
-                pitchPro.run(.advancedTTS) { reader.setPitch(max(0.5, reader.pitch - 0.1)) }
+                reader.setPitch(max(0.5, reader.pitch - 0.1))
             }
-            .disabled(reader.effectivePitch <= 0.5)
+            .disabled(reader.pitch <= 0.5)
             Button("높이기", systemImage: "plus") {
-                pitchPro.run(.advancedTTS) { reader.setPitch(min(2, reader.pitch + 0.1)) }
+                reader.setPitch(min(2, reader.pitch + 0.1))
             }
-            .disabled(reader.effectivePitch >= 2)
+            .disabled(reader.pitch >= 2)
             Button("기본 높이로 되돌리기") {
-                pitchPro.run(.advancedTTS) { reader.setPitch(1) }
+                reader.setPitch(1)
             }
-            .disabled(reader.effectivePitch == 1)
+            .disabled(reader.pitch == 1)
         } label: {
             Image(systemName: "waveform")
                 .font(ReadingTypography.chromeIcon)
                 .foregroundStyle(palette.accent)
                 .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-                .overlay(alignment: .topTrailing) {
-                    if pitchPro.isLocked(.advancedTTS) { proDotBadge }
-                }
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("음성 높이")
         .accessibilityValue("\(pitch)배")
-    }
-
-    @ViewBuilder
-    private func proDot(_ feature: ProFeature) -> some View {
-        if pro.isLocked(feature) {
-            proDotBadge
-        }
-    }
-
-    private var proDotBadge: some View {
-        ProBadge()
-            .scaleEffect(0.75, anchor: .topTrailing)
-            .allowsHitTesting(false)
     }
 
     private func control(

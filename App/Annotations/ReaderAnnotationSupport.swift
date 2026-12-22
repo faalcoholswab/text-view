@@ -1,5 +1,4 @@
 import Combine
-import MonetizationKit
 import Observation
 import ReaderCore
 import SwiftUI
@@ -57,12 +56,7 @@ final class ReaderAnnotations {
     var draft: AnnotationDraft?
     var dictionary: DictionaryTerm?
     var notice: String?
-    var upgrade: ProFeature?
-    var hasPresentation: Bool { draft != nil || dictionary != nil || notice != nil || upgrade != nil }
-
-    static var allowsCreation: Bool {
-        ProAccessStore.current?.allows(.annotations) ?? ProAccessSnapshot.shared.allows(.annotations)
-    }
+    var hasPresentation: Bool { draft != nil || dictionary != nil || notice != nil }
 
     struct DictionaryTerm: Identifiable {
         let id = UUID()
@@ -110,10 +104,6 @@ final class ReaderAnnotations {
     }
 
     func highlight(_ selection: ReaderAnnotationSelection, color: HighlightColor, book: Book, library: LibrarySession) {
-        guard Self.allowsCreation else {
-            upgrade = .annotations
-            return
-        }
         Task {
             do {
                 try await library.createAnnotation(BookAnnotation(
@@ -196,17 +186,11 @@ private struct ReaderAnnotationActions: ViewModifier {
                     model.draft = nil
                     model.dictionary = nil
                     model.notice = nil
-                    model.upgrade = nil
                 }
             }
             .sheet(item: $model.draft) { draft in
-                if draft.existing == nil && !ReaderAnnotations.allowsCreation {
-                    ProUpgradeSheet(feature: .annotations)
-                } else {
-                    AnnotationEditor(draft: draft, bookID: book.id, scope: book.readerAnnotationScope, library: library)
-                }
+                AnnotationEditor(draft: draft, bookID: book.id, scope: book.readerAnnotationScope, library: library)
             }
-            .proUpgradeSheet($model.upgrade)
             .background {
                 DictionaryPresenter(term: $model.dictionary)
                     .frame(width: 0, height: 0)

@@ -34,7 +34,6 @@ final class ReaderErrorCodeTests: XCTestCase {
         (.importFolderUnsupported, "E_IMPORT_FOLDER_UNSUPPORTED", .fileImport, true),
         (.importUnknownType, "E_IMPORT_UNKNOWN_TYPE", .fileImport, true),
         (.importFailed, "E_IMPORT_FAILED", .fileImport, false),
-        (.importRequiresPro, "E_IMPORT_REQUIRES_PRO", .fileImport, false),
         (.libraryUnavailable, "E_LIBRARY_UNAVAILABLE", .libraryStore, false),
         (.libraryBookNotFound, "E_LIBRARY_BOOK_NOT_FOUND", .libraryStore, false),
         (.libraryDuplicateID, "E_LIBRARY_DUPLICATE_ID", .libraryStore, false),

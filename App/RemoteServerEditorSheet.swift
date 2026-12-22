@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import RemoteKit
 import SwiftUI
@@ -33,30 +32,11 @@ struct RemoteServerEditorSheet: View {
     @State private var testState: ConnectionTestState = .idle
     @State private var testToken = UUID()
     @State private var testTask: Task<Void, Never>?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
-
-    private func serverDecision(for proposed: RemoteServer.Kind) -> GateDecision {
-        let isPro = pro.allows(.unlimitedRemoteServers)
-        if let editing {
-            return ProPolicy.editServerDecision(from: editing.kind.proCategory, to: proposed.proCategory, isPro: isPro)
-        }
-        let others = servers.servers.map(\.kind.proCategory)
-        return ProPolicy.addServerDecision(proposed.proCategory, existing: others, isPro: isPro)
-    }
 
     private var kindSelection: Binding<RemoteServer.Kind> {
         Binding(
             get: { kind },
-            set: { proposed in
-                if proposed != kind, let feature = serverDecision(for: proposed).requiredFeature {
-                    pro.present(feature)
-                } else {
-                    updateEndpoint(kind: proposed, address: address)
-                }
-            }
+            set: { updateEndpoint(kind: $0, address: address) }
         )
     }
 
@@ -230,7 +210,6 @@ struct RemoteServerEditorSheet: View {
             .navigationTitle(editing == nil ? "서버 추가" : "서버 편집")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(isSaving)
-            .proUpgradeSheet($upgrade)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("취소") {
@@ -288,14 +267,7 @@ struct RemoteServerEditorSheet: View {
                 ForEach(RemoteServer.Kind.allCases.filter {
                     RemoteLibraryCapabilities.supports($0) || $0 == editing?.kind
                 }, id: \.self) { option in
-                    Group {
-                        if option != kind && !serverDecision(for: option).isAllowed {
-                            Label(option.displayName, systemImage: "lock.fill")
-                        } else {
-                            Text(option.displayName)
-                        }
-                    }
-                    .tag(option)
+                    Text(option.displayName).tag(option)
                 }
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
@@ -876,10 +848,6 @@ struct RemoteServerEditorSheet: View {
 
     private func saveServer() {
         guard !isCredentialBlocked else { return }
-        if let feature = serverDecision(for: kind).requiredFeature {
-            pro.present(feature)
-            return
-        }
         cancelTest()
         validationError = nil
         saveError = nil

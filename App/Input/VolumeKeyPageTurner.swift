@@ -1,6 +1,5 @@
 import AVFoundation
 import MediaPlayer
-import MonetizationKit
 import OSLog
 import ReaderCore
 import SwiftUI
@@ -172,19 +171,7 @@ final class VolumeKeyPageTurner {
 }
 
 // An invisible `MPVolumeView` must remain in the window to suppress the system volume HUD.
-struct HiddenSystemVolumeView: View {
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-
-    var body: some View {
-        let allowed = (proAccess ?? ProAccessStore.current)?.allowsInOpenReader(.hardwareInputs)
-            ?? ProAccessSnapshot.shared.allowsInOpenReader(.hardwareInputs)
-        if allowed {
-            HiddenSystemVolumeRepresentable()
-        }
-    }
-}
-
-private struct HiddenSystemVolumeRepresentable: UIViewRepresentable {
+struct HiddenSystemVolumeView: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         view.alpha = 0.01

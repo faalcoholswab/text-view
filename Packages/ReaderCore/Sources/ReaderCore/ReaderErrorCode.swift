@@ -34,7 +34,6 @@ public enum ReaderErrorCode: String, Codable, CaseIterable, Sendable, Hashable {
     case importFolderUnsupported = "E_IMPORT_FOLDER_UNSUPPORTED"
     case importUnknownType = "E_IMPORT_UNKNOWN_TYPE"
     case importFailed = "E_IMPORT_FAILED"
-    case importRequiresPro = "E_IMPORT_REQUIRES_PRO"
 
     case libraryUnavailable = "E_LIBRARY_UNAVAILABLE"
     case libraryBookNotFound = "E_LIBRARY_BOOK_NOT_FOUND"
@@ -59,7 +58,7 @@ public enum ReaderErrorCode: String, Codable, CaseIterable, Sendable, Hashable {
              .importEmptyPDF, .importDRMProtectedEPUB, .importDamagedEPUB, .importEPUBLimitExceeded, .importHTMLTooLarge,
              .importDRMProtectedDocument, .importMarkdownTooLarge, .importDamagedDocument, .importDocumentLimitExceeded,
              .importUnsupportedDocument, .importFormatMismatch, .importFolderUnsupported, .importUnknownType,
-             .importFailed, .importRequiresPro:
+             .importFailed:
             return .fileImport
         case .libraryUnavailable, .libraryBookNotFound, .libraryDuplicateID, .libraryEmptyTitle, .libraryTextRecoveryPending:
             return .libraryStore

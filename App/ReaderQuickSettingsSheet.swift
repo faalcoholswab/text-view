@@ -1,7 +1,6 @@
 import CoreGraphics
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -22,10 +21,8 @@ struct ReaderQuickSettingsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @State private var brightness = 0.0
     @State private var screen: UIScreen?
-    @State private var upgrade: ProFeature?
 
     init(
         settings: Binding<ViewerSettings>, mode: Mode, onOpenAllSettings: @escaping () -> Void,
@@ -91,7 +88,6 @@ struct ReaderQuickSettingsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .proUpgradeSheet($upgrade)
         .onAppear {
             screen = ReaderScreenBrightness.activeScreen
             if let screen { brightness = Double(screen.brightness) }
@@ -106,7 +102,7 @@ struct ReaderQuickSettingsSheet: View {
             heading("테마")
             ThemeSwatchPicker(
                 settings: $settings, slot: settings.showsDarkChoice(systemIsDark: SystemAppearance.shared.isDark) ? .dark : .light,
-                showsSavedPresets: true, inOpenReader: true, onInteraction: onInteraction
+                showsSavedPresets: true, onInteraction: onInteraction
             ) { EmptyView() }
         }
     }
@@ -264,13 +260,12 @@ struct ReaderQuickSettingsSheet: View {
                 formatPicker("쪽 맞춤", selection: $settings.pdf.fitMode, name: \.localizedName)
             case .comic:
                 formatPicker("넘기는 방향", selection: $settings.comic.readingDirection, name: \.localizedName)
-                let pro = ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true)
-                Picker(selection: pro.binding(tracking($settings.comic.spreadMode), .twoPageSpread) { $0 != .single }) {
+                Picker(selection: tracking($settings.comic.spreadMode)) {
                     ForEach(ComicSpreadMode.allCases, id: \.self) { spread in
                         Text(spread.localizedName).tag(spread)
                     }
                 } label: {
-                    ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
+                    Text("두 쪽 펼침")
                 }
                 .pickerStyle(.menu)
                 .frame(minHeight: ReadingSpacing.minTouchTarget)

@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderAIKit
 import ReaderCore
@@ -76,7 +75,6 @@ final class ComicViewerViewModel {
     @ObservationIgnored private var panelEntryForward: Bool?
     @ObservationIgnored private var enhancing: [Int: (source: UIImage, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var enhancedPages: Set<Int> = []
-    private var aiProAccess: ProAccessStore?
     @ObservationIgnored private var appliedAIFeatures = (panelZoom: false, superResolution: false)
     @ObservationIgnored private var panelModelID: UUID?
     @ObservationIgnored private var srWasRunnable = true
@@ -177,9 +175,7 @@ final class ComicViewerViewModel {
     var statusFooterText: String {
         guard pageCount > 0 else { return "" }
         let span = pageSpan(forSlot: currentSlot)
-        let percent = Int((Double(span.last + 1) / Double(pageCount) * 100).rounded())
-        let pages = span.first == span.last ? "\(span.first + 1)" : "\(span.first + 1)–\(span.last + 1)"
-        return "\(pages) / \(pageCount) · \(percent)%"
+        return ReaderScrubberLabel.pages(span.first + 1, through: span.last + 1, total: pageCount)
     }
 
     private var vertical: Bool { layout == .vertical }
@@ -256,8 +252,7 @@ final class ComicViewerViewModel {
             : ComicMarginCropMath.clamped(own)
     }
 
-    func start(proAccess: ProAccessStore?) {
-        if aiProAccess !== proAccess { aiProAccess = proAccess }
+    func start() {
         guard !active else { return }
         active = true
         pipeline.observeResources { [weak self] in self?.prefetch() }
@@ -297,7 +292,7 @@ final class ComicViewerViewModel {
         open()
     }
 
-    func updateViewport(_ size: CGSize, scale: CGFloat, comic: ViewerSettings.Comic, allowsSpreads: Bool) {
+    func updateViewport(_ size: CGSize, scale: CGFloat, comic: ViewerSettings.Comic) {
         guard canNavigate, size.width >= 1, size.height >= 1, scale > 0 else { return }
         let direction = comic.readingDirection
         if viewportSize != size || target?.fitMode != comic.fitMode { memoryScale = 1 }
@@ -310,7 +305,7 @@ final class ComicViewerViewModel {
             cropRules = crop
         }
         let nextSpreadRules = SpreadRules(
-            spreads: allowsSpreads && comic.spreadMode.showsSpreads(
+            spreads: comic.spreadMode.showsSpreads(
                 viewWidth: Double(size.width), viewHeight: Double(size.height), direction: direction
             ),
             coverPageAlone: comic.coverPageAlone, widePageAlone: comic.widePageAlone, direction: direction
@@ -944,19 +939,8 @@ extension ComicViewerViewModel {
         return !session.selection.book.isSecretVault
     }
 
-    private func allowsAI(_ feature: ProFeature) -> Bool {
-        (aiProAccess ?? ProAccessStore.current)?.allows(feature) ?? ProAccessSnapshot.shared.allows(feature)
-    }
-
-    var isPanelZoomEnabled: Bool {
-        AIPreferencesStore.shared.value.panelZoomEnabled &&
-            ((aiProAccess ?? ProAccessStore.current)?.allowsInOpenReader(.comicPanelZoom)
-                ?? ProAccessSnapshot.shared.allowsInOpenReader(.comicPanelZoom))
-    }
-
-    var isSuperResolutionEnabled: Bool {
-        AIPreferencesStore.shared.value.superResolutionEnabled && allowsAI(.onDeviceAI)
-    }
+    var isPanelZoomEnabled: Bool { AIPreferencesStore.shared.value.panelZoomEnabled }
+    var isSuperResolutionEnabled: Bool { AIPreferencesStore.shared.value.superResolutionEnabled }
 
     private var effectiveAIFeatures: (panelZoom: Bool, superResolution: Bool) {
         (isPanelZoomEnabled, isSuperResolutionEnabled)

@@ -1,5 +1,4 @@
 import DesignSystem
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -297,10 +296,6 @@ struct SavedThemePaletteSection: View {
     @State private var deletion: CustomThemePreset?
     @State private var showsDeletion = false
     @State private var editError: String?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private enum NameEdit {
         case save(CustomThemeColors)
@@ -324,9 +319,9 @@ struct SavedThemePaletteSection: View {
                     presetRow(preset)
                 }
                 Button {
-                    pro.run(.customThemes) { begin(.save(colors), name: "") }
+                    begin(.save(colors), name: "")
                 } label: {
-                    ProLockedLabel("현재 색 조합 저장", systemImage: "plus", locked: pro.isLocked(.customThemes))
+                    Label("현재 색 조합 저장", systemImage: "plus")
                         .frame(minHeight: ReadingSpacing.minTouchTarget)
                 }
                 .disabled(isFull)
@@ -344,7 +339,6 @@ struct SavedThemePaletteSection: View {
                 }
             }
         }
-        .proUpgradeSheet($upgrade)
         .alert(nameEdit?.title ?? "색 테마", isPresented: $showsNameEdit, presenting: nameEdit) { edit in
             TextField("테마 이름", text: $draftName)
                 .accessibilityLabel("테마 이름")
@@ -971,28 +965,14 @@ struct ThemeSwatchPicker<Accessory: View>: View {
     @Binding var settings: ViewerSettings
     let slot: ReaderThemeSlot
     let showsSavedPresets: Bool
-    var inOpenReader = false
     var onInteraction: (() -> Void)? = nil
     @ViewBuilder let accessory: () -> Accessory
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
 
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: inOpenReader) }
     private var selection: ViewerSettings.Theme { settings[keyPath: slot.theme] }
 
     private func swatchPalette(for theme: ViewerSettings.Theme) -> ReaderPalette {
         theme.palette(custom: settings[keyPath: slot.colors])
-    }
-
-    private var gatedSelection: Binding<ViewerSettings.Theme> {
-        pro.binding(Binding(get: { selection }, set: { settings[keyPath: slot.theme] = $0 }), .customThemes) {
-            $0 == .custom
-        }
-    }
-
-    private func showsProBadge(_ theme: ViewerSettings.Theme) -> Bool {
-        theme == .custom && selection != .custom && pro.isLocked(.customThemes)
     }
 
     var body: some View {
@@ -1020,17 +1000,12 @@ struct ThemeSwatchPicker<Accessory: View>: View {
                 }
             }
         }
-        .proUpgradeSheet($upgrade)
     }
 
     private func savedThemes(_ presets: [ReadingPreset], selected: UUID?) -> some View {
         ForEach(presets) { preset in
             ReadingPresetChip(preset: preset, selected: preset.id == selected) {
                 onInteraction?()
-                if inOpenReader && showsProBadge(preset.theme) {
-                    pro.present(.customThemes)
-                    return
-                }
                 settings = preset.applied(to: settings)
                 UIAccessibility.post(
                     notification: .announcement,
@@ -1045,7 +1020,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
 
         return Button {
             onInteraction?()
-            gatedSelection.wrappedValue = theme
+            settings[keyPath: slot.theme] = theme
         } label: {
             VStack(spacing: ReadingSpacing.tight) {
                 HStack(spacing: 3) {
@@ -1073,11 +1048,6 @@ struct ThemeSwatchPicker<Accessory: View>: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(selected ? palette.accent : palette.chromeBorder, lineWidth: selected ? 2 : 1)
             }
-            .overlay(alignment: .topTrailing) {
-                if showsProBadge(theme) {
-                    ProBadge().offset(x: 4, y: -6)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1091,7 +1061,7 @@ struct ThemeSwatchPicker<Accessory: View>: View {
 
         return Button {
             onInteraction?()
-            gatedSelection.wrappedValue = theme
+            settings[keyPath: slot.theme] = theme
         } label: {
             HStack(spacing: ReadingSpacing.item) {
                 Text(verbatim: "가")
@@ -1102,7 +1072,6 @@ struct ThemeSwatchPicker<Accessory: View>: View {
                     .font(.body.weight(selected ? .semibold : .regular))
                     .foregroundStyle(palette.text)
                     .fixedSize(horizontal: false, vertical: true)
-                if showsProBadge(theme) { ProBadge() }
                 Spacer(minLength: 0)
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
@@ -1131,10 +1100,6 @@ struct ThemeSwatchPicker<Accessory: View>: View {
 struct ReaderPageTurnSection: View {
     @Bindable var store: ViewerSettingsStore
     var showsReadingMode = true
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private var turnsPages: Bool {
         store.value.readingMode == .paged || store.value.text.writingDirection == .vertical
@@ -1154,16 +1119,15 @@ struct ReaderPageTurnSection: View {
                 }
             }
             .disabled(!turnsPages)
-            Picker(selection: pro.binding($store.value.text.pageSpread, .twoPageSpread) { $0 != .off }) {
+            Picker(selection: $store.value.text.pageSpread) {
                 ForEach(ViewerSettings.Text.PageSpread.allCases, id: \.self) { spread in
                     Text(spread.localizedName).tag(spread)
                 }
             } label: {
-                ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
+                Text("두 쪽 펼침")
             }
             .accessibilityHint("한 화면에 두 쪽을 나란히 보여 줄지 정해요")
             .disabled(!turnsPages)
-            .proUpgradeSheet($upgrade)
         } header: {
             Text("넘김")
         } footer: {
@@ -1227,7 +1191,10 @@ private struct ReaderOverlaySettingsSection: View {
 }
 
 extension ViewerSettings.ReaderBehavior {
-    var hasStatusFooterContent: Bool { showFooterProgress || showClock || showBattery }
+    var hasStatusContent: Bool { showFooterProgress || showClock || showBattery }
+    var showsPageFooter: Bool { showStatusFooter && showFooterProgress }
+    var showsStatusClock: Bool { showStatusFooter && showClock }
+    var showsStatusBattery: Bool { showStatusFooter && showBattery }
 }
 
 @MainActor
@@ -1236,28 +1203,28 @@ struct ReaderStatusFooterSection: View {
 
     var body: some View {
         Section {
-            Toggle("하단 상태 표시", isOn: masterBinding)
+            Toggle("상태 표시", isOn: masterBinding)
             if masterBinding.wrappedValue {
-                Toggle("읽은 위치와 비율", isOn: itemBinding(\.showFooterProgress))
+                Toggle("쪽 번호", isOn: itemBinding(\.showFooterProgress))
                 Toggle("현재 시각", isOn: itemBinding(\.showClock))
                 Toggle("배터리", isOn: itemBinding(\.showBattery))
             }
         } header: {
-            Text("하단 상태 표시")
+            Text("상태 표시")
         } footer: {
-            Text("메뉴가 숨어 있을 때 화면 아래에 한 줄로 보여요.")
+            Text("메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요.")
         }
-        .onChange(of: store.value.reader.showStatusFooter && !store.value.reader.hasStatusFooterContent, initial: true) { _, invalid in
+        .onChange(of: store.value.reader.showStatusFooter && !store.value.reader.hasStatusContent, initial: true) { _, invalid in
             if invalid { store.value.reader.showStatusFooter = false }
         }
     }
 
     private var masterBinding: Binding<Bool> {
         Binding(
-            get: { store.value.reader.showStatusFooter && store.value.reader.hasStatusFooterContent },
+            get: { store.value.reader.showStatusFooter && store.value.reader.hasStatusContent },
             set: { enabled in
                 var reader = store.value.reader
-                if enabled && !reader.hasStatusFooterContent { reader.showFooterProgress = true }
+                if enabled && !reader.hasStatusContent { reader.showFooterProgress = true }
                 reader.showStatusFooter = enabled
                 store.value.reader = reader
             }
@@ -1270,7 +1237,7 @@ struct ReaderStatusFooterSection: View {
             set: { enabled in
                 var reader = store.value.reader
                 reader[keyPath: keyPath] = enabled
-                if !reader.hasStatusFooterContent { reader.showStatusFooter = false }
+                if !reader.hasStatusContent { reader.showStatusFooter = false }
                 store.value.reader = reader
             }
         )
@@ -1366,10 +1333,6 @@ struct ReaderTextCleanupSection: View {
 @MainActor
 struct ComicLayoutSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Section("넘기는 방향") {
@@ -1391,15 +1354,14 @@ struct ComicLayoutSection: View {
             .labelsHidden()
         }
         Section {
-            Picker(selection: pro.binding($store.value.comic.spreadMode, .twoPageSpread) { $0 != .single }) {
+            Picker(selection: $store.value.comic.spreadMode) {
                 ForEach(ComicSpreadMode.allCases, id: \.self) { mode in
                     Text(mode.localizedName).tag(mode)
                 }
             } label: {
-                ProLockedLabel("두 쪽 펼침", locked: pro.isLocked(.twoPageSpread))
+                Text("두 쪽 펼침")
             }
             .accessibilityHint("한 화면에 두 쪽을 나란히 보여 줄지 정해요")
-            .proUpgradeSheet($upgrade)
             if store.value.comic.spreadMode != .single {
                 Toggle("표지는 한 쪽으로", isOn: $store.value.comic.coverPageAlone)
                     .accessibilityHint("첫 쪽을 짝 없이 혼자 보여 줘요")
@@ -1412,12 +1374,12 @@ struct ComicLayoutSection: View {
             Text("세로 스크롤로 볼 때는 늘 한 쪽씩 보여요. 오른쪽에서 왼쪽으로 넘기면 두 쪽의 순서도 그 방향을 따라요.")
         }
         Section {
-            Picker(selection: pro.binding($store.value.comic.marginCropMode, .marginCrop) { $0 != .off }) {
+            Picker(selection: $store.value.comic.marginCropMode) {
                 ForEach(ComicMarginCropMode.allCases, id: \.self) { mode in
                     Text(mode.localizedName).tag(mode)
                 }
             } label: {
-                ProLockedLabel("여백 자르기", locked: pro.isLocked(.marginCrop))
+                Text("여백 자르기")
             }
             .accessibilityHint("쪽 가장자리의 빈 여백을 잘라 그림을 크게 보여 줘요")
             if store.value.comic.marginCropMode != .off {
@@ -1445,14 +1407,10 @@ struct ComicLayoutSection: View {
 @MainActor
 struct TextWritingDirectionSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Section {
-            Picker("글 방향", selection: pro.binding($store.value.text.writingDirection, .verticalText) { $0 == .vertical }) {
+            Picker("글 방향", selection: $store.value.text.writingDirection) {
                 ForEach(ViewerSettings.Text.WritingDirection.allCases, id: \.self) { direction in
                     Text(direction.localizedName).tag(direction)
                 }
@@ -1460,9 +1418,8 @@ struct TextWritingDirectionSection: View {
             .pickerStyle(.segmented)
             .frame(minHeight: ReadingSpacing.minTouchTarget)
             .accessibilityLabel("글 방향")
-            .proUpgradeSheet($upgrade)
         } header: {
-            ProLockedLabel("글 방향", locked: pro.isLocked(.verticalText))
+            Text("글 방향")
         } footer: {
             Text("세로쓰기는 글이 위에서 아래로, 줄은 오른쪽에서 왼쪽으로 흘러요. 쪽도 오른쪽에서 왼쪽으로 넘어가요. TXT는 세로쓰기에서 스크롤 대신 항상 쪽 넘김으로 보여요.")
         }
@@ -1472,10 +1429,6 @@ struct TextWritingDirectionSection: View {
 @MainActor
 struct PDFLayoutSection: View {
     @Bindable var store: ViewerSettingsStore
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var cropUpgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $cropUpgrade) }
 
     var body: some View {
         Section("보기 방식") {
@@ -1504,15 +1457,14 @@ struct PDFLayoutSection: View {
             Text("손가락으로 벌려 확대한 배율은 보기 화면에서 언제든 맞춤으로 되돌릴 수 있어요.")
         }
         Section {
-            Picker(selection: pro.binding($store.value.pdf.marginCropMode, .marginCrop) { $0 != .off }) {
+            Picker(selection: $store.value.pdf.marginCropMode) {
                 ForEach(ViewerSettings.PDF.MarginCropMode.allCases, id: \.self) { mode in
                     Text(cropLabel(mode)).tag(mode)
                 }
             } label: {
-                ProLockedLabel("여백 자르기", locked: pro.isLocked(.marginCrop))
+                Text("여백 자르기")
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
-            .proUpgradeSheet($cropUpgrade)
         } header: {
             Text("여백 자동 자르기")
         } footer: {

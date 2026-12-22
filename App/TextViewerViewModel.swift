@@ -473,17 +473,6 @@ struct TextViewerDocument: Sendable {
         offset >= firstByteOffset && offset < nextWindowByteOffset
     }
 
-    var navigableText: String {
-        navigableLength == byteOffsets.count
-            ? text : (text as NSString).substring(with: NSRange(location: 0, length: navigableLength))
-    }
-
-    func sourceByte(atCursor cursor: Int) -> UInt64 {
-        TextDisplayWindow.sourceByte(
-            atCursor: cursor, offsets: byteOffsets, navigableCount: navigableLength, endByte: nextWindowByteOffset
-        )
-    }
-
     func byteOffset(at character: Int) -> UInt64? {
         guard !byteOffsets.isEmpty else { return nil }
         return byteOffsets[min(max(character, 0), byteOffsets.count - 1)]
@@ -975,36 +964,6 @@ final class TextViewerViewModel {
         } else {
             request(.seek(offset))
         }
-    }
-
-    func rsvpSession(from viewportOffset: UInt64?) -> (text: String, offset: Int, document: TextViewerDocument)? {
-        guard canNavigate, let document, document.navigableLength > 0 else { return nil }
-        let anchor = readingPlace(shownStart: viewportOffset)
-        let offset = document.firstByteOffset <= anchor && anchor <= document.nextWindowByteOffset
-            ? min(document.characterIndex(atOrAfter: anchor), document.navigableLength) : 0
-        return (document.navigableText, offset, document)
-    }
-
-    private func readingPlace(shownStart: UInt64?) -> UInt64 {
-        let start = shownStart ?? visibleOffset
-        if let document,
-           let cursor = positionTracker.confirmedCursor(
-               shownStart: start, in: document.firstByteOffset...document.nextWindowByteOffset
-           ) {
-            return cursor
-        }
-        return start ?? byteOffset
-    }
-
-    func commitRSVPExit(utf16Offset: Int, in document: TextViewerDocument) {
-        guard active, fileReplacement == .idle, document.firstByteOffset < document.nextWindowByteOffset else { return }
-        let readsToEnd = utf16Offset >= document.navigableLength && self.document?.firstByteOffset == document.firstByteOffset
-            && self.document?.nextWindowByteOffset == document.nextWindowByteOffset && !hasFollowingSection
-        let target = readsToEnd ? fileSize : min(document.sourceByte(atCursor: utf16Offset), fileSize)
-        positionTracker.pin(target)
-        setPosition(target, immediately: true)
-        if let visibleOffset, self.document?.navigates(target) == true, visibleOffset == target { return }
-        jump(to: target, remembersOrigin: false)
     }
 
     func previous(preservingSpeech: Bool = false, endingAt boundary: UInt64? = nil) {

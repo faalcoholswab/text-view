@@ -69,14 +69,14 @@ final class SharedInboxManifestTests: XCTestCase {
     func testSharedSlotIsRemovedOnlyOnSuccessOrPermanentRejection() {
         XCTAssertEqual(SharedInboxDisposition(sharedErrorCode: nil), .remove)
         XCTAssertEqual(SharedInboxDisposition(sharedErrorCode: .importFormatMismatch), .remove)
-        for error in [ReaderErrorCode.importCouldNotCopy, .importRecoveryConflict, .importRequiresPro, .cancelled, .unknown] {
+        for error in [ReaderErrorCode.importCouldNotCopy, .importRecoveryConflict, .cancelled, .unknown] {
             XCTAssertEqual(SharedInboxDisposition(sharedErrorCode: error), .retainForRetry, error.rawValue)
         }
     }
 
     func testFailedOpenURLDeliveryRetainsSystemInboxCopyUnlessPermanentlyRejected() {
         for error in [ReaderErrorCode.importCouldNotCopy, .importInsufficientStorage, .libraryUnavailable, .importFailed,
-                      .importRequiresPro, .cancelled, .unknown] {
+                      .cancelled, .unknown] {
             XCTAssertEqual(error.openURLInboxDisposition, .retainForRetry, error.rawValue)
         }
         for error in [ReaderErrorCode.importUnsupported, .importDamagedArchive] {

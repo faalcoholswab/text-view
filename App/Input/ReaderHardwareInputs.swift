@@ -1,5 +1,4 @@
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderCore
 
@@ -24,24 +23,14 @@ final class ReaderHardwareInputs {
 
     private func run() {
         guard let configuration, let owner, ReaderCommandCenter.shared.isActive(owner) else { return }
-        let allowed = Self.allowsHardwareInputs { [weak self] in self?.run() }
         let hardware = configuration.hardware
-        let active = configuration.sceneActive && allowed
+        let active = configuration.sceneActive
         volumeKeys.update(enabled: active && hardware.volumeKeysTurnPages, inverted: hardware.volumeKeysInverted)
         gamepad.update(enabled: active && hardware.gamepadEnabled, settings: hardware)
         backTap.update(
             enabled: active && hardware.backTapEnabled && !configuration.powerReduced,
             sensitivity: hardware.backTapSensitivity, command: hardware.backTapCommand
         )
-    }
-
-    private static func allowsHardwareInputs(changed: @escaping @MainActor () -> Void) -> Bool {
-        guard let store = ProAccessStore.current else { return ProAccessSnapshot.shared.allowsInOpenReader(.hardwareInputs) }
-        return withObservationTracking {
-            store.allowsInOpenReader(.hardwareInputs)
-        } onChange: {
-            Task { @MainActor in changed() }
-        }
     }
 
     func release(owner registration: ReaderCommandRegistration) {

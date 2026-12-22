@@ -6,35 +6,20 @@ final class EPUBSpeechBridge {
     private let focus: ReaderNativeKeyFocus
     private var snapshotID: String?
     private weak var snapshotView: WKWebView?
-    private var isSpeechSnapshot = true
 
     init(focus: ReaderNativeKeyFocus) { self.focus = focus }
 
     func segment(
         title: String, chapter: Int, fromViewport: Bool, from start: Int? = nil, upTo end: Int? = nil
     ) async throws -> TTSReaderSegment {
-        try await makeSegment(
-            title: title, chapter: chapter, fromViewport: fromViewport, start: start, end: end, speech: true
-        )
-    }
-
-    func rsvpSegment(title: String, chapter: Int, fromViewport: Bool = true) async throws -> TTSReaderSegment {
-        try await makeSegment(title: title, chapter: chapter, fromViewport: fromViewport, start: nil, end: nil, speech: false)
-    }
-
-    private func makeSegment(
-        title: String, chapter: Int, fromViewport: Bool, start: Int?, end: Int?, speech: Bool
-    ) async throws -> TTSReaderSegment {
         guard let webView = focus.surface as? WKWebView else { throw BridgeError.unavailable }
-        if snapshotID != nil, isSpeechSnapshot != speech { clear() }
         let id = UUID().uuidString
         snapshotView = webView
         snapshotID = id
-        isSpeechSnapshot = speech
         let result = try await webView.callAsyncJavaScript(
             Self.script,
             arguments: [
-                "id": id, "fromViewport": fromViewport, "speech": speech,
+                "id": id, "fromViewport": fromViewport,
                 "rangeStart": start.map { max($0, 0) } ?? -1, "rangeEnd": end.map { max($0, 0) } ?? -1
             ],
             in: nil, contentWorld: .defaultClient
@@ -49,7 +34,7 @@ final class EPUBSpeechBridge {
     }
 
     func follow(_ position: TTSReaderPosition, token: Int) {
-        guard isSpeechSnapshot, let webView = snapshotView, focus.surface === webView, let snapshotID else { return }
+        guard let webView = snapshotView, focus.surface === webView, let snapshotID else { return }
         let range = position.spokenRange
         ReaderMetrics.event("EPUB/HTML TTS Follow Dispatch")
         webView.callAsyncJavaScript(
@@ -59,23 +44,13 @@ final class EPUBSpeechBridge {
         )
     }
 
-    func revealRSVPPosition(utf16Offset: Int, token: Int) async throws -> Bool {
-        guard !isSpeechSnapshot, let webView = snapshotView, focus.surface === webView, let snapshotID else { return false }
-        let result = try await webView.callAsyncJavaScript(
-            "return window.__tvRSVP?.reveal(id, offset, token) ?? false;",
-            arguments: ["id": snapshotID, "offset": utf16Offset, "token": token],
-            in: nil, contentWorld: .defaultClient
-        )
-        return self.snapshotID == snapshotID && focus.surface === webView && (result as? Bool == true)
-    }
-
     func clear() {
         guard let snapshotID else { return }
         self.snapshotID = nil
         let webView = snapshotView
         snapshotView = nil
         webView?.callAsyncJavaScript(
-            isSpeechSnapshot ? "window.__tvSpeech?.clear(id); return null;" : "window.__tvRSVP?.clear(id); return null;",
+            "window.__tvSpeech?.clear(id); return null;",
             arguments: ["id": snapshotID], in: nil, in: .defaultClient
         )
     }
@@ -84,7 +59,7 @@ final class EPUBSpeechBridge {
 
     private static let script = #"""
     if (!window.__tvGo) { return null; }
-    if (speech) { window.__tvSpeech?.clear(); } else { window.__tvRSVP?.clear(); }
+    window.__tvSpeech?.clear();
     const root = document.body;
     if (!root) { return { text: '', offset: 0 }; }
     const ns = 'http://www.w3.org/1999/xhtml';
@@ -166,25 +141,6 @@ final class EPUBSpeechBridge {
         return entries[lo];
     }
     const text = chunks.join('').slice(offset, rangeEnd >= 0 ? Math.max(offset, Math.min(rangeEnd, length)) : length);
-    if (!speech) {
-        window.__tvRSVP = {
-            clear(snapshotID) {
-                if (snapshotID == null || snapshotID === id) { delete window.__tvRSVP; }
-            },
-            reveal(snapshotID, index, token) {
-                if (snapshotID !== id || !entries.length) { return false; }
-                const entry = entryAt(index) || entries.findLast(candidate => !candidate.blank);
-                if (!entry?.node.isConnected || !entry.node.length) { return false; }
-                let start = Math.max(0, Math.min(entry.node.length - 1, index - entry.start));
-                if (start > 0 && /[\uDC00-\uDFFF]/.test(entry.node.data[start])) { start--; }
-                const width = entry.node.data.codePointAt(start) > 0xFFFF ? 2 : 1;
-                range.setStart(entry.node, start);
-                range.setEnd(entry.node, start + width);
-                return window.__tvRevealRSVP?.(range, token) ?? false;
-            }
-        };
-        return { text, offset };
-    }
     const highlightName = 'tv-reader-speech';
     const nativeHighlight = window.CSS?.highlights && typeof Highlight === 'function';
     const style = document.createElementNS(ns, 'style');

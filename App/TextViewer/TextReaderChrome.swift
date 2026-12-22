@@ -132,13 +132,16 @@ struct TextReaderProgressControls: View {
 @MainActor
 struct TextReaderStatusFooter: View {
     let model: TextViewerViewModel
-    let paged: Bool
     let palette: ReaderPalette
 
     var body: some View {
-        ReaderStatusFooter(
-            text: TextViewerView.summary(fraction: model.fraction, page: model.pagePosition, paged: paged),
-            palette: palette
+        ReaderStatusFooter(text: text, palette: palette)
+    }
+
+    private var text: String {
+        guard let page = model.pagePosition, page.count > 0 else { return "" }
+        return ReaderScrubberLabel.pages(
+            min(max(page.index, 0), page.count - 1) + 1, total: page.count, estimated: !page.isExact
         )
     }
 }

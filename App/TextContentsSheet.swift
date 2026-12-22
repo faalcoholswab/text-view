@@ -101,7 +101,7 @@ struct TextContentsSheet: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("장 제목 또는 번호 검색", text: $query)
+                TextField("제목 또는 번호 검색", text: $query)
                     .focused($searchFocused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

@@ -1,5 +1,4 @@
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderCore
 
@@ -106,9 +105,6 @@ final class ReaderCommandCenter {
                 return .unavailable
             }
         }
-        if let feature = Self.proFeature(for: source), !ProAccessSnapshot.shared.allowsInOpenReader(feature) {
-            return .unavailable
-        }
         if source == .volumeKeys, isSpeakingNow || ReaderAudioSessionCoordinator.shared.speechHoldsSession {
             return .unavailable
         }
@@ -129,14 +125,6 @@ final class ReaderCommandCenter {
         registration.inputs = inputs
         publish(inputs)
         return .performed
-    }
-
-    private static func proFeature(for source: ReaderCommandSource) -> ProFeature? {
-        switch source {
-        case .volumeKeys, .gamepad, .backTap: return .hardwareInputs
-        case .bonjourRemote: return .bonjourRemote
-        case .keyboard, .watch, .shortcut: return nil
-        }
     }
 
     private func publish(_ inputs: ReaderCommandStatusInputs?) {

@@ -1,21 +1,15 @@
 import DesignSystem
-import MonetizationKit
 import SwiftUI
 import UIKit
 
 @MainActor
 struct WiFiTransferView: View {
     let model: WiFiTransferViewModel
-    var offersProUpsell = true
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .body) private var scaledTightSpacing = ReadingSpacing.tight
     @State private var copiedAddress: String?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private var rowSpacing: CGFloat {
         min(scaledTightSpacing, 12)
@@ -96,7 +90,6 @@ struct WiFiTransferView: View {
             }
             .navigationTitle("Wi-Fi 전송")
             .navigationBarTitleDisplayMode(.inline)
-            .proUpgradeSheet($upgrade)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") {
@@ -127,25 +120,15 @@ struct WiFiTransferView: View {
     private func connectionSection(_ address: String) -> some View {
         Section {
             if let qr = model.connectionQR {
-                if pro.allows(.wifiDownload) {
-                    Image(uiImage: qr)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 140, height: 140)
-                        .padding(24)
-                        .background(.white)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("연결 주소 QR 코드")
-                } else if offersProUpsell {
-                    Button {
-                        pro.present(.wifiDownload)
-                    } label: {
-                        ProLockedLabel("QR 코드로 연결", systemImage: "qrcode", locked: true)
-                            .frame(minHeight: ReadingSpacing.minTouchTarget)
-                    }
-                    .accessibilityHint("QR 코드 연결은 Pro 기능이에요. 주소와 PIN으로는 지금 바로 연결할 수 있어요.")
-                }
+                Image(uiImage: qr)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 140, height: 140)
+                    .padding(24)
+                    .background(.white)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("연결 주소 QR 코드")
             }
             credential(address, name: String(localized: "연결 주소"), spokenValue: address, font: .title3)
             Button {

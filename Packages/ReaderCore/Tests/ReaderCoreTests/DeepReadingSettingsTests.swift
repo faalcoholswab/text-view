@@ -12,33 +12,25 @@ final class DeepReadingSettingsTests: XCTestCase {
         XCTAssertEqual(decoded.speech.pitchMultiplier, 1)
         XCTAssertTrue(decoded.speech.allowManualPageTurn)
         XCTAssertEqual(decoded.autoScroll.pointsPerSecond, 40)
-        XCTAssertEqual(decoded.rsvp.wordsPerMinute, 300)
-        XCTAssertEqual(decoded.rsvp.chunkSize, 1)
         XCTAssertTrue(decoded.customThemePresets.isEmpty)
     }
 
     func testOptionsClampWhenDecodedAndAssigned() throws {
         let data = Data("""
             {"speech":{"pitchMultiplier":0,"allowManualPageTurn":false},
-             "autoScroll":{"pointsPerSecond":345},"rsvp":{"wordsPerMinute":42,"chunkSize":10}}
+             "autoScroll":{"pointsPerSecond":345}}
             """.utf8)
         var decoded = try JSONDecoder().decode(ViewerSettings.self, from: data)
         XCTAssertEqual(decoded.speech.pitchMultiplier, 0.5)
         XCTAssertFalse(decoded.speech.allowManualPageTurn)
         XCTAssertEqual(decoded.autoScroll.pointsPerSecond, 200)
-        XCTAssertEqual(decoded.rsvp.wordsPerMinute, 100)
-        XCTAssertEqual(decoded.rsvp.chunkSize, 3)
 
         decoded.speech.pitchMultiplier = 0.7 + 0.1
         XCTAssertEqual(decoded.speech.pitchMultiplier, 0.8)
         decoded.speech.pitchMultiplier = 4
         decoded.autoScroll.pointsPerSecond = -1
-        decoded.rsvp.wordsPerMinute = 1500
-        decoded.rsvp.chunkSize = 0
         XCTAssertEqual(decoded.speech.pitchMultiplier, 2)
         XCTAssertEqual(decoded.autoScroll.pointsPerSecond, 10)
-        XCTAssertEqual(decoded.rsvp.wordsPerMinute, 900)
-        XCTAssertEqual(decoded.rsvp.chunkSize, 1)
     }
 
     func testWrongFieldTypesAreLenientWithoutDroppingValidSiblings() throws {
@@ -49,7 +41,6 @@ final class DeepReadingSettingsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ViewerSettings.self, from: data)
         XCTAssertEqual(decoded.speech, .init(pitchMultiplier: 1, allowManualPageTurn: false))
         XCTAssertEqual(decoded.autoScroll, .init())
-        XCTAssertEqual(decoded.rsvp, .init(wordsPerMinute: 400, chunkSize: 1))
         XCTAssertEqual(ViewerSettings.Speech(pitchMultiplier: .nan).pitchMultiplier, 1)
         XCTAssertEqual(ViewerSettings.AutoScroll(pointsPerSecond: .infinity).pointsPerSecond, 40)
     }
@@ -58,7 +49,7 @@ final class DeepReadingSettingsTests: XCTestCase {
         let presets = (0..<13).map { CustomThemePreset(name: "\($0)", colors: .default) }
         var settings = ViewerSettings(
             speech: .init(pitchMultiplier: 1.3, allowManualPageTurn: false), autoScroll: .init(pointsPerSecond: 82),
-            rsvp: .init(wordsPerMinute: 420, chunkSize: 3), customThemePresets: [presets[0]] + presets
+            customThemePresets: [presets[0]] + presets
         )
         let expected = Array(presets.prefix(12))
         XCTAssertEqual(settings.customThemePresets, expected)

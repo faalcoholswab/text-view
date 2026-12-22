@@ -12,7 +12,6 @@ from pathlib import Path
 
 TARGETS = {
     "TextView": "App",
-    "TextViewWatchApp": "WatchApp",
     "TextViewShareExtension": "Extensions/ShareExtension",
     "TextViewWidgets": "Extensions/Widgets",
 }

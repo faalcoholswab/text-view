@@ -117,35 +117,6 @@ extension ViewerSettings {
             )
         }
     }
-
-    public struct RSVP: Codable, Sendable, Hashable {
-        public static let wordsPerMinuteRange: ClosedRange<Int> = 100...900
-        public static let chunkSizeRange: ClosedRange<Int> = 1...3
-        public static let defaultWordsPerMinute = 300
-        public static let defaultChunkSize = 1
-
-        public var wordsPerMinute: Int {
-            didSet { wordsPerMinute = clamped(wordsPerMinute, to: Self.wordsPerMinuteRange) }
-        }
-        public var chunkSize: Int {
-            didSet { chunkSize = clamped(chunkSize, to: Self.chunkSizeRange) }
-        }
-
-        public init(wordsPerMinute: Int = RSVP.defaultWordsPerMinute, chunkSize: Int = RSVP.defaultChunkSize) {
-            self.wordsPerMinute = clamped(wordsPerMinute, to: Self.wordsPerMinuteRange)
-            self.chunkSize = clamped(chunkSize, to: Self.chunkSizeRange)
-        }
-
-        private enum CodingKeys: String, CodingKey { case wordsPerMinute, chunkSize }
-
-        public init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(
-                wordsPerMinute: (try? values.decode(Int.self, forKey: .wordsPerMinute)) ?? Self.defaultWordsPerMinute,
-                chunkSize: (try? values.decode(Int.self, forKey: .chunkSize)) ?? Self.defaultChunkSize
-            )
-        }
-    }
 }
 
 private func clamped<T: Comparable>(_ value: T, to range: ClosedRange<T>) -> T {

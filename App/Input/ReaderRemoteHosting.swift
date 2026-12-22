@@ -1,4 +1,3 @@
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -16,10 +15,10 @@ extension ReaderRemoteLifetimePolicy.Scene {
 
 extension ReaderRemoteLifetimePolicy {
     @MainActor
-    init(phase: ScenePhase, proAccess: ProAccessStore?, isLocked: Bool) {
+    init(phase: ScenePhase, isLocked: Bool) {
         self.init(
             scene: .init(phase),
-            hostingAllowed: ReaderRemoteHostPreference.shared.isEnabled && proAccess?.allowsInOpenReader(.bonjourRemote) == true,
+            hostingAllowed: ReaderRemoteHostPreference.shared.isEnabled,
             isLocked: isLocked
         )
     }
@@ -27,21 +26,20 @@ extension ReaderRemoteLifetimePolicy {
 
 extension View {
     @MainActor
-    func readerRemoteHosting(privacyLock: PrivacyLockManager, proAccess: ProAccessStore) -> some View {
-        modifier(ReaderRemoteHosting(privacyLock: privacyLock, proAccess: proAccess))
+    func readerRemoteHosting(privacyLock: PrivacyLockManager) -> some View {
+        modifier(ReaderRemoteHosting(privacyLock: privacyLock))
     }
 }
 
 @MainActor
 private struct ReaderRemoteHosting: ViewModifier {
     let privacyLock: PrivacyLockManager
-    let proAccess: ProAccessStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var didEnableHost = false
     @State private var pairingNoticePresenter = PairingNoticePresenter()
 
     func body(content: Content) -> some View {
-        let policy = ReaderRemoteLifetimePolicy(phase: scenePhase, proAccess: proAccess, isLocked: privacyLock.isLocked)
+        let policy = ReaderRemoteLifetimePolicy(phase: scenePhase, isLocked: privacyLock.isLocked)
         let pendingNotice = didEnableHost && scenePhase == .active && !privacyLock.isLocked
             ? ReaderRemoteHost.shared.pairingNotices.first : nil
         content

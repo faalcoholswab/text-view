@@ -1,7 +1,6 @@
 import Combine
 import DesignSystem
 import Foundation
-import MonetizationKit
 import PDFKit
 import ReaderCore
 import SwiftUI
@@ -35,13 +34,9 @@ struct PDFViewerView: View {
     @State private var annotations = ReaderAnnotations()
     @State private var annotationSelection: PDFLiveReaderSelection?
     @State private var clearSelectionRevision = 0
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private var marginCropMode: ViewerSettings.PDF.MarginCropMode {
-        guard model.document?.documentURL != nil, pro.allows(.marginCrop) else { return .off }
+        guard model.document?.documentURL != nil else { return .off }
         return settings.value.pdf.marginCropMode
     }
 
@@ -62,7 +57,7 @@ struct PDFViewerView: View {
         readingSurface(palette)
         .readerKeyboardShortcuts(keyboardShortcuts)
         .readerChrome(
-            chrome, autoHide: behavior.autoHideChrome,
+            chrome, palette: palette, backsStatus: true, autoHide: behavior.autoHideChrome,
             blocked: readingObstructed || isScrubbing || model.document == nil
                 || scenePhase != .active || voiceOverEnabled
         )
@@ -121,10 +116,6 @@ struct PDFViewerView: View {
         }
         .obstructsReading(when: readingObstructed)
         .readerInputs(commandHandler, settings: settings)
-        .proUpgradeSheet($upgrade)
-        .onChange(of: upgrade) { previous, current in
-            if previous != nil && current == nil { keyFocusRevision += 1 }
-        }
     }
 
     private var commandHandler: ReaderCommandHandler {
@@ -136,7 +127,7 @@ struct PDFViewerView: View {
                     model.autoScroll.stop()
                     return true
                 }
-                guard canStartAutoScroll, pro.allows(.smoothAutoScroll) else { return false }
+                guard canStartAutoScroll else { return false }
                 return startAutoScroll()
             },
             toggleTTS: { false },
@@ -198,7 +189,7 @@ struct PDFViewerView: View {
                 .allowsHitTesting(false)
                 .readerStatusFooter(
                     !chrome.isVisible && !model.autoScroll.isActive ? model.statusText : "", palette: palette,
-                    enabled: settings.value.reader.showStatusFooter && model.canNavigate && !model.autoScroll.isActive,
+                    enabled: settings.value.reader.showsPageFooter && model.canNavigate && !model.autoScroll.isActive,
                     chromeVisible: chrome.isVisible, reservesSpace: false, backed: true
                 )
                 .overlay(alignment: .top) {
@@ -378,12 +369,12 @@ struct PDFViewerView: View {
         }
         actions.append(ReaderMenuAction(
             title: String(localized: "OCR 리플로우"), systemImage: "text.viewfinder",
-            isEnabled: canOpenOCR, isLocked: pro.isLocked(.pdfOCRReflow),
+            isEnabled: canOpenOCR,
             hint: String(localized: "현재 쪽의 글자를 인식해 읽기 쉬운 본문으로 표시해요.")
         ) {
             guard canOpenOCR else { return }
             chrome.noteInteraction()
-            pro.run(.pdfOCRReflow) { present(.ocrReflow) }
+            present(.ocrReflow)
         })
         if showsAutoScroll {
             actions.append(ReaderMenuAction(
@@ -392,7 +383,7 @@ struct PDFViewerView: View {
             ) {
                 chrome.noteInteraction()
                 guard canStartAutoScroll else { return }
-                pro.run(.smoothAutoScroll) { _ = startAutoScroll() }
+                _ = startAutoScroll()
             })
         }
         return actions
@@ -421,8 +412,7 @@ struct PDFViewerView: View {
     private func sheetContent(_ presentation: Sheet) -> some View {
         switch presentation {
         case .goTo:
-            ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
-                guard case let .index(page) = target else { return }
+            ReaderGoToSheet(pageCount: model.pageCount, onCancel: { sheet = nil }) { page in
                 sheet = nil
                 model.jump(toPage: page)
             }
@@ -518,7 +508,7 @@ struct PDFViewerView: View {
     }
 
     private var hasOtherPresentation: Bool {
-        sheet != nil || sheetVisible || model.session.notice != nil || annotations.hasPresentation || upgrade != nil
+        sheet != nil || sheetVisible || model.session.notice != nil || annotations.hasPresentation
     }
 
     private var pageKeysEnabled: Bool {
@@ -599,7 +589,7 @@ struct PDFViewerView: View {
     }
 
     private func footerInset(safeBottom: CGFloat) -> CGFloat? {
-        guard settings.value.reader.showStatusFooter else { return nil }
+        guard settings.value.reader.showsPageFooter else { return nil }
         return ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
     }
 

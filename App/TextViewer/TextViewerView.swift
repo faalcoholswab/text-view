@@ -1,7 +1,6 @@
 import CoreGraphics
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import TextEngine
@@ -36,9 +35,6 @@ struct TextViewerView: View {
     @State private var pendingBookmark: ReaderBookmarkIntent?
     @StateObject private var toast = ReaderToastController()
     @State private var inlineSearch = ReaderInlineSearchState()
-    @State private var paceEstimator = ReadingPaceEstimator(unit: .pages)
-    @State private var paceAnchor: (page: Int, time: ContinuousClock.Instant)?
-    @State private var samplingPageTurn = false
     @GestureState private var pinching = false
     @State private var pinchBaseSize: Double?
     @State private var pendingTap: (point: CGPoint, task: Task<Void, Never>)?
@@ -46,23 +42,11 @@ struct TextViewerView: View {
     @State private var scrubbing = false
     @State private var annotations = ReaderAnnotations()
     @State private var autoScrollCarryFrom: Int?
-    @State private var rsvpSession: RSVPSession?
     @State private var showsTranslation = false
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
 
     private enum Sheet: String, Identifiable {
         case navigation, quickSettings, settings, search, ttsPronunciation, goTo
         var id: String { rawValue }
-    }
-
-    private struct RSVPSession: Identifiable {
-        let id = UUID()
-        let text: String
-        let offset: Int
-        let document: TextViewerDocument
     }
 
     private var isMissingPremiumVoiceAlert: Bool {
@@ -74,15 +58,15 @@ struct TextViewerView: View {
         chrome.isMoreMenuPresented || hasOtherPresentation
     }
     private var hasOtherPresentation: Bool {
-        sheet != nil || sheetVisible || rsvpSession != nil || model.notice != nil || annotations.hasPresentation
-            || showsTranslation || upgrade != nil
+        sheet != nil || sheetVisible || model.notice != nil || annotations.hasPresentation
+            || showsTranslation
     }
     private var chromeBlocked: Bool {
         hasPresentation || model.loadError != nil || scrubbing || textInteraction
             || voiceOverEnabled || scenePhase != .active
     }
     private var footerEnabled: Bool {
-        settings.value.reader.showStatusFooter && !model.anchors.isEmpty && model.loadError == nil
+        settings.value.reader.showsPageFooter && pagedReading && !model.anchors.isEmpty && model.loadError == nil
     }
     private var verticalWriting: Bool { settings.value.text.writingDirection == .vertical }
     private var pagedReading: Bool { TextReaderSettingsObservers.readingMode(settings.value) == .paged }
@@ -120,14 +104,6 @@ struct TextViewerView: View {
                 sheetContent(presentation)
                     .onAppear { sheetVisible = true }
             }
-            .fullScreenCover(item: $rsvpSession, onDismiss: { keyFocusRevision += 1 }) { session in
-                RSVPReaderOverlay(
-                    text: session.text, startingUTF16Offset: session.offset, palette: palette,
-                    settings: Binding(get: { settings.value.rsvp }, set: { settings.value.rsvp = $0 })
-                ) { exitOffset in
-                    model.commitRSVPExit(utf16Offset: exitOffset, in: session.document)
-                }
-            }
             .alert(
                 isMissingPremiumVoiceAlert ? LocalizedStringKey("프리미엄 음성 필요") : LocalizedStringKey("읽기 기록"),
                 isPresented: Binding(
@@ -158,10 +134,6 @@ struct TextViewerView: View {
             .onChange(of: showsTranslation) { wasPresented, isPresented in
                 if wasPresented && !isPresented { keyFocusRevision += 1 }
             }
-            .proUpgradeSheet($upgrade)
-            .onChange(of: upgrade) { previous, current in
-                if previous != nil && current == nil { keyFocusRevision += 1 }
-            }
     }
 
     private func styledReader(_ palette: ReaderPalette) -> some View {
@@ -170,7 +142,7 @@ struct TextViewerView: View {
             .background(palette.background.ignoresSafeArea())
             .tint(palette.accent)
             .preferredColorScheme(palette.isDark ? .dark : .light)
-            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerChrome(chrome, palette: palette, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
             .readerKeepsScreenAwake(
                 settings.value.reader.keepScreenAwake,
                 duringSpeech: model.speech.isSpeaking && settings.value.reader.speechKeepsScreenAwake
@@ -191,26 +163,9 @@ struct TextViewerView: View {
             }
             .modifier(TextReaderSettingsObservers(settings: settings, model: model))
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active {
-                    paceAnchor = nil
-                    samplingPageTurn = false
-                    cancelPendingTap()
-                } else if let page = model.pagePosition {
-                    updatePace(page)
-                }
+                if phase != .active { cancelPendingTap() }
             }
-            .onChange(of: model.pagePosition, initial: true) { _, page in updatePace(page) }
-            .onChange(of: settings.value.text.fontSize) { _, _ in
-                paceEstimator = ReadingPaceEstimator(unit: .pages)
-                paceAnchor = nil
-                samplingPageTurn = false
-            }
-            .onChange(of: hasPresentation) { _, presented in
-                paceAnchor = nil
-                samplingPageTurn = false
-                if presented { cancelPendingTap() }
-                else if let page = model.pagePosition { updatePace(page) }
-            }
+            .onChange(of: hasPresentation) { _, presented in if presented { cancelPendingTap() } }
             .onChange(of: model.notice) { _, notice in if notice != nil { pendingBookmark = nil } }
     }
 
@@ -284,14 +239,10 @@ struct TextViewerView: View {
         case .quickSettings:
             quickSettingsSheet
         case .goTo:
-            ReaderGoToSheet(
-                kinds: goToPages.map { [.page(total: $0.total), .percent] } ?? [.percent],
-                onCancel: { sheet = nil }
-            ) { target in
-                sheet = nil
-                switch target {
-                case let .index(page): goTo(page: page)
-                case let .fraction(fraction): model.seek(to: fraction)
+            if let goToPages {
+                ReaderGoToSheet(pageCount: goToPages.total, onCancel: { sheet = nil }) { page in
+                    sheet = nil
+                    goTo(page: page)
                 }
             }
         case .settings:
@@ -377,7 +328,8 @@ struct TextViewerView: View {
             jumpToAnnotation: { annotation in
                 sheet = nil
                 jumpToAnnotation(annotation)
-            }
+            },
+            textPage: { model.exactNavigationIndex?.pageIndex(forByteOffset: $0).map { $0 + 1 } }
         ) {
             TextContentsSheet(
                 bookID: model.selection.id, contents: model.contents, byteOffset: model.byteOffset,
@@ -414,6 +366,10 @@ struct TextViewerView: View {
         .navigationTitle("보기 설정")
     }
 
+    private var canGoToPage: Bool {
+        model.exactNavigationIndex != nil || (model.pagePosition.map { $0.count > 0 } ?? false)
+    }
+
     private func openGoTo() {
         if let index = model.exactNavigationIndex {
             goToPages = (total: index.pageCount, isExact: true)
@@ -440,8 +396,7 @@ struct TextViewerView: View {
         ReaderCommandHandler(
             turn: { turn($0) },
             toggleAutoScroll: {
-                guard showsAutoScroll, !hasPresentation, canToggleAutoScroll,
-                      hasAutoScroll || pro.allows(.smoothAutoScroll) else { return false }
+                guard showsAutoScroll, !hasPresentation, canToggleAutoScroll else { return false }
                 setAutoScrollEnabled(!hasAutoScroll)
                 return true
             },
@@ -563,9 +518,7 @@ struct TextViewerView: View {
                 .padding(.horizontal, ReadingSpacing.compact)
                 .padding(.bottom, ReadingSpacing.compact)
             } else if footerEnabled && !chrome.isVisible {
-                TextReaderETAStatusFooter(
-                    model: model, paged: pagedReading, paceEstimator: paceEstimator, palette: palette
-                )
+                TextReaderStatusFooter(model: model, palette: palette)
                     .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
                         safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
                     ))
@@ -682,15 +635,11 @@ struct TextViewerView: View {
             })
         }
         actions.append(ReaderMenuAction(
-            title: String(localized: "빠르게 읽기"), systemImage: "bolt",
-            isEnabled: model.canNavigate && model.document != nil, action: openRSVP
-        ))
-        actions.append(ReaderMenuAction(
             title: String(localized: "AI 번역"), systemImage: "character.bubble", isEnabled: model.canNavigate,
             hint: String(localized: "지금 읽는 부분을 번역해 원문과 함께 보여 줘요.")
         ) {
             chrome.noteInteraction()
-            pro.run(.onDeviceAI) { showsTranslation = true }
+            showsTranslation = true
         })
         return actions
     }
@@ -818,7 +767,7 @@ struct TextViewerView: View {
                     bookmarks: bookmarks, palette: palette, chapters: chapters,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() },
-                    onTapPosition: openGoTo
+                    onTapPosition: canGoToPage ? openGoTo : nil
                 )
                     .background { hudHeight(for: \.progress) }
                     .transition(.identity)
@@ -950,10 +899,8 @@ struct TextViewerView: View {
     }
 
     private func viewportStyle(_ palette: ReaderPalette, frame: TextReadingFrame) -> TextViewportStyle {
-        var textSettings = settings.value.text
-        if !pro.allows(.twoPageSpread) { textSettings.pageSpread = .off }
         return TextViewportStyle(
-            settings: textSettings, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
+            settings: settings.value.text, scale: textScale, rightToLeft: layoutDirection == .rightToLeft,
             paged: pagedReading,
             text: UIColor(palette.text), tint: UIColor(palette.accent), highlight: UIColor(palette.highlight),
             paper: UIColor(palette.background),
@@ -1122,27 +1069,12 @@ struct TextViewerView: View {
         guard enable else { stopAutoScroll(); return }
         guard canStartAutoScroll else { return }
         chrome.noteInteraction()
-        pro.run(.smoothAutoScroll) { _ = startAutoScroll() }
+        _ = startAutoScroll()
     }
 
     private func stopAutoScroll() {
         autoScrollCarryFrom = nil
         model.autoScroll.stop()
-    }
-
-    private func openRSVP() {
-        chrome.noteInteraction()
-        playHaptic(.quickAction)
-        guard pro.allows(.rsvp) else {
-            pro.present(.rsvp)
-            return
-        }
-        stopAutoScroll()
-        if model.speech.isActive { model.speech.stop() }
-        let view = viewport.view
-        let offset = view?.displayID == model.displayID ? view?.visibleSpeechStart() : nil
-        guard let session = model.rsvpSession(from: offset) else { return }
-        rsvpSession = RSVPSession(text: session.text, offset: session.offset, document: session.document)
     }
 
     private func startAutoScroll() -> Bool {
@@ -1231,7 +1163,6 @@ struct TextViewerView: View {
             let oldStart = continuingSpeech ? view.visibleSpeechStart() : nil
             switch view.step(step, animated: animated, revealingChrome: revealed) {
             case .moved:
-                samplingPageTurn = paged && step > 0 && !continuingSpeech
                 model.notePageTurn()
                 if continuingSpeech, let start = view.visibleSpeechStart(), start != oldStart {
                     view.setSpokenBytes(nil)
@@ -1245,7 +1176,6 @@ struct TextViewerView: View {
             }
         }
         guard step < 0 ? model.canMoveBack : model.canMoveForward else { return revealed }
-        samplingPageTurn = paged && step > 0 && !continuingSpeech
         model.notePageTurn()
         if let view, paged, animated {
             viewport.outgoingPage = view.outgoingPicture(turning: step)
@@ -1263,21 +1193,6 @@ struct TextViewerView: View {
         sheet = .search
     }
 
-    private func updatePace(_ page: TextPagePosition?) {
-        guard pagedReading, scenePhase == .active, !hasPresentation, let page else { return }
-        guard paceAnchor?.page != page.index else { return }
-        let now = ContinuousClock().now
-        if samplingPageTurn, let anchor = paceAnchor {
-            let elapsed = anchor.time.duration(to: now).components
-            paceEstimator.recordSample(
-                deltaUnits: Double(page.index - anchor.page),
-                elapsedSeconds: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-            )
-        }
-        paceAnchor = (page.index, now)
-        samplingPageTurn = false
-    }
-
     private var pageTurn: ViewerSettings.ReaderBehavior.PageTransition {
         settings.value.reader.pageTransition.resolved(
             reduceMotion: reduceMotion, reducedPower: ReaderPowerPolicy.shared.reduced
@@ -1285,20 +1200,6 @@ struct TextViewerView: View {
     }
 
     private var pageTurnAnimated: Bool { pageTurn != .instant }
-
-    static func summary(fraction: Double, page: TextPagePosition?, paged: Bool, scrubbing: Bool = false) -> String {
-        let clamped = min(max(fraction, 0), 1)
-        let percent = Int((clamped * 100).rounded(.down))
-        if paged, let page, page.count > 0 {
-            let pageIndex = scrubbing
-                ? min(max(Int((clamped * Double(max(page.count - 1, 0))).rounded()), 0), page.count - 1)
-                : min(max(page.index, 0), page.count - 1)
-            return page.isExact
-                ? String(localized: "\(pageIndex + 1) / \(page.count)쪽 · \(percent)%")
-                : String(localized: "약 \(pageIndex + 1) / \(page.count)쪽 · \(percent)%")
-        }
-        return "\(percent)%"
-    }
 }
 
 private struct TextReaderKeyboardObserver: ViewModifier {
@@ -1485,26 +1386,5 @@ private enum TextReaderHUDHeightKey: PreferenceKey {
         value.progress = max(value.progress, next.progress)
         value.speech = max(value.speech, next.speech)
         value.floating = max(value.floating, next.floating)
-    }
-}
-
-@MainActor
-private struct TextReaderETAStatusFooter: View {
-    let model: TextViewerViewModel
-    let paged: Bool
-    let paceEstimator: ReadingPaceEstimator
-    let palette: ReaderPalette
-
-    var body: some View {
-        ReaderStatusFooter(
-            text: TextViewerView.summary(fraction: model.fraction, page: model.pagePosition, paged: paged),
-            palette: palette, etaText: etaText
-        )
-    }
-
-    private var etaText: String? {
-        guard paged, let count = model.pagePosition?.count, paceEstimator.isMeasured else { return nil }
-        let remaining = ReadingPaceEstimator.estimateRemainingUnits(progress: model.fraction, totalUnits: Double(count))
-        return paceEstimator.estimatedRemaining(units: remaining).map(ReaderETALabel.format)
     }
 }

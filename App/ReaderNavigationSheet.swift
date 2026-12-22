@@ -14,6 +14,7 @@ struct ReaderNavigationSheet<Contents: View>: View {
     var contentsCount: Int? = nil
     var bookmarkCount: Int? = nil
     var annotationCount: Int? = nil
+    var textPage: ((UInt64) -> Int?)? = nil
     @ViewBuilder let contents: () -> Contents
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -60,7 +61,7 @@ struct ReaderNavigationSheet<Contents: View>: View {
     private var tabContent: some View {
         if tab == .highlights {
             AnnotationList(library: library, book: book, model: annotations, showsNavigationTitle: false,
-                           onJump: jumpToAnnotation)
+                           textPage: textPage, onJump: jumpToAnnotation)
         } else if book.isSecretVault && !library.isVaultUnlocked {
             ContentUnavailableView("비밀 서재가 잠겨 있어요", systemImage: "lock")
         } else if tab == .bookmarks {

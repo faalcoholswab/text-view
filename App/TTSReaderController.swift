@@ -2,7 +2,6 @@ import AVFoundation
 import Darwin
 import Foundation
 import MediaPlayer
-import MonetizationKit
 import NaturalLanguage
 import Observation
 import os
@@ -79,12 +78,7 @@ final class TTSReaderController {
     }
     var remembersBookVoice: Bool { bookID != nil }
     var pitch: Double { settings?.value.speech.pitchMultiplier ?? localPitch }
-    var effectivePitch: Double { hasPitchAccess ? pitch : ViewerSettings.Speech.defaultPitchMultiplier }
-
-    private var hasPitchAccess: Bool {
-        ProAccessStore.current?.allows(.advancedTTS) ?? ProAccessSnapshot.shared.allows(.advancedTTS)
-    }
-
+    var ecosystemPlaybackRequested: Bool { isActive && !isPaused }
     var allowsManualPageTurn: Bool { settings?.value.speech.allowManualPageTurn ?? true }
 
     private var selectedVoices: [String: String]
@@ -244,7 +238,6 @@ final class TTSReaderController {
     }
 
     func setPitch(_ multiplier: Double) {
-        guard hasPitchAccess else { return }
         if let settings {
             settings.value.speech.pitchMultiplier = multiplier
         } else {
@@ -576,7 +569,7 @@ final class TTSReaderController {
         let behavior = settings.reader
         let speech = settings.speech
         return SynthesisOptions(
-            pitch: effectivePitch,
+            pitch: pitch,
             skipped: Set((behavior.speechSkipSymbols ? behavior.speechSkippedCharacters : "").unicodeScalars),
             preprocessing: .init(
                 skipParentheses: speech.skipParentheses,

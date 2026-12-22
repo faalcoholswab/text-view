@@ -114,7 +114,7 @@ enum LibraryTextSearch {
             }
             if results.count < remaining { recorder?.finish() }
             hits = chapterHits(results, query: query, limit: remaining) { result in
-                package.chapters[result.chapterIndex].title ?? String(localized: "\(result.chapterIndex + 1)번째 장")
+                package.chapters[result.chapterIndex].title ?? String(localized: "챕터 \(result.chapterIndex + 1)")
             }
         case .markdown, .mobi, .fb2, .docx:
             let source = try await convertedSource(url, size: size, format: book.format, encoding: encoding, checkpoint: checkpoint)

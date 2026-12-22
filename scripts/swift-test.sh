@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for path in Packages/{ReaderCore,TextEngine,ArchiveKit,RemoteKit,TransferKit,DesignSystem,ReaderAIKit,MonetizationKit} Tests/RemoteStreamingIntegration; do
+for path in Packages/{ReaderCore,TextEngine,ArchiveKit,RemoteKit,TransferKit,DesignSystem,ReaderAIKit} Tests/RemoteStreamingIntegration; do
     swift test --package-path "$path"
 done
 

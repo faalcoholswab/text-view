@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import Observation
 import ReaderCore
 import SwiftUI
@@ -125,10 +124,6 @@ struct LibraryView: View {
     @State var showsAnnotations = false
     @AppStorage("library.groupSeries") var groupsSeries = false
     @AppStorage("library.displayMode") private var displayModeRawValue = LibraryDisplayMode.list.rawValue
-    @Environment(ProAccessStore.self) var proAccess: ProAccessStore?
-    @State var upgradeFeature: ProFeature?
-
-    var pro: ProGate { ProGate(store: proAccess, upgrade: $upgradeFeature) }
 
     @AppStorage("library.sortOrder") private var sortRawValue = LibrarySort.recent.rawValue
     @AppStorage("library.formatFilter") private var formatFilterRawValue = ""
@@ -728,17 +723,15 @@ struct LibraryView: View {
         } else {
             Button {
                 guard canActOnBook(book), !organization.isWriting else { return }
-                pro.run(.secretVault) {
-                    if book.storageMode == .linked {
-                        organization.message = LibraryOrganizationError.linkedCannotEnterVault.localizedDescription
-                    } else if privacyLock.isEnabled {
-                        organization.vaultRequest = VaultRequest(bookIDs: ids)
-                    } else {
-                        showsPrivacyLockSettings = true
-                    }
+                if book.storageMode == .linked {
+                    organization.message = LibraryOrganizationError.linkedCannotEnterVault.localizedDescription
+                } else if privacyLock.isEnabled {
+                    organization.vaultRequest = VaultRequest(bookIDs: ids)
+                } else {
+                    showsPrivacyLockSettings = true
                 }
             } label: {
-                ProMenuLabel("비밀 서재로 옮기기", systemImage: "lock", locked: pro.isLocked(.secretVault))
+                Label("비밀 서재로 옮기기", systemImage: "lock")
             }
         }
     }

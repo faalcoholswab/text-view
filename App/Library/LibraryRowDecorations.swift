@@ -25,15 +25,23 @@ struct FormatBadge: View {
 struct BookProgressTrack: View {
     let fraction: Double
 
-    private var clamped: Double {
-        fraction.isFinite ? min(max(fraction, 0), 1) : 0
-    }
-
     var body: some View {
-        ProgressView(value: clamped, total: 1.0)
+        ProgressView(value: fraction.clampedReadingFraction, total: 1.0)
             .progressViewStyle(.linear)
             .tint(ReadingColor.accent)
-            .accessibilityHidden(true)
+            .readingProgressAccessibility(fraction)
+    }
+}
+
+private extension Double {
+    var clampedReadingFraction: Double { isFinite ? min(max(self, 0), 1) : 0 }
+}
+
+extension View {
+    func readingProgressAccessibility(_ fraction: Double) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("읽은 비율"))
+            .accessibilityValue(Text(fraction.clampedReadingFraction, format: .percent.precision(.fractionLength(0))))
     }
 }
 

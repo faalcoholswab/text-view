@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import RemoteKit
 import SwiftUI
@@ -27,8 +26,6 @@ struct RemoteDirectoryView: View {
     @ScaledMetric(relativeTo: .caption2) private var scaledBadgeHorizontalPadding: CGFloat = 6
     @ScaledMetric(relativeTo: .caption2) private var scaledBadgeVerticalPadding: CGFloat = 2
 
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
     @State private var activeLibrary: (any RemoteLibrary)?
     @State private var basePages: RemoteListingPages?
     @State private var searchPages: RemoteListingPages?
@@ -145,13 +142,10 @@ struct RemoteDirectoryView: View {
         return title
     }
 
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
-
     var body: some View {
         content
             .navigationTitle(navigationHeading)
             .navigationBarTitleDisplayMode(.inline)
-            .proUpgradeSheet($upgrade)
             .modifier(OptionalSearchable(
                 enabled: baseListing?.search != nil,
                 text: $searchText,
@@ -491,12 +485,10 @@ struct RemoteDirectoryView: View {
 
     private func streamButton(_ item: RemoteItem) -> some View {
         Button {
-            self.pro.run(.remoteZipStreaming) {
-                let transport = self.server.kind == .smb ? RemoteLibraryCapabilities.smbTransport : nil
-                self.openRemoteStream(RemoteStreamRequest(server: self.server, item: item, smbTransport: transport))
-            }
+            let transport = self.server.kind == .smb ? RemoteLibraryCapabilities.smbTransport : nil
+            self.openRemoteStream(RemoteStreamRequest(server: self.server, item: item, smbTransport: transport))
         } label: {
-            ProLockedLabel("바로 보기 (스트리밍)", systemImage: "book", locked: pro.isLocked(.remoteZipStreaming))
+            Label("바로 보기 (스트리밍)", systemImage: "book")
                 .font(ReadingTypography.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)

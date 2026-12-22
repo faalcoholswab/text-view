@@ -1,7 +1,6 @@
 import ArchiveKit
 import Darwin
 import Foundation
-import MonetizationKit
 import OSLog
 import os
 import ReaderCore
@@ -194,7 +193,6 @@ enum FileImportError: LocalizedError {
     case folderUnsupported
     case unknownType
     case failed(stage: ImportStage, detail: ImportFailureDetail)
-    case requiresPro(ProFeature, extensionName: String)
 
     var errorDescription: String? { description(localized: true) }
 
@@ -203,16 +201,6 @@ enum FileImportError: LocalizedError {
     private func description(localized: Bool) -> String {
         func message(_ source: String) -> String { localized ? localizedImportMessage(source) : source }
         switch self {
-        case let .requiresPro(feature, extensionName):
-            switch feature {
-            case .openInPlace:
-                return message("원본 연결로 가져오기는 Pro 기능이에요. 복사해서 가져오면 무료로 추가할 수 있어요. 이미 서재에 있는 책은 그대로 읽을 수 있어요.")
-            default:
-                let format = extensionName.uppercased()
-                return localized
-                    ? String(localized: "\(format) 파일을 새로 가져오는 건 Pro 기능이에요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 무료로 가져올 수 있고, 이미 서재에 있는 책은 그대로 읽을 수 있어요.")
-                    : "\(format) 파일을 새로 가져오는 건 Pro 기능이에요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 무료로 가져올 수 있고, 이미 서재에 있는 책은 그대로 읽을 수 있어요."
-            }
         case .folderUnsupported: return message("폴더는 가져올 수 없어요. 폴더 안의 파일을 선택해 주세요.")
         case .unknownType:
             return message("파일 이름에 확장자가 없고 파일 형식 정보도 없어 어떤 문서인지 알 수 없어요. 파일 앱에서 이름 끝에 .txt, .epub, .pdf, .cbz 같은 확장자를 붙인 뒤 다시 가져와 주세요.")
@@ -638,12 +626,6 @@ enum FileImportService {
                 if let existing = match {
                     return Outcome(book: existing, reused: true)
                 }
-                if let existing = try await admitNewBook(
-                    extensionName: extensionName, linked: true, size: book.fileSizeBytes, format: book.format,
-                    digest: verified.digest, in: store
-                ) {
-                    return Outcome(book: existing, reused: true)
-                }
                 let linked = try await store.commitLinkedImport(book, bookmarkData: bookmarkData)
                 return Outcome(book: linked, reused: false)
             }
@@ -652,26 +634,6 @@ enum FileImportService {
             delivery.file, displayName: delivery.displayName, declaredType: delivery.declaredType,
             replacing: id, into: store
         )
-    }
-
-    private static func admitNewBook(
-        extensionName: String, linked: Bool, size: UInt64, format: BookFormat, digest: Data, in store: LibraryStoreActor
-    ) async throws -> Book? {
-        let access = ProAccessSnapshot.shared
-        let feature: ProFeature
-        if linked, !access.allows(.openInPlace) {
-            feature = .openInPlace
-        } else if let required = ProPolicy.importDecision(
-            extension: extensionName, intent: .newBook, isPro: access.allows(.extendedFormats)
-        ).requiredFeature {
-            feature = required
-        } else {
-            return nil
-        }
-        if let existing = try await duplicate(size: size, format: format, digest: digest, mode: linked ? .copied : .linked, in: store) {
-            return existing
-        }
-        throw FileImportError.requiresPro(feature, extensionName: extensionName)
     }
 
     private static func validateLinked(
@@ -754,12 +716,6 @@ enum FileImportService {
                     try await duplicate(
                         size: staged.content.identity.size, format: staged.journal.book.format,
                         digest: staged.content.digest, mode: .copied, in: store
-                    )
-                },
-                admit: {
-                    try await admitNewBook(
-                        extensionName: staged.journal.extensionName, linked: false, size: staged.content.identity.size,
-                        format: staged.journal.book.format, digest: staged.content.digest, in: store
                     )
                 },
                 checkCancellation: { try Task.checkCancellation() },

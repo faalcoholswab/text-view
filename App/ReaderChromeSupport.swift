@@ -138,6 +138,8 @@ enum ReaderScreenAwake {
 @MainActor
 private struct ReaderChromeModifier: ViewModifier {
     let controller: ReaderChromeController
+    let palette: ReaderPalette
+    let backsStatus: Bool
     let autoHide: Bool
     let blocked: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -157,6 +159,17 @@ private struct ReaderChromeModifier: ViewModifier {
             voiceOver: voiceOver, reduceMotion: reduceMotion
         )
         content
+            .overlay {
+                GeometryReader { proxy in
+                    if !controller.isVisible {
+                        let safeTop = proxy.safeAreaInsets.top
+                        ReaderStatusCorners(palette: palette, backed: backsStatus, safeTop: safeTop)
+                            .offset(y: -safeTop)
+                            .transition(.opacity)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
             .statusBarHidden(!controller.isVisible)
             .persistentSystemOverlays(controller.isVisible ? .automatic : .hidden)
             .onChange(of: conditions, initial: true) { _, conditions in
@@ -175,7 +188,6 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
     let duringSpeech: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @Environment(ReadingStatsStore.self) private var readingStats: ReadingStatsStore?
     @State private var holding = false
 
@@ -188,7 +200,7 @@ private struct ReaderKeepAwakeModifier: ViewModifier {
     }
 
     private var lifetimePolicy: ReaderRemoteLifetimePolicy {
-        ReaderRemoteLifetimePolicy(phase: scenePhase, proAccess: proAccess, isLocked: privacyLock?.isLocked ?? false)
+        ReaderRemoteLifetimePolicy(phase: scenePhase, isLocked: privacyLock?.isLocked ?? false)
     }
 
     func body(content: Content) -> some View {
@@ -245,81 +257,24 @@ struct ReaderStatusFooter: View {
     let text: String
     let palette: ReaderPalette
     var backed = false
-    var etaText: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
-
-    private var showsClock: Bool { settings?.value.reader.showClock == true }
-    private var showsBattery: Bool { settings?.value.reader.showBattery == true }
-    private var showsProgress: Bool { settings?.value.reader.showFooterProgress != false }
-    private var showsAnything: Bool { showsProgress || showsClock || showsBattery }
-
-    private var resolvedHeight: CGFloat {
-        Self.height(for: dynamicTypeSize)
-    }
 
     var body: some View {
-        label
-            .padding(.horizontal, ReadingSpacing.gutter)
-            .frame(maxWidth: .infinity)
-            .frame(height: resolvedHeight)
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .combine)
-            .accessibilityHidden(!showsClock && !showsBattery && !showsETA)
-    }
-
-    private var showsETA: Bool { showsProgress && etaText != nil }
-
-    @ViewBuilder
-    private var label: some View {
-        let line = HStack(spacing: ReadingSpacing.compact) {
-            if showsProgress {
+        let height = Self.height(for: dynamicTypeSize)
+        Group {
+            if text.isEmpty {
+                Color.clear
+            } else {
                 Text(verbatim: text)
                     .truncationMode(.middle)
-                    .accessibilityHidden(true)
-                if let etaText {
-                    Text(verbatim: "· \(etaText)")
-                        .truncationMode(.tail)
-                        .layoutPriority(-1)
-                        .accessibilityLabel(Text(verbatim: etaText))
-                }
-            }
-            if showsClock {
-                TimelineView(.everyMinute) { context in
-                    Text(context.date, format: .dateTime.hour().minute())
-                        .accessibilityLabel("현재 시각")
-                        .accessibilityValue(Text(context.date, format: .dateTime.hour().minute()))
-                }
-                .layoutPriority(1)
-            }
-            if showsBattery {
-                ReaderFooterBattery()
-                    .layoutPriority(1)
+                    .modifier(ReaderStatusLabelStyle(palette: palette, backed: backed, height: height))
             }
         }
-        .font(ReadingTypography.statusFooter)
-        .monospacedDigit()
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        if !showsAnything {
-            Color.clear.frame(height: resolvedHeight)
-        } else if backed {
-            let backingOpacity = palette.usesChromeMaterial ? 0.92 : 1.0
-            line
-                .foregroundStyle(palette.text)
-                .padding(.horizontal, ReadingSpacing.compact)
-                .padding(.vertical, 2)
-                .frame(minHeight: resolvedHeight)
-                .background(palette.chromeBackground.opacity(backingOpacity), in: Capsule())
-                .overlay {
-                    Capsule()
-                        .strokeBorder(palette.chromeBorder, lineWidth: 0.5)
-                }
-        } else {
-            line
-                .foregroundStyle(palette.footerText)
-                .frame(minHeight: resolvedHeight)
-        }
+        .padding(.horizontal, ReadingSpacing.gutter)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     static func bottomGap(safeBottom: CGFloat, footerHeight: CGFloat = height) -> CGFloat {
@@ -338,6 +293,69 @@ struct ReaderStatusFooter: View {
 
     static func reservedInset(safeBottom: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         reservedInset(safeBottom: safeBottom, footerHeight: height(for: dynamicTypeSize))
+    }
+}
+
+@MainActor
+private struct ReaderStatusLabelStyle: ViewModifier {
+    let palette: ReaderPalette
+    let backed: Bool
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        let label = content
+            .font(ReadingTypography.statusFooter)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+        if backed {
+            label
+                .foregroundStyle(palette.text)
+                .padding(.horizontal, ReadingSpacing.compact)
+                .padding(.vertical, 2)
+                .frame(minHeight: height)
+                .background(palette.chromeBackground.opacity(palette.usesChromeMaterial ? 0.92 : 1), in: Capsule())
+                .overlay { Capsule().strokeBorder(palette.chromeBorder, lineWidth: 0.5) }
+        } else {
+            label
+                .foregroundStyle(palette.footerText)
+                .frame(minHeight: height)
+        }
+    }
+}
+
+/// Battery and clock, in the strip that the hidden system status bar leaves free.
+@MainActor
+private struct ReaderStatusCorners: View {
+    static let minimumHeight: CGFloat = 20
+    let palette: ReaderPalette
+    let backed: Bool
+    let safeTop: CGFloat
+    @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
+
+    var body: some View {
+        let style = ReaderStatusLabelStyle(palette: palette, backed: backed, height: ReaderStatusFooter.height)
+        HStack(spacing: ReadingSpacing.compact) {
+            if settings?.value.reader.showsStatusBattery == true {
+                ReaderFooterBattery().modifier(style)
+            }
+            Spacer(minLength: 0)
+            if settings?.value.reader.showsStatusClock == true {
+                TimelineView(.everyMinute) { context in
+                    Text(context.date, format: .dateTime.hour().minute())
+                        .modifier(style)
+                        .accessibilityLabel("현재 시각")
+                        .accessibilityValue(Text(context.date, format: .dateTime.hour().minute()))
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .padding(.leading, ReadingSpacing.gutter)
+        // Without a tall safe area the bookmark ribbon shares this corner.
+        .padding(.trailing, safeTop < 32 ? 44 : ReadingSpacing.gutter)
+        .frame(height: max(safeTop, Self.minimumHeight))
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
     }
 }
 
@@ -649,8 +667,12 @@ extension View {
     }
 
     @MainActor
-    func readerChrome(_ controller: ReaderChromeController, autoHide: Bool, blocked: Bool) -> some View {
-        modifier(ReaderChromeModifier(controller: controller, autoHide: autoHide, blocked: blocked))
+    func readerChrome(
+        _ controller: ReaderChromeController, palette: ReaderPalette, backsStatus: Bool = false, autoHide: Bool, blocked: Bool
+    ) -> some View {
+        modifier(ReaderChromeModifier(
+            controller: controller, palette: palette, backsStatus: backsStatus, autoHide: autoHide, blocked: blocked
+        ))
     }
 
     @MainActor
@@ -848,7 +870,6 @@ struct ReaderMenuAction {
     let title: String
     let systemImage: String
     var isEnabled = true
-    var isLocked = false
     var hint: String? = nil
     var bookmarkIntent: ReaderBookmarkIntent? = nil
     var speechIntent: ReaderSpeechIntent? = nil
@@ -856,7 +877,7 @@ struct ReaderMenuAction {
 
     func hasSamePresentation(as other: Self) -> Bool {
         title == other.title && systemImage == other.systemImage && isEnabled == other.isEnabled
-            && isLocked == other.isLocked && hint == other.hint && bookmarkIntent == other.bookmarkIntent
+            && hint == other.hint && bookmarkIntent == other.bookmarkIntent
             && speechIntent == other.speechIntent
     }
 }
@@ -926,7 +947,7 @@ private struct ReaderMoreMenuControl: UIViewRepresentable {
             actions.map { item in
                 UIAction(
                     title: item.title,
-                    image: UIImage(systemName: item.isLocked ? "lock.fill" : item.systemImage),
+                    image: UIImage(systemName: item.systemImage),
                     discoverabilityTitle: item.hint,
                     attributes: item.isEnabled ? [] : .disabled
                 ) { [weak self] _ in

@@ -19,7 +19,7 @@ public extension ReaderErrorCode {
              .importFormatMismatch:
             return true
         case .importInvalidFile, .importCouldNotCopy, .importCouldNotSave, .importAlreadyPresent, .importInsufficientStorage,
-             .importRecoveryConflict, .importFailed, .importRequiresPro, .libraryUnavailable, .libraryBookNotFound,
+             .importRecoveryConflict, .importFailed, .libraryUnavailable, .libraryBookNotFound,
              .libraryDuplicateID, .libraryEmptyTitle, .libraryTextRecoveryPending, .fileAccessOriginalUnavailable,
              .fileAccessBookmarkUnavailable, .fileAccessOriginalChanged, .fileAccessNotLinked, .cancelled, .unknown:
             return false

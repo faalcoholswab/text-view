@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import RemoteKit
 import SwiftUI
@@ -17,17 +16,11 @@ struct SettingsView: View {
     let openRemoteLibrary: () -> Void
     @Environment(PrivacyLockManager.self) private var privacyLock: PrivacyLockManager?
     @Environment(CloudSyncCoordinator.self) private var cloudSync: CloudSyncCoordinator?
-    @Environment(ProAccessStore.self) private var injectedProAccess: ProAccessStore?
     @State private var storage = SettingsCacheState()
     @AppStorage(ReaderLaunchRestore.enabledKey) private var restoresLastBook = ReaderLaunchRestore.enabledByDefault
 
-    private var proAccess: ProAccessStore? { injectedProAccess ?? ProAccessStore.current }
-
     var body: some View {
         List {
-            if proAccess?.showsProUI == true {
-                ProSettingsSection()
-            }
             readingDefaults
             controls
             libraryData
@@ -95,7 +88,7 @@ struct SettingsView: View {
         let aids = [
             reader.keepScreenAwake ? String(localized: "화면 꺼짐 방지") : nil,
             reader.readingGuideEnabled ? String(localized: "읽기 가이드") : nil,
-            reader.showStatusFooter && reader.hasStatusFooterContent ? String(localized: "하단 상태 표시") : nil,
+            reader.showStatusFooter && reader.hasStatusContent ? String(localized: "상태 표시") : nil,
         ].compactMap { $0 }
         return Section("조작 · 읽기 도구") {
             NavigationLink {
@@ -253,11 +246,11 @@ struct SettingsView: View {
             .disabled(!canReplayOnboarding)
             SampleBooksInstallButton(library: library)
             NavigationLink {
-                SupportedFormatsView(proAccess: proAccess)
+                SupportedFormatsView()
             } label: {
                 SettingsRowLabel(
                     "읽을 수 있는 형식", systemImage: "doc.text",
-                    value: SupportedFormatsView.summary(showsProUI: proAccess?.showsProUI == true)
+                    value: SupportedFormatsView.summary
                 )
             }
         }
@@ -271,7 +264,7 @@ struct SettingsView: View {
                 Label("개인정보 처리방침", systemImage: "hand.raised")
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
             }
-            Link(destination: ProPaywallView.termsOfUse) {
+            Link(destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!) {
                 Label("이용 약관 (EULA)", systemImage: "arrow.up.right.square")
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
             }
@@ -341,33 +334,14 @@ private struct SettingsRowLabel: View {
 
 @MainActor
 private struct SupportedFormatsView: View {
-    let proAccess: ProAccessStore?
-
-    static func summary(showsProUI: Bool) -> String {
-        let formats = BookFormat.allCases
-        guard showsProUI else {
-            let count = formats.flatMap { extensions(for: $0, tier: nil) }.count
-            return String(localized: "새로 가져오기: \(count)개 형식")
-        }
-        let free = formats.flatMap { extensions(for: $0, tier: .free) }.count
-        let pro = formats.flatMap { extensions(for: $0, tier: .pro) }.count
-        return String(localized: "새로 가져오기: 무료 \(free)개 · Pro \(pro)개")
+    static var summary: String {
+        let count = BookFormat.allCases.flatMap { extensions(for: $0) }.count
+        return String(localized: "새로 가져오기: \(count)개 형식")
     }
 
     var body: some View {
         Form {
-            if proAccess?.showsProUI == true {
-                Section("무료로 가져오기") { formatRows(.free) }
-                Section {
-                    formatRows(.pro)
-                } header: {
-                    Text("Pro로 가져오기")
-                } footer: {
-                    Text("이미 서재에 있는 책은 새로 가져올 때 Pro가 필요한 형식이어도 계속 읽을 수 있어요.")
-                }
-            } else {
-                Section { formatRows(nil) }
-            }
+            Section { formatRows }
             Section {
                 Text("DRM으로 보호된 EPUB·MOBI, 암호가 걸린 파일, 솔리드 방식으로 묶은 옛 RAR(RAR4) 만화는 읽을 수 없어요.")
                     .foregroundStyle(.secondary)
@@ -376,9 +350,10 @@ private struct SupportedFormatsView: View {
         .navigationTitle("읽을 수 있는 형식")
         .navigationBarTitleDisplayMode(.inline)
     }
-    private func formatRows(_ tier: ProTier?) -> some View {
+
+    private var formatRows: some View {
         ForEach(BookFormat.allCases, id: \.self) { format in
-            let extensions = Self.extensions(for: format, tier: tier)
+            let extensions = Self.extensions(for: format)
             if !extensions.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(format.localizedDisplayName)
@@ -391,12 +366,8 @@ private struct SupportedFormatsView: View {
         }
     }
 
-    private static func extensions(for format: BookFormat, tier: ProTier?) -> [String] {
-        format.fileExtensions.filter { ext in
-            guard BookFormat.importableExtensions.contains(ext) else { return false }
-            guard let tier else { return true }
-            return (ProPolicy.tier(forImportExtension: ext) ?? .free) == tier
-        }
+    private static func extensions(for format: BookFormat) -> [String] {
+        format.fileExtensions.filter { BookFormat.importableExtensions.contains($0) }
     }
 }
 

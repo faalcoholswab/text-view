@@ -38,7 +38,7 @@ struct OnboardingView: View {
             }
         }
         .sheet(item: $wifi) { model in
-            WiFiTransferView(model: model, offersProUpsell: false)
+            WiFiTransferView(model: model)
         }
         .onChange(of: privacyLock.isLocked) { _, locked in
             if locked {
@@ -60,8 +60,6 @@ struct OnboardingView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 16) {
             heading("내 책을 위한 조용한 서재", icon: "book")
-            Text("광고 0% · 트래커 0%")
-                .font(.headline)
             Text("30초면 시작할 수 있어요. 첫 책을 추가하고 나에게 맞는 읽기 방식을 찾아보세요.")
             primary("시작하기") { step = .firstBook }
         }

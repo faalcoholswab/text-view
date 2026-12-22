@@ -14,7 +14,6 @@ struct TextViewApp: App {
     @State private var didCleanRemoteLeftovers = false
     @State private var incoming = IncomingDocuments()
     @State private var cloudSync = CloudSyncCoordinator()
-    @State private var proAccess = ProAccessStore()
     private let settings = ViewerSettingsStore()
     private let processStart = Date()
 
@@ -49,17 +48,9 @@ struct TextViewApp: App {
             }
             .environment(privacyLock)
             .environment(cloudSync)
-            .environment(proAccess)
-            .readerRemoteHosting(privacyLock: privacyLock, proAccess: proAccess)
+            .readerRemoteHosting(privacyLock: privacyLock)
             .appAppearance()
-            .task {
-                proAccess.attach(privacyLock: privacyLock)
-                proAccess.start()
-            }
             .task { await UserFontManager.shared.registerSavedFonts(clearingIn: settings) }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                proAccess.refresh()
-            }
             // SwiftUI drops URLs without a mounted handler; the root tab mounts only after unlock.
             .onOpenURL { incoming.receive($0) }
             .librarySpotlight(library: library, privacyLock: privacyLock)

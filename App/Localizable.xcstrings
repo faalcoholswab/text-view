@@ -153,12 +153,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入%@模型"}}
       }
     },
-    "%@ 바이트": {
+    "%@ 사이의 숫자를 입력해 주세요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%@ 바이트"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Byte %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@バイト"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %@ 字节"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 사이의 숫자를 입력해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter a number in the range %@."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@の範囲の数字を入力してください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请输入 %@ 范围内的数字。"}}
       }
     },
     "%@ 삭제": {
@@ -191,14 +191,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "%@ theme, %@ pt text, %@, %@× line spacing, %@, %@, %@"}},
         "ja": {"stringUnit": {"state": "translated", "value": "テーマ%@、文字%@ポイント、%@、行間%@倍、%@、%@、%@"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@主题，文字 %@ 磅，%@，%@ 倍行距，%@，%@，%@"}}
-      }
-    },
-    "%@ 파일을 새로 가져오는 건 Pro 기능이에요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 무료로 가져올 수 있고, 이미 서재에 있는 책은 그대로 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%@ 파일을 새로 가져오는 건 Pro 기능이에요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 무료로 가져올 수 있고, 이미 서재에 있는 책은 그대로 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Importing new %@ files requires Pro. You can import TXT, EPUB, PDF, HTML, CBZ, and ZIP for free and keep reading books already in your Library."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "新しい%@ファイルの読み込みにはProが必要です。TXT、EPUB、PDF、HTML、CBZ、ZIPは無料で読み込めます。ライブラリにある本はそのまま読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入新的 %@ 文件需要 Pro。TXT、EPUB、PDF、HTML、CBZ 和 ZIP 可免费导入，书库中已有的书籍仍可阅读。"}}
       }
     },
     "%@ 파일의 내용을 읽을 수 없어요. 손상되지 않은 사본을 가져와 주세요.": {
@@ -369,14 +361,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@将删除书库记录和复制到书库中的文件。已链接的原文件不会被删除。此操作无法撤销。"}}
       }
     },
-    "%@에 끝나요. 이후에도 서재의 책은 그대로 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%@에 끝나요. 이후에도 서재의 책은 그대로 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Ends on %@. You can still read books in your Library afterward."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@に終了します。終了後もライブラリの本はそのまま読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将于 %@ 结束。届时仍可阅读书库中的书籍。"}}
-      }
-    },
     "%@에 만든 백업이에요. 그 뒤에 바뀐 읽던 위치, 책갈피, 메모, 분류는 되돌아가요. 책 파일은 지우지 않고, 지금 저장소도 따로 보관해요. 백업 뒤에 추가한 책은 서재에서 복구할 수 있어요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%@에 만든 백업이에요. 그 뒤에 바뀐 읽던 위치, 책갈피, 메모, 분류는 되돌아가요. 책 파일은 지우지 않고, 지금 저장소도 따로 보관해요. 백업 뒤에 추가한 책은 서재에서 복구할 수 있어요."}},
@@ -399,14 +383,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "%@ em"}},
         "ja": {"stringUnit": {"state": "translated", "value": "%@em"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ em"}}
-      }
-    },
-    "%@쪽, %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%@쪽, %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page %@, %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@ページ、%@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %@ 页，%@"}}
       }
     },
     "%@쪽으로 이동해요.": {
@@ -433,44 +409,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld"}}
       }
     },
-    "%lld / %lld장": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld장"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter %lld of %lld"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld / %lld章"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %lld 章，共 %lld 章"}}
-      }
-    },
-    "%lld / %lld장 · %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld장 · %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Ch. %lld/%lld · %lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld/%lld章・%lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %lld/%lld 章 · %lld%%"}}
-      }
-    },
     "%lld / %lld쪽": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld쪽"}},
         "en": {"stringUnit": {"state": "translated", "value": "Page %lld of %lld"}},
         "ja": {"stringUnit": {"state": "translated", "value": "%lld / %lldページ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %lld 页，共 %lld 页"}}
-      }
-    },
-    "%lld / %lld쪽 · %lld / %lld장 · %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld쪽 · %lld / %lld장 · %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page %lld/%lld · Ch. %lld/%lld · %lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld/%lldページ・%lld/%lld章・%lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %lld/%lld 页 · 第 %lld/%lld 章 · %lld%%"}}
-      }
-    },
-    "%lld / %lld쪽 · %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld / %lld쪽 · %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page %1$lld of %2$lld · %3$lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%1$lld／%2$lldページ・%3$lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %1$lld 页，共 %2$lld 页 · %3$lld%%"}}
       }
     },
     "%lld / 3단계": {
@@ -585,14 +529,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已从 %lld 本书的标题补全系列信息。"}}
       }
     },
-    "%lld번째 장": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld번째 장"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter %lld"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "第%lld章"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %lld 章"}}
-      }
-    },
     "%lld번째 줄": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%lld번째 줄"}},
@@ -647,22 +583,6 @@
         "en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld day"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld days"}}}}},
         "ja": {"stringUnit": {"state": "translated", "value": "%lld日"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 天"}}
-      }
-    },
-    "%lld일 무료 체험": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld일 무료 체험"}},
-        "en": {"stringUnit": {"state": "translated", "value": "%lld-day free trial"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld日間無料トライアル"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 天免费试用"}}
-      }
-    },
-    "%lld일 무료로 시작": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld일 무료로 시작"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Start %lld Days Free"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld日間の無料体験を開始"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "开始 %lld 天免费试用"}}
       }
     },
     "%lld자리 입력했어요.": {
@@ -737,14 +657,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 次"}}
       }
     },
-    "%llu장": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%llu장"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter %llu"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "第%llu章"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %llu 章"}}
-      }
-    },
     "%llu쪽": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%llu쪽"}},
@@ -777,14 +689,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "将删除“%@”的服务器设置以及此设备存储的登录信息。已下载到书库的书籍会保留。"}}
       }
     },
-    "10단어 뒤로": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "10단어 뒤로"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Back 10 Words"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "10語戻る"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "后退 10 个词"}}
-      }
-    },
     "10분 동안 조작하지 않으면 화면이 자동으로 꺼질 수 있어요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "10분 동안 조작하지 않으면 화면이 자동으로 꺼질 수 있어요."}},
@@ -793,12 +697,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "连续 10 分钟无操作时，屏幕可能会自动熄灭。"}}
       }
     },
-    "12 / 340쪽 · 4%": {
+    "12 / 340쪽": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "12 / 340쪽 · 4%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page 12 of 340 · 4%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "12 / 340ページ・4%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 12 页，共 340 页 · 4%"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "12 / 340쪽"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page 12 of 340"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "12 / 340ページ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 12 / 340 页"}}
       }
     },
     "16 MiB를 넘는 HTML 문서는 열 수 없어요. 문서를 나눠서 가져와 주세요.": {
@@ -937,54 +841,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "API 密钥"}}
       }
     },
-    "App Store 설치 확인": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store 설치 확인"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Verify App Store Install"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeからのインストールを確認"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "验证 App Store 安装"}}
-      }
-    },
-    "App Store 설치를 확인하지 못했어요. Apple 계정과 네트워크 연결을 확인한 뒤 다시 시도해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store 설치를 확인하지 못했어요. Apple 계정과 네트워크 연결을 확인한 뒤 다시 시도해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t verify this App Store installation. Check your Apple Account and network connection, then try again."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeからのインストールを確認できませんでした。Apple Accountとネットワーク接続を確認してから、もう一度お試しください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法验证此 App Store 安装。请检查 Apple 账户和网络连接后重试。"}}
-      }
-    },
-    "App Store가 결제를 다시 시도하고 있어요. 그동안 Pro는 계속 쓸 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store가 결제를 다시 시도하고 있어요. 그동안 Pro는 계속 쓸 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "The App Store is retrying your payment. You can keep using Pro in the meantime."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeがお支払いを再試行しています。その間もProを引き続き利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "App Store 正在重试付款。在此期间仍可使用 Pro。"}}
-      }
-    },
-    "App Store를 거치지 않은 설치라 모든 Pro 기능이 열려 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store를 거치지 않은 설치라 모든 Pro 기능이 열려 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "This installation was not made through the App Store, so all Pro features are unlocked."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeを経由しないインストールのため、すべてのPro機能を利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此安装未通过 App Store，因此所有 Pro 功能均已解锁。"}}
-      }
-    },
-    "App Store에서 구매를 확인하지 못했어요. 잠시 뒤 ‘구매 복원’을 눌러 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store에서 구매를 확인하지 못했어요. 잠시 뒤 ‘구매 복원’을 눌러 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t verify the purchase with the App Store. Wait a moment, then tap Restore Purchases."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeで購入を確認できませんでした。少し待ってから「購入を復元」をタップしてください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法通过 App Store 验证购买。请稍后轻点“恢复购买”。"}}
-      }
-    },
-    "App Store에서 상품 정보를 불러오지 못했어요. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "App Store에서 상품 정보를 불러오지 못했어요. 네트워크 연결을 확인한 뒤 다시 시도해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load product information from the App Store. Check your connection and try again."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "App Storeから商品情報を取得できませんでした。ネットワーク接続を確認して、もう一度お試しください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法从 App Store 加载商品信息。请检查网络连接后重试。"}}
-      }
-    },
     "Apple 번역": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "Apple 번역"}},
@@ -1023,14 +879,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "B Button"}},
         "ja": {"stringUnit": {"state": "translated", "value": "Bボタン"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "B 键"}}
-      }
-    },
-    "CBR, CB7, Markdown, MOBI·AZW3·PDB, FB2, DOCX 파일도 서재에 바로 가져와요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "CBR, CB7, Markdown, MOBI·AZW3·PDB, FB2, DOCX 파일도 서재에 바로 가져와요. TXT, EPUB, PDF, HTML, CBZ·ZIP은 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Import CBR, CB7, Markdown, MOBI, AZW3, PDB, FB2, and DOCX directly into your Library. TXT, EPUB, PDF, HTML, CBZ, and ZIP are always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "CBR、CB7、Markdown、MOBI、AZW3、PDB、FB2、DOCXもライブラリに直接読み込めます。TXT、EPUB、PDF、HTML、CBZ、ZIPはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将 CBR、CB7、Markdown、MOBI、AZW3、PDB、FB2 和 DOCX 直接导入书库。TXT、EPUB、PDF、HTML、CBZ 和 ZIP 始终免费。"}}
       }
     },
     "Core ML 모델": {
@@ -1257,14 +1105,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "NAS 备份仅支持 WebDAV 服务器。"}}
       }
     },
-    "NAS·서버 무제한 연결": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "NAS·서버 무제한 연결"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Unlimited NAS & Server Connections"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "NAS・サーバーを無制限に接続"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不限 NAS 和服务器连接数"}}
-      }
-    },
     "NAS나 원격 서재를 등록하면 앱이 지정한 서버에 직접 연결해요. 서버 유형과 설정에 따라 인증 정보, 파일 요청 또는 읽기 위치를 해당 서버와 주고받을 수 있어요. 개발자 서버를 거치지 않아요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "NAS나 원격 서재를 등록하면 앱이 지정한 서버에 직접 연결해요. 서버 유형과 설정에 따라 인증 정보, 파일 요청 또는 읽기 위치를 해당 서버와 주고받을 수 있어요. 개발자 서버를 거치지 않아요."}},
@@ -1329,14 +1169,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "从 NAS 恢复"}}
       }
     },
-    "NAS의 만화를 내려받지 않고 바로 열어 기기 용량을 아껴요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "NAS의 만화를 내려받지 않고 바로 열어 기기 용량을 아껴요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Open comics directly from your NAS without downloading them to save storage."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "NAS上のマンガをダウンロードせず直接開き、端末の空き容量を節約できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无需下载即可打开 NAS 中的漫画，节省设备空间。"}}
-      }
-    },
     "OCR 리플로우": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "OCR 리플로우"}},
@@ -1391,14 +1223,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "PDF OCR Cache"}},
         "ja": {"stringUnit": {"state": "translated", "value": "PDF OCRキャッシュ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "PDF OCR 缓存"}}
-      }
-    },
-    "PDF 글자 인식 리플로우": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "PDF 글자 인식 리플로우"}},
-        "en": {"stringUnit": {"state": "translated", "value": "PDF OCR Reflow"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "PDF文字認識とリフロー"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "PDF 文字识别与重排"}}
       }
     },
     "PDF 밖의 주소로 연결되는 링크는 열지 않아요.": {
@@ -1545,126 +1369,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "PIN 不正确，请确认后重试。"}}
       }
     },
-    "Pro 기능": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 기능"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Feature"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro機能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 功能"}}
-      }
-    },
-    "Pro 기능이에요. 누르면 자세한 안내를 볼 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 기능이에요. 누르면 자세한 안내를 볼 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "This feature requires Pro. Tap to learn more."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この機能にはProが必要です。タップすると詳しい案内が表示されます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此功能需要 Pro。轻点了解详情。"}}
-      }
-    },
-    "Pro 무료 체험 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 무료 체험 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Free Trial Active"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro無料トライアル中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 免费试用中"}}
-      }
-    },
-    "Pro 살펴보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 살펴보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Explore Pro Plans"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proプランを見る"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "查看 Pro 方案"}}
-      }
-    },
-    "Pro 알아보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 알아보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Explore Pro"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proについて"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "了解 Pro"}}
-      }
-    },
-    "Pro 연간 패스": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 연간 패스"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Annual Pass"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro年間パス"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 年度通行证"}}
-      }
-    },
-    "Pro 연간 패스 · 가족 공유": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 연간 패스 · 가족 공유"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Annual Pass · Family Sharing"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro年間パス・ファミリー共有"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 年度通行证 · 家人共享"}}
-      }
-    },
-    "Pro 정보를 불러오지 못했어요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 정보를 불러오지 못했어요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t Load Pro Information"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proの情報を読み込めませんでした"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载 Pro 信息"}}
-      }
-    },
-    "Pro 평생 소장": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 평생 소장"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Lifetime Access"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro買い切り"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 终身版"}}
-      }
-    },
-    "Pro 평생 소장 · 가족 공유": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro 평생 소장 · 가족 공유"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Lifetime Access · Family Sharing"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Pro買い切り・ファミリー共有"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 终身版 · 家人共享"}}
-      }
-    },
-    "Pro가 활성화됐어요. 고마워요!": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro가 활성화됐어요. 고마워요!"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro is now active. Thank you!"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proが有効になりました。ありがとうございます！"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 已启用。谢谢！"}}
-      }
-    },
-    "Pro로 가져오기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro로 가져오기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Import with Pro"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proで取り込める形式"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 可导入的格式"}}
-      }
-    },
-    "Pro에 들어 있는 기능": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Pro에 들어 있는 기능"}},
-        "en": {"stringUnit": {"state": "translated", "value": "What’s Included in Pro"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Proに含まれる機能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Pro 包含的功能"}}
-      }
-    },
-    "QR 코드 연결은 Pro 기능이에요. 주소와 PIN으로는 지금 바로 연결할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "QR 코드 연결은 Pro 기능이에요. 주소와 PIN으로는 지금 바로 연결할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Connecting with a QR code requires Pro. You can still connect using the address and PIN."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "QRコードでの接続にはProが必要です。アドレスとPINを使えば今すぐ接続できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "扫码连接需要 Pro。你仍可使用地址和 PIN 立即连接。"}}
-      }
-    },
-    "QR 코드로 연결": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "QR 코드로 연결"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Connect with a QR Code"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "QRコードで接続"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用二维码连接"}}
-      }
-    },
     "R 버튼": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "R 버튼"}},
@@ -1705,28 +1409,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "SMB 地址必须以 smb:// 开头。"}}
       }
     },
-    "SMB, Komga, Kavita와 클라우드를 포함해 서버를 원하는 만큼 연결해요. WebDAV 또는 OPDS 서버 1개는 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "SMB, Komga, Kavita와 클라우드를 포함해 서버를 원하는 만큼 연결해요. WebDAV 또는 OPDS 서버 1개는 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Connect as many servers as you like, including SMB, Komga, Kavita, and cloud services. One WebDAV or OPDS server is always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "SMB、Komga、Kavita、クラウドなどのサーバーを好きなだけ接続できます。WebDAVまたはOPDSサーバー1台はいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不限服务器连接数，包括 SMB、Komga、Kavita 和云服务。连接一台 WebDAV 或 OPDS 服务器始终免费。"}}
-      }
-    },
     "TTF, OTF, TTC 파일을 32MB까지 가져올 수 있어요. 가져온 글꼴은 텍스트와 전자책에 적용돼요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "TTF, OTF, TTC 파일을 32MB까지 가져올 수 있어요. 가져온 글꼴은 텍스트와 전자책에 적용돼요."}},
         "en": {"stringUnit": {"state": "translated", "value": "Import TTF, OTF, or TTC files up to 32 MB. Imported fonts apply to text and e-books."}},
         "ja": {"stringUnit": {"state": "translated", "value": "32 MBまでのTTF、OTF、TTCファイルを取り込めます。取り込んだフォントはテキストと電子書籍に適用されます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "可导入不超过 32 MB 的 TTF、OTF 或 TTC 文件。导入的字体适用于文本和电子书。"}}
-      }
-    },
-    "TTF·OTF·TTC 글꼴 파일을 가져와 텍스트와 전자책에 써요. 시스템 글꼴은 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "TTF·OTF·TTC 글꼴 파일을 가져와 텍스트와 전자책에 써요. 시스템 글꼴은 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Use imported TTF, OTF, and TTC fonts in text files and e-books. System fonts are always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み込んだTTF・OTF・TTCフォントをテキストや電子書籍で使えます。システムフォントはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入 TTF、OTF 和 TTC 字体，用于文本文档和电子书。系统字体始终免费。"}}
       }
     },
     "TTS 바로 시작": {
@@ -1743,14 +1431,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "TXT Line Breaks & Contents"}},
         "ja": {"stringUnit": {"state": "translated", "value": "TXTの改行と目次"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "TXT 换行与目录"}}
-      }
-    },
-    "TXT·EPUB·PDF·HTML·CBZ 무제한": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "TXT·EPUB·PDF·HTML·CBZ 무제한"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Unlimited TXT, EPUB, PDF, HTML & CBZ"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "TXT・EPUB・PDF・HTML・CBZを無制限に"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不限 TXT、EPUB、PDF、HTML 和 CBZ 数量"}}
       }
     },
     "TXT에서 ‘제1화’, ‘Chapter 1’ 같은 장 제목을 찾아 목차를 만들어요. 목차가 이상하게 잡히면 끄세요.": {
@@ -1857,30 +1537,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加 WebDAV、OPDS、SMB、Komga 或 Kavita 服务器，即可浏览和下载书籍。"}}
       }
     },
-    "WebDAV·OPDS 서버 1개": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "WebDAV·OPDS 서버 1개"}},
-        "en": {"stringUnit": {"state": "translated", "value": "One WebDAV or OPDS Server"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "WebDAVまたはOPDSサーバー1台"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一台 WebDAV 或 OPDS 服务器"}}
-      }
-    },
-    "Wi-Fi 내려받기와 QR 연결": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Wi-Fi 내려받기와 QR 연결"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Wi-Fi Downloads & QR Connections"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Wi-FiダウンロードとQR接続"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Wi-Fi 下载与扫码连接"}}
-      }
-    },
-    "Wi-Fi 업로드": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Wi-Fi 업로드"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Wi-Fi Upload"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Wi-Fiアップロード"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Wi-Fi 上传"}}
-      }
-    },
     "Wi-Fi 전송": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "Wi-Fi 전송"}},
@@ -1975,14 +1631,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Wi-Fi file transfer works only when you turn it on and only on the same local network. Transfers are not encrypted, so use this feature only on a trusted network."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Wi-Fiファイル転送は、手動でオンにしたときに限り、同じローカルネットワーク上で動作します。転送は暗号化されないため、信頼できるネットワーク上でのみ使用してください。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "Wi-Fi 文件传输仅在你主动开启后，才会在同一个本地网络内运行。传输不加密，请仅在可信网络中使用。"}}
-      }
-    },
-    "Wi-Fi로 내려받기는 Pro 기능이에요. 파일 보내기는 무료로 쓸 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "Wi-Fi로 내려받기는 Pro 기능이에요. 파일 보내기는 무료로 쓸 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Downloading over Wi-Fi requires Pro. Sending files is free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Wi-FiでのダウンロードにはProが必要です。ファイルの送信は無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过 Wi-Fi 下载需要 Pro，发送文件免费。"}}
       }
     },
     "Wi-Fi로 전송하기": {
@@ -2289,36 +1937,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 iOS 设置中获取高级语音"}}
       }
     },
-    "iPhone에서 읽은 만큼 iPad도 같은 위치에서 이어서 열려요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "iPhone에서 읽은 만큼 iPad도 같은 위치에서 이어서 열려요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Open the book on iPad and pick up exactly where you left off on iPhone."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "iPhoneで読んだ続きから、iPadでそのまま本を開けます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 iPad 上打开书籍，即可从 iPhone 上读到的位置继续。"}}
-      }
-    },
-    "iPhone에서 읽은 위치": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "iPhone에서 읽은 위치"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading Position on iPhone"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "iPhoneでの読書位置"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "iPhone 上的阅读位置"}}
-      }
-    },
     "libarchive 원본 소스와 라이선스": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "libarchive 원본 소스와 라이선스"}},
         "en": {"stringUnit": {"state": "translated", "value": "Original libarchive Source and License"}},
         "ja": {"stringUnit": {"state": "translated", "value": "libarchiveのオリジナルソースとライセンス"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "libarchive 原始源码和许可证"}}
-      }
-    },
-    "· 원본 연결": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "· 원본 연결"}},
-        "en": {"stringUnit": {"state": "translated", "value": "· Linked"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "· 元ファイル連携"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "· 已链接原文件"}}
       }
     },
     "‘%@’ %@을(를) 삭제해요.\n%@": {
@@ -2417,28 +2041,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳转到“%@”的开头。"}}
       }
     },
-    "가격 불러오는 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가격 불러오는 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Loading Price"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "価格を読み込み中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在加载价格"}}
-      }
-    },
     "가늘게": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "가늘게"}},
         "en": {"stringUnit": {"state": "translated", "value": "Light"}},
         "ja": {"stringUnit": {"state": "translated", "value": "細字"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "细体"}}
-      }
-    },
-    "가로 화면과 iPad에서 만화와 TXT·EPUB 책을 두 쪽씩 나란히 펼쳐 봐요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가로 화면과 iPad에서 만화와 TXT·EPUB 책을 두 쪽씩 나란히 펼쳐 봐요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "See two pages of comics and TXT or EPUB books side by side in landscape or on iPad."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "横向きの画面やiPadで、マンガやTXT・EPUBの本を見開き表示できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在横屏或 iPad 上并排查看两页漫画或 TXT、EPUB 图书。"}}
       }
     },
     "가로로 긴 쪽은 한 쪽으로": {
@@ -2455,22 +2063,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Horizontal Text"}},
         "ja": {"stringUnit": {"state": "translated", "value": "横書き"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "横排"}}
-      }
-    },
-    "가로쓰기 미리보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가로쓰기 미리보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Horizontal Text Preview"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "横書きのプレビュー"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "横排预览"}}
-      }
-    },
-    "가볍게 써 보고 싶을 때. 언제든 해지할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가볍게 써 보고 싶을 때. 언제든 해지할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Try Pro without a long-term commitment. Cancel anytime."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "気軽にProを試したいときに。いつでも解約できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "想轻松体验 Pro 时可以选择此方案，随时可取消。"}}
       }
     },
     "가운데를 누르면 메뉴가 나타나거나 숨어요. 나머지 어디를 눌러도 다음 쪽으로 넘어가요.": {
@@ -2529,14 +2121,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入失败。（%@）"}}
       }
     },
-    "가져온 TTF·OTF 글꼴도 이렇게 텍스트와 전자책에 그대로 적용돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가져온 TTF·OTF 글꼴도 이렇게 텍스트와 전자책에 그대로 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Imported TTF and OTF fonts work the same way in text files and e-books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み込んだTTF・OTFフォントも、このようにテキストや電子書籍に適用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入的 TTF 和 OTF 字体也能像这样应用于文本文档和电子书。"}}
-      }
-    },
     "가져온 글꼴 삭제": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "가져온 글꼴 삭제"}},
@@ -2575,30 +2159,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Unsupported Format"}},
         "ja": {"stringUnit": {"state": "translated", "value": "取り込めない形式"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "不支持的格式"}}
-      }
-    },
-    "가족 공유 지원": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가족 공유 지원"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Supports Family Sharing"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ファミリー共有対応"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "支持家人共享"}}
-      }
-    },
-    "가족 공유가 끝나 무료 버전으로 바뀌었어요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가족 공유가 끝나 무료 버전으로 바뀌었어요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Family Sharing Ended · Switched to the Free Version"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ファミリー共有が終了したため無料版に切り替わりました"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "家人共享已结束，已切换为免费版"}}
-      }
-    },
-    "가족 공유를 지원해요. 가족 구성원도 추가 결제 없이 Pro를 함께 써요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "가족 공유를 지원해요. 가족 구성원도 추가 결제 없이 Pro를 함께 써요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Family Sharing is supported. Family members can use Pro at no additional cost."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ファミリー共有に対応しています。家族も追加料金なしでProを利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "支持家人共享。家庭成员无需额外付费即可使用 Pro。"}}
       }
     },
     "감도": {
@@ -2655,14 +2215,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "On a device on the same Wi-Fi network, scan the QR code or open the address, then enter the one-time PIN. The PIN changes after each sign-in."}},
         "ja": {"stringUnit": {"state": "translated", "value": "同じWi-Fiの端末でQRコードを読み取るかアドレスを開き、ワンタイムPINを入力してください。PINはログインするたびに変わります。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "在同一 Wi-Fi 下的设备上扫描二维码或打开地址，再输入一次性 PIN。每次登录后 PIN 都会更换。"}}
-      }
-    },
-    "같은 Wi-Fi의 컴퓨터로 책을 내려받고 QR 코드로 바로 연결해요. Wi-Fi 업로드는 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "같은 Wi-Fi의 컴퓨터로 책을 내려받고 QR 코드로 바로 연결해요. Wi-Fi 업로드는 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Download books to a computer on the same Wi-Fi network and connect quickly with a QR code. Wi-Fi uploads are always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "同じWi-Fi上のパソコンに本をダウンロードし、QRコードですぐに接続できます。Wi-Fiでのアップロードはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过同一 Wi-Fi 将书籍下载到电脑，或使用二维码快速连接。Wi-Fi 上传始终免费。"}}
       }
     },
     "같은 서재 식별자가 이미 있어요.": {
@@ -2841,30 +2393,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "结果较多，仅显示前 %lld 条。"}}
       }
     },
-    "결제가 승인을 기다리고 있어요. 승인되면 Pro가 자동으로 켜져요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "결제가 승인을 기다리고 있어요. 승인되면 Pro가 자동으로 켜져요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Your payment is awaiting approval. Pro will activate automatically once it’s approved."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "お支払いは承認待ちです。承認されるとProが自動的に有効になります。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "付款正在等待批准。获批后将自动启用 Pro。"}}
-      }
-    },
-    "결제에 문제가 있어요. %@까지 Pro가 유지돼요. 결제 정보를 확인해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "결제에 문제가 있어요. %@까지 Pro가 유지돼요. 결제 정보를 확인해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "There’s a billing issue. You can keep using Pro until %@. Check your payment information."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "お支払いに問題があります。%@まではProを利用できます。お支払い情報を確認してください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "付款出现问题。你可以继续使用 Pro 至 %@。请检查付款信息。"}}
-      }
-    },
-    "결제에 문제가 있어요. 결제 정보를 확인해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "결제에 문제가 있어요. 결제 정보를 확인해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "There’s a billing issue. Check your payment information."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "お支払いに問題があります。お支払い情報を確認してください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "付款出现问题。请检查付款信息。"}}
-      }
-    },
     "계산 중…": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "계산 중…"}},
@@ -2887,30 +2415,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Advanced Button Mapping"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ボタン割り当て（詳細設定）"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "高级按键映射"}}
-      }
-    },
-    "고급 읽어 주기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "고급 읽어 주기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Advanced Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "高度な読み上げ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "高级朗读"}}
-      }
-    },
-    "고딕": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "고딕"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Sans Serif"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ゴシック体"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "黑体"}}
-      }
-    },
-    "고요한 밤, 등불 아래에서 책장을 넘겨요. 글자는 위에서 아래로 흐르고 줄은 오른쪽에서 왼쪽으로 이어져요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "고요한 밤, 등불 아래에서 책장을 넘겨요. 글자는 위에서 아래로 흐르고 줄은 오른쪽에서 왼쪽으로 이어져요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "On a quiet night, you turn pages by lamplight. The characters flow from top to bottom, and the columns run from right to left."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "静かな夜、灯りの下でページをめくります。文字は上から下へと流れ、行は右から左へと続きます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "寂静的夜里，你在灯下翻动书页。文字从上到下排列，各列从右往左衔接。"}}
       }
     },
     "고정폭": {
@@ -2959,70 +2463,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Shared Web Link"}},
         "ja": {"stringUnit": {"state": "translated", "value": "共有されたウェブリンク"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享的网页链接"}}
-      }
-    },
-    "광고 0% · 트래커 0%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "광고 0% · 트래커 0%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Ads: 0% · Trackers: 0%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "広告0%・トラッカー0%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "0% 广告 · 0% 跟踪器"}}
-      }
-    },
-    "광고 없음": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "광고 없음"}},
-        "en": {"stringUnit": {"state": "translated", "value": "No Ads"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "広告なし"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无广告"}}
-      }
-    },
-    "구독 관리": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구독 관리"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Manage Subscription"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "サブスクリプションを管理"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "管理订阅"}}
-      }
-    },
-    "구매 내역을 복원하지 못했어요. Apple 계정과 네트워크 연결을 확인해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구매 내역을 복원하지 못했어요. Apple 계정과 네트워크 연결을 확인해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t restore purchases. Check your Apple Account and network connection."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "購入を復元できませんでした。Apple Accountとネットワーク接続を確認してください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法恢复购买。请检查 Apple 账户和网络连接。"}}
-      }
-    },
-    "구매 내역을 복원했어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구매 내역을 복원했어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Purchases restored."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "購入を復元しました。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已恢复购买。"}}
-      }
-    },
-    "구매 복원": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구매 복원"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Restore Purchases"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "購入を復元"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复购买"}}
-      }
-    },
-    "구매 정보를 확인하는 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구매 정보를 확인하는 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Checking Purchases"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "購入情報を確認中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检查购买信息"}}
-      }
-    },
-    "구매를 완료하지 못했어요. 잠시 뒤 다시 시도해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "구매를 완료하지 못했어요. 잠시 뒤 다시 시도해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t complete the purchase. Please try again shortly."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "購入を完了できませんでした。しばらくしてからもう一度お試しください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法完成购买。请稍后重试。"}}
       }
     },
     "구매와 복원은 Apple의 App Store에서 처리하며 앱은 결제 수단 정보를 받지 않아요.": {
@@ -3167,14 +2607,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Fonts"}},
         "ja": {"stringUnit": {"state": "translated", "value": "フォント"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "字体"}}
-      }
-    },
-    "글꼴 맛보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "글꼴 맛보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Try a Font"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フォントを試す"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "试用字体"}}
       }
     },
     "글꼴 선택": {
@@ -3377,36 +2809,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备"}}
       }
     },
-    "기기 간 리모컨": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기기 간 리모컨"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Cross-Device Remote Control"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "端末間リモコン"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跨设备遥控"}}
-      }
-    },
     "기기 내 저장과 처리": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "기기 내 저장과 처리"}},
         "en": {"stringUnit": {"state": "translated", "value": "On-Device Storage and Processing"}},
         "ja": {"stringUnit": {"state": "translated", "value": "端末内での保存と処理"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端存储和处理"}}
-      }
-    },
-    "기기 백업": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기기 백업"}},
-        "en": {"stringUnit": {"state": "translated", "value": "On-Device Backup"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "端末内バックアップ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "本机备份"}}
-      }
-    },
-    "기기 안에서 책을 번역하고 흐린 만화를 선명하게 해요. 내용은 기기 밖으로 나가지 않아요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기기 안에서 책을 번역하고 흐린 만화를 선명하게 해요. 내용은 기기 밖으로 나가지 않아요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Translate books and sharpen blurry comics on your device. Content never leaves the device."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "端末上で本を翻訳し、ぼやけたマンガを鮮明にします。内容が端末の外に出ることはありません。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在设备端翻译书籍、增强模糊漫画的清晰度，内容不会离开设备。"}}
       }
     },
     "기기 안의 Apple Intelligence 모델로 문단을 묶어 번역하고, 용어집의 이름·지명을 지켜요.": {
@@ -3633,30 +3041,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复默认颜色"}}
       }
     },
-    "기본 서재": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기본 서재"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Basic Library"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "基本のライブラリ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "基础书库"}}
-      }
-    },
-    "기본 읽어 주기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기본 읽어 주기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Basic Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "基本の読み上げ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "基本朗读"}}
-      }
-    },
-    "기본 테마 4종": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기본 테마 4종"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Four Default Themes"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "4種類の基本テーマ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "四款默认主题"}}
-      }
-    },
     "기본, 0엠": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "기본, 0엠"}},
@@ -3769,14 +3153,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法保存关闭设置。遥控目前已关闭，但重新打开 App 时可能会再次开启。"}}
       }
     },
-    "끌어서 비교해 보세요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "끌어서 비교해 보세요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Drag to Compare"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ドラッグして比較"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "拖动比较"}}
-      }
-    },
     "끔": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "끔"}},
@@ -3791,14 +3167,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Side by Side"}},
         "ja": {"stringUnit": {"state": "translated", "value": "横に並べる"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "并排显示"}}
-      }
-    },
-    "나만의 색 테마": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "나만의 색 테마"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Custom Color Themes"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "カスタムカラーテーマ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自定义配色主题"}}
       }
     },
     "남색": {
@@ -3895,22 +3263,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Lower"}},
         "ja": {"stringUnit": {"state": "translated", "value": "下げる"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "降低"}}
-      }
-    },
-    "낱말을 한 자리에 차례로 띄워 빠르게 읽어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낱말을 한 자리에 차례로 띄워 빠르게 읽어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read faster by showing one word at a time in the same spot."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "同じ位置に単語を一つずつ表示して、速く読めるようにします。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在同一位置依次显示单词，帮助你快速阅读。"}}
-      }
-    },
-    "내 글꼴 가져오기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "내 글꼴 가져오기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Import Custom Fonts"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "カスタムフォントを読み込む"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入自定义字体"}}
       }
     },
     "내 모음집": {
@@ -4209,14 +3561,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已读完"}}
       }
     },
-    "다른 iPhone이나 iPad를 리모컨으로 써서 쪽을 넘겨요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "다른 iPhone이나 iPad를 리모컨으로 써서 쪽을 넘겨요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Use another iPhone or iPad as a page-turn remote."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "別のiPhoneやiPadをページ送りのリモコンにできます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "用另一台 iPhone 或 iPad 遥控翻页。"}}
-      }
-    },
     "다른 검색어로 다시 시도해 보세요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "다른 검색어로 다시 시도해 보세요."}},
@@ -4393,14 +3737,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "下载后刷新列表"}}
       }
     },
-    "다음 갱신일: %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "다음 갱신일: %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Next renewal: %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "次回更新日：%@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下次续订日期：%@"}}
-      }
-    },
     "다음 구간 읽기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "다음 구간 읽기"}},
@@ -4473,14 +3809,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在加载下一页"}}
       }
     },
-    "단어 준비 중…": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "단어 준비 중…"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Preparing words…"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "単語を準備中…"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在准备词语…"}}
-      }
-    },
     "닫기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "닫기"}},
@@ -4495,22 +3823,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Fallback Font Style"}},
         "ja": {"stringUnit": {"state": "translated", "value": "代替フォントのスタイル"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "备用字体样式"}}
-      }
-    },
-    "더 넓은 포맷, NAS 스트리밍, iCloud 동기화, 프로 독서 도구와 온디바이스 AI를 한 번에 열어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "더 넓은 포맷, NAS 스트리밍, iCloud 동기화, 프로 독서 도구와 온디바이스 AI를 한 번에 열어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Unlock more file formats, NAS streaming, iCloud sync, advanced reading tools, and on-device AI."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "対応ファイル形式の追加、NASストリーミング、iCloud同期、高度な読書ツール、オンデバイスAIをまとめて利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一次解锁更多文件格式、NAS 串流、iCloud 同步、进阶阅读工具和设备端 AI。"}}
-      }
-    },
-    "더 많은 파일 형식": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "더 많은 파일 형식"}},
-        "en": {"stringUnit": {"state": "translated", "value": "More File Formats"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "さらに多くのファイル形式"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "更多文件格式"}}
       }
     },
     "더 보기": {
@@ -4543,14 +3855,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Data · Sync · Security"}},
         "ja": {"stringUnit": {"state": "translated", "value": "データ・同期・セキュリティ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "数据 · 同步 · 安全"}}
-      }
-    },
-    "독서 도구": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "독서 도구"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading Tools"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書ツール"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读工具"}}
       }
     },
     "독일어": {
@@ -4655,14 +3959,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Two-Page Spread"}},
         "ja": {"stringUnit": {"state": "translated", "value": "見開き表示"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "双页展开"}}
-      }
-    },
-    "둥근": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "둥근"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Rounded"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "丸ゴシック体"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "圆体"}}
       }
     },
     "둥근 글꼴": {
@@ -4913,14 +4209,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "漫画压缩包"}}
       }
     },
-    "PDF와 만화의 빈 여백을 잘라 본문과 그림을 더 크게 보여 줘요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "PDF와 만화의 빈 여백을 잘라 본문과 그림을 더 크게 보여 줘요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Trim blank margins in PDFs and comics to make text and artwork larger."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "PDFとマンガの余白を切り取り、本文や絵を大きく表示します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "裁去 PDF 和漫画的空白边缘，让正文和画面显示得更大。"}}
-      }
-    },
     "PDF의 빈 여백은 보기 화면에서만 잘라요. 원본 파일은 바뀌지 않아요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "PDF의 빈 여백은 보기 화면에서만 잘라요. 원본 파일은 바뀌지 않아요."}},
@@ -4967,30 +4255,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Comic Panel Detection"}},
         "ja": {"stringUnit": {"state": "translated", "value": "マンガのコマ検出"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "漫画分格检测"}}
-      }
-    },
-    "만화 한 컷씩 읽기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "만화 한 컷씩 읽기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Comics Panel by Panel"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "マンガを1コマずつ読む"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "逐格看漫画"}}
-      }
-    },
-    "한 컷씩 확대하고 흐린 만화는 선명하게": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 컷씩 확대하고 흐린 만화는 선명하게"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read One Panel at a Time and Bring Blurry Pages Into Focus"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "1コマずつ大きく、ぼやけたページはくっきり"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "逐格放大，让模糊的漫画页面更清晰"}}
-      }
-    },
-    "만화 컷을 읽는 순서대로 하나씩 확대해 보여 줘요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "만화 컷을 읽는 순서대로 하나씩 확대해 보여 줘요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Zoom in on comic panels one at a time in reading order."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "マンガのコマを読む順番に一つずつ拡大します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按阅读顺序逐格放大漫画分格。"}}
       }
     },
     "만화 파일을 다시 열어요.": {
@@ -5065,12 +4329,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单可见时，轻点页面缩略图即可跳转"}}
       }
     },
-    "메뉴가 숨어 있을 때 화면 아래에 한 줄로 보여요.": {
+    "메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "메뉴가 숨어 있을 때 화면 아래에 한 줄로 보여요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Shows in a single line at the bottom when the menu is hidden."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "メニューが非表示のとき、画面下部に1行で表示します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单隐藏时，在屏幕底部显示为一行。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "While the menus are hidden, the battery appears at the top left, the time at the top right, and the page number at the bottom."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メニューが隠れている間、バッテリーは左上、時刻は右上、ページ番号は下に表示されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单隐藏时，电量显示在左上角，时间显示在右上角，页码显示在底部。"}}
       }
     },
     "메모": {
@@ -5241,14 +4505,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于所有 OPDS 服务器。启用后，提供封面的其他服务器可以看到此设备的 IP 地址和请求的图片。"}}
       }
     },
-    "모든 Pro 기능 사용 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "모든 Pro 기능 사용 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "All Pro Features Unlocked"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "すべてのPro機能を利用可能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有 Pro 功能已解锁"}}
-      }
-    },
     "모든 TXT 문서에 적용돼요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "모든 TXT 문서에 적용돼요."}},
@@ -5273,28 +4529,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有样书都已在书库中。"}}
       }
     },
-    "모든 손쉬운 사용 기능": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "모든 손쉬운 사용 기능"}},
-        "en": {"stringUnit": {"state": "translated", "value": "All Accessibility Features"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "すべてのアクセシビリティ機能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有辅助功能"}}
-      }
-    },
     "모든 종류": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "모든 종류"}},
         "en": {"stringUnit": {"state": "translated", "value": "All Types"}},
         "ja": {"stringUnit": {"state": "translated", "value": "すべての種類"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有类型"}}
-      }
-    },
-    "모든 처리는 기기 안에서만 해요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "모든 처리는 기기 안에서만 해요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "All Processing Stays on Your Device"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "すべての処理は端末内で行われます"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有处理均在设备上完成"}}
       }
     },
     "모든 페어링 해제": {
@@ -5441,14 +4681,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "目录自动检测已关闭"}}
       }
     },
-    "목차·검색·책갈피": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "목차·검색·책갈피"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Contents, Search & Bookmarks"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "目次・検索・しおり"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "目录、搜索和书签"}}
-      }
-    },
     "목차·기록": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "목차·기록"}},
@@ -5487,94 +4719,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Goal reached · %@"}},
         "ja": {"stringUnit": {"state": "translated", "value": "目標達成・%@"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已达成目标 · %@"}}
-      }
-    },
-    "무료 모드 미리보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 모드 미리보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Preview Free Mode"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料モードのプレビュー"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "预览免费模式"}}
-      }
-    },
-    "무료 모드 미리보기 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 모드 미리보기 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Previewing Free Mode"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料モードをプレビュー中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在预览免费模式"}}
-      }
-    },
-    "무료 모드 미리보기 중이에요. 설정의 Text View Pro에서 끄면 모든 기능이 다시 열려요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 모드 미리보기 중이에요. 설정의 Text View Pro에서 끄면 모든 기능이 다시 열려요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "You’re previewing free mode. Turn off the preview under Text View Pro in Settings to unlock all features again."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料モードをプレビュー中です。設定の「Text View Pro」でオフにすると、すべての機能を再び利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你正在预览免费模式。在设置中的“Text View Pro”关闭预览即可重新解锁所有功能。"}}
-      }
-    },
-    "무료 버전 · 광고 없음": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 버전 · 광고 없음"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Free Version · No Ads"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料版・広告なし"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "免费版 · 无广告"}}
-      }
-    },
-    "무료 버전에도 광고가 없어요. 이미 서재에 있는 책은 Pro가 아니어도 언제나 열고 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 버전에도 광고가 없어요. 이미 서재에 있는 책은 Pro가 아니어도 언제나 열고 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "The free version is ad-free, too. You can always open and read books already in your Library without Pro."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料版にも広告はありません。ライブラリにある本は、Proでなくてもいつでも開いて読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "免费版也没有广告。即使没有 Pro，也可以随时打开并阅读书库中已有的书籍。"}}
-      }
-    },
-    "무료 버전에서 보이는 화면을 미리 보고 있어요. 미리보기를 끄면 모든 기능이 다시 열려요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 버전에서 보이는 화면을 미리 보고 있어요. 미리보기를 끄면 모든 기능이 다시 열려요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "You’re previewing the free version. Turn off the preview to unlock all features again."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料版の画面をプレビュー中です。プレビューをオフにすると、すべての機能を再び利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你正在预览免费版。关闭预览即可重新解锁所有功能。"}}
-      }
-    },
-    "무료 버전처럼 Pro 기능을 잠가 업그레이드 안내 화면을 확인해요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 버전처럼 Pro 기능을 잠가 업그레이드 안내 화면을 확인해요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Lock Pro features as in the free version to preview the upgrade screen."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料版と同じようにPro機能をロックし、アップグレード画面を確認できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "像免费版一样锁定 Pro 功能，以预览升级提示界面。"}}
-      }
-    },
-    "무료 체험이 %@에 끝나면 연간 패스가 시작돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료 체험이 %@에 끝나면 연간 패스가 시작돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Your Annual Pass begins when the free trial ends on %@."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料トライアルが%@に終了すると、年間パスが始まります。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "免费试用将于 %@ 结束，届时将开始年度通行证订阅。"}}
-      }
-    },
-    "무료로 가져오기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료로 가져오기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Import for Free"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "無料で取り込める形式"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "免费可导入的格式"}}
-      }
-    },
-    "무료로 계속 쓰는 기능": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무료로 계속 쓰는 기능"}},
-        "en": {"stringUnit": {"state": "translated", "value": "What Stays Free"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "引き続き無料で使える機能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续免费使用的功能"}}
-      }
-    },
-    "무제한 폴더·모음집·태그": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "무제한 폴더·모음집·태그"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Unlimited Folders, Collections & Tags"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フォルダ・コレクション・タグを無制限に"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不限文件夹、合集和标签数量"}}
       }
     },
     "문단": {
@@ -5657,14 +4801,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法保存文档的编码设置。"}}
       }
     },
-    "문장에 형광펜을 칠하고 메모를 남긴 뒤 Markdown·Readwise·Obsidian으로 내보내요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "문장에 형광펜을 칠하고 메모를 남긴 뒤 Markdown·Readwise·Obsidian으로 내보내요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Highlight passages and take notes, then export to Markdown, Readwise, or Obsidian."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "文章にハイライトやメモを付けて、Markdown・Readwise・Obsidianに書き出せます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "高亮文段并添加笔记，再导出到 Markdown、Readwise 或 Obsidian。"}}
-      }
-    },
     "미리보기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "미리보기"}},
@@ -5735,14 +4871,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Light"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ライト"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "浅色"}}
-      }
-    },
-    "밤은 고요했고, 등불은 낮게 타오르고 있었어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "밤은 고요했고, 등불은 낮게 타오르고 있었어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "The night was still, and the lamp burned low."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "夜は静まり返り、灯火はかすかに燃えていました。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜色静谧，灯火微弱地燃着。"}}
       }
     },
     "방금 입력한 PIN 숫자 한 자리를 지워요.": {
@@ -5847,14 +4975,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Applies this background and text color pair."}},
         "ja": {"stringUnit": {"state": "translated", "value": "この背景色と文字色の組み合わせを適用します。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "应用此背景色和文字颜色组合。"}}
-      }
-    },
-    "배경색과 글자색을 직접 고르고 테마로 저장해요. 기본 테마 4종은 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "배경색과 글자색을 직접 고르고 테마로 저장해요. 기본 테마 4종은 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Choose your own background and text colors and save them as a theme. The four default themes are always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "背景色と文字色を選んでテーマとして保存できます。4種類の基本テーマはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自选背景色和文字颜色并保存为主题。四款默认主题始终免费。"}}
       }
     },
     "배터리": {
@@ -6039,14 +5159,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Translation (e.g. Hermiona)"}},
         "ja": {"stringUnit": {"state": "translated", "value": "訳語（例：ハーマイオニー）"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "译文（例如 赫敏）"}}
-      }
-    },
-    "번역 보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "번역 보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Show Translation"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "翻訳を表示"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示译文"}}
       }
     },
     "번역 불가": {
@@ -6513,44 +5625,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "音量按钮"}}
       }
     },
-    "볼륨 버튼, 게임 컨트롤러, 뒷면 두드리기로 쪽을 넘겨요. 키보드 단축키는 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "볼륨 버튼, 게임 컨트롤러, 뒷면 두드리기로 쪽을 넘겨요. 키보드 단축키는 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Turn pages with volume buttons, a game controller, or Back Tap. Keyboard shortcuts are always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "音量ボタン、ゲームコントローラ、背面タップでページを送れます。キーボードショートカットはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "用音量键、游戏手柄或轻点背面翻页。键盘快捷键始终免费。"}}
-      }
-    },
-    "볼륨 버튼·게임 컨트롤러·뒷면 탭": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "볼륨 버튼·게임 컨트롤러·뒷면 탭"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Volume Buttons, Game Controllers & Back Tap"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "音量ボタン・ゲームコントローラ・背面タップ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "音量键、游戏手柄和轻点背面"}}
-      }
-    },
     "볼륨 버튼으로 페이지 넘기기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "볼륨 버튼으로 페이지 넘기기"}},
         "en": {"stringUnit": {"state": "translated", "value": "Turn Pages with Volume Buttons"}},
         "ja": {"stringUnit": {"state": "translated", "value": "音量ボタンでページをめくる"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用音量按钮翻页"}}
-      }
-    },
-    "부드러운 자동 스크롤": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "부드러운 자동 스크롤"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Smooth Auto-Scroll"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "滑らかな自動スクロール"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "平滑自动滚动"}}
-      }
-    },
-    "분당 %lld단어": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "분당 %lld단어"}},
-        "en": {"stringUnit": {"state": "translated", "value": "%lld words per minute"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "毎分%lld語"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每分钟 %lld 个词"}}
       }
     },
     "분홍색": {
@@ -6567,14 +5647,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Loading…"}},
         "ja": {"stringUnit": {"state": "translated", "value": "読み込み中…"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在加载…"}}
-      }
-    },
-    "뷰어": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "뷰어"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reader"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ビューア"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读器"}}
       }
     },
     "브라우저에서 열기": {
@@ -6631,14 +5703,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Lock Secret Vault"}},
         "ja": {"stringUnit": {"state": "translated", "value": "シークレット書庫をロック"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "锁定私密书库"}}
-      }
-    },
-    "비밀 서재 책의 결과는 저장하지 않아요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "비밀 서재 책의 결과는 저장하지 않아요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Results for Secret Vault Books Aren’t Saved"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "シークレット書庫の本の処理結果は保存しません"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不会保存私密书库书籍的处理结果"}}
       }
     },
     "비밀 서재 포함": {
@@ -6745,14 +5809,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "不会备份私密书库中的书籍和记录。"}}
       }
     },
-    "비밀 서재의 책은 동기화하지 않아요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "비밀 서재의 책은 동기화하지 않아요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Books in the Secret Vault Aren’t Synced"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "シークレット書庫の本は同期されません"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "私密书库中的书籍不会同步"}}
-      }
-    },
     "비밀번호": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "비밀번호"}},
@@ -6801,46 +5857,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在清理…"}}
       }
     },
-    "빠르게 읽기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "빠르게 읽기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Speed Reading"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "速読"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "速读"}}
-      }
-    },
-    "빠르게 읽기 (RSVP)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "빠르게 읽기 (RSVP)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Speed Reading (RSVP)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "速読（RSVP）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "快速阅读（RSVP）"}}
-      }
-    },
-    "빠르게 읽기 닫기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "빠르게 읽기 닫기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Close Speed Reading"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "速読を閉じる"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭速读"}}
-      }
-    },
-    "빠르게 읽기 일시 정지": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "빠르게 읽기 일시 정지"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pause Speed Reading"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "速読を一時停止"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂停速读"}}
-      }
-    },
-    "빠르게 읽기 재생": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "빠르게 읽기 재생"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Start Speed Reading"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "速読を開始"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "开始速读"}}
-      }
-    },
     "사각형 감지로 컷을 두 개 이상 찾지 못한 쪽에만 써요. 컷 상자(물체 감지)나 컷 마스크(세그멘테이션)를 내는 이미지 입력 모델이 필요해요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "사각형 감지로 컷을 두 개 이상 찾지 못한 쪽에만 써요. 컷 상자(물체 감지)나 컷 마스크(세그멘테이션)를 내는 이미지 입력 모델이 필요해요."}},
@@ -6863,14 +5879,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "None"}},
         "ja": {"stringUnit": {"state": "translated", "value": "使用しない"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "不使用"}}
-      }
-    },
-    "사용 중": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "사용 중"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Active"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "利用中"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用中"}}
       }
     },
     "사용자 글꼴": {
@@ -7161,14 +6169,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入：%lld 种文件格式"}}
       }
     },
-    "새로 가져오기: 무료 %lld개 · Pro %lld개": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "새로 가져오기: 무료 %lld개 · Pro %lld개"}},
-        "en": {"stringUnit": {"state": "translated", "value": "New imports: %lld free · %lld Pro"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "新規取り込み：無料%lld種類・Pro %lld種類"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新导入：免费 %lld 种 · Pro %lld 种"}}
-      }
-    },
     "새로 정리할 시리즈 정보가 없어요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "새로 정리할 시리즈 정보가 없어요."}},
@@ -7207,14 +6207,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Color Theme"}},
         "ja": {"stringUnit": {"state": "translated", "value": "カラーテーマ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "配色主题"}}
-      }
-    },
-    "색 테마 %lld": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "색 테마 %lld"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Color Theme %lld"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "カラーテーマ%lld"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "配色主题 %lld"}}
       }
     },
     "색 테마 삭제": {
@@ -7375,14 +6367,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Biometrics are locked. Unlock with your app PIN."}},
         "ja": {"stringUnit": {"state": "translated", "value": "生体認証がロックされています。アプリのPINで解除してください。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "生物识别已锁定，请使用 App PIN 解锁。"}}
-      }
-    },
-    "생태계·AI": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "생태계·AI"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Integrations & AI"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "連携とAI"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "应用联动与 AI"}}
       }
     },
     "서명되지 않았거나 iCloud 권한 없이 설치된 앱이에요. iCloud 동기화는 개발자 계정으로 iCloud 기능을 켜고 서명한 빌드에서만 쓸 수 있어요. 서재와 읽기 기록은 이 기기에 그대로 안전하게 저장돼요.": {
@@ -7607,14 +6591,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Touch and hold or swipe left on a server to edit or delete it."}},
         "ja": {"stringUnit": {"state": "translated", "value": "サーバを長押しするか左にスワイプすると、設定を編集または削除できます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "长按服务器或向左轻扫，即可编辑或删除其设置。"}}
-      }
-    },
-    "서버를 더 연결하는 건 Pro 기능이에요. 누르면 자세한 안내를 볼 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "서버를 더 연결하는 건 Pro 기능이에요. 누르면 자세한 안내를 볼 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Adding more servers requires Pro. Tap to learn more."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "サーバーの追加にはProが必要です。タップすると詳しい案内が表示されます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接更多服务器需要 Pro。轻点了解详情。"}}
       }
     },
     "서버를 삭제할까요?": {
@@ -7879,14 +6855,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Library Home"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ライブラリのホーム"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "书库首页"}}
-      }
-    },
-    "서재·동기화": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "서재·동기화"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Library & Sync"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリと同期"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "书库与同步"}}
       }
     },
     "서재가 비어 있어요": {
@@ -8353,14 +7321,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "请在“设置”中允许此 App 访问“本地网络”后重试。"}}
       }
     },
-    "설치 미리보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "설치 미리보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Sideload Preview"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "サイドロード版のプレビュー"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "侧载版预览"}}
-      }
-    },
     "설치된 프리미엄 음성이 없어요": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "설치된 프리미엄 음성이 없어요"}},
@@ -8423,14 +7383,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Vertical Text"}},
         "ja": {"stringUnit": {"state": "translated", "value": "縦書き"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "竖排"}}
-      }
-    },
-    "세로쓰기 미리보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "세로쓰기 미리보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Vertical Text Preview"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "縦書きのプレビュー"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "竖排预览"}}
       }
     },
     "세로쓰기 자동 넘기기": {
@@ -8553,14 +7505,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "扫描件可能不清晰，或使用了不受支持的语言。"}}
       }
     },
-    "스캔한 PDF의 글자를 인식해 화면 폭에 맞게 다시 흘려 보여 줘요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "스캔한 PDF의 글자를 인식해 화면 폭에 맞게 다시 흘려 보여 줘요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Recognize text in scanned PDFs and reflow it to fit the screen."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "スキャンしたPDFの文字を認識し、画面幅に合わせて再配置します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "识别扫描版 PDF 中的文字，并按屏幕宽度重新排版。"}}
-      }
-    },
     "스크롤 계속": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "스크롤 계속"}},
@@ -8649,14 +7593,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "系统"}}
       }
     },
-    "시스템 글꼴": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "시스템 글꼴"}},
-        "en": {"stringUnit": {"state": "translated", "value": "System Fonts"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "システムフォント"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "系统字体"}}
-      }
-    },
     "시스템 글꼴 선택": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "시스템 글꼴 선택"}},
@@ -8671,14 +7607,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Choose a system font or manage fonts imported from files."}},
         "ja": {"stringUnit": {"state": "translated", "value": "システムフォントを選ぶか、ファイルから取り込んだフォントを管理します。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "选择系统字体，或管理从文件导入的字体。"}}
-      }
-    },
-    "시스템 사전": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "시스템 사전"}},
-        "en": {"stringUnit": {"state": "translated", "value": "System Dictionary"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "システム辞書"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "系统词典"}}
       }
     },
     "시작 안내 및 도움말": {
@@ -9177,14 +8105,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "晨雾"}}
       }
     },
-    "약 %lld / %lld쪽 · %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld / %lld쪽 · %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "About page %1$lld of %2$lld · %3$lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "約%1$lld／%2$lldページ・%3$lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约第 %1$lld 页，共 %2$lld 页 · %3$lld%%"}}
-      }
-    },
     "약 %lld쪽": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "약 %lld쪽"}},
@@ -9241,14 +8161,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "语言默认高级语音"}}
       }
     },
-    "얼리버드": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "얼리버드"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Early Bird"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "早期購入特典"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "早鸟优惠"}}
-      }
-    },
     "없음": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "없음"}},
@@ -9271,14 +8183,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Rules you apply here are used for this book only. Other books follow the default rules in View Settings."}},
         "ja": {"stringUnit": {"state": "translated", "value": "ここで適用したルールはこの本だけに使われます。ほかの本は表示設定の基本ルールに従います。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "在此应用的规则只用于本书。其他书沿用视图设置中的默认规则。"}}
-      }
-    },
-    "여러 TXT 파일을 UTF-8로 한 번에 바꾸고 원본은 백업으로 남겨요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "여러 TXT 파일을 UTF-8로 한 번에 바꾸고 원본은 백업으로 남겨요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Convert multiple TXT files to UTF-8 at once and keep backups of the originals."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "複数のTXTファイルをまとめてUTF-8に変換し、元のファイルをバックアップします。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一次将多个 TXT 文件转换为 UTF-8，并备份原文件。"}}
       }
     },
     "여러 권 선택": {
@@ -9311,14 +8215,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Crop Margins"}},
         "ja": {"stringUnit": {"state": "translated", "value": "余白を切り取る"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "裁剪边距"}}
-      }
-    },
-    "여백 자르기 전후 비교": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "여백 자르기 전후 비교"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Compare Before and After Cropping"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "余白の切り取り前後を比較"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "比较裁边前后"}}
       }
     },
     "이미지 보정": {
@@ -9359,54 +8255,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Only affects what you see on screen. Correction pauses in Low Power Mode or when the device gets too hot."}},
         "ja": {"stringUnit": {"state": "translated", "value": "画面表示にのみ適用されます。低電力モード中や端末が高温になると、補正は一時停止します。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅影响屏幕显示。开启低电量模式或设备过热时，校正会暂停。"}}
-      }
-    },
-    "연 %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연 %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "%@ per year"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年額%@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每年 %@"}}
-      }
-    },
-    "연간 패스": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연간 패스"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Annual Pass"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年間パス"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "年度通行证"}}
-      }
-    },
-    "연간 패스 시작": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연간 패스 시작"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Start Annual Pass"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年間パスを開始"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "开通年度通行证"}}
-      }
-    },
-    "연간 패스: %lld일 무료 체험 후 1년에 %@가 Apple 계정으로 청구돼요. 체험 기간이 끝나기 최소 24시간 전까지 해지하면 요금이 청구되지 않아요. 이후 현재 기간이 끝나기 최소 24시간 전까지 해지하지 않으면 같은 가격으로 1년마다 자동 갱신돼요. 구독은 설정 앱 > Apple 계정 > 구독에서 관리하거나 해지할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연간 패스: %lld일 무료 체험 후 1년에 %@가 Apple 계정으로 청구돼요. 체험 기간이 끝나기 최소 24시간 전까지 해지하면 요금이 청구되지 않아요. 이후 현재 기간이 끝나기 최소 24시간 전까지 해지하지 않으면 같은 가격으로 1년마다 자동 갱신돼요. 구독은 설정 앱 > Apple 계정 > 구독에서 관리하거나 해지할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Annual Pass: After a %lld-day free trial, %@ per year will be charged to your Apple Account. Cancel at least 24 hours before the trial ends to avoid being charged. After that, the subscription renews automatically each year at the same price unless you cancel at least 24 hours before the current period ends. Manage or cancel your subscription in Settings > Apple Account > Subscriptions."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年間パス：%lld日間の無料トライアル終了後、年額%@がApple Accountに請求されます。請求を避けるには、無料トライアル終了の24時間以上前に解約してください。その後は、現在の期間が終了する24時間以上前に解約しない限り、同じ料金で毎年自動更新されます。「設定」＞「Apple Account」＞「サブスクリプション」で管理または解約できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "年度通行证：%lld 天免费试用结束后，每年将通过你的 Apple 账户收取 %@。在试用结束前至少 24 小时取消，即不会扣费。此后，除非在当前订阅期结束前至少 24 小时取消，否则每年将按相同价格自动续订。你可以在“设置”>“Apple 账户”>“订阅”中管理或取消订阅。"}}
-      }
-    },
-    "연간 패스: 1년에 %@가 Apple 계정으로 청구돼요. 현재 기간이 끝나기 최소 24시간 전까지 해지하지 않으면 같은 가격으로 1년마다 자동 갱신돼요. 구독은 설정 앱 > Apple 계정 > 구독에서 관리하거나 해지할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연간 패스: 1년에 %@가 Apple 계정으로 청구돼요. 현재 기간이 끝나기 최소 24시간 전까지 해지하지 않으면 같은 가격으로 1년마다 자동 갱신돼요. 구독은 설정 앱 > Apple 계정 > 구독에서 관리하거나 해지할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Annual Pass: %@ per year will be charged to your Apple Account. The subscription renews automatically each year at the same price unless you cancel at least 24 hours before the current period ends. Manage or cancel your subscription in Settings > Apple Account > Subscriptions."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年間パス：年額%@がApple Accountに請求されます。現在の期間が終了する24時間以上前に解約しない限り、同じ料金で毎年自動更新されます。「設定」＞「Apple Account」＞「サブスクリプション」で管理または解約できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "年度通行证：每年将通过你的 Apple 账户收取 %@。除非在当前订阅期结束前至少 24 小时取消，否则每年将按相同价格自动续订。你可以在“设置”>“Apple 账户”>“订阅”中管理或取消订阅。"}}
-      }
-    },
-    "연간 패스가 끝났어요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "연간 패스가 끝났어요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Your Annual Pass Has Ended"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "年間パスが終了しました"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "年度通行证已到期"}}
       }
     },
     "연결": {
@@ -9737,14 +8585,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "开源许可证"}}
       }
     },
-    "온디바이스 AI": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "온디바이스 AI"}},
-        "en": {"stringUnit": {"state": "translated", "value": "On-Device AI"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "オンデバイスAI"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备端 AI"}}
-      }
-    },
     "온디바이스 AI 번역": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "온디바이스 AI 번역"}},
@@ -9833,14 +8673,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "从左到右"}}
       }
     },
-    "왼쪽은 원래 쪽, 오른쪽은 빈 여백을 잘라 그림을 키운 모습이에요. 이웃 쪽과 크기를 맞춰 넘길 때도 튀지 않아요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "왼쪽은 원래 쪽, 오른쪽은 빈 여백을 잘라 그림을 키운 모습이에요. 이웃 쪽과 크기를 맞춰 넘길 때도 튀지 않아요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "The left shows the original page. On the right, blank margins are cropped to enlarge the artwork. Sizing stays consistent with adjacent pages as you turn them."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "左は元のページ、右は余白を切り取って絵を拡大した状態です。前後のページと大きさが揃うので、ページをめくっても表示が不自然に変わりません。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "左侧是原页，右侧裁去了空白边缘以放大画面。显示大小与相邻页保持一致，翻页时不会突变。"}}
-      }
-    },
     "요약": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "요약"}},
@@ -9881,14 +8713,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "术语表"}}
       }
     },
-    "원격 만화 바로 보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원격 만화 바로 보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Stream Remote Comics"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "リモートのマンガをストリーミング"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在线播放远程漫画"}}
-      }
-    },
     "원격 서재": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "원격 서재"}},
@@ -9911,14 +8735,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Couldn't read the requested part of the remote file."}},
         "ja": {"stringUnit": {"state": "translated", "value": "リモートファイルの指定位置を読み込めません。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法读取远程文件中请求的位置。"}}
-      }
-    },
-    "원격·전송": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원격·전송"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Remote Access & Transfer"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "リモート接続と転送"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "远程访问与传输"}}
       }
     },
     "원래 문서와 같은 형식(%@)의 파일로만 다시 가져올 수 있어요.": {
@@ -10001,36 +8817,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "原图"}}
       }
     },
-    "원본 %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원본 %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Original: %lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "元の画像：%lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "原图：%lld%%"}}
-      }
-    },
     "원본 연결": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "원본 연결"}},
         "en": {"stringUnit": {"state": "translated", "value": "Linked File"}},
         "ja": {"stringUnit": {"state": "translated", "value": "元のファイルへのリンク"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已链接原文件"}}
-      }
-    },
-    "원본 연결 가져오기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원본 연결 가져오기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Import in Place"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "元のファイルを参照して読み込む"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "链接原文件导入"}}
-      }
-    },
-    "원본 연결로 가져오기는 Pro 기능이에요. 복사해서 가져오면 무료로 추가할 수 있어요. 이미 서재에 있는 책은 그대로 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원본 연결로 가져오기는 Pro 기능이에요. 복사해서 가져오면 무료로 추가할 수 있어요. 이미 서재에 있는 책은 그대로 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Importing in place requires Pro. You can import a copy for free and keep reading books already in your Library."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "元のファイルを参照して読み込むにはProが必要です。コピーして読み込む方法は無料で、ライブラリにある本はそのまま読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "链接原文件导入需要 Pro。你可以免费导入副本，书库中已有的书籍仍可阅读。"}}
       }
     },
     "원본 크기": {
@@ -10097,14 +8889,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "这本书未链接到原文件。"}}
       }
     },
-    "원하는 속도로 화면이 부드럽게 흘러가요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "원하는 속도로 화면이 부드럽게 흘러가요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "The screen scrolls smoothly at the speed you choose."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "好みの速さで画面をなめらかにスクロールできます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕会按您选择的速度平滑滚动。"}}
-      }
-    },
     "문단 산책": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "문단 산책"}},
@@ -10161,22 +8945,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "上下轻扫可逐屏移动。"}}
       }
     },
-    "위젯, 단축어와 공유 확장으로 어디서든 이어 읽어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "위젯, 단축어와 공유 확장으로 어디서든 이어 읽어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Keep reading from wherever you are with widgets, Shortcuts, and the share extension."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット、ショートカット、共有機能で、どこからでも読書を再開できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "借助小组件、快捷指令和共享扩展，随时继续阅读。"}}
-      }
-    },
-    "위젯·단축어·공유": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "위젯·단축어·공유"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Widgets, Shortcuts & Sharing"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット・ショートカット・共有"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "小组件、快捷指令和共享"}}
-      }
-    },
     "위치": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "위치"}},
@@ -10225,14 +8993,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 %@ 文件使用了不受支持的功能（%@），无法打开。"}}
       }
     },
-    "이 Apple 계정에서 복원할 Pro 구매를 찾지 못했어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이 Apple 계정에서 복원할 Pro 구매를 찾지 못했어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "No Pro purchases were found to restore on this Apple Account."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このApple Accountに復元できるProの購入が見つかりませんでした。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 Apple 账户未找到可恢复的 Pro 购买。"}}
-      }
-    },
     "이 PDF에는 목차 정보가 들어 있지 않아요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이 PDF에는 목차 정보가 들어 있지 않아요."}},
@@ -10255,22 +9015,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "There are no folders or files at this path."}},
         "ja": {"stringUnit": {"state": "translated", "value": "このパスにはフォルダもファイルもありません。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "此路径中没有文件夹或文件。"}}
-      }
-    },
-    "이 구간에는 읽을 단어가 없어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이 구간에는 읽을 단어가 없어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "There's no text to read in this section."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この区間には読む単語がありません。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此部分没有可读的文字。"}}
-      }
-    },
-    "이 구간을 다 읽었어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이 구간을 다 읽었어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "You've finished this section."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この区間を読み終えました。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已读完此部分。"}}
       }
     },
     "이 구절의 책을 열지 못했어요. 서재에서 다시 열어 보세요.": {
@@ -10497,14 +9241,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "此服务器不支持部分读取。请下载文件后再打开。"}}
       }
     },
-    "이 설치 방식에서는 App Store 결제를 쓰지 않아요. 모든 Pro 기능이 이미 열려 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이 설치 방식에서는 App Store 결제를 쓰지 않아요. 모든 Pro 기능이 이미 열려 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "This installation doesn’t use App Store billing. All Pro features are already unlocked."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このインストール方法ではApp Storeでの決済は行われません。すべてのPro機能はすでに利用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此安装方式不使用 App Store 付款。所有 Pro 功能均已解锁。"}}
-      }
-    },
     "이 설치 방식에서는 사용할 수 없음": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이 설치 방식에서는 사용할 수 없음"}},
@@ -10567,14 +9303,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "This language can't be recognized"}},
         "ja": {"stringUnit": {"state": "translated", "value": "この言語は認識できません"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法识别此语言"}}
-      }
-    },
-    "이 영역의 Pro 기능": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이 영역의 Pro 기능"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pro Features in This Category"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このカテゴリのPro機能"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此类别的 Pro 功能"}}
       }
     },
     "이 외부 HTTP 연결은 암호화되지 않아요. HTTPS 사용을 권장해요.": {
@@ -10777,6 +9505,22 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有可跳转的页面"}}
       }
     },
+    "이동할 페이지": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동할 페이지"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page to open"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動するページ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要前往的页"}}
+      }
+    },
+    "이동할 페이지를 입력해요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동할 페이지를 입력해요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Enter the page to open."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "移動するページを入力します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "输入要前往的页码。"}}
+      }
+    },
     "이름": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이름"}},
@@ -10823,22 +9567,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "A font named “%@” is already in use. Choose a different font."}},
         "ja": {"stringUnit": {"state": "translated", "value": "フォント名「%@」はすでに使われています。別のフォントを選んでください。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "名为“%@”的字体已在使用。请选择其他字体。"}}
-      }
-    },
-    "이미 서재에 있는 책은 새로 가져올 때 Pro가 필요한 형식이어도 계속 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이미 서재에 있는 책은 새로 가져올 때 Pro가 필요한 형식이어도 계속 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "You can keep reading books already in your Library, even if their format requires Pro for new imports."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリにある本は、新規取り込みにProが必要な形式でも引き続き読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "即使某种格式现在需要 Pro 才能导入，书库中已有的书籍仍可阅读。"}}
-      }
-    },
-    "이미 서재에 있는 책은 언제나 무료로 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이미 서재에 있는 책은 언제나 무료로 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Books already in your Library are always free to read."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ライブラリにある本はいつでも無料で読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "书库中已有的书籍始终可以免费阅读。"}}
       }
     },
     "이미 펼침으로 그려진 넓은 쪽은 혼자 보여 줘요": {
@@ -11017,14 +9745,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "上一页"}}
       }
     },
-    "이제 이 기능을 쓸 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이제 이 기능을 쓸 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "You can now use this feature."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この機能を利用できるようになりました。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "现在可以使用此功能了。"}}
-      }
-    },
     "이탈리아어": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이탈리아어"}},
@@ -11095,14 +9815,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Finish the encoding conversion"}},
         "ja": {"stringUnit": {"state": "translated", "value": "文字コード変換を完了してください"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "需要完成编码转换"}}
-      }
-    },
-    "인코딩 일괄 변환": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "인코딩 일괄 변환"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Batch Encoding Conversion"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "文字コードの一括変換"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "批量转换编码"}}
       }
     },
     "인코딩을 확실히 판별하지 못했어요. 글자가 깨지면 다른 인코딩을 선택해 주세요.": {
@@ -11575,30 +10287,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Reading positions, bookmarks, annotations, folders, tags, collections, history, and view settings"}},
         "ja": {"stringUnit": {"state": "translated", "value": "読書位置、しおり、注釈、フォルダ・タグ・コレクション、読書記録、表示設定"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读位置、书签、批注、文件夹、标签、合集、阅读记录和视图设置"}}
-      }
-    },
-    "읽은 위치, 책갈피, 주석과 책 파일을 내 iPhone과 iPad 사이에 이어 줘요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽은 위치, 책갈피, 주석과 책 파일을 내 iPhone과 iPad 사이에 이어 줘요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Sync reading positions, bookmarks, annotations, and book files between your iPhone and iPad."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書位置、しおり、注釈、本のファイルを自分のiPhoneとiPadの間で同期できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在你的 iPhone 和 iPad 之间同步阅读位置、书签、批注和书籍文件。"}}
-      }
-    },
-    "읽은 위치·책갈피·주석·보기 설정": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽은 위치·책갈피·주석·보기 설정"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading Position, Bookmarks, Annotations & Viewing Settings"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書位置・しおり・注釈・表示設定"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读位置、书签、批注和查看设置"}}
-      }
-    },
-    "읽은 위치와 비율": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽은 위치와 비율"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Position and Progress"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書位置と進み具合"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读位置与进度"}}
       }
     },
     "읽을 수 있는 형식": {
@@ -12145,14 +10833,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "切换自动滚动"}}
       }
     },
-    "자동 시리즈 묶기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "자동 시리즈 묶기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Automatic Series Grouping"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "シリーズの自動グループ化"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动归类系列"}}
-      }
-    },
     "자동 재시도가 멈춘 공유 파일만 삭제해요. 서재에 추가한 책은 그대로 남아요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "자동 재시도가 멈춘 공유 파일만 삭제해요. 서재에 추가한 책은 그대로 남아요."}},
@@ -12681,14 +11361,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已折叠"}}
       }
     },
-    "정가 %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "정가 %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Regular price: %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "通常価格：%@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "原价：%@"}}
-      }
-    },
     "정렬": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "정렬"}},
@@ -12767,14 +11439,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Search titles, authors, and series"}},
         "ja": {"stringUnit": {"state": "translated", "value": "タイトル、著者、シリーズで検索"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索书名、作者或系列"}}
-      }
-    },
-    "제목에서 시리즈와 권수를 찾아 서재를 자동으로 묶어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "제목에서 시리즈와 권수를 찾아 서재를 자동으로 묶어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Detect series and volume numbers in titles and group your Library automatically."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "タイトルからシリーズ名と巻数を見つけ、ライブラリの本を自動でまとめます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从书名识别系列和卷号，在书库中自动归组。"}}
       }
     },
     "제목은 비워 둘 수 없어요.": {
@@ -13089,14 +11753,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "为当前主题、文字和边距设置命名并保存。"}}
       }
     },
-    "지금은 구매할 수 없어요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "지금은 구매할 수 없어요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Purchase Unavailable"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "現在は購入できません"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "目前无法购买"}}
-      }
-    },
     "지우기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "지우기"}},
@@ -13385,14 +12041,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在检查书籍文件大小…"}}
       }
     },
-    "책 파일은 iCloud Drive로 필요할 때 내려받기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "책 파일은 iCloud Drive로 필요할 때 내려받기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Download Book Files on Demand from iCloud Drive"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "必要なときにiCloud Driveから本のファイルをダウンロード"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按需从 iCloud 云盘下载书籍文件"}}
-      }
-    },
     "책 파일은 내용 기준으로 한 번만 올라가요. 비밀 서재의 책과 그 기록은 동기화하지 않아요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "책 파일은 내용 기준으로 한 번만 올라가요. 비밀 서재의 책과 그 기록은 동기화하지 않아요."}},
@@ -13487,14 +12135,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Books and subfolders will move to the parent folder. No books will be deleted."}},
         "ja": {"stringUnit": {"state": "translated", "value": "本とサブフォルダは親フォルダに移動します。本は削除されません。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "书籍和子文件夹将移到上级文件夹，不会删除书籍。"}}
-      }
-    },
-    "책마다 다른 음성, 음성 높이, 수면 타이머를 써요. 기본 읽어 주기는 언제나 무료예요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "책마다 다른 음성, 음성 높이, 수면 타이머를 써요. 기본 읽어 주기는 언제나 무료예요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Choose voices per book, adjust pitch, and set a sleep timer. Basic Read Aloud is always free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "本ごとに音声を選び、声の高さやスリープタイマーを設定できます。基本の読み上げはいつでも無料です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为每本书选择声音、调整音高并设置睡眠定时器。基本朗读始终免费。"}}
       }
     },
     "책에서 이 구절을 열어요.": {
@@ -13625,14 +12265,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读时轻点屏幕中央，即可打开阅读菜单。"}}
       }
     },
-    "책을 잠긴 비밀 서재로 옮겨 따로 보관해요. 이미 넣어 둔 책은 언제든 열고 읽을 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "책을 잠긴 비밀 서재로 옮겨 따로 보관해요. 이미 넣어 둔 책은 언제든 열고 읽을 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Move books into a locked Secret Vault. Books already stored there can still be opened and read anytime."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "本をロック付きのシークレット書庫へ移して保管できます。保管済みの本はいつでも開いて読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将书籍移入上锁的私密书库单独保存。已经存入的书籍仍可随时打开阅读。"}}
-      }
-    },
     "책장 넘김": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "책장 넘김"}},
@@ -13655,6 +12287,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Only the soft rustle of turning pages filled the room."}},
         "ja": {"stringUnit": {"state": "translated", "value": "ページをめくる音だけが静かに部屋に広がりました。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "屋里只有轻轻的翻书声。"}}
+      }
+    },
+    "챕터 %lld": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "챕터 %lld"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chapter %lld"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チャプター %lld"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节 %lld"}}
       }
     },
     "처리 중…": {
@@ -13687,14 +12327,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "View Onboarding Again"}},
         "ja": {"stringUnit": {"state": "translated", "value": "初回ガイドをもう一度見る"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "重新查看入门指南"}}
-      }
-    },
-    "처음부터 다시 읽기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "처음부터 다시 읽기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Again from the Start"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "最初から読み直す"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从头再读"}}
       }
     },
     "첫 줄 들여쓰기": {
@@ -14233,14 +12865,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "醒目字形"}}
       }
     },
-    "키보드 단축키": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "키보드 단축키"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Keyboard Shortcuts"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "キーボードショートカット"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "键盘快捷键"}}
-      }
-    },
     "태국어": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "태국어"}},
@@ -14705,14 +13329,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法复制文件。请检查文件访问权限和设备的可用空间。"}}
       }
     },
-    "파일을 복사하지 않고 원래 위치에 연결해 기기 저장 공간을 아껴요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "파일을 복사하지 않고 원래 위치에 연결해 기기 저장 공간을 아껴요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Save storage by linking to files in their original location without copying them."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ファイルをコピーせず元の場所を参照し、端末の空き容量を節約します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "链接原位置的文件而不创建副本，节省设备储存空间。"}}
-      }
-    },
     "파일을 앱 저장소로 복사하지 못했어요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "파일을 앱 저장소로 복사하지 못했어요."}},
@@ -14841,52 +13457,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "已展开"}}
       }
     },
-    "평생 소장": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "평생 소장"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Lifetime Purchase"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "買い切り"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "终身买断"}}
-      }
-    },
-    "평생 소장 구매": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "평생 소장 구매"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Buy Lifetime Access"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "買い切りで購入"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "购买终身版"}}
-      }
-    },
-    "평생 소장과 연간 패스, Pro 기능을 살펴봐요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "평생 소장과 연간 패스, Pro 기능을 살펴봐요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Explore lifetime access, the Annual Pass, and Pro features."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "買い切り、年間パス、Proの機能を確認できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "了解终身版、年度通行证和 Pro 功能。"}}
-      }
-    },
-    "평생 소장과 연간 패스를 비교하고 구매할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "평생 소장과 연간 패스를 비교하고 구매할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Compare and buy lifetime access or the Annual Pass."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "買い切りと年間パスを比較して購入できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "比较并购买终身版或年度通行证。"}}
-      }
-    },
     "포르투갈어": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "포르투갈어"}},
         "en": {"stringUnit": {"state": "translated", "value": "Brazilian Portuguese"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ポルトガル語（ブラジル）"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "巴西葡萄牙语"}}
-      }
-    },
-    "포맷": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "포맷"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Formats"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ファイル形式"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "格式"}}
       }
     },
     "폭 맞춤": {
@@ -14913,14 +13489,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "文件夹：%lld 个 · 标签：%lld 个 · 合集：%lld 个"}}
       }
     },
-    "폴더 %lld개, 모음집 %lld개, 태그 %lld개를 넘어 마음껏 정리해요. 이미 만든 항목은 그대로 쓸 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "폴더 %lld개, 모음집 %lld개, 태그 %lld개를 넘어 마음껏 정리해요. 이미 만든 항목은 그대로 쓸 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Organize beyond the free limits—folders: %lld, collections: %lld, tags: %lld. You can still use items you’ve already created."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フォルダ%lld個、コレクション%lld個、タグ%lld個の上限を超えて自由に整理できます。作成済みの項目はそのまま使えます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "突破文件夹 %lld 个、合集 %lld 个和标签 %lld 个的免费上限，自由整理。已有项目仍可使用。"}}
-      }
-    },
     "폴더 열기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "폴더 열기"}},
@@ -14935,14 +13503,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Move Folder"}},
         "ja": {"stringUnit": {"state": "translated", "value": "フォルダを移動"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "移动文件夹"}}
-      }
-    },
-    "폴더·태그·모음집과 읽기 기록": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "폴더·태그·모음집과 읽기 기록"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Folders, Tags, Collections & Reading History"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "フォルダ・タグ・コレクション・読書履歴"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文件夹、标签、合集和阅读记录"}}
       }
     },
     "폴더는 가져올 수 없어요. 폴더 안의 파일을 선택해 주세요.": {
@@ -15169,14 +13729,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "天蓝"}}
       }
     },
-    "하단 상태 표시": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "하단 상태 표시"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Bottom Status Bar"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "下部のステータス表示"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "底部状态栏"}}
-      }
-    },
     "하단 장·책갈피 이동 버튼": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "하단 장·책갈피 이동 버튼"}},
@@ -15217,52 +13769,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "连字符换行"}}
       }
     },
-    "한 번 결제로 모든 Pro 기능을 평생 써요. 앞으로 추가되는 Pro 기능도 포함돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 번 결제로 모든 Pro 기능을 평생 써요. 앞으로 추가되는 Pro 기능도 포함돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pay once for lifetime access to all Pro features, including future additions."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "一度の支払いで、今後追加される機能を含むすべてのPro機能をずっと使えます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一次付费，即可终身使用所有 Pro 功能，包括今后新增的功能。"}}
-      }
-    },
-    "한 번 구매로 계속 써요. 고마워요!": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 번 구매로 계속 써요. 고마워요!"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Buy once and keep it for life. Thank you!"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "一度の購入でずっと使えます。ありがとうございます！"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一次购买，长期使用。谢谢！"}}
-      }
-    },
-    "한 번 사면 평생, 내 서재는 끝까지 무료": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 번 사면 평생, 내 서재는 끝까지 무료"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Buy once, keep Pro for life. Your Library stays free."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "一度の購入でずっとPro。ライブラリはいつでも無料。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "一次购买，终身使用 Pro。你的书库始终免费。"}}
-      }
-    },
     "한 번 탭": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "한 번 탭"}},
         "en": {"stringUnit": {"state": "translated", "value": "Single Tap"}},
         "ja": {"stringUnit": {"state": "translated", "value": "シングルタップ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "轻点一次"}}
-      }
-    },
-    "한 번에 %lld단어": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 번에 %lld단어"}},
-        "en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld word at a time"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld words at a time"}}}}},
-        "ja": {"stringUnit": {"state": "translated", "value": "一度に%lld語"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每次 %lld 个词"}}
-      }
-    },
-    "한 쪽·웹툰 보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한 쪽·웹툰 보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Single Page & Webtoon Views"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "1ページ表示・縦スクロール"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "单页与条漫视图"}}
       }
     },
     "한 화면에 두 쪽을 나란히 보여 줄지 정해요": {
@@ -15305,28 +13817,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "未安装韩语高级语音"}}
       }
     },
-    "한국어·일본어 책을 위에서 아래로, 오른쪽에서 왼쪽으로 읽어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한국어·일본어 책을 위에서 아래로, 오른쪽에서 왼쪽으로 읽어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Korean and Japanese books from top to bottom, with columns flowing right to left."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "韓国語と日本語の本を上から下へ、行は右から左へと読めます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "韩语和日语书籍可以从上到下、从右到左竖排阅读。"}}
-      }
-    },
     "한동안 사용하지 않아 전송을 껐어요": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "한동안 사용하지 않아 전송을 껐어요"}},
         "en": {"stringUnit": {"state": "translated", "value": "Transfer was turned off after inactivity"}},
         "ja": {"stringUnit": {"state": "translated", "value": "操作がなかったため転送をオフにしました"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "长时间未使用，传输已关闭"}}
-      }
-    },
-    "한중일 인코딩 %lld종 자동 판별": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한중일 인코딩 %lld종 자동 판별"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Auto-detect %lld CJK encodings"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "日中韓の文字コード%lld種類を自動判定"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动识别 %lld 种中日韩编码"}}
       }
     },
     "항목이 너무 많아 목록의 일부만 표시해요.": {
@@ -15545,14 +14041,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑高亮或笔记"}}
       }
     },
-    "형광펜과 메모": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "형광펜과 메모"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Highlights & Notes"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ハイライトとメモ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "高亮与笔记"}}
-      }
-    },
     "형광펜과 메모를 불러오는 중…": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "형광펜과 메모를 불러오는 중…"}},
@@ -15737,14 +14225,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法检查"}}
       }
     },
-    "환불되어 무료 버전으로 바뀌었어요": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "환불되어 무료 버전으로 바뀌었어요"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Refund Issued · Switched to the Free Version"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "返金に伴い無料版に切り替わりました"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已退款，已切换为免费版"}}
-      }
-    },
     "회색": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "회색"}},
@@ -15897,14 +14377,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ pt"}}
       }
     },
-    "%lld/%lld권 · %@": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld/%lld권 · %@"}},
-        "en": {"stringUnit": {"state": "translated", "value": "%lld/%lld books · %@"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%lld/%lld冊 · %@"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld/%lld 本 · %@"}}
-      }
-    },
     "%lld개 목차": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%lld개 목차"}},
@@ -15919,14 +14391,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "%lld-day streak"}},
         "ja": {"stringUnit": {"state": "translated", "value": "%lld日連続"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "连续 %lld 天"}}
-      }
-    },
-    "1분 미만": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "1분 미만"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Less than 1 min"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "1分未満"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不到 1 分钟"}}
       }
     },
     "가운데를 누르면 메뉴가 나타나거나 숨어요. 왼쪽 위는 이전 쪽, 오른쪽 아래는 다음 쪽이에요.": {
@@ -16417,6 +14881,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "快捷设置"}}
       }
     },
+    "상태 표시": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "상태 표시"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Status display"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ステータス表示"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "状态显示"}}
+      }
+    },
     "상하단 부드러운 페이드": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "상하단 부드러운 페이드"}},
@@ -16471,30 +14943,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Night dimming %@"}},
         "ja": {"stringUnit": {"state": "translated", "value": "夜間減光 %@"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间调暗 %@"}}
-      }
-    },
-    "약 %lld분 남음": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld분 남음"}},
-        "en": {"stringUnit": {"state": "translated", "value": "About %lld min left"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld分"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 分钟"}}
-      }
-    },
-    "약 %lld시간 %lld분 남음": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld시간 %lld분 남음"}},
-        "en": {"stringUnit": {"state": "translated", "value": "About %lld hr %lld min left"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld時間%lld分"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 小时 %lld 分钟"}}
-      }
-    },
-    "약 %lld시간 남음": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "약 %lld시간 남음"}},
-        "en": {"stringUnit": {"state": "translated", "value": "About %lld hr left"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "残り約%lld時間"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "约剩 %lld 小时"}}
       }
     },
     "연속 빈 줄 줄이기": {
@@ -16665,14 +15113,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "作者"}}
       }
     },
-    "장 제목 또는 번호 검색": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "장 제목 또는 번호 검색"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Search by chapter title or number"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "章のタイトルまたは番号を検索"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按章节标题或编号搜索"}}
-      }
-    },
     "저자 순": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "저자 순"}},
@@ -16703,6 +15143,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Edit Book Info"}},
         "ja": {"stringUnit": {"state": "translated", "value": "書籍情報を編集"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑图书信息"}}
+      }
+    },
+    "제목 또는 번호 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "제목 또는 번호 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search by title or number"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "タイトルまたは番号で検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按标题或编号搜索"}}
       }
     },
     "제목 복사": {
@@ -17033,14 +15481,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕控件"}}
       }
     },
-    "%lld장 · %lld%%": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "%lld장 · %lld%%"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter %1$lld · %2$lld%%"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "第%1$lld章・%2$lld%%"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "第 %1$lld 章 · %2$lld%%"}}
-      }
-    },
     "iCloud에 올리는 중": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "iCloud에 올리는 중"}},
@@ -17177,14 +15617,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "行距由出版商样式控制。"}}
       }
     },
-    "위 형식과 범위에 맞게 입력해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "위 형식과 범위에 맞게 입력해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Enter a value matching the format and range above."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "上の形式と範囲に合わせて入力してください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请按上述格式和范围输入。"}}
-      }
-    },
     "이 기기에만 있음": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이 기기에만 있음"}},
@@ -17199,30 +15631,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Go"}},
         "ja": {"stringUnit": {"state": "translated", "value": "移動"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "前往"}}
-      }
-    },
-    "이동할 위치": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이동할 위치"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Go to Location"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "移動先"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "前往位置"}}
-      }
-    },
-    "이동할 위치를 입력해요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이동할 위치를 입력해요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Enter a location to jump to."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "移動先の位置を入力します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "输入要跳转的位置。"}}
-      }
-    },
-    "이미지 공유": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이미지 공유"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Share Image"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "画像を共有"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "分享图片"}}
       }
     },
     "이미지 밝기 낮추기": {
@@ -17241,60 +15649,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读上一段"}}
       }
     },
-    "인용구 카드": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "인용구 카드"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Quote Card"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "引用カード"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "引文卡片"}}
-      }
-    },
-    "읽기 진행률: 0%–100% (예: 25%)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽기 진행률: 0%–100% (예: 25%)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading progress: 0%–100% (e.g. 25%)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書進捗: 0%〜100%（例: 25%）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度：0%–100%（例如 25%）"}}
-      }
-    },
-    "읽기 진행률: 0–100 (예: 25)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽기 진행률: 0–100 (예: 25)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading progress: 0–100 (e.g. 25)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書進捗: 0〜100（例: 25）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度：0–100（例如 25）"}}
-      }
-    },
     "읽기 통계를 불러오지 못했어요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "읽기 통계를 불러오지 못했어요."}},
         "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load reading statistics."}},
         "ja": {"stringUnit": {"state": "translated", "value": "読書統計を読み込めませんでした。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载阅读统计。"}}
-      }
-    },
-    "장 번호": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "장 번호"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter number"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "章番号"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节号"}}
-      }
-    },
-    "장 번호 또는 진행률(%)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "장 번호 또는 진행률(%)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter number or progress (%)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "章番号または進捗（%）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节号或进度（%）"}}
-      }
-    },
-    "장 번호: 1–%lld": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "장 번호: 1–%lld"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Chapter: 1–%lld"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "章番号: 1〜%lld"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "章节：1–%lld"}}
       }
     },
     "전체 설정": {
@@ -17305,36 +15665,12 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "全部设置"}}
       }
     },
-    "진행률(%)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "진행률(%)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Progress (%)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "進捗（%）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "进度（%）"}}
-      }
-    },
     "쪽 번호": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호"}},
         "en": {"stringUnit": {"state": "translated", "value": "Page number"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ページ番号"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码"}}
-      }
-    },
-    "쪽 번호 또는 진행률(%)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호 또는 진행률(%)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page number or progress (%)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ページ番号または進捗（%）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码或进度（%）"}}
-      }
-    },
-    "쪽 번호: 1–%lld": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호: 1–%lld"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page: 1–%lld"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ページ: 1〜%lld"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码：1–%lld"}}
       }
     },
     "찾을 텍스트가 너무 길어요 (UTF-16 %lld단위 이하).": {
@@ -17351,14 +15687,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Couldn’t estimate the book file size."}},
         "ja": {"stringUnit": {"state": "translated", "value": "ブックファイルの容量を確認できませんでした。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法估算图书文件大小。"}}
-      }
-    },
-    "카드 이미지를 만들지 못했어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "카드 이미지를 만들지 못했어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t create the quote card image."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "引用カード画像を作成できませんでした。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法生成引文卡片图片。"}}
       }
     },
     "페이지 넘김 모드에서만 사용할 수 있어요.": {

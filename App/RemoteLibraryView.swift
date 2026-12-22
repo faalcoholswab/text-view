@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import RemoteKit
 import SwiftUI
@@ -41,16 +40,6 @@ extension RemoteServer.Kind {
         case .smb, .webDAV: return false
         }
     }
-
-    var proCategory: RemoteServerCategory {
-        switch self {
-        case .webDAV: return .webDAV
-        case .opds: return .opds
-        case .smb: return .smb
-        case .komga: return .komga
-        case .kavita: return .kavita
-        }
-    }
 }
 
 extension RemoteServer {
@@ -79,19 +68,9 @@ struct RemoteLibraryView: View {
     @State private var editorPresentation: EditorPresentation?
     @State private var pendingDelete: RemoteServer?
     @State private var actionError: String?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
-
-    private var addServerDecision: GateDecision {
-        ProPolicy.canBeginAddingServer(
-            existing: servers.servers.map(\.kind.proCategory), isPro: pro.allows(.unlimitedRemoteServers)
-        )
-    }
 
     private func beginAddingServer() {
-        pro.run(addServerDecision) { editorPresentation = .add }
+        editorPresentation = .add
     }
 
     private enum EditorPresentation: Identifiable {
@@ -129,17 +108,14 @@ struct RemoteLibraryView: View {
                 Button {
                     beginAddingServer()
                 } label: {
-                    Label("서버 추가", systemImage: addServerDecision.isAllowed ? "plus" : "lock.fill")
+                    Label("서버 추가", systemImage: "plus")
                 }
-                .accessibilityHint(addServerDecision.isAllowed
-                    ? "새 원격 서재 서버를 추가해요."
-                    : "서버를 더 연결하는 건 Pro 기능이에요. 누르면 자세한 안내를 볼 수 있어요.")
+                .accessibilityHint("새 원격 서재 서버를 추가해요.")
             }
         }
         .task {
             await servers.loadIfNeeded()
         }
-        .proUpgradeSheet($upgrade)
         .sheet(item: $editorPresentation) { presentation in
             switch presentation {
             case .add:

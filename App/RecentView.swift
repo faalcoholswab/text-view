@@ -245,16 +245,7 @@ private struct RecentContinueCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: ReadingSpacing.compact) {
-                    progressTrack(fraction)
-                    ReadingProgressLabel(fraction: fraction, color: ReadingColor.text)
-                }
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                    ReadingProgressLabel(fraction: fraction, color: ReadingColor.text)
-                    progressTrack(fraction)
-                }
-            }
+            progressTrack(fraction)
             Button(action: open) {
                 Label("이어 읽기", systemImage: "book")
                     .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
@@ -276,7 +267,7 @@ private struct RecentContinueCard: View {
                 }
         }
         .frame(height: 8)
-        .accessibilityHidden(true)
+        .readingProgressAccessibility(fraction)
     }
 }
 
@@ -321,7 +312,6 @@ private struct RecentBookRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                         metricsLayout {
                             FormatBadge(format: record.book.format)
-                            ReadingProgressLabel(fraction: fraction)
                             if let lastOpenedAt = record.book.lastOpenedAt {
                                 Text(lastOpenedAt, format: .dateTime.year().month().day())
                                     .font(ReadingTypography.label)

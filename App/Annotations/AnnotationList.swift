@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderCore
 import SwiftUI
 import UIKit
@@ -11,20 +10,18 @@ struct AnnotationList: View {
     var book: Book? = nil
     let model: ReaderAnnotations
     var showsNavigationTitle = true
+    var textPage: ((UInt64) -> Int?)? = nil
     let onJump: (BookAnnotation) -> Void
     @State private var query = ""
     @State private var color: HighlightColor?
     @State private var quickFilter: QuickFilter = .all
     @StateObject private var toast = ReaderToastController()
     @State private var edit: AnnotationDraft?
-    @State private var quoteCard: BookAnnotation?
     @State private var export: AnnotationExport?
     @State private var exportDirectory: URL?
     @State private var exportTask: Task<Void, Never>?
     @State private var exportError: String?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
     @Environment(ViewerSettingsStore.self) private var settings: ViewerSettingsStore?
-    @State private var upgrade: ProFeature?
 
     private enum QuickFilter: CaseIterable {
         case all, notes, highlights
@@ -45,8 +42,6 @@ struct AnnotationList: View {
             }
         }
     }
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     private var scope: LibraryOrganizer.Scope { book?.readerAnnotationScope ?? .library }
     private var canSeeScope: Bool { scope == .library || library.isVaultUnlocked }
@@ -83,30 +78,18 @@ struct AnnotationList: View {
                     AnnotationEditor(draft: draft, bookID: entry.bookID, scope: scope, library: library)
                 }
             }
-            .sheet(item: $quoteCard) { entry in
-                if quoteCardBook(for: entry) != nil {
-                    QuoteCardShareSheet(scope: scope, excerpt: entry.selectedText) {
-                        quoteCardBook(for: entry)
-                    }
-                }
-            }
             .sheet(item: $export, onDismiss: cleanExport) { item in
                 if canSeeScope, item.bookIDs.isSubset(of: visibleIDs) {
                     AnnotationShareSheet(export: item) { export = nil }
                 }
             }
             .annotationNotice($exportError)
-            .proUpgradeSheet($upgrade)
             .onChange(of: canSeeScope) { _, allowed in
-                if !allowed { edit = nil; upgrade = nil; cancelExport() }
+                if !allowed { edit = nil; cancelExport() }
             }
             .onChange(of: visibleIDs) { _, ids in
                 if let entry = edit?.existing, !ids.contains(entry.bookID) { edit = nil }
-                if let quoteCard, !ids.contains(quoteCard.bookID) { self.quoteCard = nil }
                 if let export, !export.bookIDs.isSubset(of: ids) { cancelExport() }
-            }
-            .onChange(of: scope) { _, scope in
-                if scope != .library { quoteCard = nil }
             }
             .onDisappear {
                 exportTask?.cancel()
@@ -200,19 +183,6 @@ struct AnnotationList: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("인용구 복사")
-
-                    if scope == .library, entry.kind == .highlight {
-                        Button {
-                            guard quoteCardBook(for: entry) != nil else { return }
-                            quoteCard = entry
-                        } label: {
-                            Image(systemName: "text.quote")
-                                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("인용구 카드")
-                    }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button { edit = AnnotationDraft(entry) } label: {
@@ -230,11 +200,6 @@ struct AnnotationList: View {
             }
             .listStyle(.plain)
         }
-    }
-
-    private func quoteCardBook(for entry: BookAnnotation) -> Book? {
-        guard scope == .library, entry.kind == .highlight else { return nil }
-        return books.first { $0.id == entry.bookID }
     }
 
     private func copy(_ entry: BookAnnotation) {
@@ -264,8 +229,10 @@ struct AnnotationList: View {
                 Text(entry.color.annotationLabel)
                 Text("·").accessibilityHidden(true)
                 Text(entry.kind == .note ? "메모" : "형광펜")
-                Text("·").accessibilityHidden(true)
-                Text(location(entry.anchor))
+                if let location = location(entry.anchor) {
+                    Text("·").accessibilityHidden(true)
+                    Text(location)
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -292,13 +259,9 @@ struct AnnotationList: View {
         Menu {
             ForEach(AnnotationExport.Format.allCases) { format in
                 Button {
-                    pro.run(.annotations) { makeExport(format) }
+                    makeExport(format)
                 } label: {
-                    if pro.isLocked(.annotations) {
-                        Label(format.label, systemImage: "lock.fill")
-                    } else {
-                        Text(format.label)
-                    }
+                    Text(format.label)
                 }
             }
         } label: {
@@ -312,10 +275,10 @@ struct AnnotationList: View {
         .accessibilityHint("현재 검색과 필터에 맞는 항목을 공유해요.")
     }
 
-    private func location(_ anchor: AnnotationAnchor) -> String {
+    private func location(_ anchor: AnnotationAnchor) -> String? {
         switch anchor {
-        case let .textByteRange(start, _): return String(localized: "\(start.formatted()) 바이트")
-        case let .epubChapter(chapter, _, _, _): return String(localized: "\(max(0, chapter).magnitude + 1)장")
+        case let .textByteRange(start, _): return textPage?(start).map { String(localized: "\($0)쪽") }
+        case let .epubChapter(chapter, _, _, _): return String(localized: "챕터 \(min(max(0, chapter), .max - 1) + 1)")
         case let .pdfPage(index, _): return String(localized: "\(max(0, index).magnitude + 1)쪽")
         }
     }

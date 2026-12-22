@@ -1,6 +1,5 @@
 import CoreGraphics
 import DesignSystem
-import MonetizationKit
 import ReaderAIKit
 import SwiftUI
 
@@ -31,7 +30,6 @@ private struct ComicPanelZoomModifier: ViewModifier {
 @MainActor
 struct ComicPanelZoomAction {
     let model: ComicViewerViewModel
-    let pro: ProGate
     let interacted: () -> Void
 
     var menuAction: ReaderMenuAction {
@@ -39,7 +37,7 @@ struct ComicPanelZoomAction {
         return ReaderMenuAction(
             title: enable ? String(localized: "한 컷씩 확대 시작") : String(localized: "한 컷씩 확대 종료"),
             systemImage: enable ? "rectangle.split.2x2" : "rectangle.split.2x2.fill",
-            isEnabled: model.supportsPanelZoom, isLocked: enable && pro.isLocked(.comicPanelZoom),
+            isEnabled: model.supportsPanelZoom,
             hint: String(localized: "탭이나 넘김 키로 컷을 읽는 순서대로 하나씩 확대해요. 마지막 컷 다음에는 쪽을 넘겨요.")
         ) {
             interacted()
@@ -48,9 +46,7 @@ struct ComicPanelZoomAction {
                 return
             }
             guard model.supportsPanelZoom, !model.isPanelZoomEnabled else { return }
-            pro.run(.comicPanelZoom) {
-                model.setPanelZoomEnabled(true)
-            }
+            model.setPanelZoomEnabled(true)
         }
     }
 }

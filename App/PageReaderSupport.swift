@@ -350,8 +350,7 @@ struct PageReaderControls: View {
 
     private func positionText(_ position: Int) -> String {
         let covered = pages(at: position)
-        let range = covered.first == covered.last ? "\(covered.first + 1)" : "\(covered.first + 1)–\(covered.last + 1)"
-        return "\(range) / \(covered.pageCount)"
+        return ReaderScrubberLabel.pages(covered.first + 1, through: covered.last + 1, total: covered.pageCount)
     }
 
     private var previousTarget: Int? { stepTarget(-1) }
@@ -369,23 +368,20 @@ struct PageReaderControls: View {
 
     var body: some View {
         let shown = min(max(scrubbing ? Int(scrubPage.rounded()) : page, 0), max(pageCount - 1, 0))
-        let shownPages = pages(at: shown)
-        let fraction = shownPages.pageCount > 0 ? Double(shownPages.last + 1) / Double(shownPages.pageCount) : 0
-        let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
 
         VStack(spacing: ReadingSpacing.tight) {
             if !showsSlider {
                 HStack {
                     if rightToLeft { nextIconButton } else { previousIconButton }
-                    positionSummary(shown: shown, percent: percent)
+                    positionSummary(shown: shown)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                     if rightToLeft { previousIconButton } else { nextIconButton }
                 }
             } else if dynamicTypeSize.isAccessibilitySize {
-                accessibilityLayout(shown: shown, percent: percent)
+                accessibilityLayout(shown: shown)
             } else {
-                compactLayout(shown: shown, percent: percent)
+                compactLayout(shown: shown)
             }
         }
         .padding(.horizontal, ReadingSpacing.item)
@@ -399,27 +395,27 @@ struct PageReaderControls: View {
         }
     }
 
-    private func compactLayout(shown: Int, percent: String) -> some View {
+    private func compactLayout(shown: Int) -> some View {
         VStack(spacing: 2) {
             HStack(spacing: ReadingSpacing.compact) {
                 if rightToLeft { nextIconButton } else { previousIconButton }
                 if pageCount > 1 {
-                    pageSlider(shown: shown, percent: percent)
+                    pageSlider(shown: shown)
                 } else {
                     Spacer(minLength: 0)
                 }
                 if rightToLeft { previousIconButton } else { nextIconButton }
             }
             .frame(minHeight: ReadingSpacing.minTouchTarget)
-            positionSummary(shown: shown, percent: percent)
+            positionSummary(shown: shown)
         }
     }
 
-    private func accessibilityLayout(shown: Int, percent: String) -> some View {
+    private func accessibilityLayout(shown: Int) -> some View {
         VStack(spacing: ReadingSpacing.compact) {
-            positionSummary(shown: shown, percent: percent)
+            positionSummary(shown: shown)
             if pageCount > 1 {
-                pageSlider(shown: shown, percent: percent)
+                pageSlider(shown: shown)
             }
             VStack(spacing: ReadingSpacing.compact) {
                 if rightToLeft {
@@ -435,7 +431,7 @@ struct PageReaderControls: View {
         .padding(.horizontal, ReadingSpacing.compact)
     }
 
-    private func pageSlider(shown: Int, percent: String) -> some View {
+    private func pageSlider(shown: Int) -> some View {
         ReaderScrubberBar(
             value: Binding(
                 get: { scrubbing ? scrubPage : Double(page) },
@@ -447,8 +443,7 @@ struct PageReaderControls: View {
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: false,
             accessibilityStep: 1, barHeight: ReadingSpacing.minTouchTarget,
             previewDetail: { value in
-                let covered = pages(at: Int(value.rounded()))
-                return ReaderScrubberLabel.pages(covered.first + 1, through: covered.last + 1, total: covered.pageCount)
+                positionText(Int(value.rounded()))
             },
             onEditingChanged: { editing in
                 if editing { scrubPage = Double(page) }
@@ -460,19 +455,18 @@ struct PageReaderControls: View {
         .frame(minHeight: ReadingSpacing.minTouchTarget)
         .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
         .accessibilityLabel("쪽 이동")
-        .accessibilityValue(Text("\(positionText(shown))쪽, \(percent)"))
+        .accessibilityValue(Text(verbatim: positionText(shown)))
         .accessibilityHint(sliderHint)
         .disabled(!enabled)
     }
 
-    private func positionSummary(shown: Int, percent: String) -> some View {
+    private func positionSummary(shown: Int) -> some View {
         ReaderScrubberBar.positionReadout(
             onTapPosition: onTapPosition, hidesStaticLabel: showsSlider && pageCount > 1
         ) {
-            Text(verbatim: "\(positionText(shown)) · \(percent)")
+            Text(verbatim: positionText(shown))
                 .font(ReadingTypography.label.monospacedDigit())
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(Text("\(positionText(shown))쪽, \(percent)"))
         }
         .foregroundStyle(palette.secondary)
         .disabled(onTapPosition != nil && !enabled)

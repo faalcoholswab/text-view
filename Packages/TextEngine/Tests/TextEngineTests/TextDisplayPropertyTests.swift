@@ -148,12 +148,10 @@ final class TextDisplayPropertyTests: XCTestCase {
                             tracker.pin(cursor)
                             tracker.request(opensAt: cursor)
                             tracker.publish(displayID: 1, awaitsLanding: true)
-                            XCTAssertNil(tracker.confirmedCursor(shownStart: shown, in: 0...size))
                             let pinned = !moved && shown <= cursor
                             XCTAssertEqual(tracker.position(reportedAt: shown, displayID: 1, userMoved: moved,
                                                             finishesBook: finalPage, saved: size, fileSize: size),
                                            pinned ? cursor : (finalPage ? size : shown))
-                            XCTAssertEqual(tracker.confirmedCursor(shownStart: shown, in: 0...size), pinned ? cursor : nil)
                         }
                     }
                 }

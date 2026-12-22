@@ -21,12 +21,6 @@ swift-test:
 # https://bugs.webkit.org/show_bug.cgi?id=293831. Drop the 18.4 test target once CI runs a newer simulator.
 apple-test:
 	xcodegen generate
-	xcrun --sdk watchsimulator swiftc -swift-version 5 -parse-as-library -typecheck \
-		-sdk "$$(xcrun --sdk watchsimulator --show-sdk-path)" -target "$$(uname -m)-apple-watchos10.0-simulator" \
-		Packages/ReaderCore/Sources/ReaderCore/JSONDecoder+UTF8.swift \
-		Packages/ReaderCore/Sources/ReaderCore/ReaderRemoteCommand.swift \
-		Packages/ReaderCore/Sources/ReaderCore/WatchCompanionMessage.swift \
-		Packages/ReaderCore/Sources/ReaderCore/WatchSnapshotArbiter.swift WatchApp/*.swift
 	@set -e; device=$$(xcrun simctl list devices available -j | python3 -c \
 		'import json,sys; print(next(d["udid"] for runtime,ds in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")))'); \
 		xcodebuild test -project TextView.xcodeproj -scheme TextView -destination "platform=iOS Simulator,id=$$device" \

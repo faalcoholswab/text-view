@@ -1,4 +1,3 @@
-import MonetizationKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,19 +22,14 @@ struct AISettingsView: View {
 @MainActor
 struct AIComicSettingsSection: View {
     @Bindable private var preferences = AIPreferencesStore.shared
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Section {
-            Toggle(isOn: pro.toggle($preferences.value.panelZoomEnabled, .comicPanelZoom)) {
-                ProLockedLabel("한 컷씩 확대", locked: !preferences.value.panelZoomEnabled && pro.isLocked(.comicPanelZoom))
+            Toggle(isOn: $preferences.value.panelZoomEnabled) {
+                Text("한 컷씩 확대")
             }
-            .proUpgradeSheet($upgrade)
-            Toggle(isOn: pro.toggle($preferences.value.superResolutionEnabled, .onDeviceAI)) {
-                ProLockedLabel("AI 선명화", locked: !preferences.value.superResolutionEnabled && pro.isLocked(.onDeviceAI))
+            Toggle(isOn: $preferences.value.superResolutionEnabled) {
+                Text("AI 선명화")
             }
             if preferences.value.superResolutionEnabled {
                 Text(ComicSuperResolutionService.shared.status.message)
@@ -77,10 +71,6 @@ struct AIModelSettingsView: View {
     // SwiftUI clears the presentation before the completion runs.
     @State private var showsImporter = false
     @State private var importKind: OnDemandMLModelKind?
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade) }
 
     var body: some View {
         Form {
@@ -105,7 +95,6 @@ struct AIModelSettingsView: View {
         } onCancellation: {
             importKind = nil
         }
-        .proUpgradeSheet($upgrade)
     }
 
     private var installedModels: some View {
@@ -132,14 +121,11 @@ struct AIModelSettingsView: View {
 
     private func importButton(_ kind: OnDemandMLModelKind) -> some View {
         Button {
-            pro.run(.onDeviceAI) {
-                importKind = kind
-                showsImporter = true
-            }
+            importKind = kind
+            showsImporter = true
         } label: {
             HStack {
                 Label("\(kind.title) 모델 가져오기", systemImage: "square.and.arrow.down")
-                if pro.isLocked(.onDeviceAI) { ProBadge() }
                 if store.importingKind == kind {
                     Spacer()
                     ProgressView()

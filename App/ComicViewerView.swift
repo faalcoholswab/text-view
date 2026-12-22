@@ -1,6 +1,5 @@
 import DesignSystem
 import Foundation
-import MonetizationKit
 import ReaderAIKit
 import ReaderCore
 import SwiftUI
@@ -27,12 +26,6 @@ struct ComicViewerView: View {
     @StateObject private var toast = ReaderToastController()
     @State private var isScrubbing = false
     @State private var keyFocusRevision = 0
-    @Environment(ProAccessStore.self) private var proAccess: ProAccessStore?
-    @State private var upgrade: ProFeature?
-
-    private var pro: ProGate { ProGate(store: proAccess, upgrade: $upgrade, inOpenReader: true) }
-    private var aiProAccess: ProAccessStore? { proAccess ?? ProAccessStore.current }
-    private var aiPro: ProGate { ProGate(store: aiProAccess, upgrade: $upgrade) }
 
     private enum Sheet: String, Identifiable {
         case bookmarks, quickSettings, settings, goTo
@@ -43,7 +36,6 @@ struct ComicViewerView: View {
         let size: CGSize
         let scale: CGFloat
         let comic: ViewerSettings.Comic
-        let allowsSpreads: Bool
     }
 
     init(model: ComicViewerViewModel, library: LibrarySession, settings: ViewerSettingsStore) {
@@ -62,10 +54,6 @@ struct ComicViewerView: View {
             }
             .obstructsReading(when: readerObstructed)
             .readerInputs(commandHandler, settings: settings)
-            .proUpgradeSheet($upgrade)
-            .onChange(of: upgrade) { previous, current in
-                if previous != nil && current == nil { keyFocusRevision += 1 }
-            }
     }
 
     private var baseReader: some View {
@@ -74,16 +62,17 @@ struct ComicViewerView: View {
             .readerKeyboardShortcuts(keyboardShortcuts)
             .overlay(alignment: .top) { heatOverlay(palette) }
             .background { metadataBackground }
-            .readerChrome(chrome, autoHide: settings.value.reader.autoHideChrome, blocked: chromeBlocked)
+            .readerChrome(
+                chrome, palette: palette, backsStatus: true, autoHide: settings.value.reader.autoHideChrome,
+                blocked: chromeBlocked
+            )
             .readerKeepsScreenAwake(settings.value.reader.keepScreenAwake)
     }
 
     private var lifecycleReader: some View {
-        let aiProAccess = self.aiProAccess
-        let taskID: ObjectIdentifier? = aiProAccess.map { ObjectIdentifier($0) }
-        return baseReader
-            .task(id: taskID) {
-                if !Task.isCancelled { model.start(proAccess: aiProAccess) }
+        baseReader
+            .task {
+                if !Task.isCancelled { model.start() }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.setBackground(phase == .background)
@@ -188,8 +177,7 @@ struct ComicViewerView: View {
                     }, onInteraction: { chrome.noteInteraction() }
                 )
             case .goTo:
-                ReaderGoToSheet(kinds: [.page(total: model.pageCount)], onCancel: { sheet = nil }) { target in
-                    guard case let .index(page) = target else { return }
+                ReaderGoToSheet(pageCount: model.pageCount, onCancel: { sheet = nil }) { page in
                     sheet = nil
                     chrome.noteInteraction()
                     model.jump(toPage: page)
@@ -208,8 +196,7 @@ struct ComicViewerView: View {
                     model.autoScroll.stop()
                     return true
                 }
-                guard !autoScrollSuspended, model.canStartAutoScroll, !ReaderPowerPolicy.shared.critical,
-                      pro.allows(.smoothAutoScroll) else { return false }
+                guard !autoScrollSuspended, model.canStartAutoScroll, !ReaderPowerPolicy.shared.critical else { return false }
                 model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
                 return true
             },
@@ -236,7 +223,7 @@ struct ComicViewerView: View {
     }
 
     private var hasOtherPresentation: Bool {
-        sheet != nil || sheetVisible || model.sessionNotice != nil || upgrade != nil
+        sheet != nil || sheetVisible || model.sessionNotice != nil
     }
 
     private var readerInputEnabled: Bool {
@@ -290,7 +277,7 @@ struct ComicViewerView: View {
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             chromeLayer(
                 palette, direction: model.layout ?? comic.readingDirection,
-                showsStatusFooter: behavior.showStatusFooter && model.pageCount > 0
+                showsStatusFooter: behavior.showsPageFooter && model.pageCount > 0
             )
         }
         .overlay(alignment: .top) {
@@ -450,7 +437,7 @@ struct ComicViewerView: View {
             })
         }
         if model.layout != .vertical {
-            actions.append(ComicPanelZoomAction(model: model, pro: aiPro, interacted: noteQuickAction).menuAction)
+            actions.append(ComicPanelZoomAction(model: model, interacted: noteQuickAction).menuAction)
         }
         actions.append(superResolutionAction)
         if model.layout == .vertical {
@@ -461,11 +448,9 @@ struct ComicViewerView: View {
                 chrome.noteInteraction()
                 guard !model.autoScroll.isActive, !autoScrollSuspended, model.canStartAutoScroll,
                       !ReaderPowerPolicy.shared.critical else { return }
-                pro.run(.smoothAutoScroll) {
-                    ReaderHaptics.play(.quickAction, enabled: settings.value.comfort.hapticsEnabled)
-                    model.autoScroll.setSuspended(false)
-                    model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
-                }
+                ReaderHaptics.play(.quickAction, enabled: settings.value.comfort.hapticsEnabled)
+                model.autoScroll.setSuspended(false)
+                model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
             })
         }
         return actions
@@ -476,7 +461,7 @@ struct ComicViewerView: View {
         let enable = !model.isSuperResolutionEnabled
         return ReaderMenuAction(
             title: enable ? String(localized: "AI 선명화 켜기") : String(localized: "AI 선명화 끄기"),
-            systemImage: "sparkles", isLocked: enable && aiPro.isLocked(.onDeviceAI)
+            systemImage: "sparkles"
         ) {
             noteQuickAction()
             guard enable else {
@@ -484,7 +469,7 @@ struct ComicViewerView: View {
                 return
             }
             guard !model.isSuperResolutionEnabled else { return }
-            aiPro.run(.onDeviceAI) { preferences.value.superResolutionEnabled = true }
+            preferences.value.superResolutionEnabled = true
         }
     }
 
@@ -571,10 +556,10 @@ struct ComicViewerView: View {
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .onChange(
-                    of: Viewport(size: proxy.size, scale: displayScale, comic: comic, allowsSpreads: pro.allows(.twoPageSpread)),
+                    of: Viewport(size: proxy.size, scale: displayScale, comic: comic),
                     initial: true
                 ) { _, viewport in
-                    model.updateViewport(viewport.size, scale: viewport.scale, comic: viewport.comic, allowsSpreads: viewport.allowsSpreads)
+                    model.updateViewport(viewport.size, scale: viewport.scale, comic: viewport.comic)
                 }
             }
             .clipped()

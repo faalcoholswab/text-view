@@ -34,7 +34,6 @@ extension FileImportError {
         case .folderUnsupported: return .importFolderUnsupported
         case .unknownType: return .importUnknownType
         case .failed: return .importFailed
-        case .requiresPro: return .importRequiresPro
         }
     }
 }

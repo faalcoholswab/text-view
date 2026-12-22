@@ -37,6 +37,16 @@ struct ReaderEndOfBookCard: View {
                         .font(.subheadline)
                         .foregroundStyle(secondary)
                 }
+                Spacer(minLength: 0)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(FluidPressButtonStyle())
+                .accessibilityLabel("닫기")
             }
 
             if let readingTimeLabel {
@@ -57,7 +67,6 @@ struct ReaderEndOfBookCard: View {
                 HStack(spacing: 8) {
                     secondaryButton(Text("다시 읽기"), action: onRestart)
                     secondaryButton(Text("서재로"), action: onReturnToLibrary)
-                    secondaryButton(Text("닫기"), action: onDismiss)
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity)
@@ -65,7 +74,6 @@ struct ReaderEndOfBookCard: View {
                 VStack(spacing: 8) {
                     secondaryButton(Text("다시 읽기"), action: onRestart)
                     secondaryButton(Text("서재로"), action: onReturnToLibrary)
-                    secondaryButton(Text("닫기"), action: onDismiss)
                 }
             }
         }
@@ -127,14 +135,5 @@ struct ReaderEndOfBookCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(FluidPressButtonStyle())
-    }
-}
-
-enum ReaderETALabel {
-    static func format(_ eta: ReadingETADuration) -> String {
-        if eta.totalMinutes <= 1 { return String(localized: "1분 미만") }
-        if eta.hours == 0 { return String(localized: "약 \(eta.minutes)분 남음") }
-        if eta.minutes == 0 { return String(localized: "약 \(eta.hours)시간 남음") }
-        return String(localized: "약 \(eta.hours)시간 \(eta.minutes)분 남음")
     }
 }

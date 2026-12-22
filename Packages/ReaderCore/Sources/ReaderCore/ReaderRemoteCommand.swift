@@ -5,7 +5,7 @@ public enum ReaderRemoteCommand: String, Codable, CaseIterable, Sendable {
 }
 
 public enum ReaderCommandSource: String, Codable, CaseIterable, Sendable {
-    case keyboard, volumeKeys, gamepad, backTap, bonjourRemote, watch, shortcut
+    case keyboard, volumeKeys, gamepad, backTap, bonjourRemote, shortcut
 }
 
 public enum ReaderCommandOutcome: String, Codable, Sendable {

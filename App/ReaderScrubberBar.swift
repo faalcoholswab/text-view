@@ -179,7 +179,7 @@ struct ReaderScrubberBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityHint("이동할 위치를 입력해요.")
+            .accessibilityHint("이동할 페이지를 입력해요.")
         } else {
             label().accessibilityHidden(hidesStaticLabel)
         }
