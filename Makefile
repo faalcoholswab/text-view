@@ -17,6 +17,8 @@ check-comments: lint
 swift-test:
 	bash scripts/swift-test.sh
 
+# The iOS 18.5 simulator lacks libswiftWebKit.dylib at the path that builds for iOS 18.3 or earlier use:
+# https://bugs.webkit.org/show_bug.cgi?id=293831. Drop the 18.4 test target once CI runs a newer simulator.
 apple-test:
 	xcodegen generate
 	xcrun --sdk watchsimulator swiftc -swift-version 5 -parse-as-library -typecheck \
@@ -27,4 +29,5 @@ apple-test:
 		Packages/ReaderCore/Sources/ReaderCore/WatchSnapshotArbiter.swift WatchApp/*.swift
 	@set -e; device=$$(xcrun simctl list devices available -j | python3 -c \
 		'import json,sys; print(next(d["udid"] for runtime,ds in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")))'); \
-		xcodebuild test -project TextView.xcodeproj -scheme TextView -destination "platform=iOS Simulator,id=$$device"
+		xcodebuild test -project TextView.xcodeproj -scheme TextView -destination "platform=iOS Simulator,id=$$device" \
+			IPHONEOS_DEPLOYMENT_TARGET=18.4
