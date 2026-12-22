@@ -473,6 +473,14 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "有 %lld 个段落未能翻译。"}}
       }
     },
+    "%lld/%lld권": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "%lld/%lld권"}},
+        "en": {"stringUnit": {"state": "translated", "value": "%lld/%lld books"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%lld/%lld冊"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld/%lld 本"}}
+      }
+    },
     "%lld권": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "%lld권"}},
@@ -1423,14 +1431,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Start Reading Aloud"}},
         "ja": {"stringUnit": {"state": "translated", "value": "読み上げを開始"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "开始朗读"}}
-      }
-    },
-    "TXT 줄바꿈과 목차": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "TXT 줄바꿈과 목차"}},
-        "en": {"stringUnit": {"state": "translated", "value": "TXT Line Breaks & Contents"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "TXTの改行と目次"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "TXT 换行与目录"}}
       }
     },
     "TXT에서 ‘제1화’, ‘Chapter 1’ 같은 장 제목을 찾아 목차를 만들어요. 목차가 이상하게 잡히면 끄세요.": {
@@ -2993,14 +2993,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复默认字体"}}
       }
     },
-    "기본 낭독": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "기본 낭독"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Standard Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "標準の読み上げ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "标准朗读"}}
-      }
-    },
     "기본 높이로 되돌리기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "기본 높이로 되돌리기"}},
@@ -3217,46 +3209,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "下次整理书库时，将尝试删除剩余的封面文件。"}}
       }
     },
-    "낭독 (TTS)": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낭독 (TTS)"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Aloud (TTS)"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ（TTS）"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读（TTS）"}}
-      }
-    },
-    "낭독 재생": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낭독 재생"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Aloud Playback"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ再生"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读播放"}}
-      }
-    },
-    "낭독 중 손으로 페이지 넘기기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낭독 중 손으로 페이지 넘기기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Turn Pages Manually During Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に手動でページをめくる"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时手动翻页"}}
-      }
-    },
-    "낭독 중 화면 어둡게": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낭독 중 화면 어둡게"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Dim Screen During Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に画面を暗くする"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时调暗屏幕"}}
-      }
-    },
-    "낭독 중 화면 켜짐 유지": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "낭독 중 화면 켜짐 유지"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Keep Screen On During Read Aloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に画面をオンに保つ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时保持屏幕常亮"}}
-      }
-    },
     "낮추기": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "낮추기"}},
@@ -3375,14 +3327,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Page Turns"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ページめくり"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "翻页"}}
-      }
-    },
-    "넘김과 탭 영역": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "넘김과 탭 영역"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page Turns & Tap Zones"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ページめくりとタップ領域"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "翻页与轻点区域"}}
       }
     },
     "네트워크 연결을 기다리고 있어요. Wi-Fi 연결을 확인해 주세요.": {
@@ -4503,14 +4447,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Applies to all OPDS servers. When enabled, other servers that host covers can see this device's IP address and which images you request."}},
         "ja": {"stringUnit": {"state": "translated", "value": "すべてのOPDSサーバに適用されます。オンにすると、表紙を配信する別のサーバに端末のIPアドレスと要求した画像が伝わります。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于所有 OPDS 服务器。启用后，提供封面的其他服务器可以看到此设备的 IP 地址和请求的图片。"}}
-      }
-    },
-    "모든 TXT 문서에 적용돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "모든 TXT 문서에 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Applies to all TXT documents."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "すべてのTXT文書に適用されます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于所有 TXT 文档。"}}
       }
     },
     "모든 색상": {
@@ -8953,14 +8889,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "位置"}}
       }
     },
-    "음성 낭독 시 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "음성 낭독 시 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Skips repeated dividers and decorative symbols when reading aloud."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ時に、繰り返される区切り線や装飾記号を読み飛ばします。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时跳过重复的分隔线和装饰符号。"}}
-      }
-    },
     "음성 높이": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "음성 높이"}},
@@ -9625,14 +9553,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "耳机断开时暂停"}}
       }
     },
-    "이어폰을 빼거나 블루투스 연결이 끊기면 낭독을 잠시 멈춰요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이어폰을 빼거나 블루투스 연결이 끊기면 낭독을 잠시 멈춰요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Pauses Read Aloud when you unplug headphones or Bluetooth disconnects."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "イヤホンを抜いたりBluetooth接続が切れたりすると、読み上げを一時停止します。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "拔出耳机或蓝牙断开时，会暂停朗读。"}}
-      }
-    },
     "이용 약관 (EULA)": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "이용 약관 (EULA)"}},
@@ -9977,22 +9897,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读辅助"}}
       }
     },
-    "읽기 보조와 표시": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽기 보조와 표시"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading Aids & Display"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書補助と表示"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读辅助与显示"}}
-      }
-    },
-    "읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 낭독으로 즐길 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 낭독으로 즐길 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Try changing the theme and font in Reading Settings. Read Japanese EPUBs vertically, or listen to text and EPUB books with Read Aloud."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読書設定でテーマやフォントを変えてみましょう。日本語のEPUBは縦書きにでき、テキストやEPUBは読み上げで楽しめます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在阅读设置中试试更换主题和字体。日语 EPUB 支持竖排阅读，文本文档和 EPUB 支持朗读。"}}
-      }
-    },
     "읽기 설정을 선택하면 테마 프리셋과 인코딩도 복원해요.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "읽기 설정을 선택하면 테마 프리셋과 인코딩도 복원해요."}},
@@ -10191,6 +10095,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Continues reading where you left off."}},
         "ja": {"stringUnit": {"state": "translated", "value": "前回の位置から読み続けます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "从上次的位置继续阅读。"}}
+      }
+    },
+    "읽은 비율": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽은 비율"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Reading progress"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書の進み具合"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读进度"}}
       }
     },
     "읽어 주기": {
@@ -10439,22 +10351,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Save This Folder's Settings as Default"}},
         "ja": {"stringUnit": {"state": "translated", "value": "このフォルダの設定をデフォルトとして保存"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此文件夹设置存为默认"}}
-      }
-    },
-    "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to every book in this series. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのシリーズのすべての本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此系列的所有书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
-      }
-    },
-    "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to the books in this folder that aren't in a series. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのフォルダ内のシリーズに属さない本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此文件夹中不属于任何系列的书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
       }
     },
     "바꾼 설정을 지웠어요.": {
@@ -10727,14 +10623,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Save This Book's Settings as Default"}},
         "ja": {"stringUnit": {"state": "translated", "value": "この本の設定をデフォルトとして保存"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "将此书设置存为默认"}}
-      }
-    },
-    "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 낭독 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to this book only. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこの本にのみ適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式仅应用于此书。翻页、菜单和朗读设置仍应用于所有书籍。"}}
       }
     },
     "여기서 바꾸는 설정은 모든 책에 적용돼요.": {
@@ -11463,14 +11351,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Semibold"}},
         "ja": {"stringUnit": {"state": "translated", "value": "やや太字"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "半粗体"}}
-      }
-    },
-    "조작 · 읽기 도구": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "조작 · 읽기 도구"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Controls · Reading Tools"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "操作・読書ツール"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "操作 · 阅读工具"}}
       }
     },
     "조작할 기기의 설정에서 다른 기기에서 조작 허용을 켜 주세요. 처음 연결할 때는 새 기기 페어링도 시작해 주세요.": {
@@ -12713,14 +12593,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加日期"}}
       }
     },
-    "추천": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "추천"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Recommended"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "おすすめ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "推荐"}}
-      }
-    },
     "추천 색 조합": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "추천 색 조합"}},
@@ -13015,14 +12887,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Text"}},
         "ja": {"stringUnit": {"state": "translated", "value": "テキスト"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本"}}
-      }
-    },
-    "텍스트 · 전자책": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "텍스트 · 전자책"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Text · E-books"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テキスト・電子書籍"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本 · 电子书"}}
       }
     },
     "텍스트 목차 자동 감지": {
@@ -13801,14 +13665,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "韩语 · 英语 · 日语"}}
       }
     },
-    "한국어 책을 낭독하려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "한국어 책을 낭독하려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "To read Korean books aloud, download Yuna (Premium) or Jian (Premium) in iOS Settings."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "韓国語の本を読み上げるには、iOS設定から韓国語のプレミアム音声をダウンロードしてください。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要朗读韩语书籍，请在 iOS 设置中下载韩语高级语音。"}}
-      }
-    },
     "한국어 프리미엄 음성이 설치되어 있지 않아요": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "한국어 프리미엄 음성이 설치되어 있지 않아요"}},
@@ -14073,14 +13929,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "琥珀色"}}
       }
     },
-    "화면 · 읽기 기본값": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "화면 · 읽기 기본값"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Display · Reading Defaults"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "表示・読書の初期設定"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示 · 默认阅读设置"}}
-      }
-    },
     "화면 꺼짐 방지": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "화면 꺼짐 방지"}},
@@ -14135,22 +13983,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Fit to Screen"}},
         "ja": {"stringUnit": {"state": "translated", "value": "画面に合わせる"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "适合屏幕"}}
-      }
-    },
-    "화면이 꺼져도 백그라운드에서 낭독이 계속돼요. 읽는 속도, 잠자기 타이머와 목소리는 낭독 막대에서 바꿀 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "화면이 꺼져도 백그라운드에서 낭독이 계속돼요. 읽는 속도, 잠자기 타이머와 목소리는 낭독 막대에서 바꿀 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read Aloud continues in the background with the screen off. Change speed, the sleep timer, and voice from the Read Aloud bar."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "画面が消灯してもバックグラウンドで読み上げを続けます。速度、スリープタイマー、音声は読み上げバーで変更できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕熄灭后仍会在后台继续朗读。可在朗读控制栏更改速度、睡眠定时器和语音。"}}
-      }
-    },
-    "화면이 꺼져도 백그라운드에서 낭독이 계속돼요. 읽는 속도와 수면 타이머는 낭독 막대에서 바로 조절할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "화면이 꺼져도 백그라운드에서 낭독이 계속돼요. 읽는 속도와 수면 타이머는 낭독 막대에서 바로 조절할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Read-aloud continues in the background even when the screen turns off. Adjust speed and sleep timer directly from the read-aloud bar."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "画面が消えてもバックグラウンドで読み上げが続きます。速度やスリープタイマーは読み上げバーから調整できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "即使息屏，后台仍会继续朗读。可在朗读控制栏直接调整语速和睡眠定时。"}}
       }
     },
     "확대됨": {
@@ -14417,14 +14249,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "脚注弹窗"}}
       }
     },
-    "각주 팝업으로 보기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "각주 팝업으로 보기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Show Footnotes in a Pop-Up"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "脚注をポップアップで表示"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在弹窗中显示脚注"}}
-      }
-    },
     "각주를 복사했어요": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "각주를 복사했어요"}},
@@ -14609,14 +14433,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色模式下的图片"}}
       }
     },
-    "다크 이미지": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "다크 이미지"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Images in Dark Mode"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ダークモードの画像"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色模式下的图片"}}
-      }
-    },
     "대·중괄호 생략 [ ] { }": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "대·중괄호 생략 [ ] { }"}},
@@ -14687,14 +14503,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Pinch to Adjust Text Size"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ピンチで文字サイズを調整"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "双指缩放调整字号"}}
-      }
-    },
-    "따뜻한 색감": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "따뜻한 색감"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Warmth"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "色の暖かさ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暖色强度"}}
       }
     },
     "메모 있음": {
@@ -14929,14 +14737,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "实际朗读的文本"}}
       }
     },
-    "야간 어둡게": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "야간 어둡게"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Extra Night Dimming"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "夜間の追加減光"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间额外调暗"}}
-      }
-    },
     "야간 어둡게 %@": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "야간 어둡게 %@"}},
@@ -15055,14 +14855,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "No matching chapters"}},
         "ja": {"stringUnit": {"state": "translated", "value": "一致する章がありません"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有匹配的章节"}}
-      }
-    },
-    "읽기 편의": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "읽기 편의"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Reading Comfort"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "読みやすさ"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "阅读舒适度"}}
       }
     },
     "읽어 주기 제어 펼치기": {
@@ -15289,14 +15081,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索最近读过的书"}}
       }
     },
-    "추가 어둡게": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "추가 어둡게"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Extra Dimming"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "追加の減光"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "额外调暗"}}
-      }
-    },
     "치환 결과가 비어 있습니다.": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "치환 결과가 비어 있습니다."}},
@@ -15345,14 +15129,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本 (.txt)"}}
       }
     },
-    "텍스트 정리": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "텍스트 정리"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Text Cleanup"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テキストの整形"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本整理"}}
-      }
-    },
     "특수 괄호 생략 【 】 《 》 〈 〉": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "특수 괄호 생략 【 】 《 》 〈 〉"}},
@@ -15391,14 +15167,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Screen Brightness"}},
         "ja": {"stringUnit": {"state": "translated", "value": "画面の明るさ"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕亮度"}}
-      }
-    },
-    "화면 온기": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "화면 온기"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Screen Warmth"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "画面の色温度"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕暖色"}}
       }
     },
     "%@ / %@쪽": {
@@ -15447,14 +15215,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "A link that can reopen the original file can’t be created at this location. Choose the original from another location, or select the file again to import a copy."}},
         "ja": {"stringUnit": {"state": "translated", "value": "この場所では元のファイルを開き直せるリンクを作成できません。別の場所から元のファイルを選ぶか、コピーするファイルをもう一度選んでください。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在此位置创建能重新打开原文件的链接。请从其他位置选择原文件，或重新选择该文件以导入副本。"}}
-      }
-    },
-    "점프 복귀 버튼": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "점프 복귀 버튼"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Jump-back button"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "元の位置に戻るボタン"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳转返回按钮"}}
       }
     },
     "테마와 글자 설정을 저장해 다시 사용할 수 있어요.": {
@@ -15657,14 +15417,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载阅读统计。"}}
       }
     },
-    "전체 설정": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "전체 설정"}},
-        "en": {"stringUnit": {"state": "translated", "value": "All Settings"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "すべての設定"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "全部设置"}}
-      }
-    },
     "쪽 번호": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호"}},
@@ -15687,14 +15439,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Couldn’t estimate the book file size."}},
         "ja": {"stringUnit": {"state": "translated", "value": "ブックファイルの容量を確認できませんでした。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法估算图书文件大小。"}}
-      }
-    },
-    "페이지 넘김 모드에서만 사용할 수 있어요.": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "페이지 넘김 모드에서만 사용할 수 있어요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Available only in paged mode."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ページ送りモードでのみ使用できます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅在翻页模式下可用。"}}
       }
     },
     "한 쪽": {
@@ -15727,6 +15471,246 @@
         "en": {"stringUnit": {"state": "translated", "value": "Always Two Pages"}},
         "ja": {"stringUnit": {"state": "translated", "value": "常に見開き"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "始终双页"}}
+      }
+    },
+    "기본 읽어 주기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "기본 읽어 주기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Standard Read Aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "標準の読み上げ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "标准朗读"}}
+      }
+    },
+    "읽어 주는 방식": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 주는 방식"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read Aloud Playback"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ再生"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读播放"}}
+      }
+    },
+    "읽어 주는 동안 손으로 페이지 넘기기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 주는 동안 손으로 페이지 넘기기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Turn Pages Manually During Read Aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に手動でページをめくる"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时手动翻页"}}
+      }
+    },
+    "읽어 주는 동안 화면 어둡게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 주는 동안 화면 어둡게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Dim Screen During Read Aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に画面を暗くする"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时调暗屏幕"}}
+      }
+    },
+    "읽어 주는 동안 화면 켜 두기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 주는 동안 화면 켜 두기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Keep Screen On During Read Aloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ中に画面をオンに保つ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时保持屏幕常亮"}}
+      }
+    },
+    "읽어 줄 때 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽어 줄 때 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Skips repeated dividers and decorative symbols when reading aloud."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読み上げ時に、繰り返される区切り線や装飾記号を読み飛ばします。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "朗读时跳过重复的分隔线和装饰符号。"}}
+      }
+    },
+    "이어폰을 빼거나 블루투스 연결이 끊기면 읽어 주기를 잠시 멈춰요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이어폰을 빼거나 블루투스 연결이 끊기면 읽어 주기를 잠시 멈춰요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Pauses Read Aloud when you unplug headphones or Bluetooth disconnects."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "イヤホンを抜いたりBluetooth接続が切れたりすると、読み上げを一時停止します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "拔出耳机或蓝牙断开时，会暂停朗读。"}}
+      }
+    },
+    "색감 따뜻하게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "색감 따뜻하게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Warmth"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "色の暖かさ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暖色强度"}}
+      }
+    },
+    "더 어둡게": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "더 어둡게"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Extra Night Dimming"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "夜間の追加減光"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间额外调暗"}}
+      }
+    },
+    "이동 전으로 돌아가기 버튼": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동 전으로 돌아가기 버튼"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Jump-back button"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "元の位置に戻るボタン"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳转返回按钮"}}
+      }
+    },
+    "줄 정리": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "줄 정리"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text Cleanup"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テキストの整形"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本整理"}}
+      }
+    },
+    "읽기 설정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 설정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Display · Reading Defaults"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "表示・読書の初期設定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示 · 默认阅读设置"}}
+      }
+    },
+    "읽기 도구": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 도구"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Controls · Reading Tools"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "操作・読書ツール"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "操作 · 阅读工具"}}
+      }
+    },
+    "읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 읽어 주기로 즐길 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 읽어 주기로 즐길 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Try changing the theme and font in Reading Settings. Read Japanese EPUBs vertically, or listen to text and EPUB books with Read Aloud."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "読書設定でテーマやフォントを変えてみましょう。日本語のEPUBは縦書きにでき、テキストやEPUBは読み上げで楽しめます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在阅读设置中试试更换主题和字体。日语 EPUB 支持竖排阅读，文本文档和 EPUB 支持朗读。"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to every book in this series. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのシリーズのすべての本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此系列的所有书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to the books in this folder that aren't in a series. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのフォルダ内のシリーズに属さない本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此文件夹中不属于任何系列的书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to this book only. Page turning, menu, and read-aloud settings still apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこの本にのみ適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式仅应用于此书。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+      }
+    },
+    "한국어 책을 읽어 주려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "한국어 책을 읽어 주려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "To read Korean books aloud, download Yuna (Premium) or Jian (Premium) in iOS Settings."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "韓国語の本を読み上げるには、iOS設定から韓国語のプレミアム音声をダウンロードしてください。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要朗读韩语书籍，请在 iOS 设置中下载韩语高级语音。"}}
+      }
+    },
+    "화면이 꺼져도 백그라운드에서 읽어 주기가 계속돼요. 읽는 속도, 잠자기 타이머와 목소리는 읽어 주기 막대에서 바꿀 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면이 꺼져도 백그라운드에서 읽어 주기가 계속돼요. 읽는 속도, 잠자기 타이머와 목소리는 읽어 주기 막대에서 바꿀 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read Aloud continues in the background with the screen off. Change speed, the sleep timer, and voice from the Read Aloud bar."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面が消灯してもバックグラウンドで読み上げを続けます。速度、スリープタイマー、音声は読み上げバーで変更できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕熄灭后仍会在后台继续朗读。可在朗读控制栏更改速度、睡眠定时器和语音。"}}
+      }
+    },
+    "화면이 꺼져도 백그라운드에서 읽어 주기가 계속돼요. 읽는 속도와 수면 타이머는 읽어 주기 막대에서 바로 조절할 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면이 꺼져도 백그라운드에서 읽어 주기가 계속돼요. 읽는 속도와 수면 타이머는 읽어 주기 막대에서 바로 조절할 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Read-aloud continues in the background even when the screen turns off. Adjust speed and sleep timer directly from the read-aloud bar."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面が消えてもバックグラウンドで読み上げが続きます。速度やスリープタイマーは読み上げバーから調整できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "即使息屏，后台仍会继续朗读。可在朗读控制栏直接调整语速和睡眠定时。"}}
+      }
+    },
+    "화면": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "화면"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Display"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "画面"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "屏幕"}}
+      }
+    },
+    "넘김과 조작": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "넘김과 조작"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page Turns & Controls"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページめくりと操作"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "翻页与操作"}}
+      }
+    },
+    "이 책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "This Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "本书"}}
+      }
+    },
+    "전자책": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전자책"}},
+        "en": {"stringUnit": {"state": "translated", "value": "E-books"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "電子書籍"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电子书"}}
+      }
+    },
+    "텍스트 (TXT)": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "텍스트 (TXT)"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Text (TXT)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テキスト（TXT）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文本（TXT）"}}
+      }
+    },
+    "색감과 어둡기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "색감과 어둡기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Warmth & Dimming"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "色合いと暗さ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "色温与暗度"}}
+      }
+    },
+    "손동작": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "손동작"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Gestures"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ジェスチャ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "手势"}}
+      }
+    },
+    "줄바꿈 정리: %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "줄바꿈 정리: %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Line breaks: %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "改行の整理: %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "换行整理：%@"}}
+      }
+    },
+    "밝기 조절은 페이지 넘김 방식에서만 쓰여요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "밝기 조절은 페이지 넘김 방식에서만 쓰여요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Brightness swipe works only in paged mode."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "明るさの調整はページ送りモードでのみ使えます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "亮度调节仅在翻页模式下可用。"}}
+      }
+    },
+    "두 번 탭하여 이전 페이지는 TXT에서만 쓰여요. 전자책에서 밝기 조절은 페이지 넘김 방식에서만 쓰여요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "두 번 탭하여 이전 페이지는 TXT에서만 쓰여요. 전자책에서 밝기 조절은 페이지 넘김 방식에서만 쓰여요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Double-tap for previous page works only in TXT files. In e-books, the brightness swipe works only in paged mode."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ダブルタップで前のページに戻る操作はTXTでのみ使えます。電子書籍の明るさ調整はページ送りモードでのみ使えます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "双击返回上一页仅适用于 TXT。电子书中的亮度调节仅在翻页模式下可用。"}}
       }
     }
   },

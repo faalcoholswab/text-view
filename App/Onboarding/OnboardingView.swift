@@ -97,7 +97,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             heading("더 편하게 읽는 방법", icon: "textformat")
             Text("책을 읽다가 화면 가운데를 탭하면 읽기 메뉴를 열 수 있어요.")
-            Text("읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 낭독으로 즐길 수 있어요.")
+            Text("읽기 설정에서 테마와 글꼴을 바꿔 보세요. 일본어 EPUB은 세로쓰기로, 텍스트와 EPUB은 읽어 주기로 즐길 수 있어요.")
             primary("서재로 이동", action: finish)
         }
     }

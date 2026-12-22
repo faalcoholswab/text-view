@@ -41,7 +41,7 @@ public enum EPUBSearchEngine {
     ) throws -> [EPUBSearchResult] {
         try search(
             query, chapterCount: package.chapters.count,
-            chapterTitle: { package.chapters[$0].title ?? "\($0 + 1)장" },
+            chapterTitle: { package.chapters[$0].title ?? "챕터 \($0 + 1)" },
             preparedChapter: { try package.preparedSearchChapter(at: $0) },
             maxResults: maxResults
         )
@@ -53,7 +53,7 @@ public enum EPUBSearchEngine {
     ) async throws -> [EPUBSearchResult] {
         try await search(
             query, chapterCount: package.chapters.count,
-            chapterTitle: { package.chapters[$0].title ?? "\($0 + 1)장" },
+            chapterTitle: { package.chapters[$0].title ?? "챕터 \($0 + 1)" },
             preparedChapter: { index in
                 try drainingAutoreleasePool { try package.preparedSearchChapter(at: index) }
             },

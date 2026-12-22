@@ -325,7 +325,10 @@ extension LibraryView {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(Text(collapsed ? "접힘" : "펼쳐짐"))
+            .accessibilityValue(
+                Text(progress, format: .percent.precision(.fractionLength(0))) + Text(verbatim: ", ")
+                    + Text(collapsed ? "접힘" : "펼쳐짐")
+            )
         }
 
         @ViewBuilder

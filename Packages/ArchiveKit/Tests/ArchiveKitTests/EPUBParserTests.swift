@@ -137,8 +137,8 @@ final class EPUBParserTests: XCTestCase {
         XCTAssertEqual(book.chapters.map(\.path), ["OEBPS/a.xhtml", "OEBPS/b.html"])
         XCTAssertEqual(book.chapters.map(\.mediaType), ["application/xhtml+xml", "text/html"])
         XCTAssertEqual(book.toc, [
-            EPUBTOCEntry(id: 0, title: "1장", depth: 0, chapterIndex: 0, fragment: nil),
-            EPUBTOCEntry(id: 1, title: "2장", depth: 0, chapterIndex: 1, fragment: nil),
+            EPUBTOCEntry(id: 0, title: "챕터 1", depth: 0, chapterIndex: 0, fragment: nil),
+            EPUBTOCEntry(id: 1, title: "챕터 2", depth: 0, chapterIndex: 1, fragment: nil),
         ])
         XCTAssertEqual(book.chapters.map(\.title), [nil, nil])
         XCTAssertNil(book.coverPath)

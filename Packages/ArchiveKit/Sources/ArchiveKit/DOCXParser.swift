@@ -189,7 +189,7 @@ private struct DOCXConverter {
 
         var chapters: [ConvertedBook.Chapter] = []
         for (chapter, range) in ranges.enumerated() {
-            let fallback = chapter == 0 && !metadata.title.isEmpty ? metadata.title : "\(chapter + 1)장"
+            let fallback = chapter == 0 && !metadata.title.isEmpty ? metadata.title : "챕터 \(chapter + 1)"
             chapters.append(try renderChapter(blocks[range], fallback: fallback))
         }
         let firstHeading = toc.first?.title ?? ""
@@ -236,7 +236,7 @@ private struct DOCXConverter {
         let (blocks, _, ranges) = try chapterPlan(body)
         var converter = self
         return ConvertedChapterSource(count: ranges.count) { chapter in
-            try converter.renderChapter(blocks[ranges[chapter]], fallback: "\(chapter + 1)장")
+            try converter.renderChapter(blocks[ranges[chapter]], fallback: "챕터 \(chapter + 1)")
         }
     }
 

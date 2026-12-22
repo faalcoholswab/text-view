@@ -219,10 +219,10 @@ final class EPUBPackageStructureRegressionTests: XCTestCase {
         )
         let package = try openEPUB(files)
         XCTAssertEqual(package.tocSource, .spine)
-        XCTAssertEqual(package.toc.map(\.title), ["1장", "2장"])
+        XCTAssertEqual(package.toc.map(\.title), ["챕터 1", "챕터 2"])
         XCTAssertEqual(package.toc.map(\.chapterIndex), [0, 1])
         XCTAssertEqual(package.chapters.map(\.title), [nil, nil])
-        XCTAssertEqual(try openEPUB(files, limits: EPUBLimits(maxTOCEntries: 1)).toc.map(\.title), ["1장"])
+        XCTAssertEqual(try openEPUB(files, limits: EPUBLimits(maxTOCEntries: 1)).toc.map(\.title), ["챕터 1"])
     }
 
     func testEmptyNavigationFallsBackToNCXAndFirstTitleWins() throws {

@@ -95,7 +95,7 @@ public enum MOBIParser {
     }
 
     private static func palmDOCChapter(_ paragraphs: ArraySlice<String>, index: Int) -> ConvertedBook.Chapter {
-        let title = paragraphs.first.map { XHTMLText.shortTitle($0, limit: 40) } ?? "\(index + 1)장"
+        let title = paragraphs.first.map { XHTMLText.shortTitle($0, limit: 40) } ?? "챕터 \(index + 1)"
         return ConvertedBook.Chapter(title: title, body: paragraphs.map { "<p>" + XHTMLText.escape($0) + "</p>\n" }.joined())
     }
 
@@ -739,7 +739,7 @@ private struct MOBIBook {
                 if case let .text(text) = node { return text }
                 return ""
             }.joined(separator: " "), limit: 40)
-        return ConvertedBook.Chapter(title: title.isEmpty ? "\(index + 1)장" : title, body: serializer.serialize(group))
+        return ConvertedBook.Chapter(title: title.isEmpty ? "챕터 \(index + 1)" : title, body: serializer.serialize(group))
     }
 
     private mutating func collectImages(_ nodes: [MarkupElement.Node], into images: inout [String: String], depth: Int = 0) {

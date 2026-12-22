@@ -3,167 +3,23 @@ import ReaderCore
 import SwiftUI
 import UIKit
 
-extension BookFormat {
-    var usesTextTypography: Bool {
-        switch self {
-        case .plainText, .epub, .html, .markdown, .fb2, .docx, .mobi: return true
-        case .pdf, .comicArchive: return false
-        }
-    }
-}
-
 @MainActor
 struct ViewerSettingsFields<DocumentFields: View>: View {
-    @Bindable var store: ViewerSettingsStore
-    let showsReadingMode: Bool
+    let store: ViewerSettingsStore
     let format: BookFormat
-    private let documentFields: DocumentFields
-    private let hasDocumentFields: Bool
-    @State private var showsReplacementRules = false
-
-    init(
-        store: ViewerSettingsStore, showsReadingMode: Bool = true, format: BookFormat = .plainText,
-        @ViewBuilder documentFields: () -> DocumentFields
-    ) {
-        self.init(
-            store: store, showsReadingMode: showsReadingMode, format: format,
-            documentFields: documentFields(), hasDocumentFields: true
-        )
-    }
-
-    private init(
-        store: ViewerSettingsStore, showsReadingMode: Bool, format: BookFormat,
-        documentFields: DocumentFields, hasDocumentFields: Bool
-    ) {
-        _store = Bindable(store)
-        self.showsReadingMode = showsReadingMode
-        self.format = format
-        self.documentFields = documentFields
-        self.hasDocumentFields = hasDocumentFields
-    }
-
-    private var isTextual: Bool { format.usesTextTypography }
-    private var usesEPUBReader: Bool { isTextual && format != .plainText }
+    @ViewBuilder let documentFields: () -> DocumentFields
 
     var body: some View {
         ReaderSettingsScopeSection(store: store)
-        ReaderThemeSection(store: store, showsSavedPresets: isTextual)
-        if isTextual {
-            ReaderTypographyFields(store: store, part: .quickSize)
-            ReaderTypographyFields(store: store, part: .margins)
-            ReaderSettingsPreviewSection(store: store)
-        }
-        if isTextual && showsReadingMode {
-            ReaderPageTurnSection(store: store)
-        }
-        if isTextual {
-            TextWritingDirectionSection(store: store)
-        }
-        formatLayout
-        ReaderOverlaySettingsSection(store: store)
-        comfort
-        if isTextual || format == .pdf {
-            ReaderAutoScrollAppearanceSection(store: store)
-        }
-        if format == .plainText {
-            textCleanup
-        }
-        if isTextual {
-            ReaderTypographyFields(store: store, part: .advanced, includesTXTChapterRules: format == .plainText)
-        }
-    }
-
-    private var comfort: some View {
-        Section("읽기 편의") {
-            comfortSlider("따뜻한 색감", value: $store.value.comfort.warmthIntensity,
-                          range: ViewerSettings.Comfort.warmthIntensityRange)
-            comfortSlider("야간 어둡게", value: $store.value.comfort.extraDimOpacity,
-                          range: ViewerSettings.Comfort.extraDimOpacityRange)
-            Toggle("왼쪽 가장자리로 밝기 조절", isOn: $store.value.comfort.edgeBrightnessSwipeEnabled)
-                .disabled(usesEPUBReader && store.value.readingMode != .paged)
-            if usesEPUBReader && store.value.readingMode != .paged {
-                Text("페이지 넘김 모드에서만 사용할 수 있어요.")
-                    .font(.caption)
-                    .foregroundStyle(ReadingColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if isTextual {
-                Toggle("두 손가락으로 글자 크기 조절", isOn: $store.value.comfort.pinchFontSizeEnabled)
-            }
-            if format == .plainText {
-                Toggle("두 번 탭하여 이전 페이지", isOn: $store.value.comfort.doubleTapForPrevious)
-            }
-            Toggle("햅틱 피드백", isOn: $store.value.comfort.hapticsEnabled)
-        }
-    }
-
-    private func comfortSlider(_ title: LocalizedStringKey, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-            LabeledContent {
-                Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
-                    .monospacedDigit()
-            } label: {
-                Text(title)
-            }
-            .accessibilityHidden(true)
-            Slider(value: value, in: range) { Text(title) }
-                .labelsHidden()
-                .accessibilityLabel(Text(title))
-                .accessibilityValue(Text(value.wrappedValue, format: .percent.precision(.fractionLength(0))))
-        }
-    }
-
-    private var textCleanup: some View {
-        Section("텍스트 정리") {
-            Picker("빈 줄 정리", selection: $store.value.textCleanup.blankLineMode) {
-                Text("원본").tag(ViewerSettings.BlankLineMode.original)
-                Text("연속 빈 줄 줄이기").tag(ViewerSettings.BlankLineMode.collapseExcess)
-                Text("문단 사이 빈 줄 하나").tag(ViewerSettings.BlankLineMode.singleBetweenParagraphs)
-                Text("빈 줄 모두 제거").tag(ViewerSettings.BlankLineMode.stripAll)
-            }
-            Toggle("줄 끝 공백 제거", isOn: $store.value.textCleanup.trimTrailingWhitespace)
-            Toggle("대화문 앞뒤에 빈 줄", isOn: $store.value.textCleanup.spaceAroundDialogue)
-            Button {
-                showsReplacementRules = true
-            } label: {
-                Label("치환 규칙", systemImage: "text.badge.checkmark")
-            }
-            .badge(store.value.textCleanup.replacementRules.filter(\.isEnabled).count)
-            .sheet(isPresented: $showsReplacementRules) {
-                TextReplacementRulesSheet(rules: $store.value.textCleanup.replacementRules)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var formatLayout: some View {
-        switch format {
-        case .epub, .html, .markdown, .fb2, .docx, .mobi:
-            EPUBRenderModeSection(store: store, showsImageZoom: false)
-        case .plainText:
-            if hasDocumentFields {
-                Section {
-                    documentFields
-                } header: {
-                    Text("이 문서")
-                } footer: {
-                    Text("여기 설정은 지금 연 문서에만 적용돼요.")
-                }
-            }
-        case .comicArchive:
-            ComicLayoutSection(store: store)
-        case .pdf:
-            PDFLayoutSection(store: store)
+        Section {
+            ReaderSettingsGroupLinks(store: store, kind: ReaderBookKind(format), documentFields: documentFields)
         }
     }
 }
 
 extension ViewerSettingsFields where DocumentFields == EmptyView {
-    init(store: ViewerSettingsStore, showsReadingMode: Bool = true, format: BookFormat = .plainText) {
-        self.init(
-            store: store, showsReadingMode: showsReadingMode, format: format,
-            documentFields: EmptyView(), hasDocumentFields: false
-        )
+    init(store: ViewerSettingsStore, format: BookFormat) {
+        self.init(store: store, format: format) { EmptyView() }
     }
 }
 
@@ -474,7 +330,6 @@ private struct CustomThemeContrastBadge: View {
 @MainActor
 struct ReaderTypographyFields: View {
     enum Part {
-        case quickSize
         case font
         case textLines
         case paragraphs
@@ -485,17 +340,11 @@ struct ReaderTypographyFields: View {
 
     @Bindable var store: ViewerSettingsStore
     let part: Part
-    var includesTXTChapterRules = false
     @State private var showsFontPicker = false
     @State private var confirmResetTypography = false
 
     var body: some View {
         switch part {
-        case .quickSize:
-            Section("글자") {
-                fontSizeButtonsRow
-                lineHeightRow
-            }
         case .font:
             fontSection
         case .textLines:
@@ -516,10 +365,6 @@ struct ReaderTypographyFields: View {
             Section {
                 DisclosureGroup("세부 조판(고급)") {
                     advancedRows
-                    if includesTXTChapterRules && store.value.text.autoDetectTextChapters {
-                        TextChapterKeywordsEditor(keywords: $store.value.text.chapterKeywords)
-                            .padding(.vertical, ReadingSpacing.tight)
-                    }
                 }
             }
         }
@@ -583,43 +428,6 @@ struct ReaderTypographyFields: View {
         }
         .accessibilityLabel("글자 크기")
         .accessibilityValue(Text("\(fontSize)포인트"))
-    }
-
-    private var fontSizeButtonsRow: some View {
-        let size = store.value.text.fontSize
-        let fontSize = Self.points(size)
-        return HStack(spacing: ReadingSpacing.compact) {
-            Text("글자 크기")
-            Spacer(minLength: ReadingSpacing.compact)
-            Button { stepFontSize(-1) } label: {
-                Text(verbatim: "A−").font(.footnote.weight(.semibold))
-                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-            }
-            .disabled(size <= 8)
-            Text(verbatim: "\(fontSize)pt")
-                .monospacedDigit()
-                .frame(minWidth: 48)
-            Button { stepFontSize(1) } label: {
-                Text(verbatim: "A+").font(.title3.weight(.semibold))
-                    .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
-            }
-            .disabled(size >= 72)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("글자 크기")
-        .accessibilityValue(Text("\(fontSize)포인트"))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: stepFontSize(1)
-            case .decrement: stepFontSize(-1)
-            @unknown default: break
-            }
-        }
-    }
-
-    private func stepFontSize(_ delta: Double) {
-        store.value.text.fontSize = (store.value.text.fontSize + delta).rounded()
     }
 
     private var lineHeightRow: some View {
@@ -1099,7 +907,6 @@ struct ThemeSwatchPicker<Accessory: View>: View {
 @MainActor
 struct ReaderPageTurnSection: View {
     @Bindable var store: ViewerSettingsStore
-    var showsReadingMode = true
 
     private var turnsPages: Bool {
         store.value.readingMode == .paged || store.value.text.writingDirection == .vertical
@@ -1107,11 +914,9 @@ struct ReaderPageTurnSection: View {
 
     var body: some View {
         Section {
-            if showsReadingMode {
-                Picker("읽기 방식", selection: $store.value.readingMode) {
-                    Text("페이지 넘김").tag(ViewerSettings.ReadingMode.paged)
-                    Text("세로 스크롤").tag(ViewerSettings.ReadingMode.scroll)
-                }
+            Picker("읽기 방식", selection: $store.value.readingMode) {
+                Text("페이지 넘김").tag(ViewerSettings.ReadingMode.paged)
+                Text("세로 스크롤").tag(ViewerSettings.ReadingMode.scroll)
             }
             Picker("페이지 전환", selection: $store.value.reader.pageTransition) {
                 ForEach(ViewerSettings.ReaderBehavior.PageTransition.allCases, id: \.self) { transition in
@@ -1185,7 +990,7 @@ private struct ReaderOverlaySettingsSection: View {
     var body: some View {
         Section("화면 표시 요소") {
             Toggle("모서리 책갈피 버튼", isOn: $store.value.comfort.showsCornerBookmark)
-            Toggle("점프 복귀 버튼", isOn: $store.value.comfort.showsJumpReturn)
+            Toggle("이동 전으로 돌아가기 버튼", isOn: $store.value.comfort.showsJumpReturn)
         }
     }
 }
@@ -1265,14 +1070,14 @@ struct ReaderSpeechSection: View {
 
     var body: some View {
         Section {
-            Toggle("낭독 중 화면 켜짐 유지", isOn: $store.value.reader.speechKeepsScreenAwake)
+            Toggle("읽어 주는 동안 화면 켜 두기", isOn: $store.value.reader.speechKeepsScreenAwake)
                 .accessibilityHint("10분 동안 조작하지 않으면 화면이 자동으로 꺼질 수 있어요.")
-            Toggle("낭독 중 화면 어둡게", isOn: $store.value.reader.speechDimScreen)
+            Toggle("읽어 주는 동안 화면 어둡게", isOn: $store.value.reader.speechDimScreen)
                 .accessibilityHint("읽어 주는 동안 읽기 화면을 어둡게 해서 눈부심과 배터리 사용을 줄여요.")
             Toggle("이어폰 연결이 끊기면 멈춤", isOn: $store.value.reader.speechPauseOnHeadphoneDisconnect)
-                .accessibilityHint("이어폰을 빼거나 블루투스 연결이 끊기면 낭독을 잠시 멈춰요.")
+                .accessibilityHint("이어폰을 빼거나 블루투스 연결이 끊기면 읽어 주기를 잠시 멈춰요.")
             Toggle("특수기호·구분선 건너뛰기", isOn: $store.value.reader.speechSkipSymbols)
-                .accessibilityHint("음성 낭독 시 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요.")
+                .accessibilityHint("읽어 줄 때 반복되는 구분선이나 장식 기호를 읽지 않고 넘어가요.")
             if store.value.reader.speechSkipSymbols {
                 DisclosureGroup("기호 목록 편집") {
                     TextField("건너뛸 기호", text: $store.value.reader.speechSkippedCharacters)
@@ -1289,9 +1094,9 @@ struct ReaderSpeechSection: View {
                 }
             }
         } header: {
-            Text("낭독 (TTS)")
+            Text("읽어 주기")
         } footer: {
-            Text("화면이 꺼져도 백그라운드에서 낭독이 계속돼요. 읽는 속도와 수면 타이머는 낭독 막대에서 바로 조절할 수 있어요.")
+            Text("화면이 꺼져도 백그라운드에서 읽어 주기가 계속돼요. 읽는 속도와 수면 타이머는 읽어 주기 막대에서 바로 조절할 수 있어요.")
         }
     }
 }
@@ -1299,15 +1104,35 @@ struct ReaderSpeechSection: View {
 @MainActor
 struct ReaderTextCleanupSection: View {
     @Bindable var store: ViewerSettingsStore
+    @State private var showsReplacementRules = false
 
     var body: some View {
-        Section {
+        Section("줄 정리") {
             Picker("줄바꿈 정리", selection: $store.value.text.lineBreakMode) {
                 ForEach(ViewerSettings.Text.LineBreakMode.allCases, id: \.self) { mode in
                     Text(mode.localizedName).tag(mode)
                 }
             }
             .accessibilityHint("자동은 파일을 살펴 화면 폭에 맞춰 끊긴 줄만 이어 붙이고, 줄넘김 제거는 문단 안의 줄바꿈을 모두 이어요.")
+            Picker("빈 줄 정리", selection: $store.value.textCleanup.blankLineMode) {
+                Text("원본").tag(ViewerSettings.BlankLineMode.original)
+                Text("연속 빈 줄 줄이기").tag(ViewerSettings.BlankLineMode.collapseExcess)
+                Text("문단 사이 빈 줄 하나").tag(ViewerSettings.BlankLineMode.singleBetweenParagraphs)
+                Text("빈 줄 모두 제거").tag(ViewerSettings.BlankLineMode.stripAll)
+            }
+            Toggle("줄 끝 공백 제거", isOn: $store.value.textCleanup.trimTrailingWhitespace)
+            Toggle("대화문 앞뒤에 빈 줄", isOn: $store.value.textCleanup.spaceAroundDialogue)
+            Button {
+                showsReplacementRules = true
+            } label: {
+                Label("치환 규칙", systemImage: "text.badge.checkmark")
+            }
+            .badge(store.value.textCleanup.replacementRules.filter(\.isEnabled).count)
+            .sheet(isPresented: $showsReplacementRules) {
+                TextReplacementRulesSheet(rules: $store.value.textCleanup.replacementRules)
+            }
+        }
+        Section("목차") {
             Toggle(isOn: $store.value.text.autoDetectTextChapters) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("텍스트 목차 자동 감지")
@@ -1322,10 +1147,6 @@ struct ReaderTextCleanupSection: View {
                         .padding(.vertical, ReadingSpacing.tight)
                 }
             }
-        } header: {
-            Text("TXT 줄바꿈과 목차")
-        } footer: {
-            Text("모든 TXT 문서에 적용돼요.")
         }
     }
 }
@@ -1485,7 +1306,6 @@ struct PDFLayoutSection: View {
 @MainActor
 struct EPUBRenderModeSection: View {
     @Bindable var store: ViewerSettingsStore
-    var showsImageZoom = true
 
     var body: some View {
         Section {
@@ -1495,7 +1315,7 @@ struct EPUBRenderModeSection: View {
                 }
             }
             Toggle("원본 서식 유지", isOn: $store.value.epubPreferences.respectPublisherStyle)
-            Toggle("각주 팝업으로 보기", isOn: $store.value.epubPreferences.footnotePopupEnabled)
+            Toggle("각주 팝업", isOn: $store.value.epubPreferences.footnotePopupEnabled)
             Picker("다크 모드 이미지", selection: $store.value.epubPreferences.darkModeImageMode) {
                 ForEach(ViewerSettings.EPUBDarkImageMode.allCases, id: \.self) { mode in
                     Text(mode.localizedName).tag(mode)
@@ -1506,9 +1326,7 @@ struct EPUBRenderModeSection: View {
         } footer: {
             Text("글자만 보기는 그림과 책 고유의 서식을 빼고 본문 글자만 보여 줘요. 글자 크기와 테마는 두 방식에 모두 적용돼요.")
         }
-        if showsImageZoom {
-            EPUBImageZoomSection(store: store)
-        }
+        EPUBImageZoomSection(store: store)
     }
 }
 

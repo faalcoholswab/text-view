@@ -125,7 +125,7 @@ public enum MarkdownRenderer {
                 guard !output.exceeded else { throw MarkdownError.tooLarge }
             }
             remaining -= capacity - output.remaining
-            let title = chapterTitles[chapter].map { String($0.prefix(256)) } ?? "\(chapter + 1)장"
+            let title = chapterTitles[chapter].map { String($0.prefix(256)) } ?? "챕터 \(chapter + 1)"
             return MarkdownDocument.Chapter(title: title, body: output.html)
         })
     }

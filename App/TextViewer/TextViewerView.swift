@@ -30,7 +30,6 @@ struct TextViewerView: View {
     @State private var keyboardShown = false
     @State private var goToPages: (total: Int, isExact: Bool)?
     @State private var opensFullSettings = false
-    @State private var showsReplacementRules = false
     @State private var bookmarks: [Bookmark] = []
     @State private var pendingBookmark: ReaderBookmarkIntent?
     @StateObject private var toast = ReaderToastController()
@@ -263,15 +262,8 @@ struct TextViewerView: View {
                 opensFullSettings = true
                 sheet = nil
             },
-            onOpenReplacementRules: { showsReplacementRules = true },
             onInteraction: { playHaptic(.quickAction) }
         )
-        .sheet(isPresented: $showsReplacementRules) {
-            TextReplacementRulesSheet(rules: Binding(
-                get: { settings.value.textCleanup.replacementRules },
-                set: { settings.value.textCleanup.replacementRules = $0 }
-            ))
-        }
     }
 
     private func activateInlineSearch(at index: Int) {
@@ -767,7 +759,7 @@ struct TextViewerView: View {
                     bookmarks: bookmarks, palette: palette, chapters: chapters,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() },
-                    onTapPosition: canGoToPage ? openGoTo : nil
+                    onTapPosition: canGoToPage ? { openGoTo() } : nil
                 )
                     .background { hudHeight(for: \.progress) }
                     .transition(.identity)

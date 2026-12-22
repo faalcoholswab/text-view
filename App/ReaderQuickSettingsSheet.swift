@@ -16,7 +16,6 @@ struct ReaderQuickSettingsSheet: View {
     @Binding var settings: ViewerSettings
     let mode: Mode
     let onOpenAllSettings: () -> Void
-    let onOpenReplacementRules: (() -> Void)?
     let onInteraction: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -26,12 +25,11 @@ struct ReaderQuickSettingsSheet: View {
 
     init(
         settings: Binding<ViewerSettings>, mode: Mode, onOpenAllSettings: @escaping () -> Void,
-        onOpenReplacementRules: (() -> Void)? = nil, onInteraction: (() -> Void)? = nil
+        onInteraction: (() -> Void)? = nil
     ) {
         _settings = settings
         self.mode = mode
         self.onOpenAllSettings = onOpenAllSettings
-        self.onOpenReplacementRules = onOpenReplacementRules
         self.onInteraction = onInteraction
     }
 
@@ -64,8 +62,6 @@ struct ReaderQuickSettingsSheet: View {
                 if mode.showsTypography {
                     Divider()
                     typographyControls
-                    Divider()
-                    formatControls
                 }
             }
             .frame(maxWidth: 560)
@@ -77,7 +73,7 @@ struct ReaderQuickSettingsSheet: View {
                 onInteraction?()
                 onOpenAllSettings()
             } label: {
-                Text(mode.showsTypography ? LocalizedStringKey("모든 설정 보기") : "전체 설정")
+                Text("모든 설정 보기")
                     .frame(maxWidth: 560, minHeight: ReadingSpacing.minTouchTarget)
             }
             .buttonStyle(.borderedProminent)
@@ -119,9 +115,9 @@ struct ReaderQuickSettingsSheet: View {
                 }
             ), range: 0...1)
             .disabled(screen == nil)
-            metricSlider("화면 온기", value: tracking($settings.comfort.warmthIntensity),
+            metricSlider("색감 따뜻하게", value: tracking($settings.comfort.warmthIntensity),
                          range: ViewerSettings.Comfort.warmthIntensityRange)
-            metricSlider("추가 어둡게", value: tracking($settings.comfort.extraDimOpacity),
+            metricSlider("더 어둡게", value: tracking($settings.comfort.extraDimOpacity),
                          range: ViewerSettings.Comfort.extraDimOpacityRange)
             if mode.showsTypography {
                 Toggle("읽기 가이드", isOn: tracking($settings.reader.readingGuideEnabled))
@@ -270,46 +266,8 @@ struct ReaderQuickSettingsSheet: View {
                 .pickerStyle(.menu)
                 .frame(minHeight: ReadingSpacing.minTouchTarget)
                 .disabled(settings.comic.readingDirection == .vertical)
-            case .epub:
-                Toggle("원본 서식 유지", isOn: tracking($settings.epubPreferences.respectPublisherStyle))
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
-                Toggle("각주 팝업", isOn: tracking($settings.epubPreferences.footnotePopupEnabled))
-                    .frame(minHeight: ReadingSpacing.minTouchTarget)
-                VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                    if !dynamicTypeSize.isAccessibilitySize { Text("다크 이미지").font(ReadingTypography.label) }
-                    if dynamicTypeSize.isAccessibilitySize {
-                        darkImagePicker.pickerStyle(.menu)
-                    } else {
-                        darkImagePicker.pickerStyle(.segmented)
-                    }
-                }
-            case .text:
-                Picker("빈 줄 정리", selection: tracking($settings.textCleanup.blankLineMode)) {
-                    Text("원본").tag(ViewerSettings.BlankLineMode.original)
-                    Text("연속 빈 줄 줄이기").tag(ViewerSettings.BlankLineMode.collapseExcess)
-                    Text("문단 사이 빈 줄 하나").tag(ViewerSettings.BlankLineMode.singleBetweenParagraphs)
-                    Text("빈 줄 모두 제거").tag(ViewerSettings.BlankLineMode.stripAll)
-                }
-                .pickerStyle(.menu)
-                .frame(minHeight: ReadingSpacing.minTouchTarget)
-                if let onOpenReplacementRules {
-                    Button {
-                        onInteraction?()
-                        onOpenReplacementRules()
-                    } label: {
-                        HStack {
-                            Text("치환 규칙")
-                            Spacer()
-                            Image(systemName: "chevron.forward")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: ReadingSpacing.minTouchTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+            case .text, .epub:
+                EmptyView()
             }
         }
     }
@@ -323,15 +281,6 @@ struct ReaderQuickSettingsSheet: View {
             }
         }
         .pickerStyle(.menu)
-        .frame(minHeight: ReadingSpacing.minTouchTarget)
-    }
-
-    private var darkImagePicker: some View {
-        Picker("다크 이미지", selection: tracking($settings.epubPreferences.darkModeImageMode)) {
-            ForEach(ViewerSettings.EPUBDarkImageMode.allCases, id: \.self) { imageMode in
-                Text(imageMode.localizedName).tag(imageMode)
-            }
-        }
         .frame(minHeight: ReadingSpacing.minTouchTarget)
     }
 

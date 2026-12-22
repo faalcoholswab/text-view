@@ -74,7 +74,7 @@ struct ReaderSpeechVoiceSection: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("한국어 프리미엄 음성이 설치되어 있지 않아요", systemImage: "info.circle")
                             .font(.subheadline.weight(.medium))
-                        Text("한국어 책을 낭독하려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요.")
+                        Text("한국어 책을 읽어 주려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -150,9 +150,9 @@ struct ReaderSpeechPlaybackSection: View {
             if store.value.speech.pitchMultiplier != 1 {
                 Button("기본 높이로 되돌리기") { store.value.speech.pitchMultiplier = 1 }
             }
-            Toggle("낭독 중 손으로 페이지 넘기기", isOn: $store.value.speech.allowManualPageTurn)
+            Toggle("읽어 주는 동안 손으로 페이지 넘기기", isOn: $store.value.speech.allowManualPageTurn)
         } header: {
-            Text("낭독 재생")
+            Text("읽어 주는 방식")
         } footer: {
             Text("손으로 페이지를 넘기면 새 페이지의 첫 문장부터 이어 읽어요.")
         }

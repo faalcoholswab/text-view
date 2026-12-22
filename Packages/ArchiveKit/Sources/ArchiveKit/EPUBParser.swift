@@ -192,7 +192,7 @@ public enum EPUBParser {
 
     private static func spineTOC(chapterCount: Int, limits: EPUBLimits) -> [EPUBTOCEntry] {
         (0..<min(chapterCount, max(0, limits.maxTOCEntries))).map {
-            EPUBTOCEntry(id: $0, title: "\($0 + 1)장", depth: 0, chapterIndex: $0, fragment: nil)
+            EPUBTOCEntry(id: $0, title: "챕터 \($0 + 1)", depth: 0, chapterIndex: $0, fragment: nil)
         }
     }
 

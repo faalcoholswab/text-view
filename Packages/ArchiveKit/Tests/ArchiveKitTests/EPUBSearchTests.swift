@@ -103,7 +103,7 @@ final class EPUBSearchTests: XCTestCase {
         let results = try EPUBSearchEngine.search("장", in: book)
         XCTAssertEqual(results.map(\.chapterIndex), [0, 1])
         XCTAssertEqual(results.map(\.chapterTitle), ["1장 시작", "깊은 절"])
-        XCTAssertEqual(try EPUBSearchEngine.search("주석", in: book).first?.chapterTitle, "3장")
+        XCTAssertEqual(try EPUBSearchEngine.search("주석", in: book).first?.chapterTitle, "챕터 3")
         XCTAssertEqual(try EPUBSearchEngine.search("왕자", in: book).first?.snippet,
                        "첫 번째 장 옛날 옛적에 어린 왕자가 살았습니다. 그는 작은 별에서 왔습니다.")
     }
@@ -132,7 +132,7 @@ final class EPUBSearchTests: XCTestCase {
         for query in ["한글", "absent", "e\u{0301}cole", "ÉCOLE"] {
             let expected = try EPUBSearchEngine.search(
                 query, chapterCount: book.chapters.count,
-                chapterTitle: { book.chapters[$0].title ?? "\($0 + 1)장" },
+                chapterTitle: { book.chapters[$0].title ?? "챕터 \($0 + 1)" },
                 chapterText: { try book.chapterText(at: $0) }
             )
             XCTAssertEqual(try EPUBSearchEngine.search(query, in: book), expected)

@@ -31,89 +31,14 @@ struct SettingsView: View {
     }
 
     private var readingDefaults: some View {
-        let value = settings.value
-        return Section("화면 · 읽기 기본값") {
+        Section("읽기 설정") {
             AppAppearancePicker()
-            NavigationLink {
-                SettingsFormPage(title: "테마") {
-                    ReaderSettingsPreviewSection(store: settings)
-                    ReaderThemeSection(store: settings, showsSavedPresets: true, showsPresetManagement: true)
-                }
-            } label: {
-                SettingsRowLabel("테마", systemImage: "paintpalette", value: themeSummary(value))
-            }
-            NavigationLink {
-                SettingsFormPage(title: "텍스트 · 전자책") {
-                    ReaderSettingsPreviewSection(store: settings)
-                    ReaderTypographyFields(store: settings, part: .font)
-                    ReaderTypographyFields(store: settings, part: .textLines)
-                    ReaderTypographyFields(store: settings, part: .paragraphs)
-                    ReaderTypographyFields(store: settings, part: .margins)
-                    TextWritingDirectionSection(store: settings)
-                    EPUBRenderModeSection(store: settings)
-                    ReaderTextCleanupSection(store: settings)
-                    ReaderTypographyFields(store: settings, part: .advanced)
-                    ReaderTypographyFields(store: settings, part: .reset)
-                }
-            } label: {
-                SettingsRowLabel("텍스트 · 전자책", systemImage: "textformat.size", value: typographySummary(value.text))
-            }
-            NavigationLink {
-                SettingsFormPage(title: "만화") {
-                    ComicLayoutSection(store: settings)
-                    AIComicSettingsSection()
-                }
-            } label: {
-                SettingsRowLabel(
-                    "만화", systemImage: "book.pages",
-                    value: "\(value.comic.readingDirection.localizedName) · \(value.comic.fitMode.localizedName)"
-                )
-            }
-            NavigationLink {
-                SettingsFormPage(title: "PDF") {
-                    PDFLayoutSection(store: settings)
-                }
-            } label: {
-                SettingsRowLabel(
-                    "PDF", systemImage: "doc.richtext",
-                    value: "\(value.pdf.displayMode.localizedName) · \(value.pdf.fitMode.localizedName)"
-                )
-            }
+            ReaderSettingsGroupLinks(store: settings, kind: nil) { EmptyView() }
         }
     }
 
     private var controls: some View {
-        let reader = settings.value.reader
-        let mode = settings.value.readingMode == .paged ? String(localized: "페이지 넘김") : String(localized: "세로 스크롤")
-        let aids = [
-            reader.keepScreenAwake ? String(localized: "화면 꺼짐 방지") : nil,
-            reader.readingGuideEnabled ? String(localized: "읽기 가이드") : nil,
-            reader.showStatusFooter && reader.hasStatusContent ? String(localized: "상태 표시") : nil,
-        ].compactMap { $0 }
-        return Section("조작 · 읽기 도구") {
-            NavigationLink {
-                SettingsFormPage(title: "넘김과 탭 영역") {
-                    ReaderPageTurnSection(store: settings)
-                    ReaderTapZoneSection(store: settings)
-                }
-            } label: {
-                SettingsRowLabel(
-                    "넘김과 탭 영역", systemImage: "hand.tap",
-                    value: "\(mode) · \(reader.pageTransition.localizedName) · \(reader.tapZoneLayout.localizedName)"
-                )
-            }
-            NavigationLink {
-                SettingsFormPage(title: "읽기 보조와 표시") {
-                    ReaderReadingAidSection(store: settings)
-                    ReaderStatusFooterSection(store: settings)
-                    ReaderMenuSection(store: settings)
-                }
-            } label: {
-                SettingsRowLabel(
-                    "읽기 보조와 표시", systemImage: "eye",
-                    value: aids.isEmpty ? String(localized: "모두 꺼짐") : aids.joined(separator: " · ")
-                )
-            }
+        Section("읽기 도구") {
             Toggle(isOn: $restoresLastBook) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
@@ -153,15 +78,15 @@ struct SettingsView: View {
             reader.speechSkipSymbols ? String(localized: "기호 건너뛰기") : nil,
         ].compactMap { $0 }
         return NavigationLink {
-            SettingsFormPage(title: "낭독 (TTS)") {
+            SettingsFormPage(title: "읽어 주기") {
                 ReaderSpeechVoiceSection()
                 ReaderSpeechSection(store: settings)
                 ReaderSpeechPlaybackSection(store: settings)
             }
         } label: {
             SettingsRowLabel(
-                "낭독 (TTS)", systemImage: "speaker.wave.2",
-                value: parts.isEmpty ? String(localized: "기본 낭독") : parts.joined(separator: " · ")
+                "읽어 주기", systemImage: "speaker.wave.2",
+                value: parts.isEmpty ? String(localized: "기본 읽어 주기") : parts.joined(separator: " · ")
             )
         }
     }
@@ -276,59 +201,6 @@ struct SettingsView: View {
                     .frame(minHeight: ReadingSpacing.minTouchTarget)
             }
         }
-    }
-
-    private func themeSummary(_ value: ViewerSettings) -> String {
-        let slot: ReaderThemeSlot = value.showsDarkChoice(systemIsDark: SystemAppearance.shared.isDark) ? .dark : .light
-        return value.userPresets.first { $0.applies(to: slot, in: value) && $0.matches(value) }?.name
-            ?? value[keyPath: slot.theme].localizedName
-    }
-
-    private func typographySummary(_ text: ViewerSettings.Text) -> String {
-        let size = text.fontSize.formatted(.number.precision(.fractionLength(0...1)))
-        let lineHeight = text.lineHeightMultiple.formatted(.number.precision(.fractionLength(1)))
-        let margin = text.horizontalMargin.formatted(.number.precision(.fractionLength(0...1)))
-        return String(localized: "\(size)pt · 줄 \(lineHeight)배 · 여백 \(margin)pt · \(text.alignment.localizedName)")
-    }
-}
-
-@MainActor
-private struct SettingsFormPage<Content: View>: View {
-    let title: LocalizedStringKey
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Form { content() }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-@MainActor
-private struct SettingsRowLabel: View {
-    let title: LocalizedStringKey
-    let systemImage: String
-    let value: String
-
-    init(_ title: LocalizedStringKey, systemImage: String, value: String) {
-        self.title = title
-        self.systemImage = systemImage
-        self.value = value
-    }
-
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(verbatim: value)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        } icon: {
-            Image(systemName: systemImage)
-        }
-        .frame(minHeight: ReadingSpacing.minTouchTarget)
     }
 }
 

@@ -1239,11 +1239,6 @@ private struct ComicSettingsForm: View {
     var body: some View {
         Form {
             ViewerSettingsFields(store: store, format: .comicArchive)
-            Section {
-                EmptyView()
-            } footer: {
-                Text("두 손가락으로 벌려 확대하고, 두 번 탭하면 확대·원래 크기를 바꿀 수 있어요. 확대한 쪽은 끌어서 움직이고, 가장자리에서 더 끌면 다음 쪽으로 넘어가요.")
-            }
         }
     }
 }

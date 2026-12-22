@@ -76,7 +76,7 @@ private struct FB2Converter {
         var sectionIDs: [ObjectKey: String] = [:]
         for (index, plan) in plans.enumerated() {
             if !plan.isSection {
-                toc.append(ConvertedBook.TOCEntry(title: plan.title.isEmpty ? "\(index + 1)장" : plan.title, depth: 0, chapterIndex: index))
+                toc.append(ConvertedBook.TOCEntry(title: plan.title.isEmpty ? "챕터 \(index + 1)" : plan.title, depth: 0, chapterIndex: index))
             }
             for (offset, node) in plan.nodes.enumerated() {
                 self.index(node, chapter: index, depth: 0, path: [offset], addsTOC: plan.isSection, sectionIDs: &sectionIDs)
@@ -128,7 +128,7 @@ private struct FB2Converter {
             try Task.checkCancellation()
             render(node, depth: 0, headingLevel: plan.isSection ? 1 : 2, path: [offset], sectionIDs: sectionIDs, into: &body)
         }
-        let title = plan.title.isEmpty ? "\(index + 1)장" : plan.title
+        let title = plan.title.isEmpty ? "챕터 \(index + 1)" : plan.title
         return ConvertedBook.Chapter(title: title, body: body)
     }
 

@@ -304,7 +304,7 @@ struct EPUBViewerView: View {
 
     private var settingsSheet: some View {
         Form {
-            ViewerSettingsFields(store: settings, showsReadingMode: true, format: model.selection.book.format)
+            ViewerSettingsFields(store: settings, format: model.selection.book.format)
         }
         .navigationTitle("보기 설정")
     }
