@@ -125,7 +125,7 @@ struct ReaderEdgeBrightnessGestureModifier: ViewModifier {
                 if extraDimOpacity != result.extraDim { extraDimOpacity = result.extraDim }
                 let percent = (Double(abs(result.displayPercent)) / 100).formatted(.percent)
                 let newMetric = result.extraDim > 0
-                    ? Metric(image: "moon", label: String(localized: "야간 어둡게 \(percent)"))
+                    ? Metric(image: "moon", label: String(localized: "더 어둡게 \(percent)"))
                     : Metric(image: "sun.max", label: percent)
                 if metric == nil {
                     withAnimation(FluidMotion.motion(FluidMotion.snappy, reduceMotion: reduceMotion)) { metric = newMetric }

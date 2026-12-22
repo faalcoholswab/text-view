@@ -286,7 +286,7 @@ struct ComicViewerView: View {
                 let isExtraDim = settings.value.comfort.extraDimOpacity > 0
                 ReaderFloatingMetricHUD(
                     systemImage: isExtraDim ? "moon" : "sun.max",
-                    label: isExtraDim ? String(localized: "야간 어둡게 \(percent)") : percent
+                    label: isExtraDim ? String(localized: "더 어둡게 \(percent)") : percent
                 )
                 .padding(ReadingSpacing.gutter)
                 .transition(FluidMotion.materialize(anchor: .top, reduceMotion: reduceMotion))

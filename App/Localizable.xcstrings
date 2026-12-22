@@ -14737,9 +14737,9 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "实际朗读的文本"}}
       }
     },
-    "야간 어둡게 %@": {
+    "더 어둡게 %@": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "야간 어둡게 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "더 어둡게 %@"}},
         "en": {"stringUnit": {"state": "translated", "value": "Night dimming %@"}},
         "ja": {"stringUnit": {"state": "translated", "value": "夜間減光 %@"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "夜间调暗 %@"}}
@@ -15585,28 +15585,28 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "在阅读设置中试试更换主题和字体。日语 EPUB 支持竖排阅读，文本文档和 EPUB 支持朗读。"}}
       }
     },
-    "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+    "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 시리즈의 모든 책에 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 시리즈의 모든 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to every book in this series. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのシリーズのすべての本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此系列的所有书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 시리즈의 모든 책에 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, layout, reading mode, and two-page spread apply to every book in this series. Other page-turning, menu, and read-aloud settings apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウト、読み方、見開き表示はこのシリーズのすべての本に適用されます。その他のページめくり、メニュー、読み上げの設定はすべての本に適用されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字、布局、阅读方式和双页显示应用于此系列的所有书籍。其他翻页、菜单和朗读设置应用于所有书籍。"}}
       }
     },
-    "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+    "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 폴더에서 시리즈가 없는 책에 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 폴더에서 시리즈가 없는 책에 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to the books in this folder that aren't in a series. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこのフォルダ内のシリーズに属さない本に適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式应用于此文件夹中不属于任何系列的书籍。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 폴더에서 시리즈가 없는 책에 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, layout, reading mode, and two-page spread apply to the books in this folder that aren't in a series. Other page-turning, menu, and read-aloud settings apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウト、読み方、見開き表示はこのフォルダ内のシリーズに属さない本に適用されます。その他のページめくり、メニュー、読み上げの設定はすべての本に適用されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字、布局、阅读方式和双页显示应用于此文件夹中不属于任何系列的书籍。其他翻页、菜单和朗读设置应用于所有书籍。"}}
       }
     },
-    "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
+    "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 책에만 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃은 이 책에만 적용돼요. 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, and layout apply to this book only. Page turning, menu, and read-aloud settings still apply to all books."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウトはこの本にのみ適用されます。ページめくり、メニュー、読み上げの設定はすべての本に共通です。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字和版式仅应用于此书。翻页、菜单和朗读设置仍应用于所有书籍。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "테마, 글자, 레이아웃, 읽기 방식, 두 쪽 펼침은 이 책에만 적용돼요. 그 밖의 넘김, 메뉴, 읽어 주기 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Theme, text, layout, reading mode, and two-page spread apply to this book only. Other page-turning, menu, and read-aloud settings apply to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "テーマ、文字、レイアウト、読み方、見開き表示はこの本にのみ適用されます。その他のページめくり、メニュー、読み上げの設定はすべての本に適用されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题、文字、布局、阅读方式和双页显示仅应用于此书。其他翻页、菜单和朗读设置应用于所有书籍。"}}
       }
     },
     "한국어 책을 읽어 주려면 iOS 설정에서 ‘유나(프리미엄)’ 또는 ‘지안(프리미엄)’을 다운로드해 주세요.": {
@@ -15647,6 +15647,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Page Turns & Controls"}},
         "ja": {"stringUnit": {"state": "translated", "value": "ページめくりと操作"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "翻页与操作"}}
+      }
+    },
+    "이 설정은 모든 책에 함께 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 설정은 모든 책에 함께 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This setting applies to all books."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この設定はすべての本に適用されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此设置应用于所有书籍。"}}
       }
     },
     "이 책": {
