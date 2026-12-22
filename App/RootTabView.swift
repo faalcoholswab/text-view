@@ -953,10 +953,8 @@ struct RootTabView: View {
     private func openReaderNeighbor(_ book: Book, from presentation: ReaderPresentation, bookID: UUID) {
         guard reading?.id == presentation.id, scenePhase == .active, !privacyLock.isLocked else { return }
         let neighbors = library.readerBookNeighbors(for: bookID, isSecretVault: presentation.isSecretVault)
-        guard let destination = [neighbors.previous, neighbors.next].compactMap({ $0 }).first(where: { $0.id == book.id }) else {
-            return
-        }
-        openBook(destination)
+        guard let next = neighbors.next, next.id == book.id else { return }
+        openBook(next)
     }
 
     private func relockVault() {

@@ -996,28 +996,26 @@ private struct ReaderOverlaySettingsSection: View {
 }
 
 extension ViewerSettings.ReaderBehavior {
-    var hasStatusContent: Bool { showFooterProgress || showClock || showBattery }
-    var showsPageFooter: Bool { showStatusFooter && showFooterProgress }
+    var hasStatusContent: Bool { showClock || showBattery }
     var showsStatusClock: Bool { showStatusFooter && showClock }
     var showsStatusBattery: Bool { showStatusFooter && showBattery }
 }
 
 @MainActor
-struct ReaderStatusFooterSection: View {
+struct ReaderStatusSection: View {
     @Bindable var store: ViewerSettingsStore
 
     var body: some View {
         Section {
             Toggle("상태 표시", isOn: masterBinding)
             if masterBinding.wrappedValue {
-                Toggle("쪽 번호", isOn: itemBinding(\.showFooterProgress))
                 Toggle("현재 시각", isOn: itemBinding(\.showClock))
                 Toggle("배터리", isOn: itemBinding(\.showBattery))
             }
         } header: {
             Text("상태 표시")
         } footer: {
-            Text("메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요.")
+            Text("메뉴가 숨어 있을 때 시각과 배터리를 위쪽 가운데에 보여 줘요. 쪽 번호는 메뉴를 열면 아래쪽에 나와요.")
         }
         .onChange(of: store.value.reader.showStatusFooter && !store.value.reader.hasStatusContent, initial: true) { _, invalid in
             if invalid { store.value.reader.showStatusFooter = false }
@@ -1029,7 +1027,10 @@ struct ReaderStatusFooterSection: View {
             get: { store.value.reader.showStatusFooter && store.value.reader.hasStatusContent },
             set: { enabled in
                 var reader = store.value.reader
-                if enabled && !reader.hasStatusContent { reader.showFooterProgress = true }
+                if enabled && !reader.hasStatusContent {
+                    reader.showClock = true
+                    reader.showBattery = true
+                }
                 reader.showStatusFooter = enabled
                 store.value.reader = reader
             }

@@ -128,20 +128,3 @@ struct TextReaderProgressControls: View {
             : bookmarks.filter { $0.byteOffset > current }.min { $0.byteOffset < $1.byteOffset }
     }
 }
-
-@MainActor
-struct TextReaderStatusFooter: View {
-    let model: TextViewerViewModel
-    let palette: ReaderPalette
-
-    var body: some View {
-        ReaderStatusFooter(text: text, palette: palette)
-    }
-
-    private var text: String {
-        guard let page = model.pagePosition, page.count > 0 else { return "" }
-        return ReaderScrubberLabel.pages(
-            min(max(page.index, 0), page.count - 1) + 1, total: page.count, estimated: !page.isExact
-        )
-    }
-}

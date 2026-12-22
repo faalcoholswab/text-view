@@ -186,6 +186,7 @@ final class EPUBViewerViewModel {
     private(set) var loadError: String?
     private(set) var display: EPUBDisplayRequest?
     private(set) var chapterStatus: EPUBChapterStatus = .loading
+    private(set) var pageTurnRevision = 0
     private(set) var location = EPUBLocation(chapterIndex: 0, chapterProgress: 0)
     private(set) var renderMode: EPUBRenderMode = .richWithImages
     private(set) var cacheGeneration = 0
@@ -372,6 +373,7 @@ final class EPUBViewerViewModel {
 
     func didTurnPage(step: Int) {
         guard canNavigate else { return }
+        pageTurnRevision &+= 1
         cancelFootnoteLookup()
         jumpReturn.didTurnPage()
     }

@@ -14,7 +14,6 @@ struct PDFViewerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var sheet: Sheet?
     @State private var sheetVisible = false
@@ -61,6 +60,9 @@ struct PDFViewerView: View {
             blocked: readingObstructed || isScrubbing || model.document == nil
                 || scenePhase != .active || voiceOverEnabled
         )
+        .onChange(of: model.pageSwipeRevision) { _, _ in
+            if !readingObstructed && !isScrubbing && !model.autoScroll.isActive { chrome.hide() }
+        }
         .readerKeepsScreenAwake(behavior.keepScreenAwake)
         .readerBookmarks(library: library, bookID: model.selection.id, publish: bookmarksDidChange)
         .readerEndOfBookDetails(model.selection.book) { model.go(to: 0) }
@@ -176,7 +178,6 @@ struct PDFViewerView: View {
                                 .padding(ReadingSpacing.compact)
                             }
                         }
-                        .padding(.bottom, showsBottomChrome ? 0 : footerInset(safeBottom: 0) ?? 0)
                     }
                 if showsBottomChrome {
                     bottomChrome(palette)
@@ -187,11 +188,6 @@ struct PDFViewerView: View {
 
             Color.clear
                 .allowsHitTesting(false)
-                .readerStatusFooter(
-                    !chrome.isVisible && !model.autoScroll.isActive ? model.statusText : "", palette: palette,
-                    enabled: settings.value.reader.showsPageFooter && model.canNavigate && !model.autoScroll.isActive,
-                    chromeVisible: chrome.isVisible, reservesSpace: false, backed: true
-                )
                 .overlay(alignment: .top) {
                     topBar(palette)
                         .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
@@ -231,7 +227,7 @@ struct PDFViewerView: View {
                 chrome.noteInteraction()
                 model.scrub(to: page)
             },
-            step: { _ = turnPage($0) },
+            step: { if model.turnPage($0) { chrome.noteInteraction() } },
             returnFromJump: {
                 chrome.noteInteraction()
                 model.returnFromJump()
@@ -386,6 +382,7 @@ struct PDFViewerView: View {
                 _ = startAutoScroll()
             })
         }
+        actions.append(.settings { present(.settings) })
         return actions
     }
 
@@ -540,7 +537,7 @@ struct PDFViewerView: View {
 
     private func turnPage(_ step: Int) -> Bool {
         guard model.turnPage(step) else { return false }
-        chrome.noteInteraction()
+        chrome.hide()
         return true
     }
 
@@ -581,19 +578,11 @@ struct PDFViewerView: View {
                 .foregroundStyle(palette.text)
                 .frame(maxHeight: .infinity)
         } else {
-            GeometryReader { proxy in
-                let inset = showsBottomChrome ? nil : footerInset(safeBottom: proxy.safeAreaInsets.bottom)
-                pdfView(palette, footerInset: inset, keepsBottomSafeArea: showsBottomChrome || inset != nil)
-            }
+            pdfView(palette, keepsBottomSafeArea: showsBottomChrome)
         }
     }
 
-    private func footerInset(safeBottom: CGFloat) -> CGFloat? {
-        guard settings.value.reader.showsPageFooter else { return nil }
-        return ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
-    }
-
-    private func pdfView(_ palette: ReaderPalette, footerInset: CGFloat?, keepsBottomSafeArea: Bool) -> some View {
+    private func pdfView(_ palette: ReaderPalette, keepsBottomSafeArea: Bool) -> some View {
         PDFKitView(
             model: model, background: UIColor(palette.background), nativeKeyFocus: nativeKeyFocus,
             layout: PDFPageLayout(display: settings.value.pdf.displayMode, fit: settings.value.pdf.fitMode),
@@ -649,7 +638,6 @@ struct PDFViewerView: View {
                 .safeAreaPadding(.bottom, 8)
             }
         }
-        .padding(.bottom, footerInset ?? 0)
         .ignoresSafeArea(.container, edges: keepsBottomSafeArea ? Edge.Set.top : Edge.Set.all)
     }
 
@@ -1053,6 +1041,7 @@ private struct PDFKitView: UIViewRepresentable {
         private weak var leasedScrollView: UIScrollView?
         private var autoScrollLease: UUID?
         private var autoScrollToken: Task<Void, Never>?
+        private var swipeTask: Task<Void, Never>?
 
         private static let maxApplyAttempts = 4
         private static let observed: [Notification.Name] = [
@@ -1117,6 +1106,7 @@ private struct PDFKitView: UIViewRepresentable {
             }
             offsetObservation?.invalidate()
             offsetObservation = nil
+            swipeTask?.cancel()
             observedScrollView = nil
             view.onLayout = nil
             view.delegate = nil
@@ -1597,6 +1587,19 @@ private struct PDFKitView: UIViewRepresentable {
             guard index != reported else { return }
             reported = index
             model.didScroll(to: index, after: request)
+            noteSwipeOnceIdle()
+        }
+
+        // Hiding the menu resizes the view, which would refit the page under a moving finger.
+        // PDFKit owns the scroll view's delegate, so the end of scrolling has to be polled.
+        private func noteSwipeOnceIdle() {
+            swipeTask?.cancel()
+            swipeTask = Task { [weak self] in
+                while let scroll = self?.observedScrollView, scroll.isTracking || scroll.isDragging || scroll.isDecelerating {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                }
+                if !Task.isCancelled { self?.model.didFinishSwipe() }
+            }
         }
 
         private func moved(from start: Baseline) -> Bool {

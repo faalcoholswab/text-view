@@ -40,24 +40,8 @@ private struct ReaderBookNavigationModifier: ViewModifier {
         return String(localized: "책을 다 읽었어요")
     }
 
-    private var actions: [ReaderMenuAction] {
-        var actions: [ReaderMenuAction] = []
-        if let book = neighbors.previous {
-            actions.append(ReaderMenuAction(
-                title: String(localized: "이전 책"), systemImage: "arrow.backward", hint: book.title
-            ) { open(book) })
-        }
-        if let book = neighbors.next {
-            actions.append(ReaderMenuAction(
-                title: String(localized: "다음 책"), systemImage: "arrow.forward", hint: book.title
-            ) { open(book) })
-        }
-        return actions
-    }
-
     func body(content: Content) -> some View {
         content
-            .environment(\.readerBookActions, actions)
             .onPreferenceChange(ReaderEndOfBookDetailsKey.self) { details = $0 }
             .overlay(alignment: .bottom) {
                 if showsCompletion {
@@ -118,17 +102,6 @@ private struct ReaderEndOfBookDetailsKey: PreferenceKey {
 
     static func reduce(value: inout ReaderEndOfBookDetails?, nextValue: () -> ReaderEndOfBookDetails?) {
         value = nextValue() ?? value
-    }
-}
-
-private struct ReaderBookActionsKey: EnvironmentKey {
-    static let defaultValue: [ReaderMenuAction] = []
-}
-
-extension EnvironmentValues {
-    var readerBookActions: [ReaderMenuAction] {
-        get { self[ReaderBookActionsKey.self] }
-        set { self[ReaderBookActionsKey.self] = newValue }
     }
 }
 

@@ -14,7 +14,6 @@ struct TextViewerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,9 +62,6 @@ struct TextViewerView: View {
     private var chromeBlocked: Bool {
         hasPresentation || model.loadError != nil || scrubbing || textInteraction
             || voiceOverEnabled || scenePhase != .active
-    }
-    private var footerEnabled: Bool {
-        settings.value.reader.showsPageFooter && pagedReading && !model.anchors.isEmpty && model.loadError == nil
     }
     private var verticalWriting: Bool { settings.value.text.writingDirection == .vertical }
     private var pagedReading: Bool { TextReaderSettingsObservers.readingMode(settings.value) == .paged }
@@ -418,12 +414,8 @@ struct TextViewerView: View {
     private func readerSurface(_ palette: ReaderPalette) -> some View {
         GeometryReader { proxy in
             let safe = proxy.safeAreaInsets
-            let footer = footerEnabled
-                ? ReaderStatusFooter.bottomGap(safeBottom: safe.bottom, dynamicTypeSize: dynamicTypeSize)
-                    + ReaderStatusFooter.height(for: dynamicTypeSize)
-                : 0
             let frame = TextReadingFrame(
-                top: max(safe.top, 20), bottom: max(safe.bottom, footer), safeTop: safe.top, safeBottom: safe.bottom,
+                top: ReaderStatusLine.bottom(safeTop: safe.top), bottom: safe.bottom, safeTop: safe.top, safeBottom: safe.bottom,
                 screen: CGSize(width: proxy.size.width, height: proxy.size.height + safe.top + safe.bottom),
                 hudHeightLimit: max(0, proxy.size.height / 2)
             )
@@ -465,7 +457,7 @@ struct TextViewerView: View {
                     .onChange(of: pinching) { _, active in if !active { pinchBaseSize = nil } }
                     .ignoresSafeArea(.container, edges: .vertical)
                     .coordinateSpace(.named(ReaderSurfaceCoordinateSpace.name))
-                chromeLayer(palette, safeBottom: safe.bottom, speechMaxHeight: frame.hudHeightLimit)
+                chromeLayer(palette, speechMaxHeight: frame.hudHeightLimit)
             }
             .onPreferenceChange(TextReaderHUDHeightKey.self) { [heights = $hudHeights] value in
                 heights.wrappedValue = value
@@ -478,17 +470,13 @@ struct TextViewerView: View {
         .ignoresSafeArea(.keyboard)
     }
 
-    private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat, speechMaxHeight: CGFloat) -> some View {
+    private func chromeLayer(_ palette: ReaderPalette, speechMaxHeight: CGFloat) -> some View {
         let showsTopBar = chrome.isVisible && !model.autoScroll.isActive
-        let hiddenFooterInset = footerEnabled && !chrome.isVisible
-            ? ReaderStatusFooter.reservedInset(safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize)
-            : 0
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
             if !scrubbing && !model.autoScroll.isActive {
                 floatingControls(palette)
                     .background { if !chrome.isVisible { hudHeight(for: \.floating) } }
-                    .padding(.bottom, hiddenFooterInset)
             }
             bottomHUD(palette, speechMaxHeight: speechMaxHeight)
         }
@@ -509,12 +497,6 @@ struct TextViewerView: View {
                 }
                 .padding(.horizontal, ReadingSpacing.compact)
                 .padding(.bottom, ReadingSpacing.compact)
-            } else if footerEnabled && !chrome.isVisible {
-                TextReaderStatusFooter(model: model, palette: palette)
-                    .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
-                        safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
-                    ))
-                    .transition(.opacity)
             }
         }
     }
@@ -633,6 +615,7 @@ struct TextViewerView: View {
             chrome.noteInteraction()
             showsTranslation = true
         })
+        actions.append(.settings { sheet = .settings })
         return actions
     }
 

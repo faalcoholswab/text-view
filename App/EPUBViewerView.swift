@@ -15,7 +15,6 @@ struct EPUBViewerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
@@ -89,13 +88,9 @@ struct EPUBViewerView: View {
             .onChange(of: needsChrome) { _, needed in
                 if needed { chrome.show() }
             }
-            .background {
-                EPUBPageTurnObserver(model: model) { old, new in
-                    if old.count == new.count, old.index != new.index, !chromeBlocked, !model.speech.isActive,
-                       settings.value.reader.autoHideChrome, scenePhase == .active {
-                        chrome.hide()
-                    }
-                }
+            .onChange(of: model.pageTurnRevision) { _, _ in
+                // The speech bar takes space from the page, so hiding it would repaginate during the turn.
+                if !chromeBlocked && !model.speech.isActive { chrome.hide() }
             }
             .overlay { zoomOverlay }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.zoom?.id)
@@ -377,9 +372,6 @@ struct EPUBViewerView: View {
     }
 
     private var showsAutoScroll: Bool { settings.value.readingMode == .scroll }
-    private var showsPageFooter: Bool {
-        settings.value.reader.showsPageFooter && settings.value.readingMode == .paged
-    }
     private var showsFullChrome: Bool { chrome.isVisible && !model.hidesChromeForAutoScroll }
     private var showsSpeechBar: Bool { model.speech.isActive && showsFullChrome }
     private var showsAnnotationSelectionMenu: Bool {
@@ -404,15 +396,11 @@ struct EPUBViewerView: View {
     private func readerSurface(_ palette: ReaderPalette) -> some View {
         GeometryReader { proxy in
             let safe = proxy.safeAreaInsets
-            let footer = showsPageFooter
-                ? ReaderStatusFooter.bottomGap(safeBottom: safe.bottom, dynamicTypeSize: dynamicTypeSize)
-                    + ReaderStatusFooter.height(for: dynamicTypeSize)
-                : 0
-            let topInset = max(safe.top, 20)
+            let topInset = ReaderStatusLine.bottom(safeTop: safe.top)
             let speechMaxHeight = max(0, proxy.size.height / 2)
             let bottomInset = model.speech.isActive
                 ? safe.bottom + (showsSpeechBar ? min(speechBarHeight, speechMaxHeight) : 0)
-                : max(safe.bottom, footer)
+                : safe.bottom
             let screen = CGSize(width: proxy.size.width, height: proxy.size.height + safe.top + safe.bottom)
             let viewport = CGRect(
                 x: 0, y: topInset, width: screen.width,
@@ -460,7 +448,7 @@ struct EPUBViewerView: View {
                 if !chrome.isVisible {
                     edgeStrips(top: topInset, bottom: bottomInset, viewport: viewport, safeTop: safe.top)
                 }
-                chromeLayer(palette, safeBottom: safe.bottom, speechMaxHeight: speechMaxHeight)
+                chromeLayer(palette, speechMaxHeight: speechMaxHeight)
                 ReaderToastOverlay(controller: toast)
             }
         }
@@ -539,7 +527,7 @@ struct EPUBViewerView: View {
         }
     }
 
-    private func chromeLayer(_ palette: ReaderPalette, safeBottom: CGFloat, speechMaxHeight: CGFloat) -> some View {
+    private func chromeLayer(_ palette: ReaderPalette, speechMaxHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if showsFloatingControls {
@@ -585,16 +573,6 @@ struct EPUBViewerView: View {
             }
             .overlay(alignment: .topTrailing) {
                 if !showsFullChrome { bookmarkCorner(palette) }
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if !model.autoScroll.isActive && showsPageFooter && !chrome.isVisible && !model.speech.isActive
-                        && model.book != nil && !model.showsRawMarkdown && !showsAnnotationSelectionMenu {
-                EPUBReaderStatusFooter(model: model, palette: palette)
-                    .offset(y: safeBottom - ReaderStatusFooter.bottomGap(
-                        safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
-                    ))
-                    .transition(.opacity)
             }
         }
     }
@@ -651,8 +629,6 @@ struct EPUBViewerView: View {
         .padding(.horizontal, ReadingSpacing.item)
         .padding(.bottom, model.inlineSearch.isPresented || model.speech.isActive || jumpDirection != nil
                  ? ReadingSpacing.compact : 0)
-        .padding(.bottom, !chrome.isVisible && !model.speech.isActive && !model.autoScroll.isActive
-                 && showsPageFooter ? ReaderStatusFooter.height(for: dynamicTypeSize) : 0)
     }
 
     private var readAloudAccessibilityValue: String {
@@ -715,6 +691,7 @@ struct EPUBViewerView: View {
                 chrome.noteInteraction()
             })
         }
+        actions.append(.settings { sheet = .settings })
         return actions
     }
 
@@ -1211,31 +1188,6 @@ private struct EPUBReaderProgressControls: View {
         let chapter = jump.location.chapterIndex
         let title = titles.indices.contains(chapter) ? titles[chapter] : String(localized: "챕터 \(chapter + 1)")
         return jump.bookmark != nil ? String(localized: "‘\(title)’에 있는 책갈피로 이동해요.") : String(localized: "‘\(title)’의 처음으로 이동해요.")
-    }
-}
-
-@MainActor
-private struct EPUBReaderStatusFooter: View {
-    let model: EPUBViewerViewModel
-    let palette: ReaderPalette
-
-    var body: some View {
-        ReaderStatusFooter(
-            text: model.bookPage.map { ReaderScrubberLabel.pages($0.index + 1, total: $0.count) } ?? "", palette: palette
-        )
-    }
-}
-
-@MainActor
-private struct EPUBPageTurnObserver: View {
-    let model: EPUBViewerViewModel
-    let changed: (EPUBPageState, EPUBPageState) -> Void
-
-    var body: some View {
-        Color.clear
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onChange(of: model.page) { old, new in changed(old, new) }
     }
 }
 

@@ -602,7 +602,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
         public var speechDimScreen: Bool
         public var speechPauseOnHeadphoneDisconnect: Bool
         public var speechKeepsScreenAwake: Bool
-        public var showFooterProgress: Bool
         public var readingGuideEnabled: Bool
         public var readingGuideDimming: ReadingGuideDimming
         public var keepScreenAwake: Bool
@@ -636,7 +635,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             showClock: Bool = false, showBattery: Bool = false,
             tapZoneLayout: TapZoneLayout = .leftRight,
             speechDimScreen: Bool = false, speechPauseOnHeadphoneDisconnect: Bool = true,
-            showFooterProgress: Bool = true,
             readingGuideEnabled: Bool = false, readingGuideDimming: ReadingGuideDimming = .medium,
             speechKeepsScreenAwake: Bool = false
         ) {
@@ -646,7 +644,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             self.tapZoneLayout = tapZoneLayout
             self.speechDimScreen = speechDimScreen
             self.speechPauseOnHeadphoneDisconnect = speechPauseOnHeadphoneDisconnect
-            self.showFooterProgress = showFooterProgress
             self.speechSkippedCharacters = Self.normalizedSkippedCharacters(speechSkippedCharacters)
             self.showClock = showClock
             self.showBattery = showBattery
@@ -684,7 +681,7 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             case showQuickNavigationButtons, autoPageTurnInterval, speechSkipSymbols
             case readAloudIgnoredSymbols, showClock, showBattery
             case legacySpeechSkippedCharacters = "speechSkippedCharacters"
-            case tapZoneLayout, speechDimScreen, speechPauseOnHeadphoneDisconnect, showFooterProgress
+            case tapZoneLayout, speechDimScreen, speechPauseOnHeadphoneDisconnect
             case pageTransitionRevision, readingGuideEnabled, readingGuideDimming, speechKeepsScreenAwake
             case imageGalleryExitBehavior
         }
@@ -708,7 +705,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
             try values.encode(tapZoneLayout, forKey: .tapZoneLayout)
             try values.encode(speechDimScreen, forKey: .speechDimScreen)
             try values.encode(speechPauseOnHeadphoneDisconnect, forKey: .speechPauseOnHeadphoneDisconnect)
-            try values.encode(showFooterProgress, forKey: .showFooterProgress)
             try values.encode(readingGuideEnabled, forKey: .readingGuideEnabled)
             try values.encode(readingGuideDimming, forKey: .readingGuideDimming)
             try values.encode(speechKeepsScreenAwake, forKey: .speechKeepsScreenAwake)
@@ -747,7 +743,6 @@ public struct ViewerSettings: Codable, Sendable, Hashable {
                 speechDimScreen: values.lenientBool(forKey: .speechDimScreen) ?? defaults.speechDimScreen,
                 speechPauseOnHeadphoneDisconnect: values.lenientBool(forKey: .speechPauseOnHeadphoneDisconnect)
                     ?? defaults.speechPauseOnHeadphoneDisconnect,
-                showFooterProgress: values.lenientBool(forKey: .showFooterProgress) ?? defaults.showFooterProgress,
                 readingGuideEnabled: values.lenientBool(forKey: .readingGuideEnabled) ?? defaults.readingGuideEnabled,
                 readingGuideDimming: try values.enumValue(
                     forKey: .readingGuideDimming, default: defaults.readingGuideDimming

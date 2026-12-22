@@ -14,6 +14,7 @@ final class ComicViewerViewModel {
     let autoScroll = SmoothAutoScrollController()
     private(set) var pageCount = 0
     private(set) var currentPage = 0
+    private(set) var pageSwipeRevision = 0
     private(set) var scrollID: Int?
     private(set) var layout: ComicReadingDirection?
     private(set) var plan = ComicSpreadPlanner(
@@ -172,11 +173,6 @@ final class ComicViewerViewModel {
         set { session?.notice = newValue }
     }
     var canNavigate: Bool { active && !isLoading && loadError == nil && pageCount > 0 }
-    var statusFooterText: String {
-        guard pageCount > 0 else { return "" }
-        let span = pageSpan(forSlot: currentSlot)
-        return ReaderScrubberLabel.pages(span.first + 1, through: span.last + 1, total: pageCount)
-    }
 
     private var vertical: Bool { layout == .vertical }
 
@@ -697,7 +693,10 @@ final class ComicViewerViewModel {
     private func settle(on unit: Int, page requested: Int? = nil) {
         let page = requested ?? (currentUnit == unit ? currentPage : unit)
         if page != currentPage {
-            if requested == nil { jumpReturn.didTurnPage() }
+            if requested == nil {
+                pageSwipeRevision &+= 1
+                jumpReturn.didTurnPage()
+            }
             show(page)
         }
         let progressPage = plan.finalSpread?.anchorPage == unit ? unit : page

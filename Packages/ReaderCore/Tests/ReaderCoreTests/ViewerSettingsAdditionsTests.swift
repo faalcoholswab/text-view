@@ -40,7 +40,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(decoded.reader.tapZoneLayout, .leftRight)
         XCTAssertFalse(decoded.reader.speechDimScreen)
         XCTAssertTrue(decoded.reader.speechPauseOnHeadphoneDisconnect)
-        XCTAssertTrue(decoded.reader.showFooterProgress)
         XCTAssertFalse(decoded.reader.speechKeepsScreenAwake)
 
         XCTAssertEqual(try decoder.decode(ViewerSettings.self, from: JSONEncoder().encode(decoded)), decoded)
@@ -73,7 +72,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         settings.reader.tapZoneLayout = .diagonal
         settings.reader.speechDimScreen = true
         settings.reader.speechPauseOnHeadphoneDisconnect = false
-        settings.reader.showFooterProgress = false
         settings.reader.speechKeepsScreenAwake = true
         settings.userPresets = [ReadingPreset(name: "밤", capturing: settings)]
         let data = try JSONEncoder().encode(settings)
@@ -86,7 +84,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         let reader = try XCTUnwrap(json["reader"] as? [String: Any])
         XCTAssertEqual(reader["tapZoneLayout"] as? String, "diagonal")
         XCTAssertEqual(reader["pageTransitionRevision"] as? Int, 1)
-        XCTAssertEqual(reader["showFooterProgress"] as? Bool, false)
         XCTAssertEqual(reader["speechKeepsScreenAwake"] as? Bool, true)
 
         let wrong = Data("""
@@ -105,7 +102,6 @@ final class ViewerSettingsAdditionsTests: XCTestCase {
         XCTAssertEqual(lenient.reader.tapZoneLayout, .leftRight)
         XCTAssertFalse(lenient.reader.speechDimScreen)
         XCTAssertTrue(lenient.reader.speechPauseOnHeadphoneDisconnect)
-        XCTAssertTrue(lenient.reader.showFooterProgress)
         XCTAssertTrue(lenient.reader.keepScreenAwake)
         XCTAssertFalse(lenient.reader.speechKeepsScreenAwake)
         XCTAssertEqual(lenient.userPresets, [])

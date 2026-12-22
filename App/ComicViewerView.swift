@@ -77,6 +77,7 @@ struct ComicViewerView: View {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.setBackground(phase == .background)
             }
+            .onChange(of: model.pageSwipeRevision) { _, _ in hideChromeForPageTurn() }
             .onChange(of: model.loadError) { _, error in
                 if error != nil { chrome.show() }
             }
@@ -110,12 +111,11 @@ struct ComicViewerView: View {
     @ViewBuilder
     private func heatOverlay(_ palette: ReaderPalette) -> some View {
         if model.panelInferenceDeferredForHeat {
-            ReaderStatusFooter(
-                text: String(localized: "기기가 식을 때까지 새 컷을 찾지 않아요."),
-                palette: palette, backed: true
-            )
-            .padding(.top, ReadingSpacing.tight)
-            .allowsHitTesting(false)
+            Text("기기가 식을 때까지 새 컷을 찾지 않아요.")
+                .modifier(ReaderStatusLabelStyle(palette: palette, backed: true))
+                .padding(.top, ReaderStatusLine.bottom(safeTop: 0))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
     }
 
@@ -275,10 +275,7 @@ struct ComicViewerView: View {
                 ) { step in advance(step) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
-            chromeLayer(
-                palette, direction: model.layout ?? comic.readingDirection,
-                showsStatusFooter: behavior.showsPageFooter && model.pageCount > 0
-            )
+            chromeLayer(palette, direction: model.layout ?? comic.readingDirection)
         }
         .overlay(alignment: .top) {
             if canAdjustBrightness, let brightnessPercent {
@@ -308,13 +305,10 @@ struct ComicViewerView: View {
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
     }
 
-    private func chromeLayer(
-        _ palette: ReaderPalette, direction: ComicReadingDirection, showsStatusFooter: Bool
-    ) -> some View {
+    private func chromeLayer(_ palette: ReaderPalette, direction: ComicReadingDirection) -> some View {
         let showsTopBar = chrome.isVisible && !model.autoScroll.isActive
         return ComicPositionChrome(
             model: model, palette: palette, direction: direction, visible: showsTopBar,
-            showsStatusFooter: showsStatusFooter && !model.autoScroll.isActive,
             showsJumpReturn: settings.value.comfort.showsJumpReturn && !isScrubbing,
             onTapPosition: { sheet = .goTo },
             onSelectHistory: { index in
@@ -453,6 +447,10 @@ struct ComicViewerView: View {
                 model.startAutoScroll(pointsPerSecond: settings.value.autoScroll.pointsPerSecond)
             })
         }
+        actions.append(.settings {
+            noteQuickAction()
+            sheet = .settings
+        })
         return actions
     }
 
@@ -480,9 +478,18 @@ struct ComicViewerView: View {
         withAnimation(slides ? FluidMotion.snappy : nil) { model.go(to: page) }
     }
 
+    private func turn(to page: Int) {
+        go(page)
+        hideChromeForPageTurn()
+    }
+
+    private func hideChromeForPageTurn() {
+        if !chromeBlocked { chrome.hide() }
+    }
+
     private func advance(_ step: Int) -> Bool {
         if model.stepPanel(forward: step > 0) {
-            chrome.noteInteraction()
+            hideChromeForPageTurn()
             return true
         }
         guard let target = model.page(atOffset: step) else {
@@ -490,7 +497,7 @@ struct ComicViewerView: View {
             return false
         }
         model.notePageTurn()
-        go(target)
+        turn(to: target)
         return true
     }
 
@@ -546,7 +553,7 @@ struct ComicViewerView: View {
                                 ),
                                 onPercentChange: { brightnessPercent = $0 }
                             ),
-                            go: go, toggleChrome: toggleChrome,
+                            go: turn(to:), toggleChrome: toggleChrome,
                             tapped: { location, allowsPageTurn in
                                 handleTap(location, viewport: proxy.size, direction: layout, allowsPageTurn: allowsPageTurn)
                             }
@@ -573,7 +580,6 @@ private struct ComicPositionChrome: View {
     let palette: ReaderPalette
     let direction: ComicReadingDirection
     let visible: Bool
-    let showsStatusFooter: Bool
     let showsJumpReturn: Bool
     let onTapPosition: () -> Void
     let onSelectHistory: (Int) -> Void
@@ -581,7 +587,6 @@ private struct ComicPositionChrome: View {
     let go: (Int) -> Void
     let returnFromJump: () -> Void
     let scrubbingChanged: (Bool) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -615,24 +620,8 @@ private struct ComicPositionChrome: View {
                     )
                     .onDisappear { scrubbingChanged(false) }
                     .transition(FluidMotion.edgeTransition(.bottom, reduceMotion: reduceMotion))
-                } else if !visible, showsStatusFooter {
-                    statusFooter.transition(.opacity)
                 }
             }
-    }
-
-    private var statusFooter: some View {
-        GeometryReader { proxy in
-            let safeBottom = proxy.safeAreaInsets.bottom
-            ReaderStatusFooter(text: model.statusFooterText, palette: palette, backed: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .offset(
-                    y: safeBottom - ReaderStatusFooter.bottomGap(
-                        safeBottom: safeBottom, dynamicTypeSize: dynamicTypeSize
-                    )
-                )
-        }
-        .allowsHitTesting(false)
     }
 }
 

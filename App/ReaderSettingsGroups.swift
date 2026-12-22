@@ -133,7 +133,7 @@ private struct ReaderScreenSettings: View {
         }
         ReaderThemeSection(store: store, showsSavedPresets: usesTypography, showsPresetManagement: kind == nil)
         ReaderScreenToneSection(store: store)
-        ReaderStatusFooterSection(store: store)
+        ReaderStatusSection(store: store)
         ReaderReadingAidSection(store: store, includesReadingGuide: usesTypography)
     }
 }

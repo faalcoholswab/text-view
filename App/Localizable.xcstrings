@@ -3705,14 +3705,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一页"}}
       }
     },
-    "다음 책": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "다음 책"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Next Book"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "次の本"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下一本书"}}
-      }
-    },
     "다음 책갈피": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "다음 책갈피"}},
@@ -4273,12 +4265,20 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单可见时，轻点页面缩略图即可跳转"}}
       }
     },
-    "메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요.": {
+    "메뉴가 숨어 있을 때 시각과 배터리를 위쪽 가운데에 보여 줘요. 쪽 번호는 메뉴를 열면 아래쪽에 나와요.": {
       "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "메뉴가 숨어 있을 때 배터리는 왼쪽 위, 시각은 오른쪽 위, 쪽 번호는 아래에 보여요."}},
-        "en": {"stringUnit": {"state": "translated", "value": "While the menus are hidden, the battery appears at the top left, the time at the top right, and the page number at the bottom."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "メニューが隠れている間、バッテリーは左上、時刻は右上、ページ番号は下に表示されます。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单隐藏时，电量显示在左上角，时间显示在右上角，页码显示在底部。"}}
+        "ko": {"stringUnit": {"state": "translated", "value": "메뉴가 숨어 있을 때 시각과 배터리를 위쪽 가운데에 보여 줘요. 쪽 번호는 메뉴를 열면 아래쪽에 나와요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "While the menu is hidden, the time and battery appear at the top center. Open the menu to see the page number at the bottom."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メニューを隠している間、時刻とバッテリーを上部中央に表示します。ページ番号はメニューを開くと下部に表示されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "菜单隐藏时，时间和电量显示在顶部中央。打开菜单后，页码会显示在底部。"}}
+      }
+    },
+    "보기 설정을 모두 열어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "보기 설정을 모두 열어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Opens all display settings."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべての表示設定を開きます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开全部显示设置。"}}
       }
     },
     "메모": {
@@ -9631,14 +9631,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Swaps the tap zones for the previous and next page."}},
         "ja": {"stringUnit": {"state": "translated", "value": "前のページと次のページに移動するタップ領域を入れ替えます。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "交换上一页和下一页的轻点区域。"}}
-      }
-    },
-    "이전 책": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "이전 책"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Previous Book"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "前の本"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上一本书"}}
       }
     },
     "이전 책갈피": {
@@ -15415,14 +15407,6 @@
         "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load reading statistics."}},
         "ja": {"stringUnit": {"state": "translated", "value": "読書統計を読み込めませんでした。"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法加载阅读统计。"}}
-      }
-    },
-    "쪽 번호": {
-      "localizations": {
-        "ko": {"stringUnit": {"state": "translated", "value": "쪽 번호"}},
-        "en": {"stringUnit": {"state": "translated", "value": "Page number"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ページ番号"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "页码"}}
       }
     },
     "찾을 텍스트가 너무 길어요 (UTF-16 %lld단위 이하).": {

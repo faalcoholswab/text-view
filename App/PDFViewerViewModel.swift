@@ -47,6 +47,7 @@ final class PDFViewerViewModel {
     private(set) var document: PDFDocument?
     private(set) var pageCount = 0
     private(set) var currentPage = 0
+    private(set) var pageSwipeRevision = 0
     private(set) var pageRequest: PDFPageRequest?
     private(set) var zoomScale: Double?
     private(set) var turnSpread: PDFPageSpread?
@@ -90,11 +91,6 @@ final class PDFViewerViewModel {
 
     var selection: ReadingSelection { session.selection }
     var canNavigate: Bool { active && document != nil && pageCount > 0 }
-
-    var statusText: String {
-        guard pageCount > 0 else { return "" }
-        return ReaderScrubberLabel.pages(currentPage + 1, total: pageCount)
-    }
 
     func resetFit() {
         if canNavigate { fitResetRevision &+= 1 }
@@ -239,6 +235,10 @@ final class PDFViewerViewModel {
         currentPage = page
         jumpReturn.didTurnPage()
         session.pageDidChange(page, pageCount: pageCount)
+    }
+
+    func didFinishSwipe() {
+        pageSwipeRevision &+= 1
     }
 
     func didShowFinalPage(after request: PDFPageRequest) {
