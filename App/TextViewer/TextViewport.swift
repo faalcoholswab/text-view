@@ -41,6 +41,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     private var spokenBytes: Range<UInt64>?
     private var speechHighlight: NSRange?
     private var annotations: [BookAnnotation] = []
+    private var searchRange: Range<UInt64>?
     private var scrollReference: (offset: CGFloat, geometry: ScrollGeometry)?
     private var autoScrollLine = TextScrollLineCache<AutoScrollLineLayout>()
     private var isUpdatingScrollGeometry = false
@@ -494,6 +495,25 @@ final class TextViewport: UITextView, UITextViewDelegate {
         return (y + top, y + bounds.height - bottom)
     }
 
+    func keepSearchAnchor(at offset: UInt64) {
+        readingCharacter = document?.character(atOrAfter: offset)
+    }
+
+    func searchMatchY(in bytes: Range<UInt64>) -> Double? {
+        guard let hit = document?.characterRange(for: bytes) else { return nil }
+        return relativeLineY(at: hit.location) ?? companion?.relativeLineY(at: hit.location)
+    }
+
+    private func relativeLineY(at character: Int) -> Double? {
+        guard bounds.height > 0, !paged || shownPage.map({ NSLocationInRange(character, $0) }) == true else { return nil }
+        let local = character - storageBase
+        guard local >= 0, local < textStorage.length else { return nil }
+        let glyph = layoutManager.glyphIndexForCharacter(at: local)
+        guard glyph < layoutManager.numberOfGlyphs else { return nil }
+        let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        return Double((line.midY + textContainerInset.top - bounds.minY) / bounds.height)
+    }
+
     func visibleSpeechStart() -> UInt64? {
         guard pendingPosition == nil, let fragment = line(at: speechTextBand.top + 0.01) else { return nil }
         var character = storageBase
@@ -603,9 +623,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
     }
 
     static func pageAnnouncement(_ position: TextPagePosition) -> String {
-        position.isExact
-            ? String(localized: "\(position.index + 1) / \(position.count)쪽")
-            : String(localized: "약 \(position.index + 1)쪽")
+        ReaderScrubberLabel.pages(position)
     }
 
     private func currentCharacter() -> Int {
@@ -730,7 +748,7 @@ final class TextViewport: UITextView, UITextViewDelegate {
         view.onNote = { [weak self] in self?.onNote?($0) }
         view.onLookup = { [weak self] in self?.onLookup?($0) }
         view.onSearchSelection = { [weak self] in self?.onSearchSelection?($0) }
-        view.setAnnotations(annotations)
+        view.setAnnotations(annotations, searchRange: searchRange)
         shareObstructions(with: view)
         addSubview(view)
         companion = view
@@ -1143,9 +1161,10 @@ final class TextViewport: UITextView, UITextViewDelegate {
         reportTextInteraction()
     }
 
-    func setAnnotations(_ values: [BookAnnotation]) {
-        companion?.setAnnotations(values)
-        guard annotations != values else { return }
+    func setAnnotations(_ values: [BookAnnotation], searchRange: Range<UInt64>?) {
+        companion?.setAnnotations(values, searchRange: searchRange)
+        guard annotations != values || self.searchRange != searchRange else { return }
+        self.searchRange = searchRange
         annotations = values
         updateAnnotationPaint()
     }
@@ -1161,6 +1180,15 @@ final class TextViewport: UITextView, UITextViewDelegate {
             guard visible.length > 0 else { return nil }
             return (NSRange(location: visible.location - storageBase, length: visible.length),
                     annotation.color.annotationColor.withAlphaComponent(0.32))
+        }
+        // Paint the current hit without changing the attributed text, selection or line breaks.
+        if let searchRange, let characters = document?.characterRange(for: searchRange), let style {
+            let visible = NSIntersectionRange(characters, shown)
+            if visible.length > 0 {
+                pageLayout.annotationHighlights.append((
+                    NSRange(location: visible.location - storageBase, length: visible.length), style.highlight
+                ))
+            }
         }
         let storageRange = NSRange(location: 0, length: textStorage.length)
         for highlight in previous + pageLayout.annotationHighlights {

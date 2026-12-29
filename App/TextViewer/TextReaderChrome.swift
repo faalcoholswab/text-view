@@ -1,16 +1,13 @@
 import DesignSystem
 import ReaderCore
 import SwiftUI
-import TextEngine
 
 @MainActor
 struct TextReaderProgressControls: View {
     let model: TextViewerViewModel
-    var exactPageIndex: TextPaginationIndex? = nil
     let quickJumps: Bool
     let bookmarks: [Bookmark]
     let palette: ReaderPalette
-    let chapters: [TextChapter]
     let hapticsEnabled: Bool
     @Binding var scrubbing: Bool
     let noteInteraction: () -> Void
@@ -33,7 +30,7 @@ struct TextReaderProgressControls: View {
                             }
                         }
                     ),
-                    chapterStarts: chapters.map { chapterPosition(at: $0.byteOffset) },
+                    chapterStarts: model.chapterStarts,
                     accentColor: palette.accent,
                     trackColor: palette.chromeBorder,
                     hapticsEnabled: hapticsEnabled,
@@ -66,32 +63,17 @@ struct TextReaderProgressControls: View {
     }
 
     private var currentPosition: Double {
-        guard let page = model.pagePosition, page.isExact, page.count > 0 else { return model.fraction }
-        return pageFraction(index: page.index, count: page.count)
-    }
-
-    private func chapterPosition(at offset: UInt64) -> Double {
-        if let exactPageIndex, let page = exactPageIndex.pageIndex(forByteOffset: offset) {
-            return pageFraction(index: page, count: exactPageIndex.pageCount)
-        }
-        return Double(offset) / Double(max(model.fileSize, 1))
-    }
-
-    private func pageFraction(index: Int, count: Int) -> Double {
-        Double(index) / Double(max(1, count - 1))
+        model.pagePosition?.fraction ?? model.fraction
     }
 
     private var currentLabel: String {
         guard let page = model.pagePosition, page.count > 0 else { return ReaderScrubberLabel.percent(model.fraction) }
-        return ReaderScrubberLabel.pages(page.index + 1, total: page.count, estimated: !page.isExact)
+        return ReaderScrubberLabel.pages(page)
     }
 
     private func pageLabel(at fraction: Double) -> String {
         guard let page = model.pagePosition, page.count > 0 else { return ReaderScrubberLabel.percent(fraction) }
-        let ratio = min(max(fraction, 0), 1)
-        let target = page.isExact
-            ? Int((ratio * Double(page.count - 1)).rounded()) + 1
-            : max(1, Int((ratio * Double(page.count)).rounded(.up)))
+        let target = ReaderPageReadout.index(at: fraction, count: page.count) + 1
         return ReaderScrubberLabel.pages(target, total: page.count, estimated: !page.isExact)
     }
 

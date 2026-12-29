@@ -27,7 +27,6 @@ struct TextViewerView: View {
     @State private var pendingSearchQuery: String?
     @State private var sheetVisible = false
     @State private var keyboardShown = false
-    @State private var goToPages: (total: Int, isExact: Bool)?
     @State private var opensFullSettings = false
     @State private var bookmarks: [Bookmark] = []
     @State private var pendingBookmark: ReaderBookmarkIntent?
@@ -65,10 +64,6 @@ struct TextViewerView: View {
     }
     private var verticalWriting: Bool { settings.value.text.writingDirection == .vertical }
     private var pagedReading: Bool { TextReaderSettingsObservers.readingMode(settings.value) == .paged }
-    private var chapters: [TextChapter] {
-        if case let .ready(chapters) = model.contents { return chapters }
-        return []
-    }
     private var brightnessSwipeEnabled: Bool {
         settings.value.comfort.edgeBrightnessSwipeEnabled && !hasPresentation && !scrubbing && !textInteraction
     }
@@ -202,7 +197,7 @@ struct TextViewerView: View {
 
     private func dismissSheet() {
         switch model.search.state {
-        case .results where inlineSearch.isActive && inlineSearch.query == model.search.query: break
+        case .results where inlineSearch.isActive && inlineSearch.query == model.search.term: break
         default: closeInlineSearch()
         }
         pendingSearchQuery = nil
@@ -224,21 +219,26 @@ struct TextViewerView: View {
                 TextSearchSheet(
                     controller: model.search, fileURL: url, encoding: model.detectedEncoding,
                     keepResultsOnSelect: true, onSelectMatchIndex: activateInlineSearch,
-                    recordsHistory: !model.selection.book.isSecretVault, initialQuery: pendingSearchQuery
+                    selectedIndex: selectedSearchRange == nil ? nil : inlineSearch.currentIndex,
+                    documentPages: model.pagePosition.map { ReaderScrubberLabel.page($0.count - 1, estimated: !$0.isExact) },
+                    recordsHistory: !model.selection.book.isSecretVault, initialQuery: pendingSearchQuery,
+                    pageLabel: model.searchPage(at:)
                 ) { offset in
                     sheet = nil
-                    model.jump(to: offset)
+                    revealMatch(at: offset, remembersOrigin: true)
                 }
                 .readerSheetChrome { sheet = nil }
             }
         case .quickSettings:
             quickSettingsSheet
         case .goTo:
-            if let goToPages {
-                ReaderGoToSheet(pageCount: goToPages.total, onCancel: { sheet = nil }) { page in
-                    sheet = nil
-                    goTo(page: page)
-                }
+            let position = model.pagePosition
+            ReaderGoToSheet(
+                pageCount: position?.count ?? 0, positionLabel: position.map { ReaderScrubberLabel.pages($0) },
+                estimated: position?.isExact == false, canNavigate: model.canNavigate, onCancel: { sheet = nil }
+            ) { page in
+                sheet = nil
+                model.seek(toPage: page)
             }
         case .settings:
             settingsSheet.readerSheetChrome { sheet = nil }
@@ -265,14 +265,32 @@ struct TextViewerView: View {
     private func activateInlineSearch(at index: Int) {
         guard case let .results(results) = model.search.state else { return }
         playHaptic(.quickAction)
-        inlineSearch.activate(query: model.search.query, totalMatches: results.hits.count, selectedIndex: index)
+        inlineSearch.activate(query: model.search.term, totalMatches: results.hits.count, selectedIndex: index)
+    }
+
+    private var selectedSearchRange: Range<UInt64>? {
+        guard inlineSearch.isActive, inlineSearch.query == model.search.term,
+              case let .results(results) = model.search.state,
+              results.hits.indices.contains(inlineSearch.currentIndex) else { return nil }
+        return results.hits[inlineSearch.currentIndex].location
     }
 
     private func stepInlineSearch(forward: Bool) {
         guard model.canNavigate, case let .results(results) = model.search.state else { return }
         let index = forward ? inlineSearch.stepNext() : inlineSearch.stepPrevious()
         guard let index, results.hits.indices.contains(index) else { return }
-        model.jump(to: results.hits[index].location, remembersOrigin: false)
+        revealMatch(at: results.hits[index].location.lowerBound, remembersOrigin: false)
+    }
+
+    private func revealMatch(at offset: UInt64, remembersOrigin: Bool) {
+        if model.pagePosition?.isExact == true, let range = selectedSearchRange, range.lowerBound == offset,
+           let surface = viewport.view, let y = surface.searchMatchY(in: range), (0...1).contains(y),
+           model.retainVisibleMatch(at: offset, displayID: surface.displayID) {
+            surface.keepSearchAnchor(at: offset)
+            inlineSearch.avoidMatch(at: y)
+            return
+        }
+        model.jump(to: offset, remembersOrigin: remembersOrigin)
     }
 
     private func closeInlineSearch() {
@@ -352,28 +370,6 @@ struct TextViewerView: View {
             }
         }
         .navigationTitle("보기 설정")
-    }
-
-    private var canGoToPage: Bool {
-        model.exactNavigationIndex != nil || (model.pagePosition.map { $0.count > 0 } ?? false)
-    }
-
-    private func openGoTo() {
-        if let index = model.exactNavigationIndex {
-            goToPages = (total: index.pageCount, isExact: true)
-        } else {
-            goToPages = model.pagePosition.flatMap { $0.count > 0 ? (total: $0.count, isExact: false) : nil }
-        }
-        sheet = .goTo
-    }
-
-    private func goTo(page: Int) {
-        guard let goToPages else { return }
-        if goToPages.isExact, model.exactNavigationIndex?.pageCount == goToPages.total {
-            model.seek(toPage: page)
-        } else {
-            model.seek(to: Double(min(page, goToPages.total - 1)) / Double(max(1, goToPages.total - 1)))
-        }
     }
 
     private func jumpToAnnotation(_ annotation: BookAnnotation) {
@@ -482,9 +478,14 @@ struct TextViewerView: View {
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
-            topBar(palette)
-                .background { if showsTopBar { hudHeight(for: \.top) } }
-                .readerTopBarVisibility(showsTopBar)
+            VStack(spacing: ReadingSpacing.compact) {
+                topBar(palette)
+                    .background { if showsTopBar { hudHeight(for: \.top) } }
+                    .readerTopBarVisibility(showsTopBar)
+                if inlineSearch.isPresented && inlineSearch.barAtTop && !scrubbing && !model.autoScroll.isActive {
+                    searchBar.padding(.horizontal, ReadingSpacing.item)
+                }
+            }
         }
         .overlay(alignment: .topTrailing) {
             bookmarkCorner(palette)
@@ -501,17 +502,24 @@ struct TextViewerView: View {
         }
     }
 
+    private var searchBar: some View {
+        ReaderInlineSearchBar(
+            state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+            pageLabel: model.pagePosition.map { ReaderScrubberLabel.pages($0) }
+                ?? ReaderScrubberLabel.percent(model.fraction),
+            isNavigating: model.isLoading, isTruncated: model.search.isTruncated,
+            onPrevious: { stepInlineSearch(forward: false) },
+            onNext: { stepInlineSearch(forward: true) },
+            onOpenResults: { sheet = .search },
+            onClose: closeInlineSearch,
+            onMoveBar: { inlineSearch.placeBar(atTop: $0) }
+        )
+    }
+
     private func floatingControls(_ palette: ReaderPalette) -> some View {
         VStack(spacing: ReadingSpacing.compact) {
-            if inlineSearch.isPresented {
-                ReaderInlineSearchBar(
-                    state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
-                    onPrevious: { stepInlineSearch(forward: false) },
-                    onNext: { stepInlineSearch(forward: true) },
-                    onOpenResults: { sheet = .search },
-                    onClose: closeInlineSearch
-                )
-                .padding(.bottom, ReadingSpacing.compact)
+            if inlineSearch.isPresented && !inlineSearch.barAtTop {
+                searchBar.padding(.bottom, ReadingSpacing.compact)
             }
             if !chrome.isVisible && (model.speech.isSpeaking || model.speech.isPaused) {
                 TTSMiniPlayerPill(
@@ -737,12 +745,12 @@ struct TextViewerView: View {
         VStack(spacing: 0) {
             if chrome.isVisible && !model.chunks.isEmpty {
                 TextReaderProgressControls(
-                    model: model, exactPageIndex: model.exactNavigationIndex,
+                    model: model,
                     quickJumps: settings.value.reader.showQuickNavigationButtons && !bookmarks.isEmpty,
-                    bookmarks: bookmarks, palette: palette, chapters: chapters,
+                    bookmarks: bookmarks, palette: palette,
                     hapticsEnabled: settings.value.comfort.hapticsEnabled, scrubbing: $scrubbing,
                     noteInteraction: { [chrome] in chrome.noteInteraction() },
-                    onTapPosition: canGoToPage ? { openGoTo() } : nil
+                    onTapPosition: model.pagePosition == nil ? nil : { sheet = .goTo }
                 )
                     .background { hudHeight(for: \.progress) }
                     .transition(.identity)
@@ -934,7 +942,7 @@ struct TextViewerView: View {
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
                     chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned,
                     holdsPageFrame: holdsPageFrame, style: style,
-                    annotations: annotations.entries,
+                    annotations: annotations.entries, searchRange: selectedSearchRange,
                     onLookup: annotations.lookUp,
                     onPosition: { didReportPosition($0, moved: $1, atEnd: $2, displayID: displayID) },
                     onPage: { model.didPaginate($0, displayID: displayID) },
@@ -953,7 +961,7 @@ struct TextViewerView: View {
                     shownBottomCover: shownBottomCover, progressCover: progressCover, shownTopCover: shownTopCover,
                     chromeVisible: chrome.isVisible, chromePinned: chrome.isPinned,
                     holdsPageFrame: holdsPageFrame, style: style,
-                    displayEffects: displayEffects, annotations: annotations.entries,
+                    displayEffects: displayEffects, annotations: annotations.entries, searchRange: selectedSearchRange,
                     onHighlight: { annotations.highlight($0, color: $1, book: model.selection.book, library: library) },
                     onNote: { annotations.draft = AnnotationDraft($0) },
                     onLookup: annotations.lookUp,
@@ -1101,6 +1109,10 @@ struct TextViewerView: View {
 
     private func didReportPosition(_ offset: UInt64, moved: Bool, atEnd: Bool, displayID: Int) {
         model.didScroll(to: offset, userMoved: moved, atEnd: atEnd, displayID: displayID)
+        if !moved, !model.isLoading, model.displayID == displayID, let range = selectedSearchRange,
+           let surface = viewport.view, surface.displayID == displayID, let y = surface.searchMatchY(in: range) {
+            inlineSearch.avoidMatch(at: y)
+        }
         resumeAutoScrollAfterWindow()
     }
 

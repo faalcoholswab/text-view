@@ -9,6 +9,15 @@ final class EPUBSearchTests: XCTestCase {
         "L'ÉCOLE et l'école.",
     ]
 
+    func testMatchProgressUsesNormalizedUTF16AndRestartsInEachChapter() throws {
+        let results = try EPUBSearchEngine.search(
+            "등", chapterCount: 2, chapterTitle: { _ in "책" },
+            chapterText: { $0 == 0 ? "등🌙등".decomposedStringWithCanonicalMapping : "가등나" }
+        )
+        XCTAssertEqual(results.compactMap(\.chapterProgress), [0, 1, 0.5])
+        XCTAssertEqual(results.map(\.occurrenceIndex), [0, 1, 0])
+    }
+
     private func search(_ query: String, maxResults: Int = EPUBSearchEngine.defaultMaxResults) throws -> [EPUBSearchResult] {
         try EPUBSearchEngine.search(
             query, chapterCount: texts.count, chapterTitle: { "Chapter \($0)" },

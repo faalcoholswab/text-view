@@ -10,7 +10,7 @@ struct BookCoverRow<Content: View>: View {
     private let content: () -> Content
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var scaledCoverWidth: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var scaledCoverWidth: CGFloat = 56
 
     init(book: Book, isMissing: Bool = false, @ViewBuilder content: @escaping () -> Content) {
         self.book = book
@@ -19,7 +19,7 @@ struct BookCoverRow<Content: View>: View {
     }
 
     private var coverWidth: CGFloat {
-        min(max(scaledCoverWidth, 44), 56)
+        min(max(scaledCoverWidth, 48), 72)
     }
 
     var body: some View {
@@ -27,7 +27,8 @@ struct BookCoverRow<Content: View>: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReadingSpacing.tight + 4))
             : AnyLayout(HStackLayout(alignment: .center, spacing: ReadingSpacing.item))
         layout {
-            BookCoverThumbnail(book: book, isMissing: isMissing, width: coverWidth)
+            BookCoverThumbnail(book: book, isMissing: isMissing, width: coverWidth, cornerRadius: 4)
+                .shadow(color: .black.opacity(0.10), radius: 3, y: 2)
             content()
         }
     }
@@ -43,7 +44,7 @@ struct BookCoverThumbnail: View {
 
     let book: Book
     let isMissing: Bool
-    let width: CGFloat?
+    let width: CGFloat
     var cornerRadius: CGFloat = 6
     @Environment(\.displayScale) private var displayScale
     @Environment(LibrarySession.self) private var library: LibrarySession?
@@ -51,8 +52,7 @@ struct BookCoverThumbnail: View {
     @State private var loaded: (key: LoadKey, thumbnail: CoverStore.Thumbnail)?
 
     private var targetSize: CGSize {
-        if let width { return CGSize(width: width, height: width * 1.5) }
-        return CGSize(width: 180, height: 270)
+        CGSize(width: width, height: width * 1.5)
     }
 
     private var coverSource: CoverStore.Source? {
@@ -64,58 +64,53 @@ struct BookCoverThumbnail: View {
     }
 
     var body: some View {
-        let source = coverSource
-        let key = source.flatMap { source -> LoadKey? in
-            guard let revisionBox, revisionBox.bookID == source.id else { return nil }
-            return LoadKey(
-                source: source, maxPixels: CoverStore.bucketedMaxPixels(for: targetSize, scale: displayScale),
-                revision: revisionBox.value
-            )
-        }
-        let thumbnail = key == loaded?.key ? loaded?.thumbnail : nil
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         Group {
-            if let width {
-                coverArtwork(thumbnail: thumbnail)
-                    .frame(width: width, height: width * 1.5)
+            if let source = coverSource {
+                loadableArtwork(source)
             } else {
-                Color.clear
-                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    .overlay {
-                        coverArtwork(thumbnail: thumbnail)
-                    }
-                    .clipped()
+                coverArtwork(thumbnail: nil)
             }
         }
+        .frame(width: width, height: width * 1.5)
         .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(Color(uiColor: .separator).opacity(0.6), lineWidth: 0.5)
-        )
+        .overlay(shape.strokeBorder(Color(uiColor: .separator).opacity(0.6), lineWidth: 0.5))
         .opacity(isMissing ? 0.55 : 1)
         .accessibilityHidden(true)
-        .task(id: source?.id) { @MainActor in
-            guard !Task.isCancelled else { return }
-            revisionBox = source.map { CoverStore.observeRevision(for: $0.id) }
-        }
-        .task(id: key) { @MainActor in
-            guard !Task.isCancelled else { return }
-            guard let key else {
-                if loaded != nil { loaded = nil }
-                return
-            }
-            if loaded != nil, loaded?.key != key { loaded = nil }
-            let store = book.storageMode == .linked ? try? await library?.store() : nil
-            let image = await CoverStore.loadAsync(
-                for: book, store: store, revision: key.revision, maxPixels: key.maxPixels
+    }
+
+    private func loadableArtwork(_ source: CoverStore.Source) -> some View {
+        let key: LoadKey? = revisionBox.flatMap { box in
+            guard box.bookID == source.id else { return nil }
+            return LoadKey(
+                source: source, maxPixels: CoverStore.bucketedMaxPixels(for: targetSize, scale: displayScale),
+                revision: box.value
             )
-            guard !Task.isCancelled, CoverStore.revision(for: key.source.id) == key.revision else { return }
-            if let image {
-                if loaded?.thumbnail !== image { loaded = (key, image) }
-            } else if loaded != nil {
-                loaded = nil
-            }
         }
-        .onDisappear { loaded = nil }
+        return coverArtwork(thumbnail: key == loaded?.key ? loaded?.thumbnail : nil)
+            .task(id: source.id) { @MainActor in
+                guard !Task.isCancelled else { return }
+                revisionBox = CoverStore.observeRevision(for: source.id)
+            }
+            .task(id: key) { @MainActor in
+                guard !Task.isCancelled else { return }
+                guard let key else {
+                    if loaded != nil { loaded = nil }
+                    return
+                }
+                if loaded != nil, loaded?.key != key { loaded = nil }
+                let store = book.storageMode == .linked ? try? await library?.store() : nil
+                let image = await CoverStore.loadAsync(
+                    for: book, store: store, revision: key.revision, maxPixels: key.maxPixels
+                )
+                guard !Task.isCancelled, CoverStore.revision(for: key.source.id) == key.revision else { return }
+                if let image {
+                    if loaded?.thumbnail !== image { loaded = (key, image) }
+                } else if loaded != nil {
+                    loaded = nil
+                }
+            }
+            .onDisappear { loaded = nil }
     }
 
     @ViewBuilder
@@ -124,8 +119,10 @@ struct BookCoverThumbnail: View {
             Image(decorative: thumbnail.image, scale: displayScale)
                 .resizable()
                 .scaledToFill()
-        } else {
+        } else if isMissing || book.isSecretVault {
             placeholderView
+        } else {
+            BookJacket(title: book.title, author: book.author, ink: BookInk(seed: book.id.uuid.0), width: width)
         }
     }
 
@@ -135,7 +132,7 @@ struct BookCoverThumbnail: View {
             Color(uiColor: .tertiarySystemFill)
             tint.opacity(0.11)
             Image(systemName: book.format.coverSymbol)
-                .font(width == nil ? .title2.weight(.medium) : .callout.weight(.medium))
+                .font(width >= 74 ? .title2.weight(.medium) : .callout.weight(.medium))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(tint)
         }

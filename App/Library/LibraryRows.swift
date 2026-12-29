@@ -40,11 +40,6 @@ extension LibraryView {
         @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-        private var gridColumns: [GridItem] {
-            let minimum: CGFloat = dynamicTypeSize.isAccessibilitySize ? 148 : 106
-            return [GridItem(.adaptive(minimum: minimum, maximum: 180), spacing: 14, alignment: .top)]
-        }
-
         var body: some View {
             let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
             switch displayMode {
@@ -62,28 +57,34 @@ extension LibraryView {
                 }
                 .listStyle(.plain)
             case .grid:
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: ReadingSpacing.item) {
-                        gridOrganizationHeader
-                        gridHeaderRows
-                        gridOrphanSection(term: term)
-                        if let seriesRows {
-                            groupedGrid(seriesRows)
-                        } else if !visible.isEmpty {
-                            LazyVGrid(columns: gridColumns, spacing: 18) {
-                                ForEach(visible, id: \.id) { record in
-                                    bookGridItem(for: record)
+                GeometryReader { proxy in
+                    let grid = ShelfGrid(
+                        in: proxy.size.width - 2 * ReadingSpacing.gutter,
+                        accessibility: dynamicTypeSize.isAccessibilitySize
+                    )
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: ReadingSpacing.item) {
+                            gridOrganizationHeader
+                            gridHeaderRows
+                            gridOrphanSection(term: term)
+                            if let seriesRows {
+                                groupedGrid(seriesRows, grid: grid)
+                            } else if !visible.isEmpty {
+                                LazyVGrid(columns: grid.columns, spacing: 18) {
+                                    ForEach(visible, id: \.id) { record in
+                                        bookGridItem(for: record, width: grid.coverWidth)
+                                    }
                                 }
-                            }
-                            .padding(.horizontal, ReadingSpacing.gutter)
-                        }
-                        if showsEmptyState(term: term) {
-                            emptyStateView(term: term)
                                 .padding(.horizontal, ReadingSpacing.gutter)
-                                .padding(.vertical, ReadingSpacing.item)
+                            }
+                            if showsEmptyState(term: term) {
+                                emptyStateView(term: term)
+                                    .padding(.horizontal, ReadingSpacing.gutter)
+                                    .padding(.vertical, ReadingSpacing.item)
+                            }
                         }
+                        .padding(.vertical, ReadingSpacing.compact)
                     }
-                    .padding(.vertical, ReadingSpacing.compact)
                 }
             }
         }
@@ -143,7 +144,7 @@ extension LibraryView {
         }
 
         @ViewBuilder
-        private func groupedGrid(_ groups: [SeriesRow]) -> some View {
+        private func groupedGrid(_ groups: [SeriesRow], grid: ShelfGrid) -> some View {
             let chunks = Self.gridSections(from: groups)
             ForEach(chunks) { chunk in
                 VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
@@ -152,9 +153,9 @@ extension LibraryView {
                             .padding(.horizontal, ReadingSpacing.gutter)
                     }
                     if chunk.title == nil || !collapsedSeries.contains(chunk.id) {
-                        LazyVGrid(columns: gridColumns, spacing: 18) {
+                        LazyVGrid(columns: grid.columns, spacing: 18) {
                             ForEach(chunk.records, id: \.id) { record in
-                                bookGridItem(for: record)
+                                bookGridItem(for: record, width: grid.coverWidth)
                             }
                         }
                         .padding(.horizontal, ReadingSpacing.gutter)
@@ -194,9 +195,9 @@ extension LibraryView {
             return chunks
         }
 
-        private func bookGridItem(for record: LibraryCatalogRow) -> some View {
+        private func bookGridItem(for record: LibraryCatalogRow, width: CGFloat) -> some View {
             let isSelected = isSelecting && selectedBookIDs.contains(record.id)
-            return bookGridCard(for: record, isSelected: isSelected)
+            return bookGridCard(for: record, width: width, isSelected: isSelected)
                 .contextMenu {
                     if !isSelecting { bookContextActions(record.book) }
                 }
@@ -229,9 +230,10 @@ extension LibraryView {
         }
 
         @ViewBuilder
-        private func bookGridCard(for record: LibraryCatalogRow, isSelected: Bool) -> some View {
+        private func bookGridCard(for record: LibraryCatalogRow, width: CGFloat, isSelected: Bool) -> some View {
             if inventory.missing.contains(record.id) {
                 MissingBookGridCard(
+                    width: width,
                     book: record.book,
                     isSelecting: isSelecting,
                     isSelected: isSelected,
@@ -244,6 +246,7 @@ extension LibraryView {
                 )
             } else if isSelecting {
                 BookGridCard(
+                    width: width,
                     selection: record.selection,
                     isSelecting: true,
                     isSelected: isSelected,
@@ -251,6 +254,7 @@ extension LibraryView {
                 )
             } else {
                 BookGridCard(
+                    width: width,
                     selection: record.selection,
                     isSelecting: false,
                     isSelected: false,
@@ -310,7 +314,7 @@ extension LibraryView {
                         Text("\(finished)/\(volumes.count)권")
                             .font(ReadingTypography.label.monospacedDigit())
                             .foregroundStyle(ReadingColor.muted)
-                        BookProgressTrack(fraction: progress)
+                        ShelfProgress(fraction: progress)
                             .frame(maxWidth: 160)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,24 +574,9 @@ extension LibraryView {
             action: @escaping () -> Void
         ) -> some View {
             Button(action: action) {
-                HStack(spacing: 5) {
-                    Text(title)
-                        .font(ReadingTypography.label.weight(isSelected ? .semibold : .medium))
-                    Text("\(count)")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .opacity(isSelected ? 0.85 : 0.72)
-                }
-                .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : ReadingColor.text)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 7)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isSelected ? Color.primary : Color(uiColor: .secondarySystemFill))
-                )
-                .frame(minHeight: ReadingSpacing.minTouchTarget)
-                .contentShape(Rectangle())
+                ShelfFormatLabel(name: title, count: count, selected: isSelected)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .accessibilityLabel(Text("\(accessibilityTitle), \(count)권"))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(Text(isSelected ? "현재 선택된 형식 필터예요." : "이 형식의 책만 표시해요."))
@@ -700,16 +689,13 @@ struct BookReadingRow: View {
     let selection: ReadingSelection
     var isSelecting: Bool = false
     var isSelected: Bool = false
+    var continuing: Bool = false
     let open: (ReadingSelection) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let fraction = selection.progress?.fraction ?? 0
-        let displayDate = selection.book.lastOpenedAt ?? selection.book.addedAt
-        let metadata = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReadingSpacing.tight))
-            : AnyLayout(HStackLayout(spacing: ReadingSpacing.tight + 4))
-
+        let book = selection.book
+        let displayDate = book.lastOpenedAt ?? book.addedAt
+        let progress = ShelfReadingProgress(selection)
         Button {
             open(selection)
         } label: {
@@ -717,39 +703,13 @@ struct BookReadingRow: View {
                 if isSelecting {
                     SelectionCheckmark(isSelected: isSelected)
                 }
-                BookCoverRow(book: selection.book) {
-                    HStack(alignment: .center, spacing: ReadingSpacing.item) {
-                        VStack(alignment: .leading, spacing: ReadingSpacing.tight + 2) {
-                            Text(selection.book.title)
-                                .font(ReadingTypography.body.weight(.medium))
-                                .foregroundStyle(ReadingColor.text)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            metadata {
-                                FormatBadge(format: selection.book.format)
-                                Text(displayDate, format: .dateTime.year().month().day())
-                                    .font(ReadingTypography.label)
-                                    .foregroundStyle(ReadingColor.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if selection.book.storageMode == .linked {
-                                Label("원본 연결", systemImage: "link")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if fraction > 0 {
-                                BookProgressTrack(fraction: fraction)
-                                    .padding(.top, 2)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if !isSelecting && !dynamicTypeSize.isAccessibilitySize {
-                            Image(systemName: "chevron.forward")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(ReadingColor.muted)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                BookCoverRow(book: book) {
+                    ShelfListDetails(
+                        title: book.title, author: book.author, format: book.format.badgeTitle,
+                        date: Text(displayDate, format: .dateTime.year().month().day()),
+                        linked: book.storageMode == .linked, fraction: progress.fraction ?? 0,
+                        isSelecting: isSelecting
+                    )
                 }
             }
             .padding(.vertical, 4)
@@ -758,96 +718,57 @@ struct BookReadingRow: View {
         }
         .buttonStyle(FluidPressButtonStyle(pressedScale: 0.98))
         .accessibilityElement(children: .combine)
+        .shelfReadingValue(progress.fraction)
         .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
         .accessibilityHint(
             isSelecting
                 ? Text(isSelected ? "두 번 탭하면 선택을 해제해요." : "두 번 탭하면 정리할 책으로 선택해요.")
-                : Text("책을 열어요.")
+                : (continuing && progress.state != .finished ? Text("읽던 위치에서 계속 읽어요.") : Text("책을 열어요."))
         )
     }
 }
 
 @MainActor
 private struct BookGridCard: View {
+    let width: CGFloat
     let selection: ReadingSelection
     let isSelecting: Bool
     let isSelected: Bool
     let open: (ReadingSelection) -> Void
 
     var body: some View {
-        let fraction = selection.progress?.fraction ?? 0
+        let progress = ShelfReadingProgress(selection)
         Button {
             open(selection)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                BookCoverThumbnail(book: selection.book, isMissing: false, width: nil, cornerRadius: 8)
-                    .overlay(alignment: .topLeading) {
-                        Text(verbatim: selection.book.format.badgeTitle)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.black.opacity(0.62), in: Capsule())
-                            .padding(6)
-                            .accessibilityHidden(true)
-                    }
+            VStack(alignment: .leading, spacing: 9) {
+                BookCoverThumbnail(book: selection.book, isMissing: false, width: width, cornerRadius: 6)
                     .overlay(alignment: .topTrailing) {
                         if isSelecting {
                             SelectionCheckmark(isSelected: isSelected)
-                                .background(Color(uiColor: .systemBackground).opacity(0.9), in: Circle())
+                                .background(Color(uiColor: .systemBackground).opacity(0.95), in: Circle())
                                 .padding(6)
-                        } else if selection.book.storageMode == .linked {
-                            Image(systemName: "link")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(5)
-                                .background(.black.opacity(0.62), in: Circle())
-                                .padding(6)
-                                .accessibilityHidden(true)
                         }
                     }
-                    .overlay(alignment: .bottom) {
-                        if fraction > 0 {
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Rectangle().fill(.black.opacity(0.28))
-                                    Rectangle()
-                                        .fill(ReadingColor.accent)
-                                        .frame(width: proxy.size.width * min(max(fraction, 0), 1))
-                                }
-                            }
-                            .frame(height: 3.5)
-                            .readingProgressAccessibility(fraction)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(ReadingColor.accent, lineWidth: 2.5)
                         }
                     }
-                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1.5)
+                    .shadow(color: .black.opacity(0.14), radius: 4, y: 3)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(selection.book.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(ReadingColor.text)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if selection.book.storageMode == .linked {
-                        Text("원본 연결")
-                            .font(.caption2)
-                            .foregroundStyle(ReadingColor.muted)
-                            .lineLimit(1)
-                    }
-                }
+                ShelfBookCaption(
+                    title: selection.book.title, format: selection.book.format.badgeTitle,
+                    linked: selection.book.storageMode == .linked, fraction: progress.fraction, unread: progress.state == .unread
+                )
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(FluidPressButtonStyle())
         .accessibilityElement(children: .combine)
+        .shelfReadingValue(progress.fraction)
         .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
         .accessibilityHint(
             isSelecting
@@ -859,6 +780,7 @@ private struct BookGridCard: View {
 
 @MainActor
 private struct MissingBookGridCard: View {
+    let width: CGFloat
     let book: Book
     let isSelecting: Bool
     let isSelected: Bool
@@ -921,7 +843,7 @@ private struct MissingBookGridCard: View {
 
     private var missingCover: some View {
         ZStack {
-            BookCoverThumbnail(book: book, isMissing: true, width: nil, cornerRadius: 8)
+            BookCoverThumbnail(book: book, isMissing: true, width: width, cornerRadius: 6)
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.title3)
                 .foregroundStyle(.orange)

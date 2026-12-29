@@ -56,6 +56,33 @@ public struct TextPageEstimate: Equatable, Sendable {
         return TextPageEstimate(index: min(max(0, preceding + local), count - 1), count: count)
     }
 
+    /// A partial cut can arrive on every frame while one window is being laid out.
+    /// Keep its first usable estimate until there is a complete window or a new layout.
+    public struct Preview: Sendable {
+        private var range: Range<UInt64>?
+        private var leading = 0
+        private var total = 0
+
+        public init() {}
+
+        public mutating func resolve(
+            _ window: Window, measured: [(range: Range<UInt64>, count: Int)], contentStart: UInt64, fileSize: UInt64
+        ) -> TextPageEstimate? {
+            let local = min(max(0, window.pageIndex), max(1, window.pageCount) - 1)
+            if !window.isComplete, range == window.byteRange {
+                total = max(total, leading + local + 1)
+                return TextPageEstimate(index: leading + local, count: total)
+            }
+            guard let estimate = TextPageEstimate.resolve(
+                window, measured: measured, contentStart: contentStart, fileSize: fileSize
+            ) else { return nil }
+            range = window.byteRange
+            leading = max(0, estimate.index - local)
+            total = estimate.count
+            return estimate
+        }
+    }
+
     private static func pages(
         in span: Range<UInt64>, measured: [(range: Range<UInt64>, count: Int)], bytesPerPage: Double
     ) -> Int {

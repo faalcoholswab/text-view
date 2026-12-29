@@ -55,6 +55,7 @@ struct EPUBPageState: Equatable {
     var index = 0
     var count = 0
     var perScreen = 1
+    var isSettled = true
 
     func shows(_ page: Int) -> Bool { page >= index && page < index + max(1, perScreen) }
 
@@ -192,8 +193,11 @@ final class EPUBViewerViewModel {
     private(set) var cacheGeneration = 0
     private(set) var searchQuery = ""
     private(set) var searchGroups: [EPUBSearchGroup] = []
+    private(set) var searchResultCount: Int?
     private(set) var inlineSearch = ReaderInlineSearchState()
     private(set) var isSearching = false
+    private(set) var isSearchTruncated = false
+    @ObservationIgnored private var truncatedChapter: Int?
     private(set) var searchMessage: String?
     var activeFootnote: EPUBFootnotePresentation?
     private(set) var zoom: EPUBZoomItem?
@@ -248,12 +252,14 @@ final class EPUBViewerViewModel {
     @ObservationIgnored private var requestToken = 0
     @ObservationIgnored private var searchToken = 0
     @ObservationIgnored private var displayConfirmed = false
-    @ObservationIgnored private var confirmedToken: Int?
+    private var confirmedToken: Int?
     @ObservationIgnored private var missedNoticeToken: Int?
     @ObservationIgnored private var visibleText = ""
     @ObservationIgnored private var processRetries = 0
-    @ObservationIgnored private var pageLayoutKey: EPUBPageLayoutKey?
-    private var measuredChapterPages: [Int: Int] = [:]
+    private var measurements = ChapterPageMeasurements<EPUBPageLayoutKey>()
+    private var pageLayoutKey: EPUBPageLayoutKey? { measurements.layout }
+    private var pageEstimate: ChapterPageEstimate? { measurements.estimate }
+    private var resolvedSearchPages: [Int: Int] = [:]
 
     init(selection: ReadingSelection, library: LibrarySession) {
         session = PageReaderSession(selection: selection, library: library)
@@ -282,8 +288,25 @@ final class EPUBViewerViewModel {
     }
 
     var bookFraction: Double {
+        if let visible = bookPage, visible.count > 1 {
+            if visible.showsLastPage { return 1 }
+            return Double(visible.index) / Double(visible.count - 1)
+        }
         guard let book, let chapter = shownChapter, book.chapterCount > 0 else { return 0 }
         return min(max((Double(chapter) + chapterProgress) / Double(book.chapterCount), 0), 1)
+    }
+
+    var scrubberChapterStarts: [Double] {
+        if let estimate = pageEstimate, estimate.hasPageSample { return estimate.chapterFractions }
+        return book?.chapterStarts ?? []
+    }
+
+    func scrubberTarget(at fraction: Double) -> EPUBLocation {
+        if let estimate = pageEstimate, estimate.hasPageSample {
+            let target = estimate.location(at: fraction)
+            return EPUBLocation(chapterIndex: target.chapter, chapterProgress: target.progress)
+        }
+        return EPUBLocation(bookFraction: fraction, chapterCount: book?.chapterCount ?? 0)
     }
 
     var previousChapter: Int? { adjacentChapter(step: -1) }
@@ -291,37 +314,59 @@ final class EPUBViewerViewModel {
 
     func expectedPage(forChapterProgress progress: Double) -> Int? {
         guard page.count > 0 else { return nil }
-        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
-        return min(Int((clamped * Double(page.count - 1)).rounded()), page.count - 1)
+        return ReaderPageReadout.index(at: progress, count: page.count)
     }
 
-    private var pageEstimate: ChapterPageEstimate? {
-        guard let book else { return nil }
-        var measured = measuredChapterPages
-        if let shownChapter, page.count > 0 {
-            measured[shownChapter] = page.count
-        } else if pageLayoutKey?.paged != true {
-            return nil
-        }
-        return ChapterPageEstimate(chapterSizes: book.chapterSizes, measuredPages: measured)
+    var isPositionReady: Bool {
+        chapterStatus == .shown && display != nil && confirmedToken == display?.token
     }
+
+    var isPageCountEstimated: Bool { pageEstimate?.isComplete != true }
 
     var bookPage: EPUBPageState? {
-        guard let chapter = shownChapter, let estimate = pageEstimate else { return nil }
-        let index = page.count > 0
-            ? estimate.pageIndex(chapter: chapter, localPage: page.index)
-            : estimate.pageIndex(chapter: chapter, progress: chapterProgress)
-        return index.map { EPUBPageState(index: $0, count: estimate.pageCount) }
+        guard isPositionReady, page.isSettled, page.count > 0, let chapter = shownChapter,
+              let estimate = pageEstimate, estimate.hasPageSample,
+              let index = estimate.pageIndex(chapter: chapter, localPage: page.index) else { return nil }
+        return EPUBPageState(
+            index: index, count: estimate.pageCount, perScreen: min(page.perScreen, page.count - page.index)
+        )
+    }
+
+    var positionLabel: String {
+        if let current = bookPage {
+            return ReaderScrubberLabel.pages(
+                current.index + 1, through: current.index + current.perScreen,
+                total: current.count, estimated: isPageCountEstimated
+            )
+        }
+        if isPositionReady, page.isSettled, page.count > 0 {
+            let local = ReaderScrubberLabel.pages(
+                page.index + 1, through: min(page.index + page.perScreen, page.count), total: page.count
+            )
+            return String(localized: "이 장 \(local)")
+        }
+        return ReaderScrubberLabel.percent(bookFraction)
+    }
+
+    func searchPage(for result: EPUBSearchResult) -> String? {
+        guard let estimate = pageEstimate, estimate.hasPageSample else { return nil }
+        if let local = resolvedSearchPages[result.id],
+           let index = estimate.pageIndex(chapter: result.chapterIndex, localPage: local) {
+            return ReaderScrubberLabel.page(index, estimated: !estimate.isComplete)
+        }
+        guard let progress = result.chapterProgress,
+              let index = estimate.pageIndex(chapter: result.chapterIndex, progress: progress) else { return nil }
+        return ReaderScrubberLabel.page(index, estimated: true)
     }
 
     func estimatedBookPage(for target: EPUBLocation) -> EPUBPageState? {
-        guard let estimate = pageEstimate else { return nil }
+        guard let estimate = pageEstimate, estimate.hasPageSample else { return nil }
         return estimate.pageIndex(chapter: target.chapterIndex, progress: target.chapterProgress)
             .map { EPUBPageState(index: $0, count: estimate.pageCount) }
     }
 
     func go(toBookPage page: Int) {
-        guard canNavigate, let estimate = pageEstimate else { return }
+        guard canNavigate, let current = bookPage, !current.shows(page), let estimate = pageEstimate else { return }
         let target = estimate.location(ofPage: page)
         noteJump()
         go(to: EPUBLocation(chapterIndex: target.chapter, chapterProgress: target.progress))
@@ -350,7 +395,9 @@ final class EPUBViewerViewModel {
 
     var jumpHistoryLabels: [String] {
         jumpReturn.history.map { entry in
-            if let page = estimatedBookPage(for: entry) { return ReaderScrubberLabel.page(page.index) }
+            if let page = estimatedBookPage(for: entry) {
+                return ReaderScrubberLabel.page(page.index, estimated: isPageCountEstimated)
+            }
             let titles = book?.server.chapterTitles ?? []
             return titles.indices.contains(entry.chapterIndex)
                 ? titles[entry.chapterIndex] : String(localized: "챕터 \(entry.chapterIndex + 1)")
@@ -379,8 +426,8 @@ final class EPUBViewerViewModel {
     }
 
     func go(toBookFraction fraction: Double) {
-        guard canNavigate, let book else { return }
-        let target = EPUBLocation(bookFraction: fraction, chapterCount: book.chapterCount)
+        guard canNavigate, fraction.isFinite else { return }
+        let target = scrubberTarget(at: fraction)
         if target.chapterIndex == shownChapter, chapterStatus == .loading {
             noteJump()
             pendingSeek = target
@@ -1003,23 +1050,46 @@ final class EPUBViewerViewModel {
     }
 
     func didReportPages(
-        token: Int, index: Int, count: Int, perScreen: Int = 1, readingScreens: Int = 0, layoutKey: EPUBPageLayoutKey? = nil
+        token: Int, index: Int, count: Int, perScreen: Int = 1,
+        layoutKey: EPUBPageLayoutKey? = nil, settled: Bool = true, contentReflowed: Bool = false,
+        matchPage: Int? = nil, matchY: Double? = nil
     ) {
-        guard canNavigate, let display, display.token == token else { return }
-        if let layoutKey, pageLayoutKey != layoutKey {
-            pageLayoutKey = layoutKey
-            measuredChapterPages.removeAll()
+        guard canNavigate, let display, display.token == token, let book else { return }
+        if let layoutKey, layoutKey != measurements.layout {
+            measurements.select(layoutKey)
+            resolvedSearchPages.removeAll()
         }
         let total = max(count, 0)
-        let units = isPagedMode ? total : readingScreens
-        if units > 0, measuredChapterPages[display.chapterIndex] != units {
-            measuredChapterPages[display.chapterIndex] = units
+        let chapter = display.chapterIndex
+        if settled, let matchY, inlineSearch.isActive, case let .text(query, _, _) = display.target, query == searchQuery {
+            inlineSearch.avoidMatch(at: matchY)
         }
         if isPagedMode {
             stopAutoScroll()
+            let previous = measurements.count(in: chapter)
+            // Images and fonts can move a hit between columns without changing the total.
+            if settled, !resolvedSearchPages.isEmpty, contentReflowed || (previous != nil && previous != total) {
+                resolvedSearchPages = resolvedSearchPages.filter { key, _ in
+                    searchResults.indices.contains(key) && searchResults[key].chapterIndex != chapter
+                }
+            }
+            // A turn, a search step, and each drag frame can reuse the same prefix table.
+            if settled, total > 0, pageEstimate == nil || previous != total {
+                measurements.record(chapter: chapter, count: total, sizes: book.chapterSizes)
+            }
+            if settled, let matchPage, (0..<total).contains(matchPage), inlineSearch.isActive,
+               case let .text(query, occurrence, _) = display.target, query == searchQuery,
+               searchResults.indices.contains(inlineSearch.currentIndex) {
+                let result = searchResults[inlineSearch.currentIndex]
+                if result.chapterIndex == chapter, result.occurrenceIndex == occurrence,
+                   resolvedSearchPages[result.id] != matchPage {
+                    resolvedSearchPages[result.id] = matchPage
+                }
+            }
         }
         let next = EPUBPageState(
-            index: total == 0 ? 0 : min(max(index, 0), total - 1), count: total, perScreen: max(1, perScreen)
+            index: total == 0 ? 0 : min(max(index, 0), total - 1), count: total,
+            perScreen: min(2, max(1, perScreen)), isSettled: settled
         )
         if page != next { page = next }
         if total > 1, next.index + 2 * next.perScreen >= total, prefetchTask == nil {
@@ -1135,7 +1205,10 @@ final class EPUBViewerViewModel {
         display?.token == confirmedToken ? (positionSampler?() ?? finalSample) : outgoingSample
     }
 
-    func search(_ query: String) {
+    @ObservationIgnored private(set) var isSearchDebouncing = false
+
+    func search(_ query: String, debounce: Bool = false) {
+        isSearchDebouncing = false
         searchTask?.cancel()
         searchTask = nil
         searchToken += 1
@@ -1143,7 +1216,11 @@ final class EPUBViewerViewModel {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchQuery = trimmed
         searchGroups = []
+        searchResultCount = nil
+        isSearchTruncated = false
+        truncatedChapter = nil
         searchResults = []
+        resolvedSearchPages.removeAll()
         inlineSearch.dismiss(clearQuery: true)
         searchMessage = nil
         guard canNavigate, !trimmed.isEmpty, let server = book?.server else {
@@ -1152,22 +1229,33 @@ final class EPUBViewerViewModel {
         }
         isSearching = true
         let titles = server.chapterTitles
-        let worker = Task.detached(priority: .userInitiated) { try await server.search(trimmed) }
+        isSearchDebouncing = debounce
         searchTask = Task {
             do {
-                let results = try await withTaskCancellationHandler {
+                if debounce { try await Task.sleep(for: ReaderSearchTiming.delay(for: trimmed)) }
+                try Task.checkCancellation()
+                guard token == searchToken else { return }
+                isSearchDebouncing = false
+                let limit = EPUBSearchEngine.defaultMaxResults
+                let worker = Task.detached(priority: .userInitiated) {
+                    try await server.search(trimmed, maxResults: limit + 1)
+                }
+                var results = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: {
                     worker.cancel()
                 }
                 guard !Task.isCancelled, token == searchToken else { return }
+                if results.count > limit {
+                    truncatedChapter = results.removeLast().chapterIndex
+                    isSearchTruncated = true
+                }
                 searchResults = results
                 searchGroups = Self.grouped(results, titles: titles)
+                searchResultCount = results.count
                 isSearching = false
                 if results.isEmpty {
                     searchMessage = String(localized: "‘\(trimmed)’을(를) 찾지 못했어요.")
-                } else if results.count >= EPUBSearchEngine.defaultMaxResults {
-                    searchMessage = String(localized: "결과가 많아 앞쪽 \(results.count)개만 보여 드려요.")
                 }
             } catch {
                 guard !(error is CancellationError), !Task.isCancelled, token == searchToken else { return }
@@ -1178,15 +1266,21 @@ final class EPUBViewerViewModel {
     }
 
     func open(_ result: EPUBSearchResult) {
-        guard let index = searchResults.firstIndex(where: { $0.id == result.id }) else { return }
+        let index = result.id
+        guard canNavigate, searchResults.indices.contains(index), searchResults[index] == result else { return }
+        if !inlineSearch.isActive { noteJump() }
         inlineSearch.activate(query: searchQuery, totalMatches: searchResults.count, selectedIndex: index)
         openSearchMatch(result)
     }
 
     func stepSearch(_ step: Int) {
-        guard canNavigate, let index = step < 0 ? inlineSearch.stepPrevious() : inlineSearch.stepNext(),
+        guard canNavigate, isPositionReady, let index = step < 0 ? inlineSearch.stepPrevious() : inlineSearch.stepNext(),
               searchResults.indices.contains(index) else { return }
         openSearchMatch(searchResults[index])
+    }
+
+    func placeSearchBar(atTop: Bool) {
+        inlineSearch.placeBar(atTop: atTop)
     }
 
     func clearSearch() {
@@ -1194,10 +1288,8 @@ final class EPUBViewerViewModel {
     }
 
     private func openSearchMatch(_ result: EPUBSearchResult) {
-        let truncated = searchResults.count >= EPUBSearchEngine.defaultMaxResults
-            && searchGroups.last?.id == result.chapterIndex
+        let truncated = truncatedChapter == result.chapterIndex
         let expected = truncated ? nil : searchGroups.first { $0.id == result.chapterIndex }?.results.count
-        noteJump()
         go(chapter: result.chapterIndex, target: .text(
             query: searchQuery, occurrence: result.occurrenceIndex, expectedCount: expected
         ))
@@ -1428,6 +1520,7 @@ final class EPUBViewerViewModel {
 
     func didReceiveMemoryWarning() {
         cancelPrefetch()
+        measurements.discardInactiveLayouts()
         book?.server.purge()
         if showsRawMarkdown { setShowsRawMarkdown(false) }
         if case .loading = zoom?.phase { dismissZoom() }
@@ -1473,8 +1566,9 @@ final class EPUBViewerViewModel {
         book = nil
         display = nil
         pendingSeek = nil
-        pageLayoutKey = nil
-        measuredChapterPages.removeAll()
+        measurements = .init()
+        resolvedSearchPages.removeAll()
+        page = EPUBPageState()
         cacheGeneration += 1
     }
 

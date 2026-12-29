@@ -115,6 +115,9 @@ struct EPUBViewerView: View {
             }
             .onChange(of: settings.value.epubRenderMode) { _, mode in model.setRenderMode(mode) }
             .onChange(of: model.display?.token) { _, _ in annotationSelection = nil }
+            .onChange(of: model.inlineSearch.isPresented) { _, presented in
+                if !presented { clearAnnotationSelection() }
+            }
             .onChange(of: ReaderPowerPolicy.shared.assessment) { _, _ in model.powerPolicyDidChange() }
     }
 
@@ -205,11 +208,12 @@ struct EPUBViewerView: View {
         case .pronunciation:
             TTSPronunciationSheet(speech: Binding(get: { settings.value.speech }, set: { settings.value.speech = $0 }))
         case .goTo:
-            if let pageCount = model.bookPage?.count {
-                ReaderGoToSheet(pageCount: pageCount, onCancel: { sheet = nil }) { page in
-                    sheet = nil
-                    model.go(toBookPage: page)
-                }
+            ReaderGoToSheet(
+                pageCount: model.bookPage?.count ?? 0, positionLabel: model.positionLabel,
+                estimated: model.isPageCountEstimated, canNavigate: model.isPositionReady, onCancel: { sheet = nil }
+            ) { page in
+                sheet = nil
+                model.go(toBookPage: page)
             }
         case .navigation:
             navigationSheet.readerSheetChrome { sheet = nil }
@@ -326,10 +330,7 @@ struct EPUBViewerView: View {
 
     private var escapeAction: (() -> Void)? {
         if model.inlineSearch.isPresented {
-            return {
-                clearAnnotationSelection()
-                model.clearSearch()
-            }
+            return { model.clearSearch() }
         }
         if annotationSelection != nil { return { clearAnnotationSelection() } }
         return chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil
@@ -567,6 +568,12 @@ struct EPUBViewerView: View {
         .overlay(alignment: .top) {
             VStack(alignment: .trailing, spacing: 0) {
                 topBar(palette).readerTopBarVisibility(showsFullChrome)
+                if showsFloatingControls && model.inlineSearch.isPresented && model.inlineSearch.barAtTop {
+                    searchBar
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, ReadingSpacing.item)
+                        .padding(.top, ReadingSpacing.compact)
+                }
                 if showsFullChrome {
                     bookmarkCorner(palette)
                 }
@@ -581,19 +588,21 @@ struct EPUBViewerView: View {
         TTSControlBar(reader: model.speech, palette: palette, onOpenPronunciation: { sheet = .pronunciation })
     }
 
+    private var searchBar: some View {
+        ReaderInlineSearchBar(
+            state: model.inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+            pageLabel: model.positionLabel, isNavigating: !model.isPositionReady,
+            isTruncated: model.isSearchTruncated,
+            onPrevious: { model.stepSearch(-1) }, onNext: { model.stepSearch(1) },
+            onOpenResults: { sheet = .search }, onClose: model.clearSearch,
+            onMoveBar: model.placeSearchBar(atTop:)
+        )
+    }
+
     private func floatingControls(_ palette: ReaderPalette) -> some View {
         let jumpDirection = settings.value.comfort.showsJumpReturn ? model.jumpReturnDirection : nil
         return VStack(spacing: ReadingSpacing.compact) {
-            if model.inlineSearch.isPresented {
-                ReaderInlineSearchBar(
-                    state: model.inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
-                    onPrevious: { model.stepSearch(-1) }, onNext: { model.stepSearch(1) },
-                    onOpenResults: { sheet = .search }, onClose: {
-                        clearAnnotationSelection()
-                        model.clearSearch()
-                    }
-                )
-            }
+            if model.inlineSearch.isPresented && !model.inlineSearch.barAtTop { searchBar }
             if !showsFullChrome && model.speech.isActive {
                 TTSMiniPlayerPill(
                     isPaused: model.speech.isPaused, rate: model.speech.rate, sleepDeadline: model.speech.sleepDeadline,
@@ -910,7 +919,7 @@ struct EPUBViewerView: View {
                                     .contentShape(Rectangle())
                             }
                             .foregroundStyle(.primary)
-                            .background(.regularMaterial, in: Capsule())
+                            .readerControlSurface(in: Capsule())
                             .padding(.trailing, 8)
                             .accessibilityLabel("이 책에서 찾기")
                         }
@@ -1019,13 +1028,12 @@ private struct EPUBReaderProgressControls: View {
     @State private var scrubFraction = 0.0
 
     var body: some View {
-        let count = model.book?.chapterCount ?? 0
-        let position = positionDescription(count: count, previewFraction: scrubbing ? scrubFraction : nil)
+        let position = positionDescription(previewFraction: scrubbing ? scrubFraction : nil)
         let quick = quickNavigationShown
         return VStack(spacing: 2) {
             HStack(spacing: ReadingSpacing.compact) {
                 if quick { quickJumpButton(step: -1, palette: palette) }
-                bookSlider(position, count: count)
+                bookSlider(position)
                 if quick { quickJumpButton(step: 1, palette: palette) }
             }
             .frame(height: 32)
@@ -1052,48 +1060,32 @@ private struct EPUBReaderProgressControls: View {
         let spoken: String
     }
 
-    private func positionDescription(count: Int, previewFraction: Double?) -> PositionDescription {
-        let chapter: Int
-        let bookPage: EPUBPageState?
-        let chapterPage: EPUBPageState?
-        let fraction: Double
+    private func positionDescription(previewFraction: Double?) -> PositionDescription {
         let title: String
-        if let previewFraction {
-            let target = EPUBLocation(bookFraction: previewFraction, chapterCount: count)
-            let titles = model.book?.server.chapterTitles ?? []
-            chapter = target.chapterIndex
-            bookPage = model.estimatedBookPage(for: target)
-            chapterPage = chapter == model.shownChapter
-                ? model.expectedPage(forChapterProgress: target.chapterProgress).map {
-                    EPUBPageState(index: $0, count: model.page.count)
-                }
-                : nil
-            fraction = previewFraction
-            title = titles.indices.contains(chapter) ? titles[chapter] : ""
-        } else {
-            chapter = model.shownChapter ?? 0
-            bookPage = model.bookPage
-            chapterPage = model.page
-            fraction = model.bookFraction
-            title = model.currentChapterTitle
-        }
         let metrics: String
-        if let bookPage, bookPage.count > 0 {
-            metrics = ReaderScrubberLabel.pages(
-                bookPage.index + 1, total: bookPage.count, estimated: count > 1 || chapterPage?.count != bookPage.count
-            )
-        } else if let chapterPage, chapterPage.count > 0 {
-            metrics = ReaderScrubberLabel.pages(chapterPage.index + 1, total: chapterPage.count)
+        if let previewFraction {
+            let target = model.scrubberTarget(at: previewFraction)
+            let titles = model.book?.server.chapterTitles ?? []
+            title = titles.indices.contains(target.chapterIndex) ? titles[target.chapterIndex] : ""
+            if let page = model.estimatedBookPage(for: target) {
+                metrics = ReaderScrubberLabel.pages(page.index + 1, total: page.count, estimated: model.isPageCountEstimated)
+            } else if target.chapterIndex == model.shownChapter,
+                      let page = model.expectedPage(forChapterProgress: target.chapterProgress) {
+                let local = ReaderScrubberLabel.pages(page + 1, total: model.page.count)
+                metrics = String(localized: "이 장 \(local)")
+            } else {
+                metrics = ReaderScrubberLabel.percent(previewFraction)
+            }
         } else {
-            metrics = title.isEmpty ? ReaderScrubberLabel.percent(fraction) : ""
+            title = model.currentChapterTitle
+            metrics = model.positionLabel
         }
         return PositionDescription(
-            title: title, metrics: metrics,
-            spoken: [title, metrics].filter { !$0.isEmpty }.joined(separator: ", ")
+            title: title, metrics: metrics, spoken: [title, metrics].filter { !$0.isEmpty }.joined(separator: ", ")
         )
     }
 
-    private func bookSlider(_ position: PositionDescription, count: Int) -> some View {
+    private func bookSlider(_ position: PositionDescription) -> some View {
         ReaderScrubberBar(
             value: Binding(
                 get: { scrubbing ? scrubFraction : model.bookFraction },
@@ -1106,10 +1098,10 @@ private struct EPUBReaderProgressControls: View {
                     }
                 }
             ),
-            chapterStarts: model.book?.chapterStarts ?? [],
+            chapterStarts: model.scrubberChapterStarts,
             accentColor: palette.accent, trackColor: palette.chromeBorder, hapticsEnabled: hapticsEnabled,
             previewDetail: {
-                let position = positionDescription(count: count, previewFraction: $0)
+                let position = positionDescription(previewFraction: $0)
                 return position.metrics.isEmpty ? position.title : position.metrics
             },
             onEditingChanged: { editing in
@@ -1317,27 +1309,38 @@ private struct EPUBSearchPanel: View {
     let open: (EPUBSearchResult) -> Void
     @State private var query = ""
     @ObservedObject private var history = ReaderSearchHistoryStore.shared
-    private var hasHistory: Bool { recordsHistory && !history.entries.isEmpty }
+    private var hasHistory: Bool { recordsHistory && query.isEmpty && !history.entries.isEmpty }
+
+    private var selectedIndex: Int? {
+        model.inlineSearch.isActive && model.inlineSearch.query == model.searchQuery
+            ? model.inlineSearch.currentIndex : nil
+    }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            resultsList
+                .onAppear {
+                    if let selectedIndex, initialQuery == nil {
+                        proxy.scrollTo(selectedIndex, anchor: .center)
+                    }
+                }
+        }
+    }
+
+    private var resultsList: some View {
         List {
             if hasHistory {
                 ReaderSearchHistoryChips(
                     entries: history.entries, onSelect: submit, onRemove: history.remove, onClear: history.clear
                 )
             }
-            if model.isSearching {
-                HStack(spacing: ReadingSpacing.item) {
-                    ProgressView()
-                        .accessibilityHidden(true)
-                    Text("찾는 중…")
-                        .foregroundStyle(ReadingColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(minHeight: ReadingSpacing.minTouchTarget)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("책 안에서 찾는 중이에요")
-            } else if let message = model.searchMessage {
+            if model.isSearching || model.searchResultCount != nil {
+                ReaderSearchSummary(
+                    count: model.searchResultCount, truncated: model.isSearchTruncated,
+                    documentPages: model.bookPage.map { ReaderScrubberLabel.page($0.count - 1, estimated: model.isPageCountEstimated) }
+                )
+            }
+            if let message = model.searchMessage {
                 Text(message)
                     .foregroundStyle(ReadingColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1347,22 +1350,31 @@ private struct EPUBSearchPanel: View {
                 Section(group.title) {
                     ForEach(group.results) { result in
                         Button {
+                            if recordsHistory { history.record(model.searchQuery) }
                             open(result)
                         } label: {
-                            SearchExcerptText(excerpt: SearchExcerpt(result.snippet, match: result.matchRange))
-                                .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
-                                .contentShape(Rectangle())
+                            ReaderSearchResultLabel(
+                                location: model.searchPage(for: result),
+                                excerpt: SearchExcerpt(result.snippet, match: result.matchRange),
+                                selected: selectedIndex == result.id
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .listRowBackground(selectedIndex == result.id ? Color.accentColor.opacity(0.08) : Color.clear)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(selectedIndex == result.id ? .isSelected : [])
                         .accessibilityHint("눌러서 해당 위치로 이동해요.")
                     }
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
         .overlay {
             if !hasHistory && model.searchGroups.isEmpty && !model.isSearching && model.searchMessage == nil {
                 EmptyState(
                     title: "본문 검색",
-                    message: "찾을 낱말을 입력하고 키보드의 검색 버튼을 눌러 주세요.",
+                    message: "본문에서 찾을 낱말을 입력하면 결과가 표시돼요.",
                     systemImage: "magnifyingglass"
                 )
                 .padding(ReadingSpacing.gutter)
@@ -1370,7 +1382,17 @@ private struct EPUBSearchPanel: View {
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "찾을 낱말")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
         .onSubmit(of: .search) { submit(query) }
+        .onChange(of: query) { _, value in
+            if value.trimmingCharacters(in: .whitespacesAndNewlines) != model.searchQuery {
+                model.search(value, debounce: true)
+            }
+        }
+        .onDisappear {
+            if model.isSearching { model.clearSearch() }
+        }
         .onAppear {
             if let initialQuery {
                 submit(initialQuery)
@@ -1383,7 +1405,8 @@ private struct EPUBSearchPanel: View {
     private func submit(_ value: String) {
         query = value
         if recordsHistory { history.record(value) }
-        if value.trimmingCharacters(in: .whitespacesAndNewlines) != model.searchQuery || model.searchGroups.isEmpty {
+        if value.trimmingCharacters(in: .whitespacesAndNewlines) != model.searchQuery
+            || model.isSearchDebouncing || (model.searchGroups.isEmpty && !model.isSearching) {
             model.search(value)
         }
     }

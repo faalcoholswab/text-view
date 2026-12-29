@@ -97,6 +97,142 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ · %@ 磅 · %@ · %@ 倍行距"}}
       }
     },
+    "‘약’이 붙은 쪽수는 글자 크기나 화면에 따라 달라져요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "‘약’이 붙은 쪽수는 글자 크기나 화면에 따라 달라져요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Page numbers marked “about” may change with the text size or screen layout."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「約」の付いたページ数は文字サイズや画面によって変わります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "带有“约”的页数会随字号或屏幕布局而变化。"}}
+      }
+    },
+    "검색 결과 %lld개": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 결과 %lld개"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Results (%lld)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索結果 %lld件"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 个搜索结果"}}
+      }
+    },
+    "검색 막대를 아래로 이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 막대를 아래로 이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move the search bar to the bottom"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索バーを下に移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将搜索栏移至底部"}}
+      }
+    },
+    "검색 막대를 위로 이동": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "검색 막대를 위로 이동"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Move the search bar to the top"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索バーを上に移動"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将搜索栏移至顶部"}}
+      }
+    },
+    "글자 크기와 테마 설정": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "글자 크기와 테마 설정"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Choose a text size and theme"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "文字サイズとテーマを選ぶ"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设置字号和主题"}}
+      }
+    },
+    "예상 쪽수예요. 계산이 끝나면 달라질 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "예상 쪽수예요. 계산이 끝나면 달라질 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This page count is an estimate. It may change when pagination finishes."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ページ数は概算です。計算が終わると変わる場合があります。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "当前页数为估算值，计算完成后可能会变化。"}}
+      }
+    },
+    "이 장 %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이 장 %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "This chapter %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この章 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "本章 %@"}}
+      }
+    },
+    "이동하는 중": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이동하는 중"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Moving to result"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "検索結果に移動中"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在前往搜索结果"}}
+      }
+    },
+    "이전": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "이전"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Back"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "戻る"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "返回"}}
+      }
+    },
+    "일반 서재의 모든 책에 적용돼요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "일반 서재의 모든 책에 적용돼요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "This clears recent searches across all books in your regular library."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "通常のライブラリにあるすべての本の検索履歴が消去されます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这会清除普通书库中所有图书的最近搜索记录。"}}
+      }
+    },
+    "읽던 위치에서 이어 읽기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "읽던 위치에서 이어 읽기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Pick up where you left off"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前回の続きから読む"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从上次的位置继续阅读"}}
+      }
+    },
+    "저장할 권 번호는 %@입니다.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "저장할 권 번호는 %@입니다."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Volume number to save is %@."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "巻番号を %@ で保存します。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将保存为第 %@ 卷。"}}
+      }
+    },
+    "전체 %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전체 %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Document · %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全体 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "全书 %@"}}
+      }
+    },
+    "전체 쪽수가 표시되면 이동할 수 있어요.": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "전체 쪽수가 표시되면 이동할 수 있어요."}},
+        "en": {"stringUnit": {"state": "translated", "value": "You can jump once the total page count is available."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "総ページ数が表示されると移動できます。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示总页数后即可跳转。"}}
+      }
+    },
+    "책 안에서 검색": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책 안에서 검색"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Search inside a book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本の中を検索"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在书中搜索"}}
+      }
+    },
+    "책 열기": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "책 열기"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Open Book"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "本を開く"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开书籍"}}
+      }
+    },
+    "최근 검색을 모두 지울까요?": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 검색을 모두 지울까요?"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Clear all recent searches?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近の検索をすべて消去しますか？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "清除所有最近搜索？"}}
+      }
+    },
     "테마: %@, 글자: %@ pt, 행 높이: %@배": {
       "localizations": {
         "ko": {"stringUnit": {"state": "translated", "value": "테마: %@, 글자: %@ pt, 행 높이: %@배"}},
@@ -4167,6 +4303,14 @@
         "en": {"stringUnit": {"state": "translated", "value": "Same for all pages"}},
         "ja": {"stringUnit": {"state": "translated", "value": "全ページ共通"}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "所有页面统一"}}
+      }
+    },
+    "현재 위치 %@": {
+      "localizations": {
+        "ko": {"stringUnit": {"state": "translated", "value": "현재 위치 %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Current position %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "現在の位置 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "当前位置 %@"}}
       }
     },
     "홀수·짝수 쪽별로": {

@@ -60,19 +60,13 @@ struct RecentView: View {
     private func recentList(_ opened: [LibraryCatalogRow]) -> some View {
         let query = opened.count >= 4 ? search.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let missing = library.missingBookIDs
-        let hero = opened.first { !missing.contains($0.id) }
-        let results: [LibraryCatalogRow]
-        if query.isEmpty {
-            results = opened
-        } else {
-            let matches = Set(LibraryOrganizer.books(opened.map(\.book), search: query).map(\.id))
-            results = opened.filter { matches.contains($0.id) }
-        }
+        let hero = query.isEmpty ? opened.first { !missing.contains($0.id) } : nil
+        let results = library.recentRows(matching: query)
         return List {
-            if library.canWrite, let hero, results.contains(where: { $0.id == hero.id }) {
+            if library.canWrite, let hero {
                 VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
                     Text("지금 읽는 책")
-                        .font(.headline)
+                        .font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
                     RecentContinueCard(record: hero) {
                         ReaderHaptics.play(.quickAction, enabled: library.readerHapticsEnabled())
@@ -111,7 +105,7 @@ struct RecentView: View {
                     .padding(.vertical, ReadingSpacing.gutter)
                     .listRowSeparator(.hidden)
                 } else {
-                    ForEach(results.filter { $0.id != hero?.id }, id: \.id) { record in
+                    ForEach(hero == nil ? results : results.filter { $0.id != hero?.id }, id: \.id) { record in
                         RecentBookRow(record: record, isMissing: missing.contains(record.id), open: open)
                             .modifier(RecentBookActions(book: record.book, copy: copy, remove: removeFromRecent, delete: requestDelete))
                     }
@@ -215,59 +209,23 @@ private struct RecentBookActions: ViewModifier {
 private struct RecentContinueCard: View {
     let record: LibraryCatalogRow
     let open: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let fraction = record.selection.progress?.fraction ?? 0
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReadingSpacing.item))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: ReadingSpacing.item))
-        VStack(alignment: .leading, spacing: ReadingSpacing.item) {
-            layout {
-                BookCoverThumbnail(book: record.book, isMissing: false, width: 84, cornerRadius: 8)
-                VStack(alignment: .leading, spacing: ReadingSpacing.compact) {
-                    Text(record.book.title)
-                        .font(ReadingTypography.heading)
-                        .foregroundStyle(ReadingColor.text)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let author = record.book.author, !author.isEmpty {
-                        Text(author)
-                            .font(ReadingTypography.label)
-                            .foregroundStyle(ReadingColor.muted)
-                    }
-                    FormatBadge(format: record.book.format)
-                    if let lastOpenedAt = record.book.lastOpenedAt {
-                        Text(lastOpenedAt, format: .relative(presentation: .named))
-                            .font(ReadingTypography.label)
-                            .foregroundStyle(ReadingColor.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let book = record.book
+        let progress = ShelfReadingProgress(record.selection)
+        Button(action: open) {
+            ResumeBookLabel(
+                title: book.title, author: book.author, format: book.format.badgeTitle,
+                lastOpened: book.lastOpenedAt.map { Text($0, format: .relative(presentation: .named)) },
+                fraction: progress.fraction, ink: BookInk(seed: book.id.uuid.0)
+            ) { width in
+                BookCoverThumbnail(book: book, isMissing: false, width: width, cornerRadius: 6)
             }
-            progressTrack(fraction)
-            Button(action: open) {
-                Label("이어 읽기", systemImage: "book")
-                    .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget)
-            }
-            .buttonStyle(.borderedProminent)
         }
-        .padding(ReadingSpacing.item)
-        .background(ReadingColor.panel, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func progressTrack(_ fraction: Double) -> some View {
-        GeometryReader { geometry in
-            Capsule()
-                .fill(ReadingColor.muted.opacity(0.22))
-                .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(ReadingColor.accent)
-                        .frame(width: geometry.size.width * CGFloat(fraction))
-                }
-        }
-        .frame(height: 8)
-        .readingProgressAccessibility(fraction)
+        .buttonStyle(FluidPressButtonStyle(pressedScale: 0.98))
+        .accessibilityElement(children: .combine)
+        .shelfReadingValue(progress.fraction)
+        .accessibilityHint(progress.state == .finished ? Text("책을 열어요.") : Text("읽던 위치에서 계속 읽어요."))
     }
 }
 
@@ -276,7 +234,9 @@ private struct RecentStatsLabel: View {
     let store: ReadingStatsStore
     let library: LibrarySession
 
-    var body: some View { ReadingStatsCard(stats: store.displayStats(in: library)) }
+    var body: some View {
+        ReadingStatsCard(stats: store.displayStats(in: library), goalMinutes: store.dailyGoalMinutes)
+    }
 }
 
 @MainActor
@@ -290,61 +250,8 @@ private struct RecentBookRow: View {
         if isMissing {
             missingRow(record.book)
         } else {
-            readingRow(record.selection)
+            BookReadingRow(selection: record.selection, continuing: true, open: open)
         }
-    }
-
-    private func readingRow(_ record: ReadingSelection) -> some View {
-        let fraction = record.progress?.fraction ?? 0
-        let metricsLayout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReadingSpacing.tight))
-            : AnyLayout(HStackLayout(spacing: ReadingSpacing.tight + 4))
-        return Button {
-            open(record)
-        } label: {
-            BookCoverRow(book: record.book) {
-                HStack(alignment: .center, spacing: ReadingSpacing.item) {
-                    VStack(alignment: .leading, spacing: ReadingSpacing.tight + 2) {
-                        Text(record.book.title)
-                            .font(ReadingTypography.body.weight(.medium))
-                            .foregroundStyle(ReadingColor.text)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        metricsLayout {
-                            FormatBadge(format: record.book.format)
-                            if let lastOpenedAt = record.book.lastOpenedAt {
-                                Text(lastOpenedAt, format: .dateTime.year().month().day())
-                                    .font(ReadingTypography.label)
-                                    .foregroundStyle(ReadingColor.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if record.book.storageMode == .linked {
-                            Label("원본 연결", systemImage: "link")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        if fraction > 0 {
-                            BookProgressTrack(fraction: fraction)
-                                .padding(.top, 2)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        Image(systemName: "chevron.forward")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(ReadingColor.muted)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(FluidPressButtonStyle(pressedScale: 0.98))
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("읽던 위치에서 계속 읽어요.")
     }
 
     private func missingRow(_ book: Book) -> some View {

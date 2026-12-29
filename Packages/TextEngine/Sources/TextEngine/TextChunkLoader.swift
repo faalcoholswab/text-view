@@ -599,6 +599,11 @@ public actor FileTextChunkLoader {
         throw TextLoadingError.readFailed
     }
 
+    static func readUTF8(_ handle: FileHandle, at offset: Int, count: Int) throws -> String? {
+        let bytes = try read(handle, at: UInt64(offset), count: count)
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
     private static func read(
         _ handle: FileHandle, at offset: UInt64, count: Int, followedBy suffix: [UInt8] = []
     ) throws -> [UInt8] {

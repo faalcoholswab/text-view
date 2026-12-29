@@ -484,16 +484,17 @@ final class EPUBContentServer: Sendable {
         return components.url ?? URL(fileURLWithPath: "/")
     }
 
-    func search(_ query: String) async throws -> [EPUBSearchResult] {
+    func search(_ query: String, maxResults: Int = EPUBSearchEngine.defaultMaxResults) async throws -> [EPUBSearchResult] {
         switch content {
         case let .epub(package):
-            return try EPUBSearchEngine.search(query, in: package)
+            return try EPUBSearchEngine.search(query, in: package, maxResults: maxResults)
         case let .html(document):
             let markup = try await document.markup()
             let title = chapterTitles.first ?? ""
             return try EPUBSearchEngine.search(
                 query, chapterCount: 1, chapterTitle: { _ in title },
-                chapterText: { _ in try EPUBTextExtractor.plainText(fromMarkup: markup, maxCharacters: .max) }
+                chapterText: { _ in try EPUBTextExtractor.plainText(fromMarkup: markup, maxCharacters: .max) },
+                maxResults: maxResults
             )
         }
     }

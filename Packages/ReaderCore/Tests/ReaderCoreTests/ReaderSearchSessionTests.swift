@@ -3,6 +3,29 @@ import ReaderCore
 import XCTest
 
 final class ReaderSearchSessionTests: XCTestCase {
+    func testBarAvoidsHitsNearAnEdgeUntilDraggedAndResetsOnDismiss() {
+        var state = ReaderInlineSearchState()
+        state.activate(query: "등대", totalMatches: 20, selectedIndex: 0)
+        state.avoidMatch(at: 0.90)
+        XCTAssertTrue(state.barAtTop)
+        state.avoidMatch(at: 0.51)
+        state.avoidMatch(at: .nan)
+        XCTAssertTrue(state.barAtTop)
+        state.avoidMatch(at: 0.05)
+        XCTAssertFalse(state.barAtTop)
+        state.placeBar(atTop: true)
+        state.stepNext()
+        state.avoidMatch(at: 0.05)
+        XCTAssertTrue(state.barAtTop)
+        state.dismiss()
+        XCTAssertFalse(state.barAtTop)
+        state.activate(query: "등대", totalMatches: 20, selectedIndex: 1)
+        state.avoidMatch(at: 0.92)
+        XCTAssertTrue(state.barAtTop)
+        state.activate(query: "기차", totalMatches: 4, selectedIndex: 3)
+        XCTAssertFalse(state.barAtTop)
+    }
+
     func testHistoryInitTrimsAndKeepsFirstOccurrenceInOrder() {
         let history = ReaderSearchHistory(entries: [" \nSearch ", "search", "", " \t", "\tText\n"])
 

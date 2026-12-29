@@ -63,6 +63,46 @@ final class TextReaderWindowTests: XCTestCase {
         return whole
     }
 
+    func testSearchJumpsReadTheSameBytesAfterPaginationReflowAndCacheRestore() async throws {
+        let lines = (0..<48).map { index in
+            let word = index.isMultiple(of: 2) ? "등대" : "등대".decomposedStringWithCanonicalMapping
+            return "\(index)번 불빛을 따라 \(word)까지 걸었다.\r\n"
+        }
+        let source = "\u{FEFF}" + lines.joined() + "등대"
+        let url = try file(source)
+        let size = UInt64(source.utf8.count)
+        let result = try await TextSearchEngine.search(fileURL: url, query: "등대", chunkSize: 13)
+        XCTAssertEqual(result.matches.count, 49)
+        let loader = try FileTextChunkLoader(fileURL: url, encodingOverride: .utf8, chunkSize: 67)
+        defer { Task { await loader.close() } }
+        for reflow in [TextReflow.Plan.preserve, .removeBreaks] {
+            var previousCount = 0
+            for capacity in [54, 21] {
+                var key = fingerprint(size, reflow: "\(reflow)")
+                key.typesetting.pageWidth = Double(capacity)
+                let measured = try await TextStreamingPaginator.paginate(
+                    fileURL: url, encoding: .utf8, reflow: reflow, fingerprint: key, fitter: FixedFitter(units: capacity)
+                )
+                let index = try XCTUnwrap(TextPaginationIndex(decoding: measured.encoded(), expecting: key))
+                XCTAssertTrue(index.isComplete)
+                XCTAssertGreaterThan(index.pageCount, previousCount)
+                previousCount = index.pageCount
+                XCTAssertEqual(index.contentStartByteOffset, 3)
+                for hit in result.matches {
+                    let begin = try XCTUnwrap(index.pageIndex(forByteOffset: hit.byteOffset))
+                    let end = try XCTUnwrap(index.pageIndex(forByteOffset: hit.byteRange.upperBound - 1))
+                    let window = try await TextDisplayWindow.read(
+                        loader: loader, reflow: reflow, from: index.pages[begin].startByteOffset,
+                        to: index.pages[end].endByteOffset, layoutPageStart: index.pages[end].startByteOffset
+                    )
+                    let matched = zip(window.units, window.offsets).filter { hit.byteRange.contains($0.1) }.map(\.0)
+                    XCTAssertEqual(String(decoding: matched, as: UTF16.self), "등대")
+                }
+                XCTAssertEqual(index.pageCount, measured.pageCount)
+            }
+        }
+    }
+
     // Counting layout context as this window's would let speech outrun the page.
     func testSpokenWordInLayoutContextBelongsToTheNextWindow() async throws {
         let text = sample()

@@ -75,6 +75,8 @@ public struct ReaderInlineSearchState: Sendable, Equatable {
         }
     }
     public var isPresented: Bool
+    public private(set) var barAtTop = false
+    private var hasManualPlacement = false
 
     public init(query: String = "", totalMatches: Int = 0, currentIndex: Int = 0, isPresented: Bool = false) {
         self.query = query
@@ -92,6 +94,10 @@ public struct ReaderInlineSearchState: Sendable, Equatable {
     }
 
     public mutating func activate(query: String, totalMatches: Int, selectedIndex: Int) {
+        if !isPresented || self.query != query {
+            hasManualPlacement = false
+            barAtTop = false
+        }
         self.query = query
         updateMatchCount(totalMatches, preservingIndex: selectedIndex)
         isPresented = true
@@ -117,8 +123,23 @@ public struct ReaderInlineSearchState: Sendable, Equatable {
         return currentIndex
     }
 
+    /// Move only when a hit is near the controls. Hits in the middle leave the
+    /// buttons in place, and a reader's explicit drag wins for this search.
+    public mutating func avoidMatch(at fraction: Double) {
+        guard isActive, !hasManualPlacement, (0...1).contains(fraction) else { return }
+        if fraction >= 2.0 / 3 { barAtTop = true }
+        if fraction <= 1.0 / 3 { barAtTop = false }
+    }
+
+    public mutating func placeBar(atTop: Bool) {
+        barAtTop = atTop
+        hasManualPlacement = true
+    }
+
     public mutating func dismiss(clearQuery: Bool = false) {
         isPresented = false
+        hasManualPlacement = false
+        barAtTop = false
         if clearQuery {
             query = ""
             totalMatches = 0

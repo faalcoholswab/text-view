@@ -1,7 +1,9 @@
 import Foundation
 
 public struct TextSearchMatch: Sendable, Hashable {
-    public let byteOffset: UInt64
+    /// Original file coordinates, before normalization, snippet clipping or case folding.
+    public let byteRange: Range<UInt64>
+    public var byteOffset: UInt64 { byteRange.lowerBound }
     public let lineNumber: Int
     public let snippet: String
     /// The match in `snippet`, in UTF-16 units.
@@ -48,7 +50,21 @@ public enum TextSearchEngine {
         beforeChunk: (@Sendable () async throws -> Void)? = nil,
         didScanChunk: (@Sendable (Range<UInt64>) -> Void)? = nil
     ) async throws -> TextSearchResult {
-        var scan = try Scan(query: query, limit: limit, recordsSignature: recordsSignature)
+        try await scan(
+            loader, query: query, limit: limit, recordsSignature: recordsSignature,
+            beforeChunk: beforeChunk, didScanChunk: didScanChunk, prepareIndex: false
+        ).result
+    }
+
+    static func scan(
+        _ loader: FileTextChunkLoader, query: String, limit: Int, recordsSignature: Bool = false,
+        beforeChunk: (@Sendable () async throws -> Void)? = nil,
+        didScanChunk: (@Sendable (Range<UInt64>) -> Void)? = nil, prepareIndex: Bool
+    ) async throws -> (result: TextSearchResult, index: TextSearchProjection?) {
+        var scan = try Scan(query: query, limit: limit, fileSize: loader.fileSize, recordsSignature: recordsSignature)
+        if prepareIndex {
+            scan.projection = TextSearchProjection(fileSize: loader.fileSize, fileURL: loader.fileURL)
+        }
         try await beforeChunk?()
         var nextChunk: TextChunk? = try await loader.chunk(at: 0, includeLineStarts: false)
         while let chunk = nextChunk {
@@ -64,7 +80,12 @@ public enum TextSearchEngine {
                 ? try await loader.sourceScalarWidths(in: chunk) : nil
             let rawWidths = candidateWidths.flatMap { $0.count == text.unicodeScalars.count ? $0 : nil }
             if candidateWidths != nil, rawWidths == nil { throw TextLoadingError.readFailed }
+            if scan.projection != nil, !isUTF8 || rawWidths != nil { scan.projection = nil }
             try text.withUTF8 { utf8 in
+                if scan.projection != nil, end - byte != UInt64(utf8.count)
+                    || scan.projection?.record(byteCount: utf8.count, at: Int(byte)) != true {
+                    scan.projection = nil
+                }
                 var cursor = 0
                 var index = 0
                 while cursor < utf8.count {
@@ -86,7 +107,11 @@ public enum TextSearchEngine {
             try await beforeChunk?()
             nextChunk = try await loader.chunk(after: chunk, mappingOffsets: false, includeLineStarts: false)?.chunk
         }
-        return try scan.finish()
+        let result = try scan.finish()
+        // A capped search can end before the last normalization unit.
+        let complete = result.matches.count < limit && scan.projection?.overflowed == false
+            && scan.projection?.sourceSize == Int(exactly: loader.fileSize)
+        return (result, complete ? scan.projection : nil)
     }
 
     /// The form of `query` to look up in a signature this engine recorded.
@@ -208,6 +233,25 @@ struct NormalizationBoundary {
             reset(to: nil)
             return true
         }
+        // Modern Hangul has only two starter pairs. A leading consonant always
+        // starts a new unit, even after another leading consonant.
+        if (0x1100...0x1112).contains(value) {
+            reset(to: scalar)
+            return true
+        }
+        if markCount == 0, let starter {
+            let left = starter.value
+            if (0x1161...0x1175).contains(value), (0x1100...0x1112).contains(left) {
+                let syllable = ((left - 0x1100) * 21 + value - 0x1161) * 28
+                reset(to: Unicode.Scalar(0xAC00 + syllable))
+                return false
+            }
+            if (0x11A8...0x11C2).contains(value), (0xAC00...0xD7A3).contains(left),
+               (left - 0xAC00).isMultiple(of: 28) {
+                reset(to: nil)
+                return false
+            }
+        }
 
         var startsUnit = false
         let parts: [Part]
@@ -281,8 +325,8 @@ struct NormalizationBoundary {
     }
 }
 
-private struct Scan {
-    private static let context = 40
+struct Scan {
+    static let context = 40
 
     private struct SourceScalar {
         let value: Unicode.Scalar
@@ -294,7 +338,9 @@ private struct Scan {
     private var pattern: FoldedPattern
     private var boundary = NormalizationBoundary()
     private var singleFolds: [UInt32: [UInt32]] = [:]
+    private var pairFolds: [UInt64: [UInt32]] = [:]
     private let limit: Int
+    private let fileSize: UInt64
     private let capacity: Int
     private var history: [SourceScalar] = []
     private var writeSlot = 0
@@ -307,9 +353,16 @@ private struct Scan {
     private var matches: [TextSearchMatch] = []
     private var truncated = false
     private var signature: SearchSignature.Builder?
+    var projection: TextSearchProjection?
+    private var nextCheckpoint = 0
 
-    init(query: String, limit: Int, recordsSignature: Bool) throws {
-        let pattern = try FoldedPattern(query)
+    init(query: String, limit: Int, fileSize: UInt64, recordsSignature: Bool) throws {
+        self.init(pattern: try FoldedPattern(query), limit: limit, fileSize: fileSize, recordsSignature: recordsSignature)
+    }
+
+    init(pattern: FoldedPattern, limit: Int, fileSize: UInt64, recordsSignature: Bool = false, line: Int = 1) {
+        self.fileSize = fileSize
+        self.line = line
         self.pattern = pattern
         self.limit = limit
         // Folding and decomposition never delete scalars, so the folded query bounds a match.
@@ -352,7 +405,13 @@ private struct Scan {
             pattern.skip()
             // The unit was not folded, so a signature without it could hide a match from a longer query.
             signature = nil
+            projection = nil
             return
+        }
+        if unit.lowerBound >= nextCheckpoint, let spacing = projection?.checkpointSpacing {
+            let origin = item(at: unit.lowerBound)
+            projection?.checkpoint(byte: Int(origin.byteOffset), line: origin.line)
+            nextCheckpoint = unit.lowerBound + spacing
         }
 
         let first = unit.count == 1 ? lastScalar : item(at: unit.lowerBound).value
@@ -362,33 +421,21 @@ private struct Scan {
             if first.isASCII {
                 let folded = (0x41...0x5A).contains(value) ? value + 0x20 : value
                 signature?.append(folded)
+                projection?.append(folded)
                 if pattern.appendIdle(folded, 0, 0, count: 1) { return }
                 matchStart = pattern.append(folded, sourceStart: unit.lowerBound, canEndMatch: true)
             } else if (0xAC00...0xD7A3).contains(value) {
-                let sIndex = value - 0xAC00
-                let l = 0x1100 + sIndex / 588
-                let v = 0x1161 + (sIndex % 588) / 28
-                let tIndex = sIndex % 28
-                if signature != nil {
-                    signature?.append(l)
-                    signature?.append(v)
-                    if tIndex > 0 { signature?.append(0x11A7 + tIndex) }
-                }
-                if pattern.appendIdle(l, v, 0x11A7 + tIndex, count: tIndex == 0 ? 2 : 3) { return }
-                _ = pattern.append(l, sourceStart: unit.lowerBound, canEndMatch: false)
-                if tIndex == 0 {
-                    matchStart = pattern.append(v, sourceStart: nil, canEndMatch: true)
-                } else {
-                    _ = pattern.append(v, sourceStart: nil, canEndMatch: false)
-                    matchStart = pattern.append(0x11A7 + tIndex, sourceStart: nil, canEndMatch: true)
-                }
+                matchStart = feedHangul(value - 0xAC00, sourceStart: unit.lowerBound)
             } else if (0x4E00...0x9FFF).contains(value) {
                 signature?.append(value)
+                projection?.append(value)
                 if pattern.appendIdle(value, 0, 0, count: 1) { return }
                 matchStart = pattern.append(value, sourceStart: unit.lowerBound, canEndMatch: true)
             } else {
                 matchStart = try feedGeneralUnit(unit)
             }
+        } else if let syllable = hangulSyllable(in: unit, first: first.value) {
+            matchStart = feedHangul(syllable, sourceStart: unit.lowerBound)
         } else {
             matchStart = try feedGeneralUnit(unit)
         }
@@ -397,6 +444,46 @@ private struct Scan {
             pending.append(matchStart..<end)
             if atLimit { truncated = endsBeforeEOF }
         }
+    }
+
+    // Accept exactly L+V, L+V+T, or LV+T. If any other marks share the unit,
+    // the general normalization path must decide their canonical ordering.
+    private func hangulSyllable(in unit: Range<Int>, first: UInt32) -> UInt32? {
+        guard unit.count == 2 || unit.count == 3 else { return nil }
+        let second = item(at: unit.lowerBound + 1).value.value
+        if (0x1100...0x1112).contains(first), (0x1161...0x1175).contains(second) {
+            let lv = ((first - 0x1100) * 21 + second - 0x1161) * 28
+            if unit.count == 2 { return lv }
+            let third = lastScalar.value
+            return (0x11A8...0x11C2).contains(third) ? lv + (third - 0x11A7) : nil
+        }
+        if unit.count == 2, (0xAC00...0xD7A3).contains(first), (first - 0xAC00).isMultiple(of: 28),
+           (0x11A8...0x11C2).contains(second) {
+            return first - 0xAC00 + (second - 0x11A7)
+        }
+        return nil
+    }
+
+    private mutating func feedHangul(_ syllable: UInt32, sourceStart: Int) -> Int? {
+        let l = 0x1100 + syllable / 588
+        let v = 0x1161 + (syllable % 588) / 28
+        let t = 0x11A7 + syllable % 28
+        let hasTail = t != 0x11A7
+        if signature != nil {
+            signature?.append(l)
+            signature?.append(v)
+            if hasTail { signature?.append(t) }
+        }
+        if projection != nil {
+            projection?.append(l)
+            projection?.append(v)
+            if hasTail { projection?.append(t) }
+        }
+        if pattern.appendIdle(l, v, t, count: hasTail ? 3 : 2) { return nil }
+        _ = pattern.append(l, sourceStart: sourceStart, canEndMatch: false)
+        if !hasTail { return pattern.append(v, sourceStart: nil, canEndMatch: true) }
+        _ = pattern.append(v, sourceStart: nil, canEndMatch: false)
+        return pattern.append(t, sourceStart: nil, canEndMatch: true)
     }
 
     private mutating func feedGeneralUnit(_ unit: Range<Int>) throws -> Int? {
@@ -410,6 +497,14 @@ private struct Scan {
                 if singleFolds.count >= Self.foldCacheLimit { singleFolds.removeAll() }
                 singleFolds[value] = folded
             }
+        } else if unit.count == 2 {
+            let key = UInt64(item(at: unit.lowerBound).value.value) << 32 | UInt64(lastScalar.value)
+            if let cached = pairFolds[key] {
+                folded = cached
+            } else {
+                folded = canonicalFold(text(in: unit)).unicodeScalars.map(\.value)
+                if pairFolds.count < 4096 { pairFolds[key] = folded }
+            }
         } else {
             folded = canonicalFold(text(in: unit)).unicodeScalars.map(\.value)
         }
@@ -417,6 +512,7 @@ private struct Scan {
         for (offset, value) in folded.enumerated() {
             if offset.isMultiple(of: 1024) { try Task.checkCancellation() }
             signature?.append(value)
+            projection?.append(value)
             start = pattern.append(value, sourceStart: offset == 0 ? unit.lowerBound : nil,
                                    canEndMatch: offset == folded.count - 1)
         }
@@ -432,12 +528,11 @@ private struct Scan {
 
     private func item(at index: Int) -> SourceScalar { history[index % capacity] }
 
-    private func text(in range: Range<Int>, flatten: Bool = false) -> String {
+    private func text(in range: Range<Int>) -> String {
         var text = ""
+        text.reserveCapacity(range.count)
         for index in range {
-            let scalar = item(at: index).value
-            let space = flatten && (scalar.value == 0x09 || CharacterSet.newlines.contains(scalar))
-            text.unicodeScalars.append(space ? " " : scalar)
+            text.unicodeScalars.append(item(at: index).value)
         }
         return text
     }
@@ -448,24 +543,41 @@ private struct Scan {
         let left = max(0, range.lowerBound - radius)
         let bodyEnd = range.lowerBound + min(radius, range.count)
         let right = range.upperBound + min(radius, end - range.upperBound)
-        let prefix = text(in: left..<bodyEnd, flatten: true)
-        let suffix = text(in: range.upperBound..<right, flatten: true)
-        let middle = bodyEnd < range.upperBound ? "…" : ""
-        let context = prefix + middle + suffix
-        let leading = context.unicodeScalars.prefix { CharacterSet.whitespacesAndNewlines.contains($0) }
-        var snippet = context.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lead = text(in: left..<range.lowerBound, flatten: true).utf16.count - String(leading).utf16.count
-        let start = min(max(0, lead), snippet.utf16.count)
-        let matchEnd = min(max(start, lead + text(in: range.lowerBound..<bodyEnd, flatten: true).utf16.count), snippet.utf16.count)
-        var match = NSRange(location: start, length: matchEnd - start)
-        if left > 0 {
-            snippet = "…" + snippet
-            match.location += 1
+        // Trim the outside edges before building one excerpt. Whitespace
+        // adjacent to the ellipsis inside a clipped match is still visible.
+        let clipped = bodyEnd < range.upperBound
+        let spaces = CharacterSet.whitespacesAndNewlines
+        var start = left
+        let firstLimit = clipped ? bodyEnd : right
+        while start < firstLimit && spaces.contains(item(at: start).value) { start += 1 }
+        var stop = right
+        let lastLimit = clipped ? range.upperBound : start
+        while stop > lastLimit && spaces.contains(item(at: stop - 1).value) { stop -= 1 }
+        var snippet = left > 0 ? "…" : ""
+        snippet.reserveCapacity(radius * 9 + 9)
+        func append(_ lo: Int, _ hi: Int) {
+            guard lo < hi else { return }
+            for index in lo..<hi {
+                let scalar = item(at: index).value
+                let value = scalar.value
+                // Horizontal tab plus the seven Unicode newline scalars.
+                let space = (9...13).contains(value) || value == 0x85 || value == 0x2028 || value == 0x2029
+                snippet.unicodeScalars.append(space ? " " : scalar)
+            }
         }
+        append(start, min(stop, range.lowerBound))
+        let matchStart = snippet.utf16.count
+        append(max(start, range.lowerBound), min(stop, bodyEnd))
+        let match = NSRange(location: matchStart, length: snippet.utf16.count - matchStart)
+        if clipped { snippet += "…" }
+        append(max(range.upperBound, start), stop)
         if right < end { snippet += "…" }
         let first = item(at: range.lowerBound)
+        // The next scalar is present in the context ring unless this hit reaches EOF.
+        // Re-encoding the query would lose source widths for decomposed and legacy text.
+        let upper = range.upperBound < end ? item(at: range.upperBound).byteOffset : fileSize
         matches.append(TextSearchMatch(
-            byteOffset: first.byteOffset, lineNumber: first.line, snippet: snippet, matchRange: match
+            byteRange: first.byteOffset..<upper, lineNumber: first.line, snippet: snippet, matchRange: match
         ))
     }
 }

@@ -205,7 +205,7 @@ function bridge(content, {
   const config = { token: 7, css: '', layout: { imageZoom: 'off', ...layout }, pageKeys: { previous: true, next: true } };
   new Function(
     'window', 'document', 'Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame',
-    'getComputedStyle', 'XMLSerializer', 'NodeFilter',
+    'getComputedStyle', 'XMLSerializer', 'NodeFilter', 'Range',
     template[1].replace('__TV_CONFIG__', JSON.stringify(config))
   )(
     window, document, { now: () => clock.now },
@@ -215,7 +215,7 @@ function bridge(content, {
     id => frames.delete(id),
     () => computed,
     class { serializeToString(node) { return `<${node.localName}/>`; } },
-    { SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8 }
+    { SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8 }, { START_TO_START: 0, END_TO_END: 2 }
   );
   const touches = (x, y) => [{ clientX: x, clientY: y }];
   const reader = {
@@ -908,4 +908,198 @@ test('a swipe across a picture still turns the page', () => {
   reader.press(image, 80, 50);
   assert.equal(reader.release(image, 20, 50).defaultPrevented, true);
   assert.deepEqual(reader.messages.map(m => m.payload), [{ type: 'chapterTurn', token: 7, step: 1, keyboard: false }]);
+});
+
+// A DOM range in the requested column. The real index and selection handlers run unchanged.
+function searchReader(content, { paged = true, spread = false, left = 12, top = 4 } = {}) {
+  const reader = bridge(content, {
+    layout: { paged, spreadMinimumWidth: spread ? 80 : 0, spreadSide: 5 },
+    viewport: { width: 100, height: 80 },
+    scroll: paged ? { scrollWidth: 500 } : { scrollHeight: 1800 }
+  });
+  let selected;
+  reader.document.createRange = () => ({
+    setStart(node, offset) { this.startContainer = node; this.startOffset = offset; },
+    setEnd(node, offset) { this.endContainer = node; this.endOffset = offset; },
+    cloneRange() { return { ...this }; },
+    getClientRects() {
+      const x = typeof left === 'function' ? left() : left;
+      const y = typeof top === 'function' ? top(reader.root) : top;
+      return [{ left: x, right: x + 12, top: y, bottom: y + 16, width: 12, height: 16 }];
+    },
+    compareBoundaryPoints(which, other) {
+      const point = which === 0 ? 'start' : 'end';
+      return this[point + 'Container'] === other[point + 'Container'] &&
+        this[point + 'Offset'] === other[point + 'Offset'] ? 0 : 1;
+    }
+  });
+  reader.window.getSelection = () => ({
+    isCollapsed: !selected, rangeCount: selected ? 1 : 0,
+    removeAllRanges() { selected = undefined; },
+    addRange(range) { selected = range; },
+    getRangeAt() { return selected; },
+    toString() { return selected ? 'selected' : ''; }
+  });
+  reader.load();
+  // The mock clock starts at zero, the sentinel for "no recent user scroll".
+  reader.advance(1);
+  let token = 7;
+  const go = (query, occurrence, expected) => {
+    reader.window.__tvGo({ query, occurrence, expected }, ++token, { previous: true, next: true });
+    return selected;
+  };
+  return { reader, go, selection: () => selected };
+}
+
+test('the initial count is provisional, and a same-chapter hit reports its own column without changing the total', () => {
+  const { reader, go } = searchReader(el('p', {}, '등대 하나 등대 둘'), { spread: true, left: 62 });
+  const openings = reader.messages.filter(m => m.payload.type === 'position').map(m => m.payload);
+  assert.deepEqual(openings.map(m => m.pagesSettled), [false, true]);
+  assert.equal(openings[1].screenColumns, 2);
+  go('등대', 1, 2);
+  const result = lastPosition(reader);
+  assert.equal(result.pageCount, openings[1].pageCount);
+  assert.equal(result.matchPageIndex, result.pageIndex + 1);
+  assert.equal(result.matchY, 12 / 80);
+  assert.equal(result.pagesSettled, true);
+  reader.tap(90, 50);
+  reader.advance(300);
+  assert.equal(lastPosition(reader).pageIndex, 2);
+  assert.equal(lastPosition(reader).matchPageIndex, undefined);
+  assert.equal(lastPosition(reader).matchY, undefined);
+});
+
+test('only the generated range lets page taps through; a reselected range is protected', () => {
+  const { reader, go } = searchReader(el('p', {}, '등대 소리'));
+  const selected = go('등대', 0, 1);
+  reader.tap(50, 50);
+  assert.equal(reader.types.filter(type => type === 'toggleChrome').length, 1);
+  selected.endOffset += 1;
+  reader.tap(90, 50);
+  assert.equal(reader.types.includes('pageTurn'), false);
+});
+
+test('NFC search across inline nodes reuses endpoints, rejects stale counts and handles the next result window', () => {
+  const second = el('em', {}, '대');
+  const first = el('p', {}, '등', second, ' 등대 ', '달'.repeat(550));
+  let reads = 0;
+  const value = first.firstChild.nodeValue;
+  Object.defineProperty(first.firstChild, 'nodeValue', { get: () => { reads++; return value; } });
+  const { reader, go } = searchReader(first);
+  const decomposed = go('등대', 0, 2);
+  assert.equal(decomposed.startContainer, first.firstChild);
+  assert.equal(decomposed.endContainer, second.firstChild);
+  assert.equal(decomposed.endOffset, 2);
+  const baseline = reads;
+  const composed = go('등대', 1, 2);
+  assert.equal(composed.startOffset, 1);
+  assert.equal(composed.endOffset, 3);
+  assert.equal(reads, baseline);
+  assert.equal(go('등대', 1, 3), undefined);
+  assert.equal(lastPosition(reader).missed, true);
+  assert.equal(go('달', 499).startOffset, 499);
+  assert.equal(go('달', 512, 550).startOffset, 512);
+  assert.equal(go('달', 550, 550), undefined);
+});
+
+test('closing a search survives font reflow and ignores a clear from an older display', () => {
+  const { reader, go, selection } = searchReader(el('p', {}, '등대 문장'));
+  go('등대', 0, 1);
+  reader.window.__tvClearAnnotationSelection(7);
+  assert.ok(selection());
+  reader.window.__tvClearAnnotationSelection(8);
+  assert.equal(selection(), undefined);
+  reader.root.scrollWidth = 700;
+  reader.window.__tvApply('body { font-size: 32px; }', null, { paged: true });
+  assert.equal(lastPosition(reader).pageCount, 7);
+  assert.equal(selection(), undefined);
+});
+
+test('search maps collapsed spaces, paragraph boundaries and preformatted lines back to source nodes', () => {
+  const inner = el('span', {}, '  수평선  \n');
+  const end = el('b', {}, '멀리 남쪽');
+  const content = el('div', {},
+    el('p', {}, '\t바다 앞  ', inner, end),
+    el('pre', {}, '  고요한 \n\n밤\t\u00a0 별빛'),
+    el('p', {}, '  한 문장 안에 두 낱말이 있어요.'));
+  const { go } = searchReader(content);
+  const cross = go('수평선 멀리', 0, 1);
+  assert.equal(cross.startContainer, inner.firstChild);
+  assert.equal(cross.startOffset, 2);
+  assert.equal(cross.endContainer, end.firstChild);
+  assert.equal(cross.endOffset, 2);
+  const line = go('고요한\n밤 별빛', 0, 1);
+  assert.equal(line.startOffset, 2);
+  assert.equal(line.endOffset, '  고요한 \n\n밤\t\u00a0 별빛'.length);
+  const mid = go('문장 안에', 0, 1);
+  assert.equal(mid.startOffset, 4);
+  assert.equal(mid.endOffset, 9);
+});
+
+test('late artwork can move a closed result one column without changing the book total', () => {
+  let x = 15;
+  const content = el('p', {}, '등대 불빛이 반짝였다');
+  content.firstChild.isConnected = true;
+  const { reader, go, selection } = searchReader(content, { left: () => x });
+  go('등대', 0, 1);
+  const first = lastPosition(reader);
+  reader.window.__tvClearAnnotationSelection(first.token);
+  x += 100;
+  reader.resourceLoaded({ localName: 'img' });
+  reader.advance(120);
+  reader.frame();
+  assert.equal(lastPosition(reader).pageCount, first.pageCount);
+  assert.equal(lastPosition(reader).pageIndex, first.pageIndex + 1);
+  assert.equal(lastPosition(reader).pagesSettled, true);
+  assert.equal(lastPosition(reader).contentReflowed, true);
+  assert.equal(selection(), undefined);
+});
+
+test('unanchored scrolling retains the hit at the same height after late images, even after closing search', () => {
+  for (const close of [false, true]) {
+    let offset = 375;
+    const content = el('p', {}, '등대 불빛이 반짝였다');
+    content.firstChild.isConnected = true;
+    const { reader, go, selection } = searchReader(content, {
+      paged: false, top: root => offset - root.scrollTop
+    });
+    go('등대', 0, 1);
+    const initial = offset - reader.root.scrollTop;
+    assert.ok(initial > 0 && initial < 80);
+    if (close) { reader.window.__tvClearAnnotationSelection(lastPosition(reader).token); }
+    for (let i = 0; i < 3; i++) {
+      offset += 170;
+      reader.resourceLoaded({ localName: 'img' });
+      reader.advance(55);
+    }
+    reader.advance(120);
+    reader.frame();
+    assert.ok(Math.abs(initial - (offset - reader.root.scrollTop)) < 0.1,
+      JSON.stringify({ close, initial, final: offset - reader.root.scrollTop, events: reader.types }));
+    assert.equal(lastPosition(reader).pageCount, 0);
+    assert.equal(!!selection(), !close);
+  }
+});
+
+test('late images do not rewind an active scroll or reinstate a closed selection', () => {
+  for (const mode of ['finger', 'automatic']) {
+    let offset = 375;
+    const content = el('p', {}, '등대 불빛이 반짝였다');
+    content.firstChild.isConnected = true;
+    const { reader, go, selection } = searchReader(content, {
+      paged: false, top: root => offset - root.scrollTop
+    });
+    go('등대', 0, 1);
+    const token = lastPosition(reader).token;
+    reader.window.__tvClearAnnotationSelection(token);
+    const before = reader.root.scrollTop;
+    if (mode === 'finger') { reader.press(content, 40, 20); }
+    else { reader.window.__tvSetAutoScroll(true, token); }
+    offset += 520;
+    reader.resourceLoaded({ localName: 'img' });
+    reader.advance(120);
+    reader.frame();
+    assert.equal(reader.root.scrollTop, before);
+    assert.equal(selection(), undefined);
+  }
 });

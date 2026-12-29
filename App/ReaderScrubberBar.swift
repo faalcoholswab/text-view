@@ -118,9 +118,7 @@ struct ReaderScrubberBar: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(.regularMaterial, in: Capsule())
-            .overlay { Capsule().strokeBorder(.primary.opacity(0.12)) }
-            .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+            .readerControlSurface(in: Capsule())
     }
 
     private func normalized(_ value: Double) -> Double {
@@ -175,7 +173,7 @@ struct ReaderScrubberBar: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 2)
+                .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -205,8 +203,14 @@ private struct ReaderScrubPreviewLayout: Layout {
 }
 
 enum ReaderScrubberLabel {
-    static func page(_ index: Int) -> String {
-        String(localized: "\(index + 1)쪽")
+    static func page(_ index: Int) -> String { page(index, estimated: false) }
+
+    static func page(_ index: Int, estimated: Bool) -> String {
+        estimated ? String(localized: "약 \(index + 1)쪽") : String(localized: "\(index + 1)쪽")
+    }
+
+    static func pages(_ position: ReaderPageReadout) -> String {
+        pages(position.index + 1, through: position.lastIndex + 1, total: position.count, estimated: !position.isExact)
     }
 
     static func pages(_ first: Int, through last: Int? = nil, total: Int, estimated: Bool = false) -> String {

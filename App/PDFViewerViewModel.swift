@@ -34,6 +34,21 @@ struct PDFPageSpread: Equatable {
         return other < pageCount ? other : nil
     }
 
+    func slot(for page: Int) -> Int {
+        (page + (displaysAsBook ? 1 : 0)) / 2
+    }
+
+    func firstPage(forSlot slot: Int) -> Int {
+        max(0, slot * 2 - (displaysAsBook ? 1 : 0))
+    }
+
+    func position(at page: Int, pageCount: Int) -> ReaderPageReadout {
+        let first = anchor(for: page)
+        return ReaderPageReadout(
+            index: first, count: pageCount, isExact: true, pagesPerScreen: displaysAsBook && first == 0 ? 1 : 2
+        )
+    }
+
     func turnTarget(from page: Int, step: Int) -> Int {
         let first = anchor(for: page)
         return step < 0 ? anchor(for: first - 1) : first + (displaysAsBook && first == 0 ? 1 : 2)
@@ -57,6 +72,7 @@ final class PDFViewerViewModel {
     private(set) var loadError: String?
     private(set) var marginCrop: PDFMarginCropScanner.PreparedCrop?
     let search = ReaderSearchController<PDFSearchLocation>()
+    var inlineSearch = ReaderInlineSearchState()
     let thumbnails = PDFThumbnailLoader()
     let autoScroll = SmoothAutoScrollController()
 
@@ -149,6 +165,25 @@ final class PDFViewerViewModel {
     func scrub(to page: Int) {
         noteJump(to: page)
         go(to: page)
+    }
+
+    var visiblePages: ReaderPageReadout {
+        turnSpread?.position(at: currentPage, pageCount: pageCount)
+            ?? ReaderPageReadout(index: currentPage, count: pageCount, isExact: true)
+    }
+
+    func slot(for page: Int) -> Int {
+        turnSpread?.slot(for: page) ?? page
+    }
+
+    func firstPage(forSlot slot: Int) -> Int {
+        turnSpread?.firstPage(forSlot: slot) ?? slot
+    }
+
+    func pageSpan(forSlot slot: Int) -> PageReaderSpan {
+        let page = firstPage(forSlot: slot)
+        let visible = turnSpread?.position(at: page, pageCount: pageCount)
+        return PageReaderSpan(first: page, last: visible?.lastIndex ?? page, pageCount: pageCount)
     }
 
     func updateTurnSpread(_ spread: PDFPageSpread?) {

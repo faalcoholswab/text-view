@@ -8,9 +8,12 @@ public struct EPUBSearchResult: Sendable, Hashable, Identifiable {
     /// The match in `snippet`, in UTF-16 units.
     public let matchRange: NSRange
     public let occurrenceIndex: Int
+    /// Approximate location in the normalized chapter until WebKit lays out this match.
+    public let chapterProgress: Double?
 
     public init(
-        id: Int, chapterIndex: Int, chapterTitle: String, snippet: String, matchRange: NSRange, occurrenceIndex: Int
+        id: Int, chapterIndex: Int, chapterTitle: String, snippet: String, matchRange: NSRange,
+        occurrenceIndex: Int, chapterProgress: Double? = nil
     ) {
         self.id = id
         self.chapterIndex = chapterIndex
@@ -18,6 +21,7 @@ public struct EPUBSearchResult: Sendable, Hashable, Identifiable {
         self.snippet = snippet
         self.matchRange = matchRange
         self.occurrenceIndex = occurrenceIndex
+        self.chapterProgress = chapterProgress
     }
 }
 
@@ -168,7 +172,8 @@ public enum EPUBSearchEngine {
                 let line = snippet(text, around: source.rangeOfComposedCharacterSequences(for: match))
                 results.append(EPUBSearchResult(
                     id: results.count, chapterIndex: chapter, chapterTitle: resolvedTitle,
-                    snippet: line.text, matchRange: line.match, occurrenceIndex: occurrence
+                    snippet: line.text, matchRange: line.match, occurrenceIndex: occurrence,
+                    chapterProgress: Double(match.location) / Double(max(1, source.length - 1))
                 ))
                 if results.count == limit { return }
                 occurrence += 1

@@ -132,6 +132,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
     let style: TextViewportStyle
     let displayEffects: TextViewport.DisplayEffects
     let annotations: [BookAnnotation]
+    let searchRange: Range<UInt64>?
     let onHighlight: (ReaderAnnotationSelection, HighlightColor) -> Void
     let onNote: (ReaderAnnotationSelection) -> Void
     let onLookup: (String) -> Void
@@ -185,7 +186,7 @@ struct TextViewportRepresentable: UIViewRepresentable {
         view.configure(
             document, style: style, opening: opening, arrival: arrival, announcesArrival: announcesArrival
         )
-        view.setAnnotations(annotations)
+        view.setAnnotations(annotations, searchRange: searchRange)
         view.setObstructions(
             speechActive: speechActive, speech: speechCover, shownBottom: shownBottomCover, shownTop: shownTopCover,
             chromeVisible: chromeVisible, chromePinned: chromePinned

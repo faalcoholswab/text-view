@@ -141,7 +141,8 @@ extension LibraryView {
     var organizationQuery: OrganizationQuery {
         OrganizationQuery(
             scope: scope, folderID: folder?.id, smart: organization.smart.query, collectionBookIDs: collection?.bookIDs,
-            tagIDs: organization.tagIDs.intersection(library.tags.map(\.id)), tagMatch: organization.tagMatch
+            tagIDs: organization.tagIDs.isEmpty ? [] : organization.tagIDs.intersection(library.tags.lazy.map(\.id)),
+            tagMatch: organization.tagMatch
         )
     }
 

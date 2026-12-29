@@ -157,9 +157,12 @@ enum EPUBBridgeScript {
       let relayoutFrame = 0;
       let preserveViewport = false;
       let imageRelayoutTimer = 0;
+      let contentReflowed = false;
+      let laidOutWidth = 0, laidOutHeight = 0;
       let laidOutScrollWidth = 0;
       let laidOutBodyScrollWidth = 0;
       let savedAnchor = null;
+      let savedFlowInset = null;
       let pendingSpeechReveal = null;
       let chapterTurnPosted = false;
       // Until then a scroll is still the momentum of the reader's own drag.
@@ -538,6 +541,8 @@ enum EPUBBridgeScript {
       // Horizontal multicol needs an end marker to extend the last page through its margin.
       // The vertical strip instead clamps the last step to its real overflow, never a blank page.
       function layoutPages() {
+        laidOutWidth = window.innerWidth;
+        laidOutHeight = window.innerHeight;
         restoreRootFlow();
         bookRTL = !!document.body && (wantsPages() || verticalWriting()) &&
           getComputedStyle(document.body).direction === 'rtl';
@@ -596,6 +601,9 @@ enum EPUBBridgeScript {
         return rects.length ? rects[0] : item.getBoundingClientRect();
       };
 
+      const inViewport = rect => rect && rect.right > 0 && rect.left < window.innerWidth &&
+        rect.bottom > 0 && rect.top < window.innerHeight;
+
       // Leading edge of a rect in logical coordinates, measured from the viewport's reading edge.
       const blockStart = (rect) => verticalWriting() ? pageWidth() - rect.right : rect.top;
       function reveal(rect, inset = scrollSpan() / 3) {
@@ -640,12 +648,24 @@ enum EPUBBridgeScript {
       }
 
       const canKeepViewport = () => interacted || (isProgressTarget() && lastProgress > 0 && lastProgress < 1);
+      function rememberAnchor(range) {
+        savedAnchor = range;
+        savedFlowInset = null;
+        if (range && !isPaged()) {
+          const fraction = blockStart(firstRect(range)) / Math.max(1, scrollSpan());
+          if (fraction >= 0 && fraction < 1) { savedFlowInset = fraction; }
+        }
+      }
+
       function restoreAfterLayout(anchor, keepPageIndex) {
         // Ignore scroll events from the new layout even during the previous gesture's grace period.
         userUntil = 0;
         const rect = anchor?.startContainer.isConnected ? firstRect(anchor) : null;
         if (rect && rect.width > 0 && rect.height > 0) {
-          reveal(rect, verticalWriting() ? verticalSide() : Math.max(0, Number(layout.vertical) || 0));
+          // Retain the on-screen position as well as the character in continuous flow.
+          const preserveInset = keepPageIndex && !isPaged() && anchor === savedAnchor && savedFlowInset != null;
+          const margin = verticalWriting() ? verticalSide() : Math.max(0, Number(layout.vertical) || 0);
+          reveal(rect, preserveInset ? savedFlowInset * scrollSpan() : margin);
         } else if (interacted && keepPageIndex && isPaged()) {
           showPage(currentPage, false);
         } else if (interacted || isProgressTarget()) {
@@ -658,6 +678,9 @@ enum EPUBBridgeScript {
         if (speechMoved || interacted || rect || !isProgressTarget()) {
           if (timer) { clearTimeout(timer); timer = 0; }
           report(false);
+          // Consecutive reflows should follow the same character, not drift toward
+          // the start of the chapter by picking a new page boundary on each resize.
+          if (rect && rect.width > 0 && rect.height > 0 && !speechMoved) { rememberAnchor(anchor); }
         }
         else { reportPages(); }
       }
@@ -679,15 +702,29 @@ enum EPUBBridgeScript {
         });
       };
 
+      // Publisher CSS can disable the browser's scroll anchoring. Follow the actual
+      // character only if it left the viewport while the reader was stationary.
+      function lostReadingAnchor() {
+        if (timer || slideTimer || manualMoveSettling || window.__tvAutoScroll ||
+            (touchesDown && Date.now() - lastTouchAt < MOVE_TOUCH_HOLD_MS) || Date.now() < flingUntil) { return false; }
+        const anchor = !interacted && target.query ? searchSelection : (canKeepViewport() ? savedAnchor : null);
+        if (!anchor?.startContainer.isConnected) { return false; }
+        const rect = firstRect(anchor);
+        return rect.width > 0 && rect.height > 0 && !inViewport(rect);
+      }
+
       function scheduleImageRelayout() {
+        contentReflowed = true;
         if (imageRelayoutTimer) { clearTimeout(imageRelayoutTimer); }
         imageRelayoutTimer = setTimeout(() => {
           imageRelayoutTimer = 0;
-          if ((isPaged() || verticalWriting()) && (scroller().scrollWidth !== laidOutScrollWidth ||
-              document.body.scrollWidth !== laidOutBodyScrollWidth)) {
-            scheduleRelayout();
+          // A line can move between columns even when the total stays the same.
+          const lostAnchor = lostReadingAnchor();
+          if (lostAnchor || ((isPaged() || verticalWriting()) && (scroller().scrollWidth !== laidOutScrollWidth ||
+              document.body.scrollWidth !== laidOutBodyScrollWidth || (!interacted && target.query)))) {
+            scheduleRelayout(lostAnchor);
           } else {
-            checkLastPage();
+            reportPages();
           }
           checkFullVisibility();
         }, 120);
@@ -745,7 +782,7 @@ enum EPUBBridgeScript {
         acceptManualMove();
         clearSlideTransform();
         scrollInstantly(scroller().scrollLeft, next);
-        savedAnchor = viewportAnchor();
+        rememberAnchor(viewportAnchor());
         scheduleReport();
         return true;
       }
@@ -763,7 +800,7 @@ enum EPUBBridgeScript {
             post({ type: 'pageTurn', token, step });
             const move = () => {
               // Hit-test the destination before the body is translated for the visual slide.
-              showPage(next, !!layout.animated, 0, () => { savedAnchor = viewportAnchor(); });
+              showPage(next, !!layout.animated, 0, () => { rememberAnchor(viewportAnchor()); });
               scheduleReport();
             };
             if (layout.curl) { curlTurn(step, move); } else { move(); }
@@ -791,9 +828,16 @@ enum EPUBBridgeScript {
         post({ type: 'chapterTurn', token, step, keyboard });
       }
 
+      // A search highlight is set by the reader. It must not block page turns, chrome or links.
+      // Keep the normal selection guard for text the reader selects manually.
+      const isSearchRange = (range) => !!searchSelection &&
+        range.compareBoundaryPoints(Range.START_TO_START, searchSelection) === 0 &&
+        range.compareBoundaryPoints(Range.END_TO_END, searchSelection) === 0;
       const hasSelection = () => {
         const selection = window.getSelection();
-        return !!selection && !selection.isCollapsed && selection.toString().length > 0;
+        if (!selection || selection.isCollapsed) { return false; }
+        if (selection.rangeCount === 1 && isSearchRange(selection.getRangeAt(0))) { return false; }
+        return selection.toString().length > 0;
       };
 
       // The same zones as ReaderCore's TapZoneLayout.action. leftRight: the bottom strip and right
@@ -894,12 +938,13 @@ enum EPUBBridgeScript {
       }
 
       function visibleText(anchor) {
-        const prefix = (root, offset = 0) => {
+        const prefix = (root, offset = 0, startNode = null) => {
           const limit = 160;
           const walker = root instanceof Element
             ? document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION) : null;
+          if (walker && startNode) { walker.currentNode = startNode; }
           let result = '';
-          for (let node = walker ? walker.nextNode() : root; node; node = walker?.nextNode(), offset = 0) {
+          for (let node = startNode || (walker ? walker.nextNode() : root); node; node = walker?.nextNode(), offset = 0) {
             for (; offset < node.length; offset += limit) {
               const part = node.substringData(offset, limit).replace(/\s+/g, ' ');
               result += !result || result.endsWith(' ') ? part.trimStart() : part;
@@ -909,8 +954,13 @@ enum EPUBBridgeScript {
           }
           return result.trimEnd();
         };
-        if (verticalWriting() && anchor) {
-          const text = prefix(anchor.startContainer, anchor.startOffset);
+        if (anchor) {
+          // In a paragraph spanning several screens, a bookmark starts at the visible character.
+          // Keep collecting text across inline runs in the same block.
+          const start = anchor.startContainer;
+          let block = start.parentElement;
+          while (block && !BLOCKS.has(block.localName) && block.parentElement) { block = block.parentElement; }
+          const text = prefix(block || start, anchor.startOffset, start);
           if (text) { return text; }
         }
         if (!document.caretRangeFromPoint) { return ''; }
@@ -930,28 +980,30 @@ enum EPUBBridgeScript {
 
       // The chapter text exactly as the search index sees it: block elements and <br> end a
       // paragraph, paragraphs are joined by "\n", collapsible spaces fold into one, and <pre>
-      // line breaks end a paragraph. Every UTF-16 unit remembers the text node it came from.
-      const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\u00a0';
-      function textIndex(map = true, bounds = null) {
-        const chars = [];
-        const nodes = [];
-        const offsets = [];
+      // line breaks end a paragraph. Search visits unchanged text in runs and records only
+      // hit endpoints. Annotations also need the reverse map for every UTF-16 unit.
+      function textIndex(map = true, matches = null) {
+        const chars = [], nodes = [], offsets = [];
         let buffer = '';
-        let length = 0;
-        let first = null, last = null;
-        const emit = (c, node, offset) => {
-          if (bounds) {
-            if (node && length >= bounds[0] && length <= bounds[1]) {
-              const point = [node, offset];
-              if (!first) { first = point; }
-              last = point;
+        let length = 0, cursor = 0;
+        const emit = (text, node, offset) => {
+          const limit = length + text.length;
+          if (matches) {
+            while (cursor < matches.length && matches[cursor].end < length) { cursor += 1; }
+            // Adjacent hits can share a source run after normalization.
+            for (let i = cursor; node && i < matches.length && matches[i].start < limit; i += 1) {
+              const hit = matches[i];
+              if (!hit.first) { hit.first = [node, offset + Math.max(0, hit.start - length)]; }
+              hit.last = [node, offset + Math.min(text.length - 1, hit.end - length)];
             }
           } else {
-            buffer += c;
-            if (buffer.length === 4096) { chars.push(buffer); buffer = ''; }
-            if (map) { nodes.push(node); offsets.push(offset); }
+            buffer += text;
+            if (buffer.length >= 4096) { chars.push(buffer); buffer = ''; }
+            if (map) {
+              for (let i = 0; i < text.length; i += 1) { nodes.push(node); offsets.push(offset + i); }
+            }
           }
-          length += 1;
+          length = limit;
         };
         let paragraphs = 0;
         let empty = true;
@@ -961,27 +1013,32 @@ enum EPUBBridgeScript {
           pending = null;
           if (!empty) { paragraphs += 1; empty = true; }
         };
+        const appendText = (text, node, offset) => {
+          if (empty && paragraphs > 0) { emit('\n', null, 0); }
+          if (pending) { emit(' ', pending[0], pending[1]); pending = null; }
+          emit(text, node, offset);
+          empty = false;
+        };
+        const spaces = /[ \t\n\r\f\u00a0]+/g;
         const append = (node) => {
           const value = node.nodeValue || '';
-          for (let i = 0; i < value.length; i += 1) {
-            if (bounds && length > bounds[1]) { return; }
-            const c = value[i];
-            if (pre > 0 && c === '\n') {
-              breakParagraph();
-            } else if (isSpace(c)) {
-              if (empty) { pending = null; } else if (!pending) { pending = [node, i]; }
-            } else {
-              if (empty && paragraphs > 0) { emit('\n', null, 0); }
-              if (pending) { emit(' ', pending[0], pending[1]); }
-              pending = null;
-              emit(c, node, i);
-              empty = false;
-            }
+          if (!value) { return; }
+          // A single internal ASCII space is already in the indexed form.
+          if (!/^ | $|  |[\t\n\r\f\u00a0]/.test(value)) { appendText(value, node, 0); return; }
+          let offset = 0, run;
+          spaces.lastIndex = 0;
+          while ((run = spaces.exec(value))) {
+            if (matches && cursor === matches.length) { return; }
+            if (run.index > offset) { appendText(value.slice(offset, run.index), node, offset); }
+            if (pre > 0 && run[0].includes('\n')) { breakParagraph(); }
+            else if (!empty && !pending) { pending = [node, run.index]; }
+            offset = spaces.lastIndex;
           }
+          if (offset < value.length) { appendText(value.slice(offset), node, offset); }
         };
         const walk = (parent) => {
           for (let child = parent.firstChild; child; child = child.nextSibling) {
-            if (bounds && length > bounds[1]) { return; }
+            if (matches && cursor === matches.length) { return; }
             const type = child.nodeType;
             if (type === 3 || type === 4) { append(child); continue; }
             if (type !== 1 || child === style) { continue; }
@@ -996,7 +1053,7 @@ enum EPUBBridgeScript {
           }
         };
         walk(document);
-        if (bounds) { return { first, last }; }
+        if (matches) { return; }
         chars.push(buffer);
         return { text: chars.join(''), nodes, offsets };
       }
@@ -1228,7 +1285,20 @@ enum EPUBBridgeScript {
       }
 
       window.__tvClearAnnotationSelection = (displayToken) => {
-        if (displayToken === token) { window.getSelection()?.removeAllRanges(); }
+        if (displayToken !== token) { return; }
+        if (target.query) {
+          // Keep the reading point, not the old search command. Font changes and
+          // late images must not recreate a highlight after the user closes search.
+          if (!interacted && searchSelection) {
+            rememberAnchor(searchSelection);
+            interacted = true;
+          }
+          lastProgress = measured();
+          target = { progress: lastProgress };
+          searchSelection = null;
+          searchIndex = null;
+        }
+        window.getSelection()?.removeAllRanges();
       };
       document.addEventListener('selectionchange', () => {
         const selection = window.getSelection();
@@ -1238,8 +1308,7 @@ enum EPUBBridgeScript {
           return;
         }
         const range = selection.getRangeAt(0);
-        if (searchSelection && range.compareBoundaryPoints(Range.START_TO_START, searchSelection) === 0 &&
-            range.compareBoundaryPoints(Range.END_TO_END, searchSelection) === 0) { return; }
+        if (isSearchRange(range)) { return; }
         searchSelection = null;
         const index = annotationMap();
         let start = annotationBoundary(index, range, true);
@@ -1254,9 +1323,10 @@ enum EPUBBridgeScript {
         else { post({ type: 'annotationSelection', token }); }
       });
 
-      // Lowercases code point by code point, keeping each one's length so indexes stay aligned.
+      // Match the native length-preserving scalar fold. Only dotted I can expand, and a
+      // capital sigma can be context-sensitive when lowercasing a whole string.
       const folded = (text) => {
-        if (!/[^\x00-\x7F]/.test(text)) { return text.toLowerCase(); }
+        if (!/[\u0130\u03A3]/.test(text)) { return text.toLowerCase(); }
         let out = '';
         for (const c of text) {
           const lower = c.toLowerCase();
@@ -1265,46 +1335,70 @@ enum EPUBBridgeScript {
         return out;
       };
 
-      // NFC, as the search index is normalized, applied per run of a base character and the
-      // marks (or Hangul vowel and final jamo) that may compose with it, so every unit of the
-      // normalized text maps back to the first and last source unit of its run.
+      // Convert the sorted NFC match offsets back to whole source runs, including jamo
+      // or combining marks split across different text nodes. Both cursors only advance.
       const RUN = /[^\p{M}\u1160-\u11FF][\p{M}\u1160-\u11FF]*|[\p{M}\u1160-\u11FF]+/gsu;
-      function normalized(text, bounds = null) {
-        if (!/[^\x00-\x7F]/.test(text)) { return bounds || text; }
-        let out = '';
-        let length = 0;
-        let first = 0;
-        for (const match of text.matchAll(RUN)) {
-          const piece = match[0].normalize('NFC');
-          if (bounds) {
-            const next = length + piece.length;
-            if (length <= bounds[0] && bounds[0] < next) { first = match.index; }
-            if (bounds[1] < next) { return [first, match.index + match[0].length - 1]; }
-            length = next;
-          } else { out += piece; }
+      function sourceBounds(text, nfc, matches) {
+        // A fully decomposed chapter (common in Korean files) can be mapped in
+        // contiguous slices when every normalized scalar is a whole source run.
+        if (!/[\p{M}\u1160-\u11FF]/u.test(nfc) && text === text.normalize('NFD')) {
+          let cursor = 0, source = 0;
+          for (const hit of matches) {
+            source += nfc.slice(cursor, hit.start).normalize('NFD').length;
+            cursor = hit.end + 1;
+            const length = nfc.slice(hit.start, cursor).normalize('NFD').length;
+            hit.start = source;
+            source += length;
+            hit.end = source - 1;
+          }
+          return;
         }
-        return bounds ? null : out;
+        let start = 0, end = 0, length = 0;
+        for (const match of text.matchAll(RUN)) {
+          length += match[0].normalize('NFC').length;
+          while (start < matches.length && matches[start].start < length) {
+            matches[start++].start = match.index;
+          }
+          while (end < matches.length && matches[end].end < length) {
+            matches[end++].end = match.index + match[0].length - 1;
+          }
+          if (end === matches.length) { return; }
+        }
       }
 
-      // Selects the occurrence-th match (0-based, non-overlapping, as the search engine counts).
-      // When the chapter holds a different number of matches than the search reported, the
-      // occurrence cannot be trusted, and a match that cannot be found leaves the reader in place.
-      function findText(query, occurrence, expected) {
-        const needle = folded(String(query).trim().normalize('NFC'));
-        if (!needle || !document.documentElement) { return false; }
-        const text = textIndex(false).text;
-        const haystack = folded(normalized(text));
-        let position = -1;
+      // The document text is immutable. Keep only the current needle and at most one
+      // result window of DOM endpoints, never a second permanent copy of the chapter.
+      let searchIndex = null;
+      const searchLimit = 500;
+      function searchMatches(needle, occurrence) {
+        const base = Math.floor(occurrence / searchLimit) * searchLimit;
+        if (searchIndex?.needle === needle && searchIndex.base === base) { return searchIndex; }
+        const text = annotationIndex?.text ?? textIndex(false).text;
+        const nfc = text.normalize('NFC');
+        const haystack = folded(nfc);
+        const matches = [];
         let count = 0;
         for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
-          if (count === occurrence) { position = at; }
-          if (position >= 0 && typeof expected !== 'number') { break; }
+          if (count >= base && matches.length < searchLimit) {
+            matches.push({ start: at, end: at + needle.length - 1 });
+          }
           count += 1;
         }
-        if (position < 0 || (typeof expected === 'number' && count !== expected)) { return false; }
-        const bounds = normalized(text, [position, position + needle.length - 1]);
-        if (!bounds) { return false; }
-        const { first, last } = textIndex(false, bounds);
+        if (matches.length) {
+          if (text !== nfc || /[\p{M}\u1160-\u11FF]/u.test(text)) { sourceBounds(text, nfc, matches); }
+          textIndex(false, matches);
+        }
+        searchIndex = { needle, base, matches, count };
+        return searchIndex;
+      }
+
+      // The occurrence in a changed chapter is untrustworthy. Never select a different hit.
+      function findText(query, occurrence, expected) {
+        const needle = folded(String(query).trim().normalize('NFC'));
+        if (!needle || !document.documentElement || !Number.isSafeInteger(occurrence) || occurrence < 0) { return false; }
+        const { base, matches, count } = searchMatches(needle, occurrence);
+        if (typeof expected === 'number' && count !== expected) { return false; }
+        const { first, last } = matches[occurrence - base] || {};
         if (!first || !last) { return false; }
         const [endNode, end] = last;
         const range = document.createRange();
@@ -1405,16 +1499,35 @@ enum EPUBBridgeScript {
       // Pages are columns: the shown screen's first one, how many there are and how many a screen
       // shows. A standalone SVG chapter in paged mode is one page.
       const pageReport = () => {
+        const rect = target.query && searchSelection && !missed && !interacted ? firstRect(searchSelection) : null;
+        const visibleMatch = inViewport(rect);
+        const matchPosition = visibleMatch ? {
+          matchY: Math.min(1, Math.max(0, (rect.top + rect.bottom) / (2 * Math.max(1, window.innerHeight))))
+        } : {};
         if (!layout.paged) {
           const max = maxScroll();
           const readingScreens = Math.ceil(max / Math.max(1, scrollSpan())) + 1;
           return {
-            pageIndex: 0, pageCount: 0, screenColumns: 1, readingScreens,
+            pageIndex: 0, pageCount: 0, screenColumns: 1, readingScreens, ...matchPosition,
             flowOffset: scrollDistance(max), flowMax: max, flowHorizontal: verticalWriting()
           };
         }
-        if (!isPaged()) { return { pageIndex: 0, pageCount: 1, screenColumns: 1 }; }
-        return { pageIndex: currentPage * screenColumns, pageCount: columnCount, screenColumns };
+        const pages = {
+          pageIndex: currentPage * screenColumns, pageCount: columnCount, screenColumns, ...matchPosition,
+          layoutWidth: laidOutWidth, layoutHeight: laidOutHeight,
+          pagesSettled: documentLoaded && !relayoutFrame && !imageRelayoutTimer && document.fonts?.status !== 'loading'
+        };
+        if (pages.pagesSettled && contentReflowed) {
+          // Previously resolved hits in this chapter may now be on different pages.
+          pages.contentReflowed = true;
+          contentReflowed = false;
+        }
+        if (isPaged() && visibleMatch) {
+          // On a spread, report the column containing the hit.
+          const column = screenColumns > 1 && rect.left >= pageWidth() / 2 ? 1 : 0;
+          pages.matchPageIndex = Math.min(columnCount - 1, pages.pageIndex + column);
+        }
+        return pages;
       };
       const reportPages = () => {
         post({ type: 'pages', token, ...pageReport() });
@@ -1448,7 +1561,7 @@ enum EPUBBridgeScript {
       function report(ready) {
         refreshAnnotationMarkers();
         if (!(ready && isProgressTarget() && !interacted)) { lastProgress = measured(); }
-        savedAnchor = viewportAnchor();
+        rememberAnchor(viewportAnchor());
         post({
           type: 'position', token, progress: lastProgress, text: visibleText(savedAnchor), ready, missed: ready && missed,
           ...pageReport()
@@ -1456,12 +1569,16 @@ enum EPUBBridgeScript {
         checkLastPage();
       }
 
-      function settle() {
+      function settle(reuseLayout = false) {
+        // Same-chapter jumps only change the viewport. A pending resize or resource
+        // invalidation must still be measured before the new target is revealed.
+        const needsLayout = !reuseLayout || !documentLoaded || relayoutFrame || imageRelayoutTimer ||
+          document.fonts?.status === 'loading' || laidOutWidth !== window.innerWidth || laidOutHeight !== window.innerHeight;
         if (relayoutFrame) { cancelAnimationFrame(relayoutFrame); relayoutFrame = 0; }
         flushCurl();
         post({ type: 'relayout', token });
         preserveViewport = false;
-        layoutPages();
+        if (needsLayout) { layoutPages(); }
         applyTarget();
         flushSpeechReveal();
         window.__tvSpeech?.refresh();
@@ -1550,17 +1667,23 @@ enum EPUBBridgeScript {
             scheduleImageRelayout();
             return;
           }
-          if (resource.matches?.('link[rel~="stylesheet" i]')) { fixedContentDirty = true; }
+          const stylesheet = resource.matches?.('link[rel~="stylesheet" i]');
+          if (stylesheet) { fixedContentDirty = true; contentReflowed = true; }
           if (isPaged() || verticalWriting()) { scheduleRelayout(); }
+          else if (stylesheet && lostReadingAnchor()) { scheduleRelayout(true); }
           checkFullVisibility();
         }, true);
       }
       if (document.fonts && document.fonts.addEventListener) {
-        document.fonts.addEventListener('loadingdone', () => {
-          if (!isPaged() && !verticalWriting()) { return; }
+        const fontsSettled = () => {
+          const lostAnchor = lostReadingAnchor();
+          if (!isPaged() && !verticalWriting() && !lostAnchor) { return; }
           fixedContentDirty = true;
-          scheduleRelayout();
-        });
+          contentReflowed = true;
+          scheduleRelayout(lostAnchor);
+        };
+        document.fonts.addEventListener('loadingdone', fontsSettled);
+        document.fonts.addEventListener('loadingerror', fontsSettled);
       }
 
       const SUPPORTED_DATA_IMAGE_TYPES = new Set([
@@ -2058,7 +2181,7 @@ enum EPUBBridgeScript {
         userUntil = 0;
         reveal(rects[0]);
         interacted = true;
-        savedAnchor = viewportAnchor();
+        rememberAnchor(viewportAnchor());
         return true;
       }
       window.__tvRevealSpeech = (range, displayToken, snapshot) => {
@@ -2096,7 +2219,7 @@ enum EPUBBridgeScript {
         chapterTurnPosted = false;
         savedAnchor = null;
         lastProgress = typeof target.progress === 'number' ? target.progress : 0;
-        settle();
+        settle(true);
         return true;
       };
       // The current position for the app when the reader leaves; null when nothing was scrolled

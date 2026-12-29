@@ -1,6 +1,6 @@
-.PHONY: check lint swift-test check-comments apple-test
+.PHONY: check lint swift-test check-comments apple-test bridge-test
 
-check: lint
+check: lint bridge-test
 	python3 -B -m unittest discover -s scripts -p 'test_*.py'
 	docker run --rm --network none -v "$(CURDIR):/src:ro" swift:6.0-bookworm \
 		bash -ec 'cp -R /src /tmp/repo; cd /tmp/repo; bash scripts/swift-test.sh'
@@ -13,6 +13,9 @@ lint:
 
 check-comments: lint
 	python3 scripts/verify_swift_token_invariance.py
+
+bridge-test:
+	node --test Tests/EPUBBridgeUXCheck.mjs Tests/EPUBSpreadPagingCheck.mjs Tests/TransferUploadUXCheck.mjs
 
 swift-test:
 	bash scripts/swift-test.sh

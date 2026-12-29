@@ -21,7 +21,6 @@ struct PDFViewerView: View {
     @State private var bookmarks: [Bookmark] = []
     @State private var pendingBookmark: ReaderBookmarkIntent?
     @StateObject private var toast = ReaderToastController()
-    @State private var inlineSearch = ReaderInlineSearchState()
     @State private var showsSearchHighlights = true
     @State private var hasManualZoom = false
     @State private var scrubbing = false
@@ -90,9 +89,9 @@ struct PDFViewerView: View {
         .onChange(of: model.session.notice) { _, notice in
             if notice != nil { pendingBookmark = nil }
         }
-        .onChange(of: model.search.query) { _, query in
-            if inlineSearch.isPresented, query != inlineSearch.query {
-                inlineSearch.dismiss(clearQuery: true)
+        .onChange(of: model.search.term) { _, query in
+            if model.inlineSearch.isPresented, query != model.inlineSearch.query {
+                model.inlineSearch.dismiss(clearQuery: true)
                 showsSearchHighlights = false
             }
         }
@@ -169,14 +168,7 @@ struct PDFViewerView: View {
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 0) {
                             ReaderToastOverlay(controller: toast)
-                            if showsInlineSearch {
-                                ReaderInlineSearchBar(
-                                    state: inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
-                                    onPrevious: { stepSearch(forward: false) }, onNext: { stepSearch(forward: true) },
-                                    onOpenResults: { present(.search) }, onClose: closeSearch
-                                )
-                                .padding(ReadingSpacing.compact)
-                            }
+                            if showsInlineSearch && !model.inlineSearch.barAtTop { searchBar }
                         }
                     }
                 if showsBottomChrome {
@@ -189,8 +181,11 @@ struct PDFViewerView: View {
             Color.clear
                 .allowsHitTesting(false)
                 .overlay(alignment: .top) {
-                    topBar(palette)
-                        .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
+                    VStack(spacing: 0) {
+                        topBar(palette)
+                            .readerTopBarVisibility(chrome.isVisible && !model.autoScroll.isActive)
+                        if showsInlineSearch && model.inlineSearch.barAtTop { searchBar }
+                    }
                 }
                 .animation(FluidMotion.fade(FluidMotion.snappy, reduceMotion: reduceMotion), value: chrome.isVisible)
         }
@@ -206,6 +201,18 @@ struct PDFViewerView: View {
         .background(palette.background.ignoresSafeArea())
         .tint(palette.accent)
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
+    }
+
+    private var searchBar: some View {
+        ReaderInlineSearchBar(
+            state: model.inlineSearch, hapticsEnabled: settings.value.comfort.hapticsEnabled,
+            pageLabel: ReaderScrubberLabel.pages(model.visiblePages),
+            isNavigating: !model.canNavigate, isTruncated: model.search.isTruncated,
+            onPrevious: { stepSearch(forward: false) }, onNext: { stepSearch(forward: true) },
+            onOpenResults: { present(.search) }, onClose: closeSearch,
+            onMoveBar: { model.inlineSearch.placeBar(atTop: $0) }
+        )
+        .padding(ReadingSpacing.compact)
     }
 
     private func bottomChrome(_ palette: ReaderPalette) -> some View {
@@ -409,7 +416,11 @@ struct PDFViewerView: View {
     private func sheetContent(_ presentation: Sheet) -> some View {
         switch presentation {
         case .goTo:
-            ReaderGoToSheet(pageCount: model.pageCount, onCancel: { sheet = nil }) { page in
+            ReaderGoToSheet(
+                pageCount: model.pageCount,
+                positionLabel: ReaderScrubberLabel.pages(model.visiblePages),
+                onCancel: { sheet = nil }
+            ) { page in
                 sheet = nil
                 model.jump(toPage: page)
             }
@@ -425,7 +436,10 @@ struct PDFViewerView: View {
             if let url = model.document?.documentURL {
                 PDFSearchSheet(
                     controller: model.search, fileURL: url, pick: selectSearchHit,
-                    recordsHistory: !model.selection.book.isSecretVault
+                    recordsHistory: !model.selection.book.isSecretVault,
+                    selectedIndex: model.inlineSearch.isActive && model.inlineSearch.query == model.search.term
+                        ? model.inlineSearch.currentIndex : nil,
+                    documentPages: model.pageCount > 0 ? ReaderScrubberLabel.page(model.pageCount - 1) : nil
                 )
                 .readerSheetChrome { sheet = nil }
             }
@@ -444,22 +458,23 @@ struct PDFViewerView: View {
     private func selectSearchHit(_ hit: PDFSearchLocation) {
         guard case let .results(results) = model.search.state,
               let index = results.hits.firstIndex(where: { $0.location == hit }) else { return }
-        inlineSearch.activate(query: model.search.query, totalMatches: results.hits.count, selectedIndex: index)
+        model.inlineSearch.activate(query: model.search.term, totalMatches: results.hits.count, selectedIndex: index)
         showsSearchHighlights = true
         sheet = nil
         model.jump(to: hit)
     }
 
     private func stepSearch(forward: Bool) {
-        guard inlineSearch.query == model.search.query, case let .results(results) = model.search.state else { return }
-        let index = forward ? inlineSearch.stepNext() : inlineSearch.stepPrevious()
+        guard model.canNavigate, model.inlineSearch.query == model.search.term,
+              case let .results(results) = model.search.state else { return }
+        let index = forward ? model.inlineSearch.stepNext() : model.inlineSearch.stepPrevious()
         guard let index, results.hits.indices.contains(index) else { return }
         chrome.noteInteraction()
         model.go(to: results.hits[index].location)
     }
 
     private func closeSearch() {
-        inlineSearch.dismiss(clearQuery: true)
+        model.inlineSearch.dismiss(clearQuery: true)
         model.search.reset()
         showsSearchHighlights = false
     }
@@ -501,7 +516,7 @@ struct PDFViewerView: View {
     }
 
     private var showsInlineSearch: Bool {
-        inlineSearch.isPresented && !readingObstructed && annotationSelection == nil && !model.autoScroll.isActive
+        model.inlineSearch.isPresented && !readingObstructed && annotationSelection == nil && !model.autoScroll.isActive
     }
 
     private var hasOtherPresentation: Bool {
@@ -526,7 +541,7 @@ struct PDFViewerView: View {
     }
 
     private var escapeAction: (() -> Void)? {
-        if inlineSearch.isPresented { return { closeSearch() } }
+        if model.inlineSearch.isPresented { return { closeSearch() } }
         if annotationSelection != nil { return { clearAnnotationSelection() } }
         return chrome.isVisible && !chrome.isPinned ? { chrome.hide() } : nil
     }
@@ -680,9 +695,11 @@ private struct PDFBottomChrome: View {
                 .id(url)
             }
             PageReaderControls(
-                page: model.currentPage, pageCount: model.pageCount, enabled: model.canNavigate,
-                rightToLeft: false, palette: palette, go: go, step: step, stepTarget: model.turnTarget,
-                scrubbingChanged: scrubbingChanged,
+                page: model.slot(for: model.currentPage), pageCount: model.slot(for: model.pageCount - 1) + 1,
+                enabled: model.canNavigate, rightToLeft: false, palette: palette,
+                go: { go(model.firstPage(forSlot: $0)) }, step: step,
+                stepTarget: { model.turnTarget($0).map { model.slot(for: $0) } },
+                scrubbingChanged: scrubbingChanged, span: model.turnSpread == nil ? nil : model.pageSpan(forSlot:),
                 showsSlider: thumbnailURL == nil, onTapPosition: onTapPosition
             )
         }
@@ -1569,6 +1586,13 @@ private struct PDFKitView: UIViewRepresentable {
             reported = landed ? request.index : shown
             baseline = Baseline(page: shown, offset: observedScrollView?.contentOffset)
             if landed {
+                if request.showsSearchHighlight, let searchSelection, let page = document.page(at: request.index),
+                   view.bounds.height > 0, searchSelection.pages.contains(page) {
+                    let hit = view.convert(searchSelection.bounds(for: page), from: page)
+                    if !hit.isEmpty {
+                        model.inlineSearch.avoidMatch(at: Double((hit.midY - view.bounds.minY) / view.bounds.height))
+                    }
+                }
                 model.didLand(request)
             } else {
                 model.didGiveUp(request, showing: shown)

@@ -181,8 +181,8 @@ public enum LibraryOrganizer {
 struct ReadingSearchTerm {
     static let locale = Locale(identifier: "en_US_POSIX")
     private let needle: String
-    private let printableNeedle: [UInt8]?
-    private let printablePrefixTable: [Int]
+    let printableNeedle: [UInt8]?
+    let printablePrefixTable: [Int]
 
     init(_ query: String) {
         needle = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -195,12 +195,18 @@ struct ReadingSearchTerm {
         needle.isEmpty || fields.contains { field in field.map(contains) ?? false }
     }
 
+    func matchesFolded(_ field: String) -> Bool {
+        // A canonical match can fall inside an extended grapheme cluster.
+        // Only test the UTF-16 result. Constructing a Swift range is unnecessary.
+        needle.isEmpty || (field as NSString).range(of: needle).location != NSNotFound
+    }
+
     // Both sides hold only single-scalar precomposed graphemes, so byte search agrees with Foundation's `contains`.
     private func contains(_ field: String) -> Bool {
         if let printableNeedle, var folded = ReadingFold.printableLowercased(field) {
             return folded.withUTF8 { ReadingFold.containsBytes($0, printableNeedle, prefixTable: printablePrefixTable) }
         }
-        return Self.fold(field).contains(needle)
+        return matchesFolded(Self.fold(field))
     }
 
     static func fold(_ text: String) -> String {
@@ -234,7 +240,24 @@ enum ReadingFold {
     static func containsBytes(_ haystack: UnsafeBufferPointer<UInt8>, _ needle: [UInt8], prefixTable: [Int]) -> Bool {
         guard let first = needle.first else { return true }
         guard haystack.count >= needle.count else { return false }
-        if needle.count == 1 { return haystack.contains(first) }
+        // For short shelf queries the last byte (e.g. the last byte of a
+        // Hangul syllable) is usually more selective than a shared UTF-8 lead.
+        // Cap this path so repeated prefixes still have a linear-time bound.
+        if needle.count <= 32 {
+            return needle.withUnsafeBufferPointer { pattern in
+                guard let source = haystack.baseAddress, let bytes = pattern.baseAddress else { return false }
+                let last = pattern.count - 1
+                var cursor = last
+                while cursor < haystack.count,
+                      let hit = memchr(source + cursor, Int32(bytes[last]), haystack.count - cursor) {
+                    let end = UnsafeRawPointer(source).distance(to: UnsafeRawPointer(hit))
+                    let start = source + (end - last)
+                    if start.pointee == first && memcmp(start, bytes, last) == 0 { return true }
+                    cursor = end + 1
+                }
+                return false
+            }
+        }
         var matched = 0
         var index = 0
         let count = haystack.count

@@ -38,13 +38,7 @@ extension LibraryView {
         private var seriesIndexText: String? { nonempty(draftSeriesIndex) }
 
         private var seriesIndex: Double? {
-            guard let text = seriesIndexText else { return nil }
-            let normalized = text
-                .replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
-                .replacingOccurrences(of: ",", with: ".")
-            guard let value = Double(normalized) ?? (try? Double(text, format: .number.grouping(.never).locale(locale))),
-                  value.isFinite, value >= 0 else { return nil }
-            return value
+            SeriesIndexParser.parse(draftSeriesIndex, locale: locale)
         }
 
         private var isIndexInvalid: Bool { seriesIndexText != nil && seriesIndex == nil }
@@ -76,12 +70,17 @@ extension LibraryView {
                         LabeledContent("권 번호") {
                             TextField("", text: $draftSeriesIndex)
                                 .keyboardType(.decimalPad)
+                                .monospacedDigit()
                                 .accessibilityLabel("권 번호")
                         }
                     } footer: {
                         if isIndexInvalid {
-                            Text("권 번호는 0 이상의 숫자로 입력해 주세요.")
+                            Label("권 번호는 0 이상의 숫자로 입력해 주세요.", systemImage: "exclamationmark.circle")
                                 .foregroundStyle(.red)
+                        } else if let value = seriesIndex, seriesIndexText != nonempty(initialSeriesIndexText) {
+                            let formatted = value.formatted(.number.grouping(.never).locale(locale))
+                            Text("저장할 권 번호는 \(formatted)입니다.")
+                                .monospacedDigit()
                         }
                     }
                     if let saveError {

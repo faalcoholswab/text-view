@@ -41,7 +41,9 @@ struct RootTabView: View {
     @State private var foregroundInventoryPending = false
     @State private var foregroundInventoryRunning = false
     @State private var showsOnboarding = false
-    @State private var onboardingFilesIntent: OnboardingFilesIntent?
+    @State private var onboardingStep = OnboardingView.Step.welcome
+    @State private var checkedFirstLaunch = false
+    @State private var firstBookImport = FirstBookImport.idle
     private let ecosystemPublisher = EcosystemSnapshotPublisher.shared
     private let readerLaunch = ReaderLaunchCoordinator.shared
     private let launchRestore = ReaderLaunchRestore()
@@ -49,8 +51,6 @@ struct RootTabView: View {
     @State private var shortcutTTS: ShortcutTTS?
     @State private var webBookmark: WebBookmark?
     @State private var confirmsDiscardPausedShares = false
-
-    private enum OnboardingFilesIntent { case dismissingGuide, ready }
 
     private struct ShortcutTTS: Equatable {
         let id: UUID
@@ -172,6 +172,11 @@ struct RootTabView: View {
                     },
                     openTextMatch: { try await openLibraryTextMatch($0, authorization: $1) }
                 )
+                .safeAreaInset(edge: .bottom) {
+                    if firstBookImport == .offerTips, canPresentOnboarding, tab == .library {
+                        readingTipsOffer
+                    }
+                }
             }
             .tabItem { Label("서재", systemImage: "books.vertical") }
             .tag(Tab.library)
@@ -422,21 +427,44 @@ struct RootTabView: View {
     }
 
     private var shouldCheckFirstLaunch: Bool {
-        library.canWrite && !library.wasExistingInstallation && tab == .library &&
+        !checkedFirstLaunch && library.canWrite && !library.wasExistingInstallation && tab == .library &&
             !library.backupPublicationRecoveryPending && canPresentOnboarding
     }
 
     private var canStartFilesImport: Bool { library.canWrite && importCount == 0 }
 
-    private var canPresentOnboardingFiles: Bool {
-        scenePhase == .active && !privacyLock.isLocked && canStartFilesImport && hasFreePresentationSlot
+    private var canContinueFirstBook: Bool {
+        guard canPresentOnboarding, reading == nil, tab == .library else { return false }
+        switch firstBookImport {
+        case .ready: return canStartFilesImport
+        case .resumeGuide: return true
+        default: return false
+        }
     }
 
-    // SwiftUI can drop a dialog if the previous cover is still dismissing.
-    private var hasFreePresentationSlot: Bool {
-        notice == nil && reading == nil && !choosesImportMode && !importPicker.isActive && !relinkPicker.isActive
-            && unavailableOriginalID == nil && !confirmsDiscardPausedShares && accessibleWebBookmark == nil
-            && !openingFresh && openingLinkedID == nil && !hasPresentedReader
+    private var readingTipsOffer: some View {
+        HStack(spacing: ReadingSpacing.compact) {
+            Button {
+                firstBookImport = .idle
+                presentOnboarding(at: .tips)
+            } label: {
+                Label("읽기 팁 보기", systemImage: "lightbulb")
+                    .frame(maxWidth: .infinity, minHeight: ReadingSpacing.minTouchTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Button {
+                firstBookImport = .idle
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: ReadingSpacing.minTouchTarget, height: ReadingSpacing.minTouchTarget)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("닫기")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, ReadingSpacing.gutter)
+        .background(.bar)
     }
 
     private func withOnboarding<Content: View>(_ content: Content) -> some View {
@@ -453,51 +481,69 @@ struct RootTabView: View {
                 }
             }
             .sheet(isPresented: $showsOnboarding, onDismiss: onboardingDidDismiss) {
-                OnboardingView(library: library, isImporting: importCount > 0, pickFiles: pickFilesFromOnboarding, finish: {
-                    tab = .library
-                    showsOnboarding = false
-                })
+                OnboardingView(
+                    library: library, isImporting: importCount > 0, initialStep: onboardingStep,
+                    pickFiles: pickFilesFromOnboarding, finish: {
+                        tab = .library
+                        showsOnboarding = false
+                    }
+                )
             }
             .onChange(of: privacyLock.isLocked) { _, locked in
                 if locked { showsOnboarding = false }
             }
-            .onChange(of: canPresentOnboardingFiles) { _, ready in
-                if ready { presentOnboardingFilesIfReady() }
+            .onChange(of: canContinueFirstBook) { _, ready in
+                if ready { continueFirstBook() }
             }
     }
 
-    private func presentOnboarding() {
-        FirstLaunchOnboarding.markResolved()
+    private func presentOnboarding(at step: OnboardingView.Step = .welcome) {
+        checkedFirstLaunch = true
+        onboardingStep = step
         showsOnboarding = true
     }
 
     private func replayOnboarding() {
         guard canPresentOnboarding else { return }
+        firstBookImport = .idle
         presentOnboarding()
     }
 
-    private func pickFilesFromOnboarding() {
-        onboardingFilesIntent = .dismissingGuide
+    private func pickFilesFromOnboarding(_ mode: BookStorageMode) {
+        guard canStartFilesImport else { return }
+        firstBookImport = .dismissingGuide(mode)
         showsOnboarding = false
     }
 
     private func onboardingDidDismiss() {
-        guard onboardingFilesIntent == .dismissingGuide else { return }
-        onboardingFilesIntent = .ready
-        presentOnboardingFilesIfReady()
+        if case .dismissingGuide = firstBookImport {
+            tab = .library
+            firstBookImport.guideDismissed()
+            continueFirstBook()
+        } else if !privacyLock.isLocked, scenePhase == .active {
+            FirstLaunchOnboarding.markResolved()
+        }
     }
 
-    private func presentOnboardingFilesIfReady() {
-        guard onboardingFilesIntent == .ready, canPresentOnboardingFiles else { return }
-        onboardingFilesIntent = nil
-        tab = .library
-        pickFiles()
+    private func continueFirstBook() {
+        guard canContinueFirstBook else { return }
+        switch firstBookImport {
+        case let .ready(mode):
+            firstBookImport.pickerPresented(importPicker.present(mode: mode))
+        case .resumeGuide:
+            firstBookImport = .idle
+            presentOnboarding(at: .firstBook)
+        default: break
+        }
     }
 
     private func withPresentations<Content: View>(_ content: Content) -> some View {
         content
-            .documentPickerSheet(importPicker, contentTypes: [.item], allowsMultipleSelection: true, onDeliver: { _, files in
-                importPicked(files)
+            .documentPickerSheet(importPicker, contentTypes: [.item], allowsMultipleSelection: true, onDeliver: { request, files in
+                firstBookImport.received(request)
+                importPicked(files, request: request)
+            }, onCancel: { request in
+                firstBookImport.cancelled(request)
             })
             .confirmationDialog("파일 가져오기", isPresented: $choosesImportMode, titleVisibility: .visible) {
                 Button("서재에 복사(기본)") { importPicker.present(mode: .copied) }
@@ -612,7 +658,9 @@ struct RootTabView: View {
     @ViewBuilder
     private var importNoticeActions: some View {
         if let notice, notice == copyRetryNotice {
-            Button("복사해서 가져오기") { importPicker.present(mode: .copied) }
+            Button("복사해서 가져오기") {
+                firstBookImport.pickerPresented(importPicker.present(mode: .copied))
+            }
         }
         Button("확인", role: .cancel) {}
     }
@@ -645,12 +693,16 @@ struct RootTabView: View {
         }
     }
 
-    private func importPicked(_ files: [DeliveredFile]) {
-        guard !files.isEmpty else { return }
+    private func importPicked(_ files: [DeliveredFile], request: UUID) {
+        guard !files.isEmpty else {
+            firstBookImport.finished(request, added: false)
+            return
+        }
         tab = .library
         importConfirmation = nil
         if files.count == 1, let file = files.first, let reason = FileImportService.unsupportedReason(for: file) {
             FileImportService.discardDelivery(file)
+            firstBookImport.finished(request, added: false)
             notice = "\(file.displayName): \(reason)"
             return
         }
@@ -664,6 +716,7 @@ struct RootTabView: View {
             await library.openIfNeeded()
             guard library.canWrite, let store = try? await library.store() else {
                 incoming.adopt(files)
+                firstBookImport.finished(request, added: false)
                 notice = String(localized: "서재를 열 수 없어 아직 파일을 추가하지 못했어요. 받은 파일은 보관해 두었다가 서재가 열리면 가져와요. 서재 탭에서 다시 열어 보세요.")
                 return
             }
@@ -673,6 +726,10 @@ struct RootTabView: View {
             }
             await library.refreshInventory()
             library.refreshCatalog()
+            if firstBookImport == .importing(request), !report.added.isEmpty {
+                FirstLaunchOnboarding.markResolved()
+            }
+            firstBookImport.finished(request, added: !report.added.isEmpty)
             finishImport(report, openAfter: files.count == 1, confirms: true)
         }
     }

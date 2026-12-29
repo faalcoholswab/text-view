@@ -6,18 +6,17 @@ import SwiftUI
 @MainActor
 struct ReadingStatsCard: View {
     let stats: ReadingStats
+    let goalMinutes: Int
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            VStack(alignment: .leading, spacing: ReadingSpacing.item) {
-                Text("읽기 통계")
-                    .font(ReadingTypography.heading)
-                    .accessibilityAddTraits(.isHeader)
-                ReadingStatsMetrics(summary: stats.summary(now: context.date, calendar: ReadingStatsDates.calendar))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ReadingSpacing.gutter)
-            .background(ReadingColor.panel, in: RoundedRectangle(cornerRadius: ReadingSpacing.item))
+            let summary = stats.summary(now: context.date, calendar: ReadingStatsDates.calendar)
+            let duration = readingDuration(summary.todaySeconds)
+            TodayReadingLabel(
+                progress: String(localized: "\(duration) / \(goalMinutes)분"),
+                fraction: summary.todaySeconds / Double(max(1, goalMinutes) * 60),
+                streak: summary.currentStreakDays
+            )
         }
     }
 }

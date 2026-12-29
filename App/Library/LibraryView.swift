@@ -129,6 +129,7 @@ struct LibraryView: View {
     @AppStorage("library.formatFilter") private var formatFilterRawValue = ""
 
     @State private var filterCache = LibraryFilterCache()
+    @State private var preparedOrder: PreparedOrder?
     @State private var replacementPicker = DocumentPickerPresentation()
     @State private var pendingReplacement: ReplacementRequest?
     @State private var replacementFailure: String?
@@ -215,11 +216,13 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        let filtered = filteredCatalog()
+        let query = organizationQuery
+        let request = PreparedOrder.Request(catalog: scopedGrid, sort: sort, organization: query)
+        let filtered = filteredCatalog(query: query, request: request)
         let allVisibleSelected = !filtered.visibleIDs.isEmpty && filtered.visibleIDs.isSubset(of: selectedBookIDs)
 
         return organizationPresentation(
-            libraryBodyWithSheets(filtered: filtered, allVisibleSelected: allVisibleSelected)
+            libraryBodyWithSheets(filtered: filtered, allVisibleSelected: allVisibleSelected, request: request)
         )
             .bookDeletionConfirmation($pendingDeletion, onConfirm: delete)
             .confirmationDialog(
@@ -263,9 +266,9 @@ struct LibraryView: View {
     }
 
     private func libraryBodyWithSheets(
-        filtered: FilteredLibrary, allVisibleSelected: Bool
+        filtered: FilteredLibrary, allVisibleSelected: Bool, request: PreparedOrder.Request?
     ) -> some View {
-        mainContent(filtered: filtered)
+        mainContent(filtered: filtered, request: request)
             .navigationTitle(Text(isSelecting ? "책 선택" : scope == .vaultUnlocked ? "비밀 서재" : "서재"))
             .toolbar {
                 leadingToolbarItem(visibleIDs: filtered.visibleIDs, allVisibleSelected: allVisibleSelected)
@@ -317,7 +320,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func mainContent(filtered: FilteredLibrary) -> some View {
+    private func mainContent(filtered: FilteredLibrary, request: PreparedOrder.Request?) -> some View {
         if library.canWrite {
             LibraryRows(
                 displayMode: displayMode,
@@ -355,6 +358,26 @@ struct LibraryView: View {
                 hasOrganizationFilter: filtered.hasOrganizationFilter
             )
             .searchable(text: $search, prompt: "제목, 작가, 시리즈 검색")
+            .overlay(alignment: .top) {
+                if let request, request != preparedOrder?.request {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .accessibilityLabel("서재 정렬")
+                        .allowsHitTesting(false)
+                }
+            }
+            .task(id: request) {
+                guard let request else {
+                    preparedOrder = nil
+                    return
+                }
+                guard request != preparedOrder?.request,
+                      let order = try? await PreparedOrder.prepare(request, catalog: scopedGrid),
+                      !Task.isCancelled,
+                      PreparedOrder.Request(catalog: scopedGrid, sort: sort, organization: organizationQuery) == request
+                else { return }
+                preparedOrder = order
+            }
         } else if library.status == .opening {
             ProgressView("서재를 여는 중…")
         } else if let failure = library.status.failure {
@@ -461,13 +484,23 @@ struct LibraryView: View {
                 if isImporting || replacementActivity.isRunning || addedCount != nil {
                     Group {
                         if let importProgress, importProgress.total > 1 {
-                            ProgressView("파일을 가져오는 중 (\(importProgress.completed) / \(importProgress.total))…")
+                            ProgressView(
+                                value: Double(importProgress.completed), total: Double(importProgress.total)
+                            ) {
+                                Text("파일을 가져오는 중 (\(importProgress.completed) / \(importProgress.total))…")
+                                    .font(.subheadline.monospacedDigit())
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .progressViewStyle(.linear)
+                            .frame(maxWidth: 560)
                         } else if isImporting {
                             ProgressView("파일을 가져오는 중…")
                         } else if replacementActivity.isRunning {
                             ProgressView("파일을 복사하는 중…")
                         } else if let addedCount {
-                            Text("\(addedCount)권을 서재에 추가했어요.")
+                            Label("\(addedCount)권을 서재에 추가했어요.", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.weight(.medium))
+                                .symbolRenderingMode(.hierarchical)
                         }
                     }
                 }
@@ -815,19 +848,18 @@ struct LibraryView: View {
     }
 
     private func currentVisibleIDs() -> Set<UUID> {
-        filteredCatalog().visibleIDs
+        let query = organizationQuery
+        let request = PreparedOrder.Request(catalog: scopedGrid, sort: sort, organization: query)
+        return filteredCatalog(query: query, request: request).visibleIDs
     }
 
-    private func filteredCatalog() -> FilteredLibrary {
-        let query = organizationQuery
+    private func filteredCatalog(query: OrganizationQuery, request: PreparedOrder.Request?) -> FilteredLibrary {
         let cache = query.scope == .vaultUnlocked ? library.vaultFilterCache : filterCache
+        let available = request?.displayOrder(whilePreparing: preparedOrder)
+        let order = request == nil ? sort : (available?.request.sort ?? .recent)
         return cache.resolve(
-            catalog: scopedGrid,
-            search: search,
-            sort: sort,
-            storedFormat: storedFormatFilter,
-            organization: query,
-            groupSeries: groupsSeries
+            catalog: scopedGrid, search: search, sort: order, storedFormat: storedFormatFilter,
+            organization: query, groupSeries: groupsSeries, prepared: available
         )
     }
 

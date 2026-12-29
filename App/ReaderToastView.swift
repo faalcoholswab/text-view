@@ -44,7 +44,7 @@ struct ReaderToastOverlay: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, ReadingSpacing.gutter)
                 .padding(.vertical, ReadingSpacing.item)
-                .background(.regularMaterial, in: Capsule())
+                .readerControlSurface(in: Capsule())
                 .padding(ReadingSpacing.gutter)
                 .transition(.opacity)
             }

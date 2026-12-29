@@ -31,6 +31,15 @@ final class LibrarySession {
     let vaultGrid = LibraryCatalogScope()
     @ObservationIgnored private(set) lazy var vaultFilterCache = LibraryView.LibraryFilterCache()
     private(set) var recentRows: [LibraryCatalogRow] = []
+    @ObservationIgnored private var recentIndex: LibrarySearchIndex?
+
+    func recentRows(matching query: String) -> [LibraryCatalogRow] {
+        let rows = recentRows
+        guard !query.isEmpty else { return rows }
+        let index = recentIndex ?? LibrarySearchIndex(rows.lazy.map(\.book))
+        recentIndex = index
+        return index.positions(matching: query).map { rows[$0] }
+    }
     private var transferringToVault = Set<UUID>()
     private(set) var isVaultUnlocked = false
     @ObservationIgnored private var vaultAuthorization: VaultAuthorization?
@@ -724,7 +733,10 @@ final class LibrarySession {
         }
         publicGrid.replaceRows(orderedCatalog.filter(isPublic))
         let recents = orderedRecents.filter(isPublic)
-        if !recentRows.elementsEqual(recents, by: { $0 === $1 }) { recentRows = recents }
+        if !recentRows.elementsEqual(recents, by: { $0 === $1 }) {
+            recentIndex = nil
+            recentRows = recents
+        }
         publishVaultScope()
     }
 

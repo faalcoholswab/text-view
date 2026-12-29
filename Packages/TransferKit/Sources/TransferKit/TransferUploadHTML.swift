@@ -2,7 +2,7 @@ import Foundation
 
 enum TransferUploadHTML {
     static let contentSecurityPolicy =
-        "default-src 'none'; script-src 'sha256-s0o/Dp9uOqcWwbdOBgJLCJO1EMgDf0rmuvVL4D4O44I='; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; script-src 'sha256-I5fJ+nxXuwl+50gwIo8g+1US0cek5qWeSasGt6ULdrs='; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 
     static let pageData: Data = Data(pageHTML.utf8)
 
@@ -37,29 +37,31 @@ enum TransferUploadHTML {
     <style>
       :root {
         color-scheme: light dark;
-        --bg: #f4f5f7;
+        --bg: #f2f2f7;
         --card: #ffffff;
-        --text: #16181d;
-        --muted: #5c6370;
-        --border: #d8dde6;
-        --accent: #2563eb;
-        --accent-hover: #1d4ed8;
-        --ok: #15803d;
-        --err: #b91c1c;
-        --track: #e5e7eb;
+        --text: #1c1c1e;
+        --muted: #636366;
+        --border: #d1d1d6;
+        --accent: #0064d1;
+        --accent-hover: #004fb2;
+        --ok: #137333;
+        --err: #bf2b20;
+        --track: #f2f2f7;
+        --link: #005ec7;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #111317;
-          --card: #1a1d24;
-          --text: #f3f4f6;
-          --muted: #9ca3af;
-          --border: #2e3440;
-          --accent: #2563eb;
-          --accent-hover: #1d4ed8;
-          --ok: #4ade80;
-          --err: #f87171;
-          --track: #2b303b;
+          --bg: #000000;
+          --card: #1c1c1e;
+          --text: #f2f2f7;
+          --muted: #b4b4bc;
+          --border: #48484a;
+          --accent: #0064d1;
+          --accent-hover: #004fb2;
+          --ok: #45de70;
+          --err: #ff8078;
+          --track: #2c2c2e;
+          --link: #78bbff;
         }
       }
       * { box-sizing: border-box; }
@@ -69,22 +71,30 @@ enum TransferUploadHTML {
         background: var(--bg);
         color: var(--text);
         line-height: 1.5;
-        padding: 24px 16px;
+        padding: clamp(12px, 4vw, 40px) clamp(10px, 3vw, 24px);
+        word-break: keep-all;
+        overflow-wrap: anywhere;
       }
       main {
         max-width: 560px;
         margin: 0 auto;
         background: var(--card);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 24px;
+        border-radius: 22px;
+        padding: clamp(16px, 5vw, 28px);
       }
       h1 {
         margin: 0 0 6px;
-        font-size: 1.35rem;
+        font-size: clamp(1.4rem, 5vw, 1.75rem);
+        line-height: 1.25;
+        letter-spacing: -0.025em;
       }
       h2 { margin: 0; font-size: 1.1rem; }
-      :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+      :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+      input, button {
+        font-family: inherit;
+        min-height: 44px;
+        font-variant-numeric: tabular-nums;
+      }
       .subtitle {
         margin: 0 0 20px;
         color: var(--muted);
@@ -109,14 +119,15 @@ enum TransferUploadHTML {
         padding: 10px 12px;
         border: 1px solid var(--border);
         border-radius: 10px;
-        background: transparent;
+        background: var(--track);
         color: var(--text);
       }
       button {
         border: 0;
-        border-radius: 10px;
+        border-radius: 12px;
         padding: 10px 18px;
-        font-size: 0.95rem;
+        font-size: 1rem;
+        touch-action: manipulation;
         font-weight: 600;
         cursor: pointer;
         background: var(--accent);
@@ -130,13 +141,14 @@ enum TransferUploadHTML {
         cursor: not-allowed;
       }
       .secondary-btn {
-        background: transparent;
-        color: var(--text);
-        border: 1px solid var(--border);
+        background: var(--track);
+        color: var(--link);
       }
       .secondary-btn:hover:not(:disabled) {
-        background: var(--track);
+        background: var(--border);
+        color: var(--text);
       }
+      .status:empty { display: none; }
       .status {
         margin-top: 12px;
         min-height: 1.4em;
@@ -155,8 +167,9 @@ enum TransferUploadHTML {
       }
       .dropzone {
         border: 2px dashed var(--border);
-        border-radius: 14px;
-        padding: 28px 16px;
+        border-radius: 16px;
+        background: var(--track);
+        padding: 24px 14px;
         text-align: center;
         transition: border-color 0.15s ease, background-color 0.15s ease;
       }
@@ -165,7 +178,7 @@ enum TransferUploadHTML {
       }
       .dropzone.dragover {
         border-color: var(--accent);
-        background: rgba(37, 99, 235, 0.08);
+        background: rgba(0, 122, 255, 0.12);
       }
       .dropzone p {
         margin: 0 0 12px;
@@ -188,6 +201,7 @@ enum TransferUploadHTML {
         display: flex;
         justify-content: space-between;
         gap: 8px;
+        flex-wrap: wrap;
         font-size: 0.92rem;
         margin-bottom: 6px;
       }
@@ -230,6 +244,15 @@ enum TransferUploadHTML {
         gap: 8px 12px;
         padding: 10px 0;
         border-top: 1px solid var(--border);
+      }
+      @media (max-width: 360px) {
+        .pin-row { flex-direction: column; }
+        .toolbar { gap: 8px; }
+        .secondary-btn { padding: 10px 12px; }
+      }
+      @media (prefers-contrast: more) {
+        main, .secondary-btn { border: 1px solid var(--text); }
+        .dropzone { border-color: var(--text); }
       }
     </style>
     </head>
@@ -281,11 +304,13 @@ enum TransferUploadHTML {
     (function () {
       "use strict";
       let authToken = null;
-      let isUploading = false;
+      let batch = null;
       let activeUpload = null;
       let activeList = null;
       let downloadSession = null;
       const pendingQueue = [];
+      /* Keep only counts for one reconnect. Never retain file names or retry an upload. */
+      let interruptedUpload = null;
 
       const pinSection = document.getElementById("pin-section");
       const uploadSection = document.getElementById("upload-section");
@@ -313,14 +338,20 @@ enum TransferUploadHTML {
       }
 
       function showPinStep(message, kind) {
+        /* A refresh or download can detect expiry before the active upload does. */
+        interruptedUpload = kind === "error" && batch
+          ? { completed: batch.succeeded, remaining: batch.failed + 1 + pendingQueue.length }
+          : null;
         authToken = null;
         downloadSession = null;
         pendingQueue.length = 0;
-        isUploading = false;
+        batch = null;
         if (activeUpload) activeUpload.abort();
         if (activeList) activeList.abort();
         activeUpload = activeList = null;
+        fileInput.value = "";
         fileList.replaceChildren();
+        setStatus(uploadStatus);
         libraryList.replaceChildren();
         setStatus(libraryStatus);
         setStatus(downloadStatus);
@@ -335,7 +366,14 @@ enum TransferUploadHTML {
         pinSection.classList.add("hidden");
         uploadSection.classList.remove("hidden");
         setStatus(pinStatus, "", "");
-        setStatus(uploadStatus, "연결되었습니다.", "ok");
+        if (interruptedUpload) {
+          const { completed, remaining } = interruptedUpload;
+          interruptedUpload = null;
+          setStatus(uploadStatus, "지난 전송이 중단됐어요. 완료 " + completed + "개 · 확인 필요 " +
+            remaining + "개. 서재에서 확인한 뒤 빠진 파일만 다시 선택하세요.", "");
+        } else {
+          setStatus(uploadStatus, "연결되었습니다.", "ok");
+        }
         pickBtn.focus();
         loadLibrary();
       }
@@ -343,7 +381,7 @@ enum TransferUploadHTML {
       async function authenticate() {
         if (authBtn.disabled) return;
         const pin = pinInput.value.trim();
-        if (pin.length !== 6) {
+        if (!/^[0-9]{6}$/.test(pin)) {
           setStatus(pinStatus, "6자리 숫자 PIN을 입력해 주세요.", "error");
           return;
         }
@@ -363,6 +401,7 @@ enum TransferUploadHTML {
           }
           if (response.ok && payload && typeof payload.token === "string") {
             authToken = payload.token;
+            pinInput.value = "";
             showUploadStep();
           } else {
             const msg = (payload && typeof payload.message === "string")
@@ -554,26 +593,26 @@ enum TransferUploadHTML {
       }
 
       async function drainQueue() {
-        if (isUploading) return;
-        isUploading = true;
+        if (batch) return;
+        const current = { succeeded: 0, failed: 0 };
+        batch = current;
         const token = authToken;
-        let succeeded = 0;
-        let failed = 0;
         setStatus(uploadStatus, "대기열의 파일을 순서대로 보내는 중입니다…");
         while (pendingQueue.length > 0) {
           const entry = pendingQueue.shift();
           const result = await uploadSingle(entry, token);
-          if (authToken !== token) return;
+          if (batch !== current || authToken !== token) return;
           activeUpload = null;
           if (result.unauthorized) {
-            showPinStep(result.message, "error");
+            showPinStep("전송 중 연결이 만료됐어요. 앱의 PIN으로 다시 연결하세요.", "error");
             return;
           }
-          if (result.ok) succeeded++;
-          else failed++;
+          if (result.ok) current.succeeded++;
+          else current.failed++;
         }
-        isUploading = false;
-        setStatus(uploadStatus, "전송 완료 " + succeeded + "개 · 실패 " + failed + "개", failed ? "error" : "ok");
+        const { succeeded, failed } = current;
+        batch = null;
+        setStatus(uploadStatus, "이번 전송 완료 " + succeeded + "개 · 실패 " + failed + "개", failed ? "error" : "ok");
         if (succeeded) loadLibrary();
       }
 

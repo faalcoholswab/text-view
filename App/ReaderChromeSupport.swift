@@ -498,13 +498,15 @@ private struct ReaderHUDSurfaceModifier: ViewModifier {
     let speechActive: Bool
     @Environment(\.displayScale) private var displayScale
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     private var hairlineHeight: CGFloat {
         displayScale > 0 ? 1 / displayScale : 0.5
     }
 
     func body(content: Content) -> some View {
         let usesMaterial = palette.usesChromeMaterial && palette.chromeSurfaceOpacity < 0.9
-            && !speechActive && !ReaderPowerPolicy.shared.reduced
+            && !speechActive && !reduceTransparency && !ReaderPowerPolicy.shared.reduced
         content
             .background {
                 Group {

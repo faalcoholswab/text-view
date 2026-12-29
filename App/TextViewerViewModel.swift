@@ -340,11 +340,7 @@ enum TextOpening: Equatable, Sendable {
     case start, end, offset(UInt64)
 }
 
-struct TextPagePosition: Equatable, Sendable {
-    let index: Int
-    let count: Int
-    var isExact = false
-}
+typealias TextPagePosition = ReaderPageReadout
 
 struct TextWindowPagination: Equatable, Sendable {
     let layout: TextPageTypesetting
@@ -657,7 +653,10 @@ final class TextViewerViewModel {
     enum Contents {
         case loading, ready([TextChapter]), failed, disabled
     }
-    private(set) var contents: Contents = .loading
+    private(set) var contents: Contents = .loading {
+        didSet { updateChapterStarts() }
+    }
+    private(set) var chapterStarts: [Double] = []
     private(set) var slowChapterRules: [String] = []
     private(set) var isRefreshingContents = false
     var notice: String?
@@ -667,7 +666,7 @@ final class TextViewerViewModel {
     @ObservationIgnored private var speechChunkMap: SpeechChunkMap?
     @ObservationIgnored private var speechTurnWaiter: (id: UUID, previousDisplay: Int, continuation: AsyncStream<UInt64>.Continuation)?
     @ObservationIgnored private var positionTracker = TextReadingPositionTracker()
-    let search = ReaderSearchController<UInt64>()
+    let search = ReaderSearchController<Range<UInt64>>()
 
     @ObservationIgnored private var loader: FileTextChunkLoader?
     @ObservationIgnored private var readerSnapshot: TextReaderSnapshot?
@@ -693,6 +692,7 @@ final class TextViewerViewModel {
     @ObservationIgnored private var verticalWriting = false
     @ObservationIgnored private var shownPreparation: (displayID: Int, window: TextPreparedWindow)?
     @ObservationIgnored private var pagesPerScreen = 1
+    @ObservationIgnored private var pagePreview = TextPageEstimate.Preview()
     @ObservationIgnored private var measuredWindowPages: [(range: Range<UInt64>, count: Int)] = []
     @ObservationIgnored private var readingAnchor: UInt64?
     // A generation rejects stale pagination work even if settings cycle A → B → A.
@@ -746,7 +746,23 @@ final class TextViewerViewModel {
             ? nil : TextPaginationDiskCache.shared.readerLease(documentID: selection.id.uuidString)
     }
 
-    var fraction: Double { fileSize > 0 ? Double(byteOffset) / Double(fileSize) : 0 }
+    var fraction: Double { fraction(at: byteOffset) }
+
+    func fraction(at offset: UInt64) -> Double {
+        ReaderPageReadout.fraction(at: offset, start: contentStart, end: fileSize)
+    }
+
+    func searchPage(at offset: UInt64) -> String? {
+        // The large index is observation-ignored. Reading the published position
+        // keeps visible rows subscribed during rotation and background pagination.
+        guard let position = pagePosition, mode == .paged else { return nil }
+        if position.isExact, let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: offset) {
+            return ReaderScrubberLabel.page(page)
+        }
+        let page = ReaderPageReadout.index(at: fraction(at: offset), count: position.count)
+        return ReaderScrubberLabel.page(page, estimated: true)
+    }
+
     var canNavigate: Bool {
         active && !isLoading && fileReplacement == .idle && loadError == nil && !chunks.isEmpty
     }
@@ -894,11 +910,13 @@ final class TextViewerViewModel {
         guard canNavigate, fraction.isFinite else { return }
         let ratio = min(max(fraction, 0), 1)
         if let index = exactNavigationIndex {
-            seek(toPage: Int((ratio * Double(index.pageCount - 1)).rounded()))
+            seek(toPage: ReaderPageReadout.index(at: ratio, count: index.pageCount))
             return
         }
         if ratio != self.fraction { noteJump() }
-        request(.seek(ratio == 1 ? fileSize : UInt64(ratio * Double(fileSize))))
+        let length = fileSize - min(fileSize, contentStart)
+        let distance = ratio * Double(length)
+        request(.seek(distance >= Double(length) ? fileSize : contentStart + UInt64(distance)))
     }
 
     func seek(toPage target: Int) {
@@ -906,6 +924,7 @@ final class TextViewerViewModel {
         if let index = exactNavigationIndex {
             guard index.pageCount > 0 else { return }
             let clamped = min(target, index.pageCount - 1)
+            if let current = pagePosition, current.isExact, current.shows(clamped) { return }
             if index.pageIndex(forByteOffset: byteOffset) != clamped { noteJump() }
             request(.exact(start: clamped, open: clamped, direction: 0, followsSpeech: false))
             return
@@ -923,7 +942,7 @@ final class TextViewerViewModel {
             if let page = index?.pageIndex(forByteOffset: offset) {
                 return ReaderScrubberLabel.page(page)
             }
-            return ReaderScrubberLabel.percent(Double(offset) / Double(max(fileSize, 1)))
+            return ReaderScrubberLabel.percent(fraction(at: offset))
         }
     }
 
@@ -942,6 +961,20 @@ final class TextViewerViewModel {
     }
 
     func clearJumpHistory() { jumpReturn.clearHistory() }
+
+    /// A second match already visible on this spread needs new paint and a new
+    /// reflow anchor, but no disk read, window replacement or jump-history entry.
+    func retainVisibleMatch(at offset: UInt64, displayID: Int) -> Bool {
+        guard canNavigate, self.displayID == displayID, positionTracker.awaitingLanding == nil,
+              !speech.isActive, !autoScroll.isActive, let document, document.navigates(offset),
+              exactPages(of: document) != nil, let visible = pagePosition, visible.isExact,
+              let target = exactNavigationIndex?.pageIndex(forByteOffset: offset), visible.shows(target) else {
+            return false
+        }
+        positionTracker.pin(nil)
+        readingAnchor = offset
+        return true
+    }
 
     func jump(to offset: UInt64, remembersOrigin: Bool = true) {
         guard canNavigate else { return }
@@ -1071,20 +1104,27 @@ final class TextViewerViewModel {
                firstPage: exact.firstPageIndex, lastPage: exact.lastPageIndex, bookPageCount: exact.bookPageCount
            ) {
             openExactWindow(at: anchor)
+            return pagePosition
         }
         if pagination.isExact, let index = exactNavigationIndex, let start = pagination.pageStartByte,
            let page = index.pageIndex(forByteOffset: start) {
-            let resolved = TextPagePosition(index: page, count: index.pageCount, isExact: true)
+            let resolved = TextPagePosition(
+                index: page, count: index.pageCount, isExact: true, pagesPerScreen: pagesPerScreen
+            )
             if pagePosition != resolved { pagePosition = resolved }
             prefetchAdjacentWindowIfNeeded(localIndex: pagination.pageIndex, localCount: pagination.pageCount)
             return resolved
         }
-        if exactNavigationIndex != nil, let anchor = positionTracker.cursor ?? readingAnchor {
-            openExactWindow(at: anchor)
+        if exactNavigationIndex != nil {
+            // A partial window may finish a frame after the full index. Do not let it
+            // replace the exact total or move the reader back to a fractional position.
+            openExactWindow(at: positionTracker.cursor ?? readingAnchor ?? visibleOffset ?? byteOffset)
+            return pagePosition
         }
         let windowRange = pagination.byteRange
         let currentPages = max(1, pagination.pageCount)
-        if pagination.isComplete, !windowRange.isEmpty {
+        if pagination.isComplete, !windowRange.isEmpty,
+           !measuredWindowPages.contains(where: { $0.range == windowRange && $0.count == currentPages }) {
             measuredWindowPages.removeAll { $0.range.overlaps(windowRange) || $0.range == windowRange }
             measuredWindowPages.append((range: windowRange, count: currentPages))
             measuredWindowPages.sort { $0.range.lowerBound < $1.range.lowerBound }
@@ -1112,14 +1152,17 @@ final class TextViewerViewModel {
         prefetchAdjacentWindowIfNeeded(
             localIndex: min(max(0, pagination.pageIndex), currentPages - 1), localCount: currentPages
         )
-        guard let estimate = TextPageEstimate.resolve(
+        guard let estimate = pagePreview.resolve(
             TextPageEstimate.Window(
                 byteRange: windowRange, pageIndex: pagination.pageIndex, pageCount: currentPages,
                 isComplete: pagination.isComplete, lastPageStartByte: pagination.lastPageStartByte
             ),
             measured: measuredWindowPages, contentStart: contentStart, fileSize: fileSize
-        ) else { return pagePosition }
-        let resolved = TextPagePosition(index: estimate.index, count: estimate.count)
+        ) else {
+            pagePosition = nil
+            return nil
+        }
+        let resolved = TextPagePosition(index: estimate.index, count: estimate.count, pagesPerScreen: pagesPerScreen)
         if pagePosition != resolved {
             pagePosition = resolved
         }
@@ -1192,11 +1235,16 @@ final class TextViewerViewModel {
         guard active, mode == .paged, generation == paginationGeneration, index.pageCount > 0,
               index.fingerprint.typesetting == pageLayout?.key else { return }
         exactPagination = result
+        updateChapterStarts()
         openExactWindow(at: positionTracker.cursor ?? readingAnchor ?? visibleOffset ?? byteOffset)
     }
 
     private func openExactWindow(at offset: UInt64) {
         guard canNavigate, let index = exactNavigationIndex, let page = index.pageIndex(forByteOffset: offset) else { return }
+        let leading = SpreadPaging.leadingPage(showing: page, pagesPerScreen: pagesPerScreen, pairing: 0)
+        pagePosition = TextPagePosition(
+            index: leading, count: index.pageCount, isExact: true, pagesPerScreen: pagesPerScreen
+        )
         request(.exact(start: page, open: page, direction: 0, followsSpeech: speech.isActive, anchor: offset))
     }
 
@@ -1206,11 +1254,13 @@ final class TextViewerViewModel {
         paginationDebounce = nil
         scheduledGeneration = nil
         backgroundPaginator.cancel()
-        exactPagination = nil
-        measuredWindowPages.removeAll()
-        if let position = pagePosition, position.isExact {
-            pagePosition = TextPagePosition(index: position.index, count: position.count)
+        if exactPagination != nil {
+            exactPagination = nil
+            updateChapterStarts()
         }
+        measuredWindowPages.removeAll()
+        pagePreview = TextPageEstimate.Preview()
+        pagePosition = nil
     }
 
     func startReadAloud(from viewportOffset: UInt64?) {
@@ -1789,6 +1839,22 @@ final class TextViewerViewModel {
                 loadError = Self.message(for: error)
                 if (error as? TextLoadingError) == .fileUnavailable { await library.refreshInventory() }
             }
+        }
+    }
+
+    // Mapping every chapter through the byte index on each slider frame is expensive
+    // on long books. Only a new table of contents or a new pagination changes the ticks.
+    private func updateChapterStarts() {
+        guard case let .ready(chapters) = contents else {
+            chapterStarts = []
+            return
+        }
+        let index = exactNavigationIndex
+        chapterStarts = chapters.map { chapter in
+            if let index, let page = index.pageIndex(forByteOffset: chapter.byteOffset) {
+                return Double(page) / Double(max(1, index.pageCount - 1))
+            }
+            return fraction(at: chapter.byteOffset)
         }
     }
 

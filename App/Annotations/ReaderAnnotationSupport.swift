@@ -1,4 +1,5 @@
 import Combine
+import DesignSystem
 import Observation
 import ReaderCore
 import SwiftUI
@@ -505,7 +506,7 @@ struct AnnotationSelectionMenu: View {
             .accessibilityLabel("선택 해제")
         }
         .foregroundStyle(.primary)
-        .background(.regularMaterial, in: Capsule())
+        .readerControlSurface(in: Capsule())
         .padding(8)
     }
 }

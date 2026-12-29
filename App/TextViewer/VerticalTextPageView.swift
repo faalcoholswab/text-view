@@ -18,6 +18,8 @@ protocol TextReaderPageSurface: UIView {
     func step(_ direction: Int, animated: Bool, revealingChrome: Bool) -> TextPageStepResult
     func setSpokenBytes(_ bytes: Range<UInt64>?)
     func visibleSpeechStart() -> UInt64?
+    func searchMatchY(in bytes: Range<UInt64>) -> Double?
+    func keepSearchAnchor(at offset: UInt64)
     func prepareForManualPageTurn(chromeVisible: Bool, chromePinned: Bool)
     func setRetainedChrome(_ retained: Bool)
     func outgoingPicture(turning direction: Int) -> UIView?
@@ -138,6 +140,20 @@ private final class VerticalPageCanvas: UIView {
         return spans
     }
 
+    func verticalPosition(of character: Int) -> CGFloat? {
+        guard let page, let lines = CTFrameGetLines(page.frame) as? [CTLine] else { return nil }
+        for (index, line) in lines.enumerated() {
+            let range = CTLineGetStringRange(line)
+            guard character >= range.location, character < range.location + range.length else { continue }
+            var origin = CGPoint.zero
+            CTFrameGetLineOrigins(page.frame, CFRange(location: index, length: 1), &origin)
+            let distance = CTLineGetOffsetForStringIndex(line, character, nil)
+            let y = CTFrameGetPath(page.frame).boundingBoxOfPath.minY + origin.y - distance
+            return bounds.height - page.anchor.y - (y - page.anchor.y) * page.scale
+        }
+        return nil
+    }
+
     func character(at point: CGPoint) -> Int? {
         guard let page, page.length > 0,
               let lines = CTFrameGetLines(page.frame) as? [CTLine], !lines.isEmpty else { return nil }
@@ -177,6 +193,7 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
     private var readingCharacter: Int?
     private var spokenBytes: Range<UInt64>?
     private var annotations: [BookAnnotation] = []
+    private var searchRange: Range<UInt64>?
     private var needsSpeechRedraw = false
     private let canvas = VerticalPageCanvas()
     private var spreadCanvas: VerticalPageCanvas?
@@ -550,11 +567,15 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
                     characters: part, color: annotation.color.annotationColor.withAlphaComponent(0.32)
                 )
             }
+            if let searchRange, let characters = document?.characterRange(for: searchRange), let part = local(characters) {
+                shown.canvas.highlights.append(VerticalPageCanvas.Highlight(characters: part, color: style.highlight))
+            }
         }
     }
 
-    func setAnnotations(_ values: [BookAnnotation]) {
-        guard annotations != values else { return }
+    func setAnnotations(_ values: [BookAnnotation], searchRange: Range<UInt64>?) {
+        guard annotations != values || self.searchRange != searchRange else { return }
+        self.searchRange = searchRange
         annotations = values
         updateHighlights()
     }
@@ -657,6 +678,22 @@ final class VerticalTextPageView: UIView, TextReaderPageSurface {
         }
     }
 
+    func keepSearchAnchor(at offset: UInt64) {
+        readingCharacter = document?.character(atOrAfter: offset)
+    }
+
+    func searchMatchY(in bytes: Range<UInt64>) -> Double? {
+        guard bounds.height > 0, let pager, let hit = document?.characterRange(for: bytes) else { return nil }
+        for shown in shownCanvases where pager.hasPage(shown.page) {
+            let page = pager.range(shown.page)
+            if NSLocationInRange(hit.location, page),
+               let y = shown.canvas.verticalPosition(of: hit.location - page.location) {
+                return Double((shown.canvas.frame.minY + y) / bounds.height)
+            }
+        }
+        return nil
+    }
+
     func visibleSpeechStart() -> UInt64? {
         guard let pager, pager.hasPage(pageIndex) else { return nil }
         return document?.byteOffset(at: pager.range(pageIndex).location)
@@ -755,6 +792,7 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
     let holdsPageFrame: Bool
     let style: TextViewportStyle
     let annotations: [BookAnnotation]
+    let searchRange: Range<UInt64>?
     let onLookup: (String) -> Void
     let onPosition: (UInt64, Bool, Bool) -> Void
     let onPage: (TextWindowPagination) -> TextPagePosition?
@@ -793,7 +831,7 @@ struct VerticalTextPageRepresentable: UIViewRepresentable {
         view.configure(
             document, style: style, opening: opening, arrival: arrival, announcesArrival: announcesArrival
         )
-        view.setAnnotations(annotations)
+        view.setAnnotations(annotations, searchRange: searchRange)
         view.setObstructions(
             speechActive: speechActive, speech: speechCover, shownBottom: shownBottomCover, shownTop: shownTopCover,
             chromeVisible: chromeVisible, chromePinned: chromePinned

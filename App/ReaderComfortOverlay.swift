@@ -35,7 +35,7 @@ struct ReaderFloatingMetricHUD: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, ReadingSpacing.gutter)
         .padding(.vertical, ReadingSpacing.item)
-        .background(.regularMaterial, in: Capsule())
+        .readerControlSurface(in: Capsule())
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }

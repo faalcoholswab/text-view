@@ -15,6 +15,7 @@ extension EPUBWebView {
         private var annotations: [BookAnnotation] = []
         private var renderedAnnotations: [BookAnnotation]?
         private var annotationClearRevision = 0
+        private var pendingClearToken: Int?
         var appliedBackground: UIColor?
         private let server: EPUBContentServer
         private let schemeHandler: EPUBSchemeHandler
@@ -226,6 +227,7 @@ extension EPUBWebView {
             model.pageTurner = nil
             model.flowSettler = nil
             model = nextModel
+            pendingClearToken = nil
             loaded = nil
             flowExtent = nil
             appliedToken = nil
@@ -417,7 +419,14 @@ extension EPUBWebView {
             paintAnnotations(in: webView)
             guard clearRevision != annotationClearRevision else { return }
             annotationClearRevision = clearRevision
-            guard let loaded, loaded.bridgeReady, loaded.token == model.display?.token else { return }
+            pendingClearToken = model.display?.token
+            clearSelectionIfNeeded(in: webView)
+        }
+
+        private func clearSelectionIfNeeded(in webView: WKWebView) {
+            guard let loaded, loaded.bridgeReady, loaded.token == model.display?.token,
+                  pendingClearToken == loaded.token else { return }
+            pendingClearToken = nil
             webView.callAsyncJavaScript(
                 "window.__tvClearAnnotationSelection?.(token); return null;",
                 arguments: ["token": loaded.token], in: nil, in: .defaultClient
@@ -635,6 +644,7 @@ extension EPUBWebView {
                     if let webView {
                         if current.style != style || current.pageTurn != pageTurn { restyle(webView) }
                         syncPageKeys(in: webView)
+                        clearSelectionIfNeeded(in: webView)
                         paintAnnotations(in: webView)
                         if autoScrollScriptActive || autoScrollRun != nil { sendAutoScroll(in: webView) }
                     }
@@ -724,8 +734,8 @@ extension EPUBWebView {
             let currentStyle = loaded?.style ?? style
             let currentTurn = loaded?.pageTurn ?? pageTurn
             let layoutKey = EPUBPageLayoutKey(
-                width: Int(size.width.rounded()),
-                height: Int(size.height.rounded()),
+                width: (body["layoutWidth"] as? NSNumber)?.intValue ?? Int(size.width.rounded()),
+                height: (body["layoutHeight"] as? NSNumber)?.intValue ?? Int(size.height.rounded()),
                 css: currentStyle.css,
                 customFontFamily: currentStyle.customFontFamily,
                 paged: currentStyle.layout.paged,
@@ -736,9 +746,13 @@ extension EPUBWebView {
                 spread: currentTurn.showsSpread(in: size)
             )
             let perScreen = (body["screenColumns"] as? NSNumber)?.intValue ?? 1
-            let readingScreens = (body["readingScreens"] as? NSNumber)?.intValue ?? 0
-            model.didReportPages(token: token, index: index, count: count, perScreen: perScreen,
-                                 readingScreens: readingScreens, layoutKey: layoutKey)
+            model.didReportPages(
+                token: token, index: index, count: count, perScreen: perScreen, layoutKey: layoutKey,
+                settled: (body["pagesSettled"] as? NSNumber)?.boolValue ?? true,
+                contentReflowed: (body["contentReflowed"] as? NSNumber)?.boolValue ?? false,
+                matchPage: (body["matchPageIndex"] as? NSNumber)?.intValue,
+                matchY: (body["matchY"] as? NSNumber)?.doubleValue
+            )
         }
 
         private func curl(step: Int, id: Int, token: Int, in webView: WKWebView) {

@@ -7,18 +7,21 @@ struct ReaderSearchHistoryChips: View {
     let onSelect: (String) -> Void
     let onRemove: (String) -> Void
     let onClear: () -> Void
+    @State private var confirmsClear = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                ViewThatFits(in: .horizontal) {
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
+                        title
+                        clearButton
+                    }
+                } else {
                     HStack(spacing: ReadingSpacing.compact) {
                         title
                         Spacer(minLength: ReadingSpacing.compact)
-                        clearButton
-                    }
-                    VStack(alignment: .leading, spacing: ReadingSpacing.tight) {
-                        title
                         clearButton
                     }
                 }
@@ -48,13 +51,21 @@ struct ReaderSearchHistoryChips: View {
     }
 
     private var clearButton: some View {
-        Button(role: .destructive, action: onClear) {
+        Button {
+            confirmsClear = true
+        } label: {
             Text("모두 지우기")
                 .font(ReadingTypography.label)
                 .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .confirmationDialog("최근 검색을 모두 지울까요?", isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button("모두 지우기", role: .destructive, action: onClear)
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("일반 서재의 모든 책에 적용돼요.")
+        }
     }
 
     private func chip(_ query: String) -> some View {
@@ -64,7 +75,9 @@ struct ReaderSearchHistoryChips: View {
             Text(verbatim: query)
                 .font(ReadingTypography.label)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(maxWidth: 192)
+                .clipped()
                 .padding(.horizontal, ReadingSpacing.item)
                 .frame(minWidth: ReadingSpacing.minTouchTarget, minHeight: ReadingSpacing.minTouchTarget)
                 .foregroundStyle(ReadingColor.text)

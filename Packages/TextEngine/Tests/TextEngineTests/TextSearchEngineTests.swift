@@ -29,6 +29,7 @@ final class TextSearchEngineTests: XCTestCase {
         let nfd = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}"
         let result = try await search("xx" + nfd + " 한글", query: "한글", chunkSize: 7)
         XCTAssertEqual(result.matches.map(\.byteOffset), [2, 21])
+        XCTAssertEqual(result.matches.map(\.byteRange), [2..<20, 21..<27])
     }
 
     func testCannotMatchInsideCanonicallyEquivalentHangulSyllables() async throws {
@@ -159,6 +160,28 @@ final class TextSearchEngineTests: XCTestCase {
         XCTAssertEqual(result.matches.map(\.snippet), ["…" + left + "  Hit   " + right + "…"])
         let trimmed = try await search("\t hit \n", query: "hit", chunkSize: 2)
         XCTAssertEqual(trimmed.matches.map(\.snippet), ["hit"])
+        let breaks = "\t\n\u{0B}\u{0C}\r\u{85}\u{2028}\u{2029}"
+        let mixed = try await search("  🌊" + breaks + "é" + breaks + "다 ", query: "E\u{301}", chunkSize: 4)
+        let match = try XCTUnwrap(mixed.matches.first)
+        let gap = String(repeating: " ", count: 8)
+        XCTAssertEqual(match.snippet, "🌊" + gap + "é" + gap + "다")
+        XCTAssertEqual(match.matchRange, NSRange(location: 10, length: 1))
+    }
+
+    func testClippedExcerptsTrimOnlyTheOutsideAndCountUTF16AfterTrimming() async throws {
+        let word = "🌙" + String(repeating: "길", count: 38) + "\t밤"
+        let result = try await search("\u{3000}🪁\r\n" + word + "\n끝 \t", query: word, chunkSize: 3)
+        let hit = try XCTUnwrap(result.matches.first)
+        XCTAssertEqual(hit.snippet, "🪁  🌙" + String(repeating: "길", count: 38) + " … 끝")
+        XCTAssertEqual(hit.matchRange, NSRange(location: 4, length: 41))
+
+        let padded = String(repeating: " ", count: 40) + "빛"
+        let clipped = try await search("\n" + padded + "  ", query: padded, chunkSize: 4)
+        XCTAssertEqual(clipped.matches.first?.snippet, "…")
+        XCTAssertEqual(clipped.matches.first?.matchRange, NSRange(location: 0, length: 0))
+        let trimmed = try await search("  \t길🌙\r\n", query: "\t길🌙\r", chunkSize: 2)
+        XCTAssertEqual(trimmed.matches.first?.snippet, "길🌙")
+        XCTAssertEqual(trimmed.matches.first?.matchRange, NSRange(location: 0, length: 3))
     }
 
     func testResultCapIsTruncatedOnlyWhenReachedBeforeEOF() async throws {
@@ -277,6 +300,7 @@ final class TextSearchEngineTests: XCTestCase {
                     fileURL: url, query: "한글", encodingOverride: .cp949, chunkSize: chunkSize
                 )
                 XCTAssertEqual(result.matches.map(\.byteOffset), [3, 10], "CP949 chunkSize \(chunkSize)")
+                XCTAssertEqual(result.matches.map(\.byteRange), [3..<7, 10..<14])
                 XCTAssertEqual(result.matches.map(\.lineNumber), [1, 2], "CP949 chunkSize \(chunkSize)")
             }
         }
@@ -315,11 +339,43 @@ final class TextSearchEngineTests: XCTestCase {
         }
     }
 
+    func testSourceRangesSurviveClippingFoldingAndChunkBoundaries() async throws {
+        let longWord = String(repeating: "긴", count: 90)
+        let source = "🐳\r\n" + longWord + " Straße 주석 " + longWord
+        for chunkSize in [7, 19, 512] {
+            let result = try await search(source, query: longWord, chunkSize: chunkSize)
+            XCTAssertEqual(result.matches.count, 2)
+            let bytes = Data(source.utf8)
+            for hit in result.matches {
+                let raw = bytes[Int(hit.byteRange.lowerBound)..<Int(hit.byteRange.upperBound)]
+                XCTAssertEqual(String(decoding: raw, as: UTF8.self), longWord)
+                XCTAssertLessThan(hit.matchRange.length, longWord.utf16.count)
+            }
+            let folded = try await search(source, query: "STRASSE", chunkSize: chunkSize)
+            let hit = try XCTUnwrap(folded.matches.first)
+            let raw = bytes[Int(hit.byteRange.lowerBound)..<Int(hit.byteRange.upperBound)]
+            XCTAssertEqual(String(decoding: raw, as: UTF8.self), "Straße")
+        }
+    }
+
+    func testReaderDistinguishesExactlyFiveHundredResultsFromAnOverflow() async throws {
+        for count in [499, 500, 501, 800] {
+            let result = try await search(String(repeating: "빛 ", count: count) + "끝", query: "빛",
+                                          maxResults: TextSearchEngine.defaultMaxResults + 1, chunkSize: 207)
+            XCTAssertEqual(result.matches.count > TextSearchEngine.defaultMaxResults, count > 500)
+            XCTAssertEqual(result.matches.prefix(500).count, min(count, 500))
+            XCTAssertEqual(result.matches.first?.byteRange, 0..<3)
+            XCTAssertEqual(result.matches.last?.byteRange.upperBound, UInt64((min(501, count) - 1) * 4 + 3))
+        }
+    }
+
     private func checkWideEncoding(_ encoding: String.Encoding, bom: [UInt8], offset: UInt64) async throws {
         var bytes = Data(bom)
         bytes.append(try XCTUnwrap("😀\n한 Needle한".data(using: encoding)))
+        let fileSize = UInt64(bytes.count)
         try await withFixture(bytes) { url in
             let result = try await TextSearchEngine.search(fileURL: url, query: "needle한", chunkSize: 7)
+            XCTAssertEqual(result.matches.map(\.byteRange), [offset..<fileSize])
             XCTAssertEqual(result.matches.map(\.byteOffset), [offset])
             XCTAssertEqual(result.matches.map(\.lineNumber), [2])
         }

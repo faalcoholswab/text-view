@@ -177,7 +177,14 @@ struct ComicViewerView: View {
                     }, onInteraction: { chrome.noteInteraction() }
                 )
             case .goTo:
-                ReaderGoToSheet(pageCount: model.pageCount, onCancel: { sheet = nil }) { page in
+                let visible = model.pageSpan(forSlot: model.currentSlot)
+                ReaderGoToSheet(
+                    pageCount: model.pageCount,
+                    positionLabel: ReaderScrubberLabel.pages(
+                        visible.first + 1, through: visible.last + 1, total: visible.pageCount
+                    ),
+                    onCancel: { sheet = nil }
+                ) { page in
                     sheet = nil
                     chrome.noteInteraction()
                     model.jump(toPage: page)
