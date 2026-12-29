@@ -694,14 +694,7 @@ private struct PDFBottomChrome: View {
                 )
                 .id(url)
             }
-            PageReaderControls(
-                page: model.slot(for: model.currentPage), pageCount: model.slot(for: model.pageCount - 1) + 1,
-                enabled: model.canNavigate, rightToLeft: false, palette: palette,
-                go: { go(model.firstPage(forSlot: $0)) }, step: step,
-                stepTarget: { model.turnTarget($0).map { model.slot(for: $0) } },
-                scrubbingChanged: scrubbingChanged, span: model.turnSpread == nil ? nil : model.pageSpan(forSlot:),
-                showsSlider: thumbnailURL == nil, onTapPosition: onTapPosition
-            )
+            pageControls(showsSlider: thumbnailURL == nil)
         }
         .padding(.vertical, ReadingSpacing.tight)
         .readerHUDSurface(palette, edge: .bottom)
@@ -710,6 +703,29 @@ private struct PDFBottomChrome: View {
             historyLabels: model.jumpReturn.pageHistoryLabels, onSelectHistory: onSelectHistory,
             onClearHistory: onClearHistory, action: returnFromJump
         )
+    }
+
+    private func pageControls(showsSlider: Bool) -> PageReaderControls {
+        let count = model.pageCount
+        let slotCount = count > 0 ? model.slot(for: count - 1) + 1 : 0
+        let span: ((Int) -> PageReaderSpan)?
+        if model.turnSpread != nil {
+            span = { slot in model.pageSpan(forSlot: slot) }
+        } else {
+            span = nil
+        }
+        return PageReaderControls(
+            page: model.slot(for: model.currentPage), pageCount: slotCount,
+            enabled: model.canNavigate, rightToLeft: false, palette: palette,
+            go: { slot in go(model.firstPage(forSlot: slot)) }, step: step,
+            stepTarget: targetSlot, scrubbingChanged: scrubbingChanged, span: span,
+            showsSlider: showsSlider, onTapPosition: onTapPosition
+        )
+    }
+
+    private func targetSlot(_ direction: Int) -> Int? {
+        guard let page = model.turnTarget(direction) else { return nil }
+        return model.slot(for: page)
     }
 }
 
